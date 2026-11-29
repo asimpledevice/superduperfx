@@ -91,6 +91,57 @@ static uint64_t s_apu_pending_master = 0;
 #ifndef SNESRECOMP_WAIT_REPLAY
 #define SNESRECOMP_WAIT_REPLAY 0
 #endif
+/* 1 (needs SNESRECOMP_WAIT_REPLAY): a loop that polls a sound port
+ * ($2140-$217F) and otherwise only reads RAM and ROM is replayed like a
+ * stable wait while the port keeps its value. One lap is stepped and
+ * recorded; then, a lap at a time, each step's cost is applied as the
+ * replay does, and at the step that read the port the SPC is caught up to
+ * that instant and the port looked at: unchanged, the lap goes on; changed,
+ * the replay leaves before that step, which then runs as usual. The SPC is
+ * caught up at exactly the instants the stepped reads would catch it up
+ * (the clock of the reading instruction's start), to a target that depends
+ * on guest time alone (SNESRECOMP_LLE_APU_GUEST_TARGET), so it does what it
+ * would have done; what is not done is the 65816's side of each poll.
+ * 0: every poll is stepped (the reference). */
+#ifndef SNESRECOMP_PORT_POLL_REPLAY
+#define SNESRECOMP_PORT_POLL_REPLAY 0
+#endif
+#if SNESRECOMP_PORT_POLL_REPLAY && !SNESRECOMP_WAIT_REPLAY
+#error SNESRECOMP_PORT_POLL_REPLAY needs SNESRECOMP_WAIT_REPLAY
+#endif
+#if SNESRECOMP_PORT_POLL_REPLAY
+/* Sound-port reads through the bridge: how many, and how many times each of
+ * the read epochs was bumped for one (a lap's other reads are what is left
+ * of an epoch's move); the ports the step being interpreted has read and
+ * what they returned. */
+static uint64_t s_port_reads, s_port_cont, s_port_vol;
+static uint8_t s_step_port_mask, s_step_port_val[4];
+/* Loop heads where a port poll has been replayed: arrivals there go to the
+ * big loop at once (bridge_lean_back_ok), which records a lap right away. */
+static uint32_t s_port_heads[8];
+static unsigned s_port_head_next;
+/* Learning one: the lean loop notes where the run stands after a step that
+ * read a port (a translated block leaves at once after such a step); the
+ * third time in a row at the same pc it hands the run to the big loop to
+ * try a lap from there (s_port_try_pc). A pc whose lap did not close is not
+ * tried again for a while (s_port_bad). */
+static uint32_t s_port_try_pc, s_port_cand_pc, s_port_bad[4];
+static uint8_t s_port_cand_n, s_port_bad_next;
+static int bridge_port_poll_at(uint32_t pc) {
+    for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return 1;
+    if (pc != s_port_cand_pc) { s_port_cand_pc = pc; s_port_cand_n = 1; return 0; }
+    if (++s_port_cand_n < 3) return 0;
+    s_port_cand_n = 0;
+    for (unsigned i = 0; i < 4; i++) if (s_port_bad[i] == pc) return 0;
+    s_port_try_pc = pc;
+    return 1;
+}
+static void bridge_port_poll_failed(uint32_t pc) {
+    for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return;   /* (it has closed before) */
+    s_port_bad[s_port_bad_next++ & 3u] = pc;
+}
+uint32_t g_port_replay_stat[5];   /* laps recorded, of them replayed, steps replayed, left for a changed port, left otherwise */
+#endif
 /* 1: straight-line instructions after an interpreted step run in a small
  * loop with the same per-step effects (see the burst in _interp_run_core);
  * 0: every instruction goes round the full loop. */
@@ -559,6 +610,13 @@ static uint8_t bridge_bus_read_slow(CpuState *cpu, uint32_t adr) {
     if (bridge_is_apu_port(adr)) bridge_apu_flush(cpu);
     if (!stable_rom)
         value=cpu_read8(cpu,(uint8)((adr>>16)&0xff),(uint16)adr);
+#if SNESRECOMP_PORT_POLL_REPLAY
+    if (bridge_is_apu_port(adr)) {   /* (volatile and continuous: each epoch moved once above) */
+        s_port_reads++; s_port_vol++; s_port_cont++;
+        s_step_port_mask |= (uint8_t)(1u << (adr & 3));
+        s_step_port_val[adr & 3] = value;
+    }
+#endif
     if (continuous) {
         BridgeDynamicValue *d=&s_bridge_dynamic_values[(adr^(adr>>8)^(adr>>16))&63];
         if (!d->valid || d->address!=adr || d->value!=value) {
@@ -672,6 +730,14 @@ static bool bridge_bus_read_word(void *mem, uint32_t adrl, uint32_t adrh,
     const int is_apu_port = bridge_is_apu_port(adrl);
     if (is_apu_port) bridge_apu_flush(cpu);
     *out = cpu_read16(cpu, (uint8)((adrl >> 16) & 0xFF), (uint16)(adrl & 0xFFFF));
+#if SNESRECOMP_PORT_POLL_REPLAY
+    if (is_apu_port && bridge_is_apu_port(adrh)) {   /* (both bytes ports: the epochs moved once each above) */
+        s_port_reads++; s_port_vol++; s_port_cont++;
+        s_step_port_mask |= (uint8_t)(1u << (adrl & 3) | 1u << (adrh & 3));
+        s_step_port_val[adrl & 3] = (uint8_t)*out;
+        s_step_port_val[adrh & 3] = (uint8_t)(*out >> 8);
+    }
+#endif
     if ((uint16_t)adrl == 0x2140 && bridge_apu_port_diag_enabled()) {
         static uint16_t last=0xffff; static unsigned reports;
         if (*out!=last && reports++<256) {
@@ -2150,6 +2216,7 @@ typedef struct BridgeQState {
     uint64_t idle_live_epoch, volatile_read_epoch;
     long step;
     unsigned repeats, idle_repeats;
+    uint64_t port_cont, port_vol;   /* (SNESRECOMP_PORT_POLL_REPLAY: s_port_cont, s_port_vol then) */
 } BridgeQState;
 typedef struct BridgePollHead {
     uint32_t pc;
@@ -2159,7 +2226,7 @@ typedef struct BridgePollHead {
     uint64_t volatile_read_epoch;
     long step;
 } BridgePollHead;
-typedef struct { uint64_t master; uint8_t cyc, open_bus; } BridgeIdleCost;
+typedef struct { uint64_t master; uint8_t cyc, open_bus; uint8_t port_mask, port_val[4]; } BridgeIdleCost;   /* port_*: the sound ports the step read (bits 0-3) and their values */
 
 /* Star Ocean battle $00D9 work-wait (see the call site): runs the LDA $00D9 /
  * BEQ loop natively. BRIDGE_COLD_FALL: not this loop (interpret it);
@@ -2516,18 +2583,35 @@ static int bridge_wait_same(const BridgeQState *p, const BridgeQState *q) {
 static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const BridgeQState *lap,
                                           int n, const BridgeIdleCost *idle_cost, long first,
                                           long steps, long step_cap, uint64_t apu_flush_thresh,
-                                          int apu_batch) {
+                                          int apu_batch, int port_lap, long *done) {
     const BridgeQState *at = &lap[0];
     int capped = 0, site = INTERP_RESUME_SITE_DEADLINE;
+    int port_changed = 0;
+    (void)port_lap; (void)done;
     uint64_t lap_master = 0;
     for (int e = 0; e < n; e++) lap_master += idle_cost[(first + e) & 63].master;
-    for (long j = 0;; j++) {
+    long j = 0;
+    for (;; j++) {
         const int e = (int)(j % n);
         const BridgeIdleCost *cost = &idle_cost[(first + e) & 63];
         at = &lap[e];
         if (steps + j >= step_cap) { capped = 1; break; }
         if (!at->i && g_snes->inIrq) { site = INTERP_RESUME_SITE_IRQ_PENDING; break; }
         if (g_master_cycles >= s_lle_master_deadline) break;
+#if SNESRECOMP_PORT_POLL_REPLAY
+        if (cost->port_mask) {
+            /* The step's read: the SPC to this instant, as the read does
+             * (bridge_bus_read_slow, snes_readBBus), then the ports. */
+            extern int rtl_apu_ports_peek(uint8_t out[4]);   /* common_rtl.c */
+            uint8_t now[4];
+            bridge_beam_catchup(cpu);   /* (a read outside RAM and ROM walks the beam to now first) */
+            bridge_apu_flush(cpu);
+            if (!bridge_apu_guest_time_ready() || !rtl_apu_ports_peek(now)) { port_changed = 1; break; }
+            for (int p = 0; p < 4; p++)
+                if ((cost->port_mask >> p & 1) && now[p] != cost->port_val[p]) port_changed = 1;
+            if (port_changed) break;
+        }
+#endif
 #if SNESRECOMP_LAZY_BEAM
         /* Whole laps in one go, as many as end before the deadline and
          * before the H/V comparator can latch; stepping them one by one
@@ -2539,7 +2623,7 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
          *   scanline, which every step would charge at the same phase;
          * - with guest time the SPC catches up to an absolute target,
          *   however the pending time was sliced (see below for without). */
-        if (e == 0 && lap_master) {
+        if (e == 0 && lap_master && !port_lap) {   /* (a port lap looks at its port every lap) */
             bridge_beam_catchup(cpu);
             /* (The steps before a lap boundary have walked the beam past
              * every event up to now, so this walk cannot latch; if it ever
@@ -2618,6 +2702,18 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
     BINP_W(c, at->c); BINP_W(z, at->z); BINP_W(v, at->v); BINP_W(n, at->n);
     BINP_W(i, at->i); BINP_W(d, at->d); BINP_W(mf, at->mf);
     BINP_W(xf, at->xf); BINP_W(e, at->e);
+#if SNESRECOMP_PORT_POLL_REPLAY
+    if (port_lap) {
+        g_port_replay_stat[2] += (uint32_t)j;
+        g_port_replay_stat[port_changed ? 3 : 4]++;
+    }
+    if (done) *done = j;
+    if (port_changed && !capped) {
+        /* The port has changed (or cannot be looked at this way): the run
+         * goes on at this step, the state as the steps before left it. */
+        return BRIDGE_COLD_CONTINUE;
+    }
+#endif
     if (capped)
         return BRIDGE_COLD_STEP_CAP;
     lle_resume_set(at->pc, site, BINP_R(sp));
@@ -3043,6 +3139,9 @@ uint32_t g_lean_break[8], g_lean_break_op[256], g_lean_interp_op[256];
 static struct { uint32_t fp, n; } s_lean_back[16];
 static inline int bridge_lean_back_ok(const Interp816 *in, uint32_t bpc) {
     (void)in;
+#if SNESRECOMP_PORT_POLL_REPLAY
+    for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == bpc) return 0;   /* a port poll's head: the big loop's */
+#endif
     const uint32_t fp = (bpc * 0x9E3779B1u) ^ (uint32_t)BINP_R(a) ^ ((uint32_t)BINP_R(x) << 8) ^
                         ((uint32_t)BINP_R(y) << 16);
     typeof(s_lean_back[0]) *const sl = &s_lean_back[(bpc ^ (bpc >> 4)) & 15u];
@@ -3099,6 +3198,9 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
     extern bool s_guest_scope_active;   /* common_rtl.c */
     uint32_t prev = a->pc_before;
     int check = 1;
+#if SNESRECOMP_PORT_POLL_REPLAY
+    int port_break = 0;
+#endif
     /* (the big loop's steps since the last event was worked out can
      * only have moved it later, except by raising an IRQ) */
     if (g_snes->inIrq) s_lean_event = 0;
@@ -3111,6 +3213,9 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
         else if (steps + 1 >= a->step_cap) g_lean_break[2]++;
 #endif
         if (steps + 1 >= a->step_cap) break;
+#if SNESRECOMP_PORT_POLL_REPLAY
+        if (port_break) break;   /* (a port poll: the big loop records and replays its lap) */
+#endif
         if (bpc <= prev || ((bpc ^ prev) >> 16)) {
 #if SNESRECOMP_JIT816
             if (BINP_R(e) || !bridge_lean_back_ok(in, bpc)) break;
@@ -3305,6 +3410,14 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             s_lean_event = ev;
             check = 1;
             s_interp_bus_timing_active = 1;
+#if SNESRECOMP_PORT_POLL_REPLAY
+            if (s_step_port_mask) {   /* the step read a sound port */
+                s_step_port_mask = 0;
+                if (a->auto_quiescent && s_lle_master_deadline &&
+                    bridge_port_poll_at(((uint32_t)BINP_R(k) << 16) | in->pc))
+                    port_break = 1;
+            }
+#endif
         } else {
             g_coprocessor_master_cycles = g_master_cycles;
         }
@@ -3499,6 +3612,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
      * replay: its steps' states, and the step number of the first. */
     BridgeQState *const wr_lap = sc->wr_lap;
     int wr_n = 0, wr_begin = 0;
+#if SNESRECOMP_PORT_POLL_REPLAY
+    int wr_port = 0;
+#endif
     long wr_first = 0;
 #endif
 #if SNESRECOMP_INTERRUPT_AOT_ENTRY
@@ -3690,27 +3806,101 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             cur.sp=BIN_R(sp); cur.dp=BIN_R(dp); cur.db=BIN_R(db); cur.k=BIN_R(k);
             cur.c=BIN_R(c); cur.z=BIN_R(z); cur.v=BIN_R(v); cur.n=BIN_R(n); cur.i=BIN_R(i);
             cur.d=BIN_R(d); cur.mf=BIN_R(mf); cur.xf=BIN_R(xf); cur.e=BIN_R(e);
+#if SNESRECOMP_PORT_POLL_REPLAY
+            /* A port lap: its port reads moved the read epochs; nothing else may have. */
+            const uint64_t wr_pc = wr_port ? s_port_cont - wr_lap[0].port_cont : 0;
+            const uint64_t wr_pv = wr_port ? s_port_vol - wr_lap[0].port_vol : 0;
+            int wr_ports = 0;
+            if (wr_port)
+                for (int e = 0; e < wr_n; e++) wr_ports |= idle_cost[(wr_first + e) & 63].port_mask;
+#else
+            const uint64_t wr_pc = 0, wr_pv = 0;
+            const int wr_port = 0, wr_ports = 0;
+#endif
             if (wr_lap[0].write_epoch != g_interp_bridge_write_epoch ||
-                wr_lap[0].continuous_read_epoch != s_interp_continuous_read_epoch ||
-                wr_lap[0].volatile_read_epoch != s_interp_volatile_read_epoch ||
+                wr_lap[0].continuous_read_epoch + wr_pc != s_interp_continuous_read_epoch ||
+                wr_lap[0].volatile_read_epoch + wr_pv != s_interp_volatile_read_epoch ||
                 steps != wr_first + wr_n) {
+#if SNESRECOMP_PORT_POLL_REPLAY
+                if (wr_port) bridge_port_poll_failed(wr_lap[0].pc);
+#endif
                 wr_n = 0;                      /* not the wait it looked like */
+            } else if (bridge_wait_same(&cur, &wr_lap[0]) && wr_port && !wr_ports) {
+#if SNESRECOMP_PORT_POLL_REPLAY
+                bridge_port_poll_failed(wr_lap[0].pc);
+#endif
+                wr_n = 0;                      /* (a lap without a port read: the detector's to find) */
             } else if (bridge_wait_same(&cur, &wr_lap[0])) {
+                long wr_done = 0;
+#if SNESRECOMP_PORT_POLL_REPLAY
+                if (wr_port) {
+                    unsigned hi;
+                    g_port_replay_stat[1]++;
+                    for (hi = 0; hi < 8; hi++) if (s_port_heads[hi] == pc_before) break;
+                    if (hi == 8) s_port_heads[s_port_head_next++ & 7u] = pc_before;
+                }
+#endif
                 const int _wr = bridge_wait_replay(
                     cpu, &in, wr_lap, wr_n, idle_cost, wr_first, steps, step_cap, apu_flush_thresh,
                     apu_batch_always || rtl_apu_extended_frame_timing() ||
                     !interp_bridge_use_absolute_apu_timeline(
                         rtl_apu_frame_timeline_active(),
-                        g_snes && cart_has_sa1(g_snes->cart), false));
+                        g_snes && cart_has_sa1(g_snes->cart), false), wr_port, &wr_done);
                 if (_wr == BRIDGE_COLD_RETURN_1) return 1;
+#if SNESRECOMP_PORT_POLL_REPLAY
+                if (_wr == BRIDGE_COLD_CONTINUE) {
+                    /* The port changed: on from the step the replay stopped before. */
+                    steps += wr_done;
+                    wr_n = 0;
+                    s_step_port_mask = 0;
+                    continue;
+                }
+#endif
                 steps = step_cap;
                 goto idle_replay_step_cap;
             } else if (wr_n == (int)(sizeof sc->wr_lap / sizeof sc->wr_lap[0])) {
+#if SNESRECOMP_PORT_POLL_REPLAY
+                if (wr_port) bridge_port_poll_failed(wr_lap[0].pc);
+#endif
                 wr_n = 0;
             } else {
                 wr_lap[wr_n++] = cur;
             }
         }
+#if SNESRECOMP_PORT_POLL_REPLAY
+        /* A lap of a port poll, recorded on trust: at a pc where a port
+         * poll was replayed before, or one the lean loop handed over for a
+         * try (bridge_port_poll_at). If the lap does not come back to this
+         * state with nothing but port reads in between, the record is
+         * dropped (above) and nothing else has changed: the steps ran as
+         * steps. */
+        if (auto_quiescent && !wr_n && s_lle_master_deadline && !has_coprocessor) {
+            int known = 0;
+            for (unsigned hi = 0; hi < 8; hi++) known |= s_port_heads[hi] == pc_before;
+            const int again = pc_before == s_port_try_pc;
+            s_port_try_pc = 0;
+            extern int rtl_apu_ports_peek(uint8_t out[4]);
+            if ((known || again) && bridge_apu_guest_time_ready() && bridge_wait_replay_allowed() &&
+                rtl_apu_ports_peek(NULL) &&
+                (apu_batch_always || rtl_apu_extended_frame_timing() ||
+                 !interp_bridge_use_absolute_apu_timeline(rtl_apu_frame_timeline_active(),
+                                                          g_snes && cart_has_sa1(g_snes->cart), false))) {
+                BridgeQState *const w = &wr_lap[0];
+                memset(w, 0, sizeof *w);
+                w->pc=pc_before; w->a=BIN_R(a); w->x=BIN_R(x); w->y=BIN_R(y);
+                w->sp=BIN_R(sp); w->dp=BIN_R(dp); w->db=BIN_R(db); w->k=BIN_R(k);
+                w->c=BIN_R(c); w->z=BIN_R(z); w->v=BIN_R(v); w->n=BIN_R(n); w->i=BIN_R(i);
+                w->d=BIN_R(d); w->mf=BIN_R(mf); w->xf=BIN_R(xf); w->e=BIN_R(e);
+                w->write_epoch=g_interp_bridge_write_epoch; w->step=steps;
+                w->continuous_read_epoch=s_interp_continuous_read_epoch;
+                w->volatile_read_epoch=s_interp_volatile_read_epoch;
+                w->port_cont=s_port_cont; w->port_vol=s_port_vol;
+                wr_n = 1; wr_first = steps; wr_port = 1;
+                s_step_port_mask = 0;
+                g_port_replay_stat[0]++;
+            }
+        }
+#endif
         int q_record = auto_quiescent && !wr_n;
 #else
         int q_record = auto_quiescent;
@@ -3864,6 +4054,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                 wr_lap[0] = now;
                 wr_n = 1;
                 wr_first = steps;
+#if SNESRECOMP_PORT_POLL_REPLAY
+                wr_port = 0;
+#endif
             }
 #endif
         }
@@ -4256,6 +4449,13 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             idle_cost[steps & 63].master = _master;
             idle_cost[steps & 63].cyc = (uint8_t)_cyc;
             idle_cost[steps & 63].open_bus = g_open_bus;
+#if SNESRECOMP_PORT_POLL_REPLAY
+            idle_cost[steps & 63].port_mask = s_step_port_mask;
+            memcpy(idle_cost[steps & 63].port_val, s_step_port_val, 4);
+            s_step_port_mask = 0;
+#else
+            idle_cost[steps & 63].port_mask = 0;
+#endif
         }
 
         /* Env-gated per-instruction cycle watch (SNESRECOMP_CYC_WATCH="lo-hi"
@@ -4765,6 +4965,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     idle_cost[steps & 63].master = master;
                     idle_cost[steps & 63].cyc = (uint8_t)bcyc;
                     idle_cost[steps & 63].open_bus = g_open_bus;
+                    idle_cost[steps & 63].port_mask = 0;
                 }
                 if (auto_quiescent &&
                     (progress_write_epoch != g_interp_bridge_write_epoch ||

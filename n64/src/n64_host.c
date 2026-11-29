@@ -1420,6 +1420,13 @@ static int host_main(void) {
                          (unsigned long)g_apu_portstat[0], (unsigned long)g_apu_portstat[1], (unsigned long)g_apu_portstat[2],
                          (unsigned long)g_apu_portstat[3], (unsigned long)(g_apu_portstat[3] ? g_apu_portstat[4] / g_apu_portstat[3] : 0));
         memset(g_apu_portstat, 0, sizeof g_apu_portstat); }
+#if SNESRECOMP_PORT_POLL_REPLAY
+      { extern uint32_t g_port_replay_stat[5];
+        n64_platform_log("[portpoll] 60 frames: laps recorded %lu, replays begun %lu, steps replayed %lu, left for a changed port %lu, otherwise %lu\n",
+                         (unsigned long)g_port_replay_stat[0], (unsigned long)g_port_replay_stat[1], (unsigned long)g_port_replay_stat[2],
+                         (unsigned long)g_port_replay_stat[3], (unsigned long)g_port_replay_stat[4]);
+        memset(g_port_replay_stat, 0, sizeof g_port_replay_stat); }
+#endif
 #endif
 #if defined(N64_JIT_BUFLOG) && SNESRECOMP_JIT816
       { extern uint32_t g_jit816_stats[8], g_jit816_nested;   /* the code buffer's turnover, without the reports' build */

@@ -321,6 +321,11 @@ N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
 # master clocks once it has guest time (instead of every 1,024).
 N64_CFLAGS += -DSNESRECOMP_QUIESCENT_FILTER=1 -DSNESRECOMP_LLE_APU_FLUSH_READY=16384
 endif
+# PORTPOLL=1: a loop that polls a sound port is replayed like a stable wait
+# while the port keeps its value (SNESRECOMP_PORT_POLL_REPLAY,
+# interp_bridge.c; the default); 0 steps every poll (the reference).
+PORTPOLL ?= 1
+N64_CFLAGS += -DSNESRECOMP_PORT_POLL_REPLAY=$(PORTPOLL)
 INTERPREGS ?= 0
 N64_CFLAGS += -DSNESRECOMP_INTERP_REGS=$(INTERPREGS)
 ifeq ($(INTERPREGS),1)

@@ -2025,6 +2025,23 @@ static bool rtl_run_apu_to_guest_cycle_locked(uint64_t target) {
   return synced;
 }
 
+/* The SPC's output ports for the bridge's port-poll replay, which has just
+ * caught the SPC up to this instant as a read does (bridge_apu_flush; the
+ * catch-up snes_readBBus makes after it runs to the same target, so it does
+ * nothing). out NULL only asks whether it may be used. 0 when a read is
+ * more than the ports' values: a port observer is registered, or there is
+ * no guest time to catch up to. */
+int rtl_apu_ports_peek(uint8_t out[4]) {
+  if (s_apu_port_observer_count || !g_snes || !g_snes->apu || !g_apu_frame_time_valid ||
+      !g_snes->apu->portTimeValid)
+    return 0;
+  if (!out) return 1;
+  RtlApuLock();
+  memcpy(out, g_snes->apu->outPorts, 4);
+  RtlApuUnlock();
+  return 1;
+}
+
 void rtl_sync_apu_to_cpu_locked(void) {
 #ifdef SNESRECOMP_INTERP_PROFILE
   { extern uint64_t apus_prof_calls; extern double apus_prof_ms;

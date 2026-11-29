@@ -467,25 +467,59 @@ instruction-cache misses a frame (about 167 ms on hardware) and 49,000
 data misses. By bucket: interpreter loop 77-116 ms, SPC 77-91, beam 28-31,
 for 15,000-17,000 loop iterations.
 
-**Proposed (not built): replay port polls as the waits are replayed.**
-`bridge_wait_replay` already runs a learned lap of a stable wait step by
-step with each step's cost, the beam and the SPC's pending time. A lap
-whose only read outside RAM and ROM is a sound port, returning the same
-value, can be replayed the same way if at the port-reading step the replay
-catches the SPC up to that step's time and looks at the port: unchanged,
-the lap goes on; changed, the replay leaves before that step and the
-instruction runs as usual. It is exact because the SPC's catch-up runs to
-an absolute target of guest time however it is sliced
-(`SNESRECOMP_LLE_APU_GUEST_TARGET`), and a read is made at the clock of its
-instruction's start in the interpreter and in a block alike. What it
-removes is everything on the 65816's side of a poll and with it the cache
-thrash; the SPC still runs its cycles. To build: the detector must learn
-such a lap (today any port read bumps the volatile epoch, so it never
-does; the other users of that epoch -- the yield to the scheduler, the
-stable-poll detector -- must keep seeing port reads as volatile), a step's
-record must name the port and its value, and the whole-laps jump must stay
-off for these laps. Check: the three games' state hashes, sync points and
-DSP marks against the build without it.
+**Built: port polls replayed as the waits are (`PORTPOLL=1`, the default;
+`SNESRECOMP_PORT_POLL_REPLAY`, interp_bridge.c; 0 is the reference).**
+`bridge_wait_replay` runs a learned lap of a stable wait step by step with
+each step's cost, the beam and the SPC's pending time. A lap whose only
+reads outside RAM and ROM are sound ports is replayed the same way; at a
+step that read a port the replay walks the beam and catches the SPC up to
+that instant, as the read does, and looks at the ports: unchanged, the lap
+goes on; changed, the replay leaves before that step and the run goes on
+there. Exact because the SPC's catch-up runs to an absolute target of guest
+time however it is sliced (`SNESRECOMP_LLE_APU_GUEST_TARGET`), and a read is
+made at the clock of its instruction's start in the interpreter and in a
+block alike: the SPC is caught up at the same instants as when every poll
+is stepped (Pitfall's loading scene: the same 164,876 port reads, 18,441
+writes and 354,507 catch-ups in 60 frames either way).
+
+How a lap is found: the detector cannot (a port read moves the read epochs
+every lap, and the other users of those epochs must keep seeing that), and
+these waits are short (20 polls a byte), so there is no time for it. The
+lean loop notes where the run stands after a step that read a port -- a
+block leaves at once after such a step -- and the third time in a row at
+one pc hands the run to the big loop, which records a lap from there on
+trust: if the state does not come back with nothing but port reads in
+between, the record is dropped and the steps simply ran as steps. A pc
+whose lap closed is remembered (eight of them) and handed over at once
+from then on: per byte, one poll in the block, one recorded, the rest
+replayed (82% of the polls in that scene). Not used with a coprocessor, a
+registered port observer, or before the SPC has guest time.
+
+Measured (ares, ms a frame; the layout retrained with a trace of the
+loading scene as a third training input, Joe & Mac 2 held out):
+
+| | before | after |
+|---|---|---|
+| Pitfall, loading (two 60-frame bins) | 377 / 393 | 244 / 228 |
+| Pitfall, play | 35.5 | 35.9 |
+| SMW | 61.2 | 61.4 |
+| Joe & Mac 2 | 49.4 | 49.0 |
+
+Instruction-cache misses a frame in the loading scene: 300,000 -> 177,000
+with the replay -> about 105,000 with the layout. State hashes (WRAM, ARAM,
+DSP output) equal the reference build: Pitfall with `PORTPOLL=0` at every
+sampled frame to 1080, through the loading scene; SMW and Joe & Mac 2
+against their earlier runs. The 0.2 to 0.4 ms in SMW and Pitfall's play
+is with fewer instruction-cache misses in every stage (SMW 1.72M -> 1.70M),
+so it is not the code path; it is in the size of what unpinned data moves
+between builds, and unexplained.
+
+Left in that scene: the SPC is still caught up 5,900 times a frame, a cycle
+or two at a time, and each catch-up costs far more than the cycles it runs
+(the layers between the bridge and the SPC's loop). Either make a catch-up
+of a few cycles cheap, or let the SPC run ahead to its next port access
+while the 65816 is in a replayed poll (it cannot be affected by the 65816
+until it reads a port, and the 65816 sees nothing until it writes one).
 
 ## 65816 JIT: a dense block form (owner 2026-11-24: try a prototype)
 
