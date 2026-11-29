@@ -174,6 +174,9 @@ static void bridge_apu_flush(CpuState *cpu) {
       if (noapu < 0) noapu = getenv("SNESRECOMP_INTERP_NOAPU") ? 1 : 0;
       if (noapu) { s_apu_pending_master = 0; return; } }
     if (!s_apu_pending_master) return;
+#ifdef N64_APU_PORTSTAT
+    { extern uint32_t g_apu_portstat[6]; g_apu_portstat[3]++; g_apu_portstat[4] += (uint32_t)s_apu_pending_master; }
+#endif
 #ifdef SNESRECOMP_INTERP_PROFILE
     { extern uint64_t apu_prof_calls; extern double apu_prof_ms;
       apu_prof_calls++; }

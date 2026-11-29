@@ -56,6 +56,9 @@
 #define N64_PIPELINE 0
 #endif
 #endif
+#ifdef N64_APU_PORTSTAT
+uint32_t g_apu_portstat[6];
+#endif
 static N64PpuFrame *s_rdp_frame;
 static uint32_t *s_pixels;  /* defined below: the software PPU output */
 
@@ -1411,6 +1414,13 @@ static int host_main(void) {
     }
 #endif
     if (++frame % 60 == 0) {
+#ifdef N64_APU_PORTSTAT
+      { extern uint32_t g_apu_portstat[6];
+        n64_platform_log("[portstat] 60 frames: SPC port reads %lu, writes %lu (%lu changing a port); catch-ups %lu, %lu master clocks each on average\n",
+                         (unsigned long)g_apu_portstat[0], (unsigned long)g_apu_portstat[1], (unsigned long)g_apu_portstat[2],
+                         (unsigned long)g_apu_portstat[3], (unsigned long)(g_apu_portstat[3] ? g_apu_portstat[4] / g_apu_portstat[3] : 0));
+        memset(g_apu_portstat, 0, sizeof g_apu_portstat); }
+#endif
 #if defined(N64_JIT_BUFLOG) && SNESRECOMP_JIT816
       { extern uint32_t g_jit816_stats[8], g_jit816_nested;   /* the code buffer's turnover, without the reports' build */
         extern unsigned long long g_interp_bridge_steps;

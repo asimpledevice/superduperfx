@@ -431,6 +431,62 @@ rather than time. Not started: an emitter change (host tool) with the
 whole recompiled corpus to re-validate; SMW is the consumer (the other
 two games spend 1.4-2.4 ms a frame in compiled code).
 
+## Where the 65816's time is now, and the port handshake (2026-11-29)
+
+Measured with `-DN64_TIME_CATS -DN64_INTERP_REPORT -DN64_JIT_EXITS
+-DN64_JIT_REPORT` (the buckets carry the timers' own cost; read them as
+shares) and `-DN64_APU_PORTSTAT` (a plain build with three counters).
+
+**Play: almost nothing is interpreted.** Instructions a frame, translated /
+interpreted: Joe & Mac 2 3,900 / 20, Pitfall 4,000 / 64 (JSR (a,X) and what
+follows a call or return), SMW runs compiled C. ms a frame by bucket:
+
+| | interpreter loop | translated or compiled | SPC | I/O registers | beam |
+|---|---|---|---|---|---|
+| Joe & Mac 2 | 4.5 | 1.2 | 20.1 | 6.8 | 0.4 |
+| Pitfall | 5.5 | 1.0 | 8.5 | 4.4 | 0.6 |
+| SMW | 1.5-4.4 | 11-24 | 10-20 | 5-9 | 0.4 |
+
+So in play the SPC and the I/O registers are the larger parts, not the
+65816. The interpreter loop's share is its cost around the blocks (entry,
+exit, the settle at an event, the waits' replay), not instructions it
+interprets: Pitfall leaves a block 540 times a frame (310 by a branch out,
+170 at an event, 60 at a block's end).
+
+**Pitfall's loading scene (frames 600-780, about 380 ms a frame, 68 s in
+all) is a byte-by-byte transfer to the SPC with a handshake on both
+sides.** A frame of it: the 65816 reads a sound port 5,900 times, each
+read catching the SPC up by about 50 master clocks (one SPC cycle or two);
+the SPC reads a port 2,750 times and writes one 307 times (a byte each).
+Every 65816 read ends its block (an access outside RAM and ROM drops the
+event time: 354,534 of 359,648 event exits in 60 frames had no event), so
+a poll is a round trip through the block's exit, the lean loop's settle,
+the beam, the bus functions, the APU's catch-up and one or two SPC
+instructions. That path is larger than the instruction cache: 300,000
+instruction-cache misses a frame (about 167 ms on hardware) and 49,000
+data misses. By bucket: interpreter loop 77-116 ms, SPC 77-91, beam 28-31,
+for 15,000-17,000 loop iterations.
+
+**Proposed (not built): replay port polls as the waits are replayed.**
+`bridge_wait_replay` already runs a learned lap of a stable wait step by
+step with each step's cost, the beam and the SPC's pending time. A lap
+whose only read outside RAM and ROM is a sound port, returning the same
+value, can be replayed the same way if at the port-reading step the replay
+catches the SPC up to that step's time and looks at the port: unchanged,
+the lap goes on; changed, the replay leaves before that step and the
+instruction runs as usual. It is exact because the SPC's catch-up runs to
+an absolute target of guest time however it is sliced
+(`SNESRECOMP_LLE_APU_GUEST_TARGET`), and a read is made at the clock of its
+instruction's start in the interpreter and in a block alike. What it
+removes is everything on the 65816's side of a poll and with it the cache
+thrash; the SPC still runs its cycles. To build: the detector must learn
+such a lap (today any port read bumps the volatile epoch, so it never
+does; the other users of that epoch -- the yield to the scheduler, the
+stable-poll detector -- must keep seeing port reads as volatile), a step's
+record must name the port and its value, and the whole-laps jump must stay
+off for these laps. Check: the three games' state hashes, sync points and
+DSP marks against the build without it.
+
 ## 65816 JIT: a dense block form (owner 2026-11-24: try a prototype)
 
 The JIT is as wide as the compiled C: 20 words a guest instruction (Joe &

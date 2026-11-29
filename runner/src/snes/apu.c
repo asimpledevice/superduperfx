@@ -1385,6 +1385,9 @@ uint8_t apu_cpuRead(Apu* apu, uint16_t adr) {
     case 0xf6:
     case 0xf7: {
       uint8_t v = apu->inPorts[adr - 0xf4];
+#ifdef N64_APU_PORTSTAT
+      { extern uint32_t g_apu_portstat[6]; g_apu_portstat[0]++; }
+#endif
       audio_trace_on_spc_port_read((uint8_t)(adr - 0xf4), v);
 #if defined(SNESRECOMP_TRACE) && SNESRECOMP_TRACE
       if (getenv("SNESRECOMP_SPC_PORT_TRACE")) {
@@ -1544,6 +1547,9 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
     case 0xf6:
     case 0xf7: {
       audio_trace_on_spc_port_write((uint8_t)(adr - 0xf4), val);
+#ifdef N64_APU_PORTSTAT
+      { extern uint32_t g_apu_portstat[6]; g_apu_portstat[1]++; if (apu->outPorts[adr - 0xf4] != val) g_apu_portstat[2]++; }
+#endif
 #ifdef N64_PHASE0
       { extern uint32_t g_apu_outport_changes; if (apu->outPorts[adr - 0xf4] != val) g_apu_outport_changes++; }
 #endif
