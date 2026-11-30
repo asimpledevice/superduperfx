@@ -34,7 +34,7 @@ RUNNER_SRCS = \
 	snes/superfx.c snes/interp816.c snes/interp816_main.c snes/tier2_capture.c snes/interp_bridge.c \
 	snes/cx4.c
 
-HOST_SRCS = n64_host.c n64_platform.c n64_compat.c n64_stubs.c n64_ppu_desc.c \
+HOST_SRCS = n64_host.c n64_save.c n64_platform.c n64_compat.c n64_stubs.c n64_ppu_desc.c \
 	n64_ppu_build.c n64_ppu_draw.c red.c
 
 OBJS = $(addprefix $(BUILD_DIR)/runner/,$(RUNNER_SRCS:.c=.o)) \
@@ -407,6 +407,24 @@ endif
 N64_MKDFS_ROOT = $(BUILD_DIR)/filesystem
 N64_ROM_TITLE = "snesrecomp interp"
 N64_ROM_EXPANSIONPAK = required
+
+# SAVE=1 (0 until it has been run): the SNES cartridge's save RAM lives on the N64
+# cartridge's SRAM (n64_save.c). The size comes from the SNES ROM's header at
+# build time (tools/snes_save_size.py); a cartridge that declares more than
+# the SRAM's 32 KB does not build (FlashRAM is not implemented).
+SAVE ?= 0
+ifeq ($(SAVE),1)
+ifneq ($(ROM),)
+SNES_SAVE_BYTES := $(shell python3 tools/snes_save_size.py "$(ROM)" 2>/dev/null)
+ifneq ($(filter-out 0,$(SNES_SAVE_BYTES)),)
+ifeq ($(shell test $(SNES_SAVE_BYTES) -gt 32768 && echo big),big)
+$(error This cartridge declares $(SNES_SAVE_BYTES) bytes of save RAM; only SRAM (32768 bytes) is implemented. Build with SAVE=0 to go without saves)
+endif
+N64_ROM_SAVETYPE = sram256k
+endif
+endif
+endif
+N64_CFLAGS += -DN64_SAVE=$(SAVE)
 
 all: snesrecomp_interp.z64
 

@@ -691,6 +691,9 @@ static int host_main(void) {
                    (void *)g_snes->apu, (void *)g_snes->cart->rom);
   /* All OAM changes here go through the PPU ports or a save-state load. */
   ppu_set_oam_write_tracking(g_ppu);
+#if N64_SAVE
+  { extern void n64_save_init(void); n64_save_init(); }
+#endif
   n64_platform_log("[n64] SNES initialized, entering main loop\n");
 
   uint32_t frame = 0;
@@ -704,6 +707,9 @@ static int host_main(void) {
 #endif
   for (;;) {
     uint32_t inputs = n64_platform_read_pad();
+#if N64_SAVE
+    { extern void n64_save_frame(void); n64_save_frame(); }
+#endif
 
     uint64_t t0 = n64_platform_time_us();
     n64_platform_set_phase(N64_PHASE_CPU);
