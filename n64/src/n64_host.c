@@ -1450,6 +1450,29 @@ static int host_main(void) {
                          FEUS(g_fe_prof[4]), FEUS(g_fe_prof[6]), (unsigned long)(g_fe_prof[7] / 60));
         memset(g_fe_prof, 0, sizeof g_fe_prof); }
 #endif
+#ifdef N64_REG_STAT
+      if (frame % 600 == 0) {   /* the registers that cost most, over the last 600 frames */
+        extern uint32_t g_reg_stat_n[2][0x303], g_reg_stat_t[2][0x303];
+        for (int w = 0; w < 2; w++) {
+          uint64_t tn = 0, tt = 0;
+          for (int i = 0; i < 0x303; i++) { tn += g_reg_stat_n[w][i]; tt += g_reg_stat_t[w][i]; }
+          n64_platform_log("[regstat] frames %lu-%lu %s: %lu a frame, %lu us a frame\n", (unsigned long)(frame - 600), (unsigned long)frame,
+                           w ? "writes" : "reads", (unsigned long)(tn / 600), (unsigned long)(tt * 64 / 3000 / 600));
+          for (int k = 0; k < 16; k++) {
+            int b = -1;
+            for (int i = 0; i < 0x303; i++) if (g_reg_stat_n[w][i] && (b < 0 || g_reg_stat_t[w][i] > g_reg_stat_t[w][b])) b = i;
+            if (b < 0) break;
+            const unsigned reg = b < 0x100 ? 0x2100u + b : b < 0x300 ? 0x4200u + (b - 0x100) : b < 0x302 ? 0x4016u + (b - 0x300) : 0xffffu;
+            n64_platform_log("[regstat]   %s $%04x: %lu.%02lu a frame, %lu us a frame, %lu ticks each\n", w ? "w" : "r", reg,
+                             (unsigned long)(g_reg_stat_n[w][b] / 600), (unsigned long)(g_reg_stat_n[w][b] % 600 * 100 / 600),
+                             (unsigned long)((uint64_t)g_reg_stat_t[w][b] * 64 / 3000 / 600),
+                             (unsigned long)(g_reg_stat_t[w][b] / g_reg_stat_n[w][b]));
+            g_reg_stat_n[w][b] = 0; g_reg_stat_t[w][b] = 0;
+          }
+        }
+        memset(g_reg_stat_n, 0, sizeof g_reg_stat_n); memset(g_reg_stat_t, 0, sizeof g_reg_stat_t);
+      }
+#endif
 #ifdef N64_DMA_STAT
       { extern uint32_t g_dma_stat[8];
         n64_platform_log("[dmastat] a frame: bytes to VRAM %lu, OAM %lu, CGRAM %lu, WRAM %lu, other %lu in %lu transfers; %lu us\n",

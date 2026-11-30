@@ -1660,7 +1660,14 @@ uint8 *RomPtr(uint32_t addr) {
 
 static int _writereg_ppu_count = 0;
 static int _writereg_dma_count = 0;
+#ifdef N64_REG_STAT
+#define WriteReg WriteReg_impl
+static
+#endif
 void WriteReg(uint16 reg, uint8 value) {
+#ifdef N64_REG_STAT
+#undef WriteReg
+#endif
   /* Advance emulated beam time before the write lands.
    *
    * AOT-compiled code never advances the PPU beam — only a $2137 read did, in
@@ -1746,7 +1753,39 @@ void WriteReg(uint16 reg, uint8 value) {
 }
 
 
+#ifdef N64_REG_STAT
+/* Register accesses from the 65816 (not DMA's own), by register: counts and
+ * host ticks (half the CPU clock), for the host's [regstat] report. */
+uint32_t g_reg_stat_n[2][0x303], g_reg_stat_t[2][0x303];
+static inline unsigned reg_stat_ix(uint16 reg) {
+  if (reg >= 0x2100 && reg < 0x2200) return reg - 0x2100u;
+  if (reg >= 0x4200 && reg < 0x4400) return 0x100u + (reg - 0x4200u);
+  if (reg == 0x4016 || reg == 0x4017) return 0x300u + (reg & 1u);
+  return 0x302u;
+}
+static inline uint32_t reg_stat_now(void) { uint32_t c; __asm__ volatile("mfc0 %0, $9" : "=r"(c)); return c; }
+static void WriteReg_impl(uint16 reg, uint8 value);
+void WriteReg(uint16 reg, uint8 value) {
+  const uint32_t t0 = reg_stat_now();
+  WriteReg_impl(reg, value);
+  const unsigned i = reg_stat_ix(reg);
+  g_reg_stat_n[1][i]++; g_reg_stat_t[1][i] += reg_stat_now() - t0;
+}
+static uint8 ReadRegOpenBus_impl(uint16 reg, uint8 open_bus);
 uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
+  const uint32_t t0 = reg_stat_now();
+  const uint8 v = ReadRegOpenBus_impl(reg, open_bus);
+  const unsigned i = reg_stat_ix(reg);
+  g_reg_stat_n[0][i]++; g_reg_stat_t[0][i] += reg_stat_now() - t0;
+  return v;
+}
+#define ReadRegOpenBus ReadRegOpenBus_impl
+static
+#endif
+uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
+#ifdef N64_REG_STAT
+#undef ReadRegOpenBus
+#endif
   // Direct dispatch — bypass emulator bus
   // MSU-1 ($2000-$2007). An absent device leaves the data bus undriven.
   if (g_snes && cart_has_sa1(g_snes->cart) &&
@@ -1807,6 +1846,9 @@ uint16 ReadRegWord(uint16 reg) {
   // before host has read HI (port 1), so host sees a torn value. Read
   // both ports atomically (single guest-time sync) for the APU-port range.
   if (reg >= 0x2140 && reg <= 0x217F) {
+#ifdef N64_REG_STAT
+    g_reg_stat_n[0][reg_stat_ix(reg)]++; g_reg_stat_n[0][reg_stat_ix(reg + 1)]++;   /* (counted, not timed) */
+#endif
     void RtlApuLock(void); void RtlApuUnlock(void);
     extern Snes *g_snes;
     RtlApuLock();
@@ -1858,6 +1900,9 @@ static void WriteVramWord(Ppu *ppu, uint16 value) {
 void WriteRegWord(uint16 reg, uint16 value) {
   if (reg == 0x2118) {
     // VRAM data port: atomic word write
+#ifdef N64_REG_STAT
+    g_reg_stat_n[1][0x18]++; g_reg_stat_n[1][0x19]++;   /* (counted, not timed) */
+#endif
     WriteVramWord(g_ppu, value);
     return;
   }
