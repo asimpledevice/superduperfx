@@ -15,7 +15,14 @@
  * and is taken as it is. */
 #include <stdint.h>
 #include <string.h>
-#include <libdragon.h>
+#include <stddef.h>
+#include <stdbool.h>
+/* libdragon's sram.h, declared here: libdragon.h and the SNES headers both
+ * define dma_read and dma_write. */
+void sram_init(void);
+int sram_detect(void);
+int sram_read(void *dst, size_t offset, size_t len);
+int sram_write(const void *src, size_t offset, size_t len);
 #include "snes/snes.h"
 #include "snes/cart.h"
 
