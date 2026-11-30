@@ -964,8 +964,22 @@ void snes_writeReg_raw(Snes* snes, uint16_t adr, uint8_t val) {
           }
         }
       }
+#ifdef N64_DMA_STAT   /* bytes by destination, transfers, and host ticks in them (the host logs [dmastat]) */
+      { extern uint32_t g_dma_stat[8];
+        for (int ch = 0; ch < 8; ch++) if (val & (1 << ch)) {
+          const DmaChannel *c = &snes->dma->channel[ch];
+          const uint32_t n = c->size ? c->size : 0x10000u;
+          const int k = c->fromB ? 4 : (c->bAdr == 0x18 || c->bAdr == 0x19) ? 0 : c->bAdr == 0x04 ? 1 : c->bAdr == 0x22 ? 2 : c->bAdr == 0x80 ? 3 : 4;
+          g_dma_stat[k] += n; g_dma_stat[5]++;
+        }
+      }
+      uint32_t dma_t0; __asm__ volatile("mfc0 %0, $9" : "=r"(dma_t0));
+#endif
       dma_startDma(snes->dma, val, false);
       while (dma_cycle(snes->dma)) {}
+#ifdef N64_DMA_STAT
+      { extern uint32_t g_dma_stat[8]; uint32_t t1; __asm__ volatile("mfc0 %0, $9" : "=r"(t1)); g_dma_stat[6] += t1 - dma_t0; }
+#endif
       break;
     }
     case 0x420c: {
@@ -1067,6 +1081,9 @@ void snes_write(Snes* snes, uint32_t adr, uint8_t val) {
   cart_write(snes->cart, bank, adr, val);
 }
 
+#ifdef N64_DMA_STAT
+uint32_t g_dma_stat[8];   /* bytes to VRAM, OAM, CGRAM, WRAM, other; transfers; ticks */
+#endif
 #ifdef N64_TIME_CATS
 /* (Time categories, time_cats.h: I/O register accesses, DMA included.) */
 uint8_t snes_readReg(Snes* snes, uint16_t adr) {

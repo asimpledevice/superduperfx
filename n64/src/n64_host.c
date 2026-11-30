@@ -1431,6 +1431,14 @@ static int host_main(void) {
                          FEUS(g_fe_prof[4]), FEUS(g_fe_prof[6]), (unsigned long)(g_fe_prof[7] / 60));
         memset(g_fe_prof, 0, sizeof g_fe_prof); }
 #endif
+#ifdef N64_DMA_STAT
+      { extern uint32_t g_dma_stat[8];
+        n64_platform_log("[dmastat] a frame: bytes to VRAM %lu, OAM %lu, CGRAM %lu, WRAM %lu, other %lu in %lu transfers; %lu us\n",
+                         (unsigned long)(g_dma_stat[0] / 60), (unsigned long)(g_dma_stat[1] / 60), (unsigned long)(g_dma_stat[2] / 60),
+                         (unsigned long)(g_dma_stat[3] / 60), (unsigned long)(g_dma_stat[4] / 60), (unsigned long)(g_dma_stat[5] / 60),
+                         (unsigned long)((uint64_t)g_dma_stat[6] * 1000000 / 46875000 / 60));
+        memset(g_dma_stat, 0, sizeof g_dma_stat); }
+#endif
 #ifdef N64_APU_PORTSTAT
       { extern uint32_t g_apu_portstat[6];
         n64_platform_log("[portstat] 60 frames: SPC port reads %lu, writes %lu (%lu changing a port); catch-ups %lu, %lu master clocks each on average\n",
