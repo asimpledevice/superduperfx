@@ -476,6 +476,25 @@ interpreted SPC instructions 2% / 5%, and the rest in pieces of 1 to 4%
 timers). The translated code is about 0.7 us an SPC instruction, some 65
 host cycles: the next thing to look at, with the front end's 2.2 ms.
 
+**Per-instruction follow-up (same day, Joe & Mac 2, ares).** The driver has
+no idle loop: all 17,088 cycles a frame execute, and its busiest loop
+copies a register table to the S-DSP (~70 writes a frame; every $F2/$F3
+access ends the block and calls C). The front end is asked after every
+sample edge (533 a frame) and decodes one block per entry (~180 a frame,
+2.3-2.7 ms: ~1,300 CPU cycles a decode). Two opt-in experiments measured
+the hand-over:
+
+| Build | Frame (1300-2620) |
+|---|---|
+| default | 38.02 ms |
+| `SNESRECOMP_FE_EDGE_FLAG` (exact: the edge says whether the front end has work) | 38.08 ms |
+| + `SNESRECOMP_FE_LAG=64` (not exact: upper bound for batching the front end) | 37.30 ms |
+
+So the calls themselves cost nothing measurable, and batching the front
+end is worth at most ~0.8 ms here. An exact version (lag only while stores
+avoid the pages the front end reads; off when echo writes overlap sample
+data) is designed but not built: the bound is small for its risk.
+
 ## Where the 65816's time is now, and the port handshake (2026-11-29)
 
 Measured with `-DN64_TIME_CATS -DN64_INTERP_REPORT -DN64_JIT_EXITS
