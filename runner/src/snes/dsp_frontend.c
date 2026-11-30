@@ -247,6 +247,9 @@ static inline uint32_t fp_count(void) { uint32_t c; __asm__ volatile("mfc0 %0, $
 #define FP_T() 0u
 #define FP_ADD(i, t0) ((void)(t0))
 #endif
+#ifndef SNESRECOMP_FE_BLOCK_COPY
+#define SNESRECOMP_FE_BLOCK_COPY 0
+#endif
 static void decode(DspFrontEnd *fe, int i, uint32_t s) {
   DspFeVoice *v = &fe->v[i];
   /* Echo writes of the samples before s are in (this sample's comes after
@@ -265,10 +268,18 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
     if (v->prev_flags == 1) { v->state = 4; v->gain = 0; }   /* end: release, gain 0 */
     fe->endx |= (uint8_t)(1u << i);
   }
-  uint8_t b[9];
+  /* The block's nine bytes: read where they are (the record is the one
+   * copy), through a copy only when they wrap at the end of ARAM.
+   * SNESRECOMP_FE_BLOCK_COPY=1: always through the copy (the reference). */
+  uint8_t wrap[9];
+  const uint8_t *b = ram + v->offset;
   ft = FP_T();
-  for (int k = 0; k < 9; k++) b[k] = ram[(uint16_t)(v->offset + k)];
+  if (SNESRECOMP_FE_BLOCK_COPY || v->offset > 0xfff7) {
+    for (int k = 0; k < 9; k++) wrap[k] = ram[(uint16_t)(v->offset + k)];
+    b = wrap;
+  }
   FP_ADD(1, ft); ft = FP_T();
+  const uint8_t flags = b[0] & 3;   /* (before the callbacks: they may not change ARAM, but the compiler cannot know) */
   if (fe->on_read) fe->on_read(fe->ctx, i, s, (uint16_t)(v->offset - 0), 9);
   FP_ADD(2, ft); ft = FP_T();
   if (fe->on_block) fe->on_block(fe->ctx, i, s, v->offset, b);
@@ -276,7 +287,7 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
 #ifdef N64_FE_PROF
   g_fe_prof[7]++;
 #endif
-  v->prev_flags = b[0] & 3;
+  v->prev_flags = flags;
   v->offset = (uint16_t)(v->offset + 9);
 }
 

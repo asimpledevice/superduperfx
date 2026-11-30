@@ -859,9 +859,11 @@ static void apu_feBlock(void *ctx, int voice, uint32_t sample, uint16_t start, c
   g_dsp_fe_blocks++;
   if (s_feNblk == kFeMaxBlocks) { s_feRecOk = false; return; }
   ApuFeBlockRec *r = &s_feBlk[s_feBuf][s_feNblk++];
+  /* (inline: the record is one cache line, and memcpy/memset are two more
+   * routines to have in the instruction cache at every block) */
   r->start = start;
-  memcpy(r->b, b, 9);
-  memset(r->pad, 0, sizeof r->pad);
+  for (int k = 0; k < 9; k++) r->b[k] = b[k];
+  for (int k = 0; k < (int)sizeof r->pad; k++) r->pad[k] = 0;
 }
 static void apu_feKeyOn(void *ctx, int voice, uint32_t sample, uint16_t start) {
   (void)voice; (void)sample;
