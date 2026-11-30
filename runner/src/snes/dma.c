@@ -586,17 +586,7 @@ static bool dma_bulkChannel(Dma* dma, DmaChannel* c) {
     if (hi < 0x2000) ram = snes->ram;
     else if (lo < 0x8000) { g_dma_bulk_why[4]++; return false; }   /* registers, or a mix */
   }
-  uint8_t buf[256];
-  uint32_t done = 0, a = first;
-  unsigned off = c->offIndex;
-  while (done < n) {
-    const uint32_t m = n - done < sizeof buf ? n - done : (uint32_t)sizeof buf;
-    for (uint32_t k = 0; k < m; k++, a += (uint32_t)step)
-      buf[k] = ram ? ram[a & 0xffff] : cart_read(cart, bank, (uint16_t)a);
-    ppu_dmaRun(g_ppu, c->bAdr, c->mode, off, buf, m);
-    off = (off + m) & 3;
-    done += m;
-  }
+  ppu_dmaRun(g_ppu, c->bAdr, c->mode, c->offIndex, ram, cart, bank, first, step, n);
   c->aAdr = (uint16_t)(first + (uint32_t)step * n);
   c->size = 0;
   c->offIndex = 0;

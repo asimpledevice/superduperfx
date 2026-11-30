@@ -3930,14 +3930,24 @@ bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) {
   return true;
 #endif
 }
-void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex, const uint8_t *src, uint32_t n) {
+void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
+                const uint8_t *ram, struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {
+  /* The source is read where it is (work RAM by pointer, the cartridge
+   * through cart_read): a copy on the stack in between shared data-cache
+   * lines with the PPU's own state and cost two misses a byte. The stamps
+   * are those the writes one at a time leave: a register's is the count at
+   * its last write, and only the last four bytes can be a last write. */
   static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
   const uint8_t *const off = kOff[mode & 7];
-  for (uint32_t k = 0; k < n; k++) {
+  const uint32_t base = g_ppu_reg_writes;
+  for (uint32_t k = 0; k < n; k++, a += (uint32_t)step) {
     const uint8_t adr = (uint8_t)(bAdr + off[(offIndex + k) & 3]);
-    g_ppu_reg_stamp[adr & 0x3f] = ++g_ppu_reg_writes;
-    ppu_writeData(ppu, adr, src[k]);
+    const uint8_t v = ram ? ram[a & 0xffff] : cart_read(cart, bank, (uint16_t)a);
+    ppu_writeData(ppu, adr, v);
   }
+  for (uint32_t k = n > 4 ? n - 4 : 0; k < n; k++)
+    g_ppu_reg_stamp[(uint8_t)(bAdr + off[(offIndex + k) & 3]) & 0x3f] = base + k + 1;
+  g_ppu_reg_writes = base + n;
 }
 #endif
 
