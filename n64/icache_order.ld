@@ -6,1440 +6,1458 @@
   *(.text.unlikely.bridge_lean_run)
   . = MAX(., 0x9c00);
   *(.text.snes_advance_beam)
-  . = MAX(., 0xb100);
-  *(.text.apu_runCycles_native)
-  . = MAX(., 0xee60);
-  *(.text.cpu_read8)
-  . = MAX(., 0x10d00);
+  . = MAX(., 0xde00);
   *(.text._interp_run_core)
-  . = MAX(., 0x14300);
-  *(.text.ReadRegOpenBus)
-  . = MAX(., 0x17fc0);
+  . = MAX(., 0x10e00);
+  *(.text.apu_runCycles_native)
+  . = MAX(., 0x12d60);
+  *(.text.cpu_read8)
+  . = MAX(., 0x16600);
   *(.text.spc_runOpcode)
-  . = MAX(., 0x1a7a0);
+  . = MAX(., 0x18300);
   *(.text.bridge_bus_read_slow)
-  . = MAX(., 0x1ad80);
+  . = MAX(., 0x18800);
+  *(.text.ReadRegOpenBus)
+  . = MAX(., 0x18f00);
+  *(.text.snes_master_clocks_until_irq)
+  . = MAX(., 0x1c700);
   *(.text.snes_sync_master_clock)
-  . = MAX(., 0x1ed00);
-  *(.text.cart_note_cpu_bus)
   . = MAX(., 0x20300);
   *(.text.ppu_write)
-  . = MAX(., 0x22300);
-  *(.text.snes_readReg)
-  . = MAX(., 0x22680);
-  *(.text.unlikely.bridge_wait_replay.isra.0)
-  . = MAX(., 0x23b60);
-  *(.text.snes_master_clocks_to_next_beam_event)
-  . = MAX(., 0x270a0);
+  . = MAX(., 0x23ee0);
   *(.text.interp816_runOpcode)
-  . = MAX(., 0x2a100);
+  . = MAX(., 0x26400);
+  *(.text.unlikely.bridge_wait_replay.isra.0)
+  . = MAX(., 0x27200);
   *(.text.bridge_timing_bus.part.0)
-  . = MAX(., 0x2b360);
-  *(.text.snes_master_clocks_until_irq)
-  . = MAX(., 0x2bb00);
-  *(.text.unlikely.jit_find)
-  . = MAX(., 0x2e1c0);
+  . = MAX(., 0x272e0);
   *(.text.rtl_apu_frame_timeline_active)
-  . = MAX(., 0x2e4c0);
-  *(.text.cpu_wram_store_plain)
-  . = MAX(., 0x2e700);
-  *(.text.bridge_continuous_read)
-  . = MAX(., 0x30600);
+  . = MAX(., 0x27400);
+  *(.text.snes_readReg)
+  . = MAX(., 0x27a80);
   *(.text.rtl_sync_apu_to_cpu_locked)
-  . = MAX(., 0x30f00);
-  *(.text.dma_doDma.part.0)
-  . = MAX(., 0x31400);
-  *(.text.cpu_write8)
-  . = MAX(., 0x31840);
-  *(.text.dsp_fe_run)
-  . = MAX(., 0x324e0);
-  *(.text.jit_rd8)
-  . = MAX(., 0x36360);
+  . = MAX(., 0x27e00);
+  *(.text.cart_note_cpu_bus)
+  . = MAX(., 0x27e40);
+  *(.text.unlikely.jit_find)
+  . = MAX(., 0x2ab00);
   *(.text.apu_runToGuestCycle)
-  . = MAX(., 0x36bc0);
+  . = MAX(., 0x2acc0);
+  *(.text.snes_master_clocks_to_next_beam_event)
+  . = MAX(., 0x2b540);
   *(.text.bridge_apu_flush.part.0)
-  . = MAX(., 0x36dc0);
-  *(.text.n64_ppu_build_line)
-  . = MAX(., 0x39200);
-  *(.text.apu_cpuWrite)
-  . = MAX(., 0x3a0c0);
-  *(.text.cpu_write16)
-  . = MAX(., 0x3aaa0);
-  *(.text.RtlGuestScopeCheckpoint)
-  . = MAX(., 0x3b2a0);
-  *(.text.snes_refresh_charge)
-  . = MAX(., 0x3bb40);
-  *(.text.RtlApuLock)
-  . = MAX(., 0x3bcc0);
-  *(.text.line_sprites)
-  . = MAX(., 0x3c7a0);
-  *(.text.spc_readOpcode)
-  . = MAX(., 0x3cfc0);
-  *(.text.rtl_apu_guest_cycle_at.constprop.0)
-  . = MAX(., 0x3d600);
-  *(.text.RtlApuUnlock)
-  . = MAX(., 0x3d900);
-  *(.text.dma_cycle)
-  . = MAX(., 0x3da00);
-  *(.text.audio_trace_on_guest_sync)
-  . = MAX(., 0x3e100);
-  *(.text.apu_cpuRead)
-  . = MAX(., 0x3e800);
-  *(.text.snes_writeReg)
-  . = MAX(., 0x3f4a0);
+  . = MAX(., 0x2b740);
   *(.text.recomp_read_internal_reg)
-  . = MAX(., 0x3f700);
-  *(.text.RtlGuestScopeActive)
-  . = MAX(., 0x3fd00);
-  *(.text.rtl_apu_extended_frame_timing)
-  . = MAX(., 0x3fd40);
-  *(.text.snes_read)
-  . = MAX(., 0x400a0);
-  *(.text.dma_transferByte.part.0)
-  . = MAX(., 0x407a0);
-  *(.text.cart_getRomPtr.part.0)
-  . = MAX(., 0x40e00);
-  *(.text.env_catch_up_jump)
-  . = MAX(., 0x41080);
-  *(.text.dma_doHdma)
-  . = MAX(., 0x41600);
-  *(.text.cpu_read16)
-  . = MAX(., 0x421e0);
-  *(.text.ppu_rasterRecord)
-  . = MAX(., 0x429a0);
-  *(.text.interp_bridge_lle_master_deadline_reached)
-  . = MAX(., 0x42e60);
-  *(.text.spc_read)
-  . = MAX(., 0x43380);
+  . = MAX(., 0x2be80);
+  *(.text.bridge_continuous_read)
+  . = MAX(., 0x2c500);
+  *(.text.cpu_write8)
+  . = MAX(., 0x2d0e0);
+  *(.text.dma_doDma.part.0)
+  . = MAX(., 0x2dae0);
+  *(.text.RtlGuestScopeCheckpoint)
+  . = MAX(., 0x2db40);
+  *(.text.n64_ppu_build_line)
+  . = MAX(., 0x2f980);
+  *(.text.rtl_apu_guest_cycle_at.constprop.0)
+  . = MAX(., 0x2fe20);
+  *(.text.cpu_wram_store_plain)
+  . = MAX(., 0x30600);
   *(.text.audio_trace_set_producer)
-  . = MAX(., 0x43720);
+  . = MAX(., 0x30660);
+  *(.text.jit_rd8)
+  . = MAX(., 0x30920);
+  *(.text.snes_refresh_charge)
+  . = MAX(., 0x30b00);
+  *(.text.spc_read)
+  . = MAX(., 0x30bc0);
+  *(.text.dsp_fe_run)
+  . = MAX(., 0x31920);
+  *(.text.apu_cpuWrite)
+  . = MAX(., 0x32100);
+  *(.text.audio_trace_on_guest_sync)
+  . = MAX(., 0x32600);
   *(.text.interp_bridge_lle_deadline_pause)
-  . = MAX(., 0x43f80);
-  *(.text.cpu_charge_dl)
-  . = MAX(., 0x44100);
-  *(.text.WatchdogCheck)
-  . = MAX(., 0x44760);
-  *(.text.cpu_charge)
-  . = MAX(., 0x44e00);
+  . = MAX(., 0x32d60);
+  *(.text.apu_cpuRead)
+  . = MAX(., 0x33120);
+  *(.text.snes_writeReg)
+  . = MAX(., 0x33840);
+  *(.text.spc_readOpcode)
+  . = MAX(., 0x33880);
+  *(.text.RtlApuUnlock)
+  . = MAX(., 0x340a0);
+  *(.text.cart_getRomPtr.part.0)
+  . = MAX(., 0x34460);
   *(.text.recomp_block_enter_charge)
-  . = MAX(., 0x45620);
-  *(.text.apu_native_timer)
-  . = MAX(., 0x45960);
-  *(.text.snes_writeBBus)
-  . = MAX(., 0x45b00);
-  *(.text.rtl_apu_ports_peek)
-  . = MAX(., 0x45d40);
-  *(.text.bridge_bus_read)
-  . = MAX(., 0x46300);
-  *(.text.bridge_bus_write)
-  . = MAX(., 0x46660);
-  *(.text.ppu_runLineState)
-  . = MAX(., 0x46f80);
+  . = MAX(., 0x347e0);
+  *(.text.RtlApuLock)
+  . = MAX(., 0x34f00);
+  *(.text.cpu_write16)
+  . = MAX(., 0x35540);
+  *(.text.dma_doHdma)
+  . = MAX(., 0x36200);
   *(.text.apu_feRead)
-  . = MAX(., 0x473a0);
-  *(.text.bridge_beam_catchup.isra.0)
-  . = MAX(., 0x479c0);
-  *(.text.ppu_rasterApplyLine)
-  . = MAX(., 0x482c0);
-  *(.text.host_main)
-  . = MAX(., 0x497a0);
+  . = MAX(., 0x36460);
+  *(.text.line_sprites)
+  . = MAX(., 0x37000);
+  *(.text.rtl_apu_ports_peek)
+  . = MAX(., 0x37400);
+  *(.text.interp_bridge_lle_master_deadline_reached)
+  . = MAX(., 0x37860);
+  *(.text.env_catch_up_jump)
+  . = MAX(., 0x38200);
   *(.text.bridge_apu_flush.isra.0)
-  . = MAX(., 0x49820);
-  *(.text.clear_line)
-  . = MAX(., 0x49a60);
-  *(.text.interp816_readOpcode)
-  . = MAX(., 0x49d00);
-  *(.text.cpu_charge_page)
-  . = MAX(., 0x49e00);
+  . = MAX(., 0x388c0);
+  *(.text.snes_writeBBus)
+  . = MAX(., 0x39240);
+  *(.text.cpu_read16)
+  . = MAX(., 0x39b20);
+  *(.text.rtl_apu_extended_frame_timing)
+  . = MAX(., 0x39b60);
+  *(.text.dma_cycle)
+  . = MAX(., 0x3a320);
+  *(.text.apu_native_timer)
+  . = MAX(., 0x3aa20);
+  *(.text.snes_read)
+  . = MAX(., 0x3b000);
+  *(.text.WatchdogCheck)
+  . = MAX(., 0x3b400);
   *(.text.env_gain)
-  . = MAX(., 0x4a600);
-  *(.text.dsp_fe_write)
-  . = MAX(., 0x4b5a0);
-  *(.text.recomp_call)
-  . = MAX(., 0x4b800);
-  *(.text.spc_dbt_link)
-  . = MAX(., 0x4c2c0);
+  . = MAX(., 0x3b700);
+  *(.text.RtlGuestScopeActive)
+  . = MAX(., 0x3ba00);
   *(.text.spc_dbt_run)
-  . = MAX(., 0x4cea0);
-  *(.text.cpu_host_return_pc24.part.0)
-  . = MAX(., 0x4d100);
-  *(.text.WriteReg)
-  . = MAX(., 0x4da80);
-  *(.text.cpu_read_absX8)
-  . = MAX(., 0x4dc00);
-  *(.text.cpu_sram_offset)
-  . = MAX(., 0x4e320);
-  *(.text.spc_adrDp)
-  . = MAX(., 0x4eae0);
-  *(.text.cpu_take_tailcall_return_context)
-  . = MAX(., 0x4eba0);
+  . = MAX(., 0x3c0e0);
+  *(.text.ppu_rasterRecord)
+  . = MAX(., 0x3c500);
   *(.text.n64_ppu_desc_line)
-  . = MAX(., 0x4f620);
-  *(.text.cpu_pull8)
-  . = MAX(., 0x4fd00);
-  *(.text.recomp_frame)
-  . = MAX(., 0x4fde0);
-  *(.text.recomp_enter_rt)
-  . = MAX(., 0x50500);
-  *(.text.RecompStackPop)
-  . = MAX(., 0x50d00);
-  *(.text.apu_spcWriteRam)
-  . = MAX(., 0x51000);
-  *(.text.spc_dbt_fe)
-  . = MAX(., 0x51100);
-  *(.text.recomp_enter)
-  . = MAX(., 0x51400);
-  *(.text.voice_next)
-  . = MAX(., 0x51780);
-  *(.text.apu_feBlock)
-  . = MAX(., 0x51ee0);
-  *(.text.cpu_dispatch_inline_arg_bytes)
-  . = MAX(., 0x52040);
-  *(.text.cpu_read_dp8)
-  . = MAX(., 0x521e0);
-  *(.text.interp816_readOpcodeWord)
-  . = MAX(., 0x524c0);
-  *(.text.snes_readBBus)
-  . = MAX(., 0x52640);
+  . = MAX(., 0x3c940);
+  *(.text.spc_dbt_link)
+  . = MAX(., 0x3d220);
+  *(.text.dsp_fe_write)
+  . = MAX(., 0x3dbc0);
+  *(.text.cpu_charge_dl)
+  . = MAX(., 0x3e000);
+  *(.text.cpu_charge)
+  . = MAX(., 0x3e140);
+  *(.text.clear_line)
+  . = MAX(., 0x3e2a0);
+  *(.text.interp816_readOpcode)
+  . = MAX(., 0x3e400);
+  *(.text.dma_transferByte.part.0)
+  . = MAX(., 0x3ed00);
+  *(.text.cpu_charge_page)
+  . = MAX(., 0x3f2a0);
+  *(.text.bridge_beam_catchup.isra.0)
+  . = MAX(., 0x3f620);
   *(.text.ppu_getVramRemap)
-  . = MAX(., 0x52a00);
-  *(.text.spc_write)
-  . = MAX(., 0x52dc0);
-  *(.text.rtl_apu_port_observers_read)
-  . = MAX(., 0x53400);
+  . = MAX(., 0x3f780);
+  *(.text.WriteReg)
+  . = MAX(., 0x40100);
+  *(.text.bridge_bus_read)
+  . = MAX(., 0x40880);
+  *(.text.apu_feBlock)
+  . = MAX(., 0x41040);
+  *(.text.bridge_bus_write)
+  . = MAX(., 0x413a0);
+  *(.text.ppu_rasterApplyLine)
+  . = MAX(., 0x41620);
+  *(.text.spc_dbt_fe)
+  . = MAX(., 0x41840);
+  *(.text.host_main)
+  . = MAX(., 0x43100);
   *(.text.RomPtr)
-  . = MAX(., 0x53aa0);
-  *(.text.bridge_bus_write_word)
-  . = MAX(., 0x54560);
+  . = MAX(., 0x438a0);
+  *(.text.spc_adrDp)
+  . = MAX(., 0x440e0);
   *(.text.spc_dbt_edge)
-  . = MAX(., 0x549c0);
-  *(.text.spc_dbt_io_read)
-  . = MAX(., 0x55120);
-  *(.text._ram_guard_blocks)
-  . = MAX(., 0x55460);
-  *(.text.RtlApuWrite)
-  . = MAX(., 0x55b00);
-  *(.text.cpu_read_dp16)
-  . = MAX(., 0x55fc0);
-  *(.text.spc_readOpcodeWord)
-  . = MAX(., 0x56700);
-  *(.text.cpu_push8)
-  . = MAX(., 0x56d20);
-  *(.text.cart_getRomPtr)
-  . = MAX(., 0x57500);
-  *(.text._cpu_dispatch_find)
-  . = MAX(., 0x57b00);
-  *(.text.apu_feNow)
-  . = MAX(., 0x57ca0);
+  . = MAX(., 0x442c0);
   *(.text.spc_doBranch)
-  . = MAX(., 0x58000);
-  *(.text.RecompStackPush)
-  . = MAX(., 0x58a60);
-  *(.text.n64_ppu_draw_and_show)
-  . = MAX(., 0x5ad60);
-  *(.text.cpu_write_dp8)
-  . = MAX(., 0x5afc0);
-  *(.text.ppu_rasterTakeHdmaen)
-  . = MAX(., 0x5b600);
-  *(.text.apu_native_waitSkip)
-  . = MAX(., 0x5c780);
-  *(.text.interp816_setZN.isra.0)
-  . = MAX(., 0x5ca00);
-  *(.text.__MI_handler)
-  . = MAX(., 0x5cfa0);
-  *(.text.cpu_write_dp16)
-  . = MAX(., 0x5d520);
-  *(.text.PpuDrawVisibleLine)
-  . = MAX(., 0x5f900);
-  *(.text.interp816_pushByte)
-  . = MAX(., 0x5f980);
-  *(.text.__rspq_deferred_poll)
-  . = MAX(., 0x5fce0);
-  *(.text.jit_rd16)
-  . = MAX(., 0x60400);
-  *(.text.jit_wr16)
-  . = MAX(., 0x605c0);
-  *(.text.interp816_pushWord)
-  . = MAX(., 0x60680);
-  *(.text.cpu_dispatch_has_entry)
-  . = MAX(., 0x60c00);
-  *(.text._dispatch_log_record)
-  . = MAX(., 0x60cc0);
-  *(.text.scene_draw_bg)
-  . = MAX(., 0x61700);
-  *(.text.jit_ptr24)
-  . = MAX(., 0x617c0);
-  *(.text.dma_startDma)
-  . = MAX(., 0x624c0);
+  . = MAX(., 0x44400);
+  *(.text.spc_write)
+  . = MAX(., 0x44440);
   *(.text.apu_yellow_post)
-  . = MAX(., 0x63640);
-  *(.text.bridge_bounce_flush_thresh)
-  . = MAX(., 0x63820);
-  *(.text.WriteRegWord)
-  . = MAX(., 0x63b60);
-  *(.text.RtlRenderAudio)
-  . = MAX(., 0x644a0);
-  *(.text.unlikely.bridge_wait_replay_allowed)
-  . = MAX(., 0x64a00);
+  . = MAX(., 0x44e60);
+  *(.text.ppu_runLineState)
+  . = MAX(., 0x45740);
+  *(.text.cpu_read_absX8)
+  . = MAX(., 0x457a0);
+  *(.text.cpu_pull8)
+  . = MAX(., 0x45fc0);
+  *(.text.voice_next)
+  . = MAX(., 0x46080);
+  *(.text.recomp_frame)
+  . = MAX(., 0x46200);
+  *(.text.interp816_readOpcodeWord)
+  . = MAX(., 0x46500);
+  *(.text.spc_dbt_io_read)
+  . = MAX(., 0x46600);
+  *(.text.interp816_setZN.isra.0)
+  . = MAX(., 0x46c60);
+  *(.text.spc_readOpcodeWord)
+  . = MAX(., 0x47300);
+  *(.text.RecompStackPop)
+  . = MAX(., 0x47500);
+  *(.text.RecompStackPush)
+  . = MAX(., 0x47b00);
+  *(.text.apu_spcWriteRam)
+  . = MAX(., 0x48420);
+  *(.text.recomp_enter_rt)
+  . = MAX(., 0x48a00);
+  *(.text.cpu_sram_offset)
+  . = MAX(., 0x49200);
+  *(.text.snes_readBBus)
+  . = MAX(., 0x49600);
+  *(.text.cart_getRomPtr)
+  . = MAX(., 0x496e0);
   *(.text.spc_dbt_io_write)
-  . = MAX(., 0x64fc0);
-  *(.text.cpu_write_absX8)
-  . = MAX(., 0x65300);
+  . = MAX(., 0x49b20);
+  *(.text.apu_feNow)
+  . = MAX(., 0x49d00);
+  *(.text.cpu_push8)
+  . = MAX(., 0x49d60);
+  *(.text.cpu_take_tailcall_return_context)
+  . = MAX(., 0x4a600);
+  *(.text.apu_native_waitSkip)
+  . = MAX(., 0x4b720);
+  *(.text.recomp_call)
+  . = MAX(., 0x4be80);
+  *(.text.recomp_enter)
+  . = MAX(., 0x4bec0);
+  *(.text.cpu_write_dp16)
+  . = MAX(., 0x4c000);
+  *(.text.cpu_read_dp16)
+  . = MAX(., 0x4c420);
+  *(.text.RtlApuWrite)
+  . = MAX(., 0x4ca00);
+  *(.text.bridge_bus_write_word)
+  . = MAX(., 0x4cd00);
+  *(.text.cpu_host_return_pc24.part.0)
+  . = MAX(., 0x4ce20);
+  *(.text.cpu_read_dp8)
+  . = MAX(., 0x4d5e0);
+  *(.text.__MI_handler)
+  . = MAX(., 0x4da20);
+  *(.text.ppu_rasterTakeHdmaen)
+  . = MAX(., 0x4e260);
+  *(.text.PpuDrawVisibleLine)
+  . = MAX(., 0x50360);
+  *(.text.cpu_dispatch_inline_arg_bytes)
+  . = MAX(., 0x504e0);
+  *(.text.n64_ppu_draw_and_show)
+  . = MAX(., 0x52240);
+  *(.text.cpu_write_dp8)
+  . = MAX(., 0x522c0);
+  *(.text.interp816_pushWord)
+  . = MAX(., 0x52b00);
+  *(.text.interp816_pushByte)
+  . = MAX(., 0x52b80);
+  *(.text.__rspq_deferred_poll)
+  . = MAX(., 0x53100);
+  *(.text.rtl_apu_port_observers_read)
+  . = MAX(., 0x533a0);
+  *(.text._cpu_dispatch_find)
+  . = MAX(., 0x53b80);
   *(.text.cpu_dispatch_pc_paired)
-  . = MAX(., 0x65a00);
-  *(.text.unlikely.interp_edge_note)
-  . = MAX(., 0x65ee0);
-  *(.text.apu_schedulePortWrite)
-  . = MAX(., 0x66740);
-  *(.text.cpu_tailcall_inherit_return_context)
-  . = MAX(., 0x66880);
-  *(.text.get_ticks)
-  . = MAX(., 0x66cc0);
-  *(.text.__display_callback)
-  . = MAX(., 0x673c0);
-  *(.text.PpuRunLineJob)
-  . = MAX(., 0x677c0);
-  *(.text.flush_run)
-  . = MAX(., 0x68100);
-  *(.text.rspq_next_buffer)
-  . = MAX(., 0x68ca0);
-  *(.text.cart_readLorom)
-  . = MAX(., 0x69300);
-  *(.text.snes_dma_write)
-  . = MAX(., 0x69de0);
-  *(.text.enable_interrupts)
-  . = MAX(., 0x6a000);
-  *(.text.cpu_read_absY8)
-  . = MAX(., 0x6a580);
-  *(.text.spc_readWord)
-  . = MAX(., 0x6a8c0);
-  *(.text.cart_read)
-  . = MAX(., 0x6b460);
-  *(.text.rspq_ring_write)
-  . = MAX(., 0x6c060);
-  *(.text.apu_feEcho)
-  . = MAX(., 0x6c660);
-  *(.text.translate)
-  . = MAX(., 0x71200);
-  *(.text.interp_bridge_run_ex2)
-  . = MAX(., 0x71e40);
-  *(.text.unlikely.jit_decode)
-  . = MAX(., 0x72060);
-  *(.text.disable_interrupts)
-  . = MAX(., 0x720c0);
-  *(.text.scene_tlut)
-  . = MAX(., 0x72420);
-  *(.text.cpu_write_absY8)
-  . = MAX(., 0x72a20);
-  *(.text.echo_catch_up)
-  . = MAX(., 0x72e00);
-  *(.text.spc_dbt_may_run)
-  . = MAX(., 0x73000);
+  . = MAX(., 0x53e20);
+  *(.text.cpu_dispatch_has_entry)
+  . = MAX(., 0x53f20);
+  *(.text.dma_startDma)
+  . = MAX(., 0x54c00);
+  *(.text._ram_guard_blocks)
+  . = MAX(., 0x552e0);
+  *(.text.jit_wr16)
+  . = MAX(., 0x55a20);
   *(.text.emit_reg)
-  . = MAX(., 0x73c60);
-  *(.text.__rdpq_autosync_change)
-  . = MAX(., 0x74060);
+  . = MAX(., 0x564e0);
+  *(.text.RtlRenderAudio)
+  . = MAX(., 0x56c80);
+  *(.text.jit_ptr24)
+  . = MAX(., 0x56f00);
+  *(.text.WriteRegWord)
+  . = MAX(., 0x572a0);
+  *(.text.cpu_write_absX8)
+  . = MAX(., 0x57ae0);
+  *(.text._dispatch_log_record)
+  . = MAX(., 0x58260);
+  *(.text.unlikely.bridge_pre_opcode_hooks)
+  . = MAX(., 0x58340);
+  *(.text.rspq_ring_write)
+  . = MAX(., 0x58e40);
+  *(.text.unlikely.interp_edge_note)
+  . = MAX(., 0x59000);
+  *(.text.flush_run)
+  . = MAX(., 0x59a60);
+  *(.text.get_ticks)
+  . = MAX(., 0x59b40);
+  *(.text.bridge_bounce_flush_thresh)
+  . = MAX(., 0x59be0);
   *(.text.dsp_peek)
-  . = MAX(., 0x74300);
-  *(.text.cpu_read_dpx8)
-  . = MAX(., 0x74400);
-  *(.text.__rsp_check_assert)
-  . = MAX(., 0x744c0);
-  *(.text.data_cache_hit_writeback)
-  . = MAX(., 0x747c0);
+  . = MAX(., 0x5a060);
+  *(.text.apu_feEcho)
+  . = MAX(., 0x5a380);
   *(.text.apu_streamPost)
-  . = MAX(., 0x74f00);
-  *(.text.__vblank_interrupt)
-  . = MAX(., 0x751a0);
-  *(.text.cpu_read_longx8)
-  . = MAX(., 0x751e0);
-  *(.text.cpu_dispatch_pc_from)
-  . = MAX(., 0x75900);
-  *(.text.snes_beam_frame_driver_run_frame)
-  . = MAX(., 0x76000);
-  *(.text.dsp_write)
-  . = MAX(., 0x76900);
+  . = MAX(., 0x5ab40);
+  *(.text.PpuRunLineJob)
+  . = MAX(., 0x5af00);
+  *(.text.scene_draw_bg)
+  . = MAX(., 0x5b4a0);
+  *(.text.translate)
+  . = MAX(., 0x60020);
+  *(.text.enable_interrupts)
+  . = MAX(., 0x600c0);
+  *(.text.rspq_next_buffer)
+  . = MAX(., 0x608e0);
+  *(.text.cpu_read_absY8)
+  . = MAX(., 0x61120);
+  *(.text.__display_callback)
+  . = MAX(., 0x61600);
+  *(.text.jit_rd16)
+  . = MAX(., 0x619e0);
+  *(.text.cart_readLorom)
+  . = MAX(., 0x61c20);
+  *(.text.unlikely.jit_decode)
+  . = MAX(., 0x61f20);
+  *(.text.spc_readWord)
+  . = MAX(., 0x620a0);
+  *(.text.spc_dbt_may_run)
+  . = MAX(., 0x62620);
+  *(.text.apu_schedulePortWrite)
+  . = MAX(., 0x62ca0);
+  *(.text.disable_interrupts)
+  . = MAX(., 0x63000);
   *(.text.spc_dbt_valid.part.0)
-  . = MAX(., 0x76f00);
-  *(.text.jit_wr8)
-  . = MAX(., 0x774c0);
-  *(.text.joybus_exec_async)
-  . = MAX(., 0x77680);
-  *(.text.wlog_addr_note_direct)
-  . = MAX(., 0x77920);
-  *(.text.audio_callback.part.0)
-  . = MAX(., 0x77f00);
+  . = MAX(., 0x63420);
+  *(.text.cart_read)
+  . = MAX(., 0x63c00);
+  *(.text.snes_dma_write)
+  . = MAX(., 0x64540);
+  *(.text.unlikely.bridge_wait_replay_allowed)
+  . = MAX(., 0x64a20);
+  *(.text.dsp_write)
+  . = MAX(., 0x64f40);
+  *(.text.cpu_read_longx8)
+  . = MAX(., 0x65520);
+  *(.text.data_cache_hit_writeback)
+  . = MAX(., 0x65720);
+  *(.text.echo_catch_up)
+  . = MAX(., 0x65b20);
+  *(.text.cpu_write_absY8)
+  . = MAX(., 0x65d40);
+  *(.text.cpu_tailcall_inherit_return_context)
+  . = MAX(., 0x66260);
   *(.text.cpu_read_absX16)
-  . = MAX(., 0x78520);
-  *(.text.n64_scene_rsp_bg)
-  . = MAX(., 0x787c0);
-  *(.text.ProcessNormalSprites_HandleSprite_M1X1)
-  . = MAX(., 0x78900);
-  *(.text.apu_streamSetSlow)
-  . = MAX(., 0x78a20);
-  *(.text.ProcessNormalSprites_GetNormalSpriteOAMIndexAndDecrementTimers_M1X1)
-  . = MAX(., 0x78d00);
-  *(.text.cpu_read_absY16)
-  . = MAX(., 0x78dc0);
-  *(.text.rtl_snes_charge_master_cycles)
-  . = MAX(., 0x79180);
-  *(.text.data_cache_hit_invalidate)
-  . = MAX(., 0x795a0);
-  *(.text.vi_show)
-  . = MAX(., 0x79f60);
-  *(.text.__rdpq_write8)
-  . = MAX(., 0x7a100);
-  *(.text.SprStatus00_EmptySlot_M1X1)
-  . = MAX(., 0x7a3c0);
-  *(.text.cpu_write_longx8)
-  . = MAX(., 0x7a7a0);
-  *(.text.bridge_bus_read_word.part.0)
-  . = MAX(., 0x7aba0);
-  *(.text.graphics_draw_character)
-  . = MAX(., 0x7b820);
-  *(.text.get_tlut)
-  . = MAX(., 0x7c7e0);
+  . = MAX(., 0x66440);
+  *(.text.interp_bridge_run_ex2)
+  . = MAX(., 0x66b60);
   *(.text.exception_reset_time)
-  . = MAX(., 0x7caa0);
-  *(.text.interp_bridge_lle_unwind_pending)
-  . = MAX(., 0x7cf00);
-  *(.text.si_interrupt)
-  . = MAX(., 0x7d0e0);
-  *(.text.ppudma_record_dma)
-  . = MAX(., 0x7d120);
-  *(.text.dispatch_has_rom_mirror)
-  . = MAX(., 0x7d640);
-  *(.text.RtlRunFrame)
-  . = MAX(., 0x7e900);
-  *(.text.cpu_pull16)
-  . = MAX(., 0x7e980);
-  *(.text.__rdpq_write8_syncchange)
-  . = MAX(., 0x7ea20);
-  *(.text.joybus_msg_send)
-  . = MAX(., 0x7eb60);
-  *(.text.joypad_read_callback)
-  . = MAX(., 0x7f1e0);
-  *(.text.line_palettes)
-  . = MAX(., 0x802a0);
-  *(.text.recomp_write_internal_reg)
-  . = MAX(., 0x802e0);
-  *(.text.vi_write_begin)
-  . = MAX(., 0x80660);
-  *(.text.apu_streamRegion)
-  . = MAX(., 0x80820);
-  *(.text.__vi_interrupt)
-  . = MAX(., 0x80980);
-  *(.text.__rdpq_write8_syncchangeuse)
-  . = MAX(., 0x80b40);
-  *(.text.reap)
-  . = MAX(., 0x80da0);
-  *(.text.__vi_validate_config)
-  . = MAX(., 0x810c0);
+  . = MAX(., 0x66ce0);
+  *(.text.__rdpq_autosync_change)
+  . = MAX(., 0x67220);
+  *(.text.audio_callback.part.0)
+  . = MAX(., 0x67440);
+  *(.text.get_tlut)
+  . = MAX(., 0x68400);
+  *(.text.__rsp_check_assert)
+  . = MAX(., 0x68620);
+  *(.text.vi_show)
+  . = MAX(., 0x68940);
+  *(.text.n64_scene_rsp_bg)
+  . = MAX(., 0x68d40);
   *(.text.dsp_fe_echo_sync)
-  . = MAX(., 0x81560);
-  *(.text.obj_lines_collect)
-  . = MAX(., 0x81700);
-  *(.text.interp816_adrDp)
-  . = MAX(., 0x81b60);
-  *(.text.__rdpq_reset_render_mode)
-  . = MAX(., 0x81d40);
-  *(.text.data_cache_hit_writeback_invalidate)
-  . = MAX(., 0x823c0);
-  *(.text.texload_set_rect)
-  . = MAX(., 0x82740);
-  *(.text.spc_pushByte)
-  . = MAX(., 0x827a0);
-  *(.text.vi_write_end)
-  . = MAX(., 0x828c0);
-  *(.text.vi_write_masked)
-  . = MAX(., 0x82e00);
-  *(.text.ModifyMap16IDForSpecialBlocks_M1X1)
-  . = MAX(., 0x82f60);
-  *(.text.apu_yellow_running)
-  . = MAX(., 0x82fa0);
-  *(.text.jit_tail_ret)
-  . = MAX(., 0x833c0);
-  *(.text.joypad_vi_interrupt_callback)
-  . = MAX(., 0x83420);
+  . = MAX(., 0x69000);
+  *(.text.jit_wr8)
+  . = MAX(., 0x69200);
+  *(.text.bridge_bus_read_word.part.0)
+  . = MAX(., 0x699a0);
+  *(.text.apu_streamSetSlow)
+  . = MAX(., 0x69aa0);
+  *(.text.cpu_read_absY16)
+  . = MAX(., 0x69c00);
+  *(.text.cpu_read_dpx8)
+  . = MAX(., 0x6a300);
+  *(.text.RtlRunFrame)
+  . = MAX(., 0x6b1e0);
+  *(.text.snes_beam_frame_driver_run_frame)
+  . = MAX(., 0x6b700);
+  *(.text.scene_tlut)
+  . = MAX(., 0x6bd00);
+  *(.text.reap)
+  . = MAX(., 0x6bea0);
+  *(.text.cpu_dispatch_pc_from)
+  . = MAX(., 0x6c3c0);
+  *(.text.joybus_exec_async)
+  . = MAX(., 0x6c700);
   *(.text.spc_pullByte)
-  . = MAX(., 0x836c0);
-  *(.text.__entropy_add)
-  . = MAX(., 0x83760);
-  *(.text.__rdpq_fixup_mode3)
-  . = MAX(., 0x83860);
-  *(.text.__rdpq_fixup_mode4)
-  . = MAX(., 0x83a80);
-  *(.text.vi_write_idx_masked)
-  . = MAX(., 0x83be0);
-  *(.text.PpuDecodeOamX)
-  . = MAX(., 0x83ec0);
-  *(.text.vi_set_origin)
-  . = MAX(., 0x844c0);
-  *(.text.bridge_bus_read_word)
-  . = MAX(., 0x84520);
-  *(.text.cpu_write_absX16)
-  . = MAX(., 0x84580);
-  *(.text.joypad_poll.part.0)
-  . = MAX(., 0x84be0);
-  *(.text.spc_pushWord)
-  . = MAX(., 0x84d00);
-  *(.text.recomp_return_slow)
-  . = MAX(., 0x85260);
-  *(.text.rdpq_set_mode_standard)
-  . = MAX(., 0x85a20);
-  *(.text.line_spans)
-  . = MAX(., 0x85f40);
-  *(.text.cpu_write_dpx8)
-  . = MAX(., 0x86040);
-  *(.text.rdpq_set_mode_copy)
-  . = MAX(., 0x86220);
-  *(.text.RecompStackPushInterpreter)
-  . = MAX(., 0x863c0);
-  *(.text.n64_tile_cache_empty4)
-  . = MAX(., 0x86580);
+  . = MAX(., 0x6ca00);
+  *(.text.__vblank_interrupt)
+  . = MAX(., 0x6d020);
+  *(.text.recomp_write_internal_reg)
+  . = MAX(., 0x6d0a0);
+  *(.text.data_cache_hit_invalidate)
+  . = MAX(., 0x6d200);
+  *(.text.cpu_write_longx8)
+  . = MAX(., 0x6d780);
+  *(.text.interp_bridge_lle_unwind_pending)
+  . = MAX(., 0x6d7c0);
+  *(.text.ppudma_record_dma)
+  . = MAX(., 0x6dd20);
+  *(.text.line_palettes)
+  . = MAX(., 0x6ec80);
+  *(.text.rtl_snes_charge_master_cycles)
+  . = MAX(., 0x6f000);
+  *(.text.si_interrupt)
+  . = MAX(., 0x6f1c0);
+  *(.text.wlog_addr_note_direct)
+  . = MAX(., 0x6f500);
+  *(.text.graphics_draw_character)
+  . = MAX(., 0x6fd40);
+  *(.text.vi_write_end)
+  . = MAX(., 0x70000);
+  *(.text.ProcessNormalSprites_GetNormalSpriteOAMIndexAndDecrementTimers_M1X1)
+  . = MAX(., 0x700a0);
+  *(.text.data_cache_hit_writeback_invalidate)
+  . = MAX(., 0x701a0);
+  *(.text.ProcessNormalSprites_HandleSprite_M1X1)
+  . = MAX(., 0x701e0);
+  *(.text.__vi_validate_config)
+  . = MAX(., 0x705c0);
+  *(.text.joypad_vi_interrupt_callback)
+  . = MAX(., 0x70bc0);
+  *(.text.apu_streamRegion)
+  . = MAX(., 0x71000);
+  *(.text.SprStatus00_EmptySlot_M1X1)
+  . = MAX(., 0x71220);
   *(.text.joypad_read_async.part.0)
-  . = MAX(., 0x86900);
-  *(.text.rspq_sp_interrupt)
-  . = MAX(., 0x86a60);
-  *(.text.unlikely.bridge_ibrwatch_enter.isra.0)
-  . = MAX(., 0x86dc0);
-  *(.text.audio_callback)
-  . = MAX(., 0x87160);
-  *(.text.__rdpq_fixup_write8_syncchange)
-  . = MAX(., 0x875c0);
-  *(.text.obj_lines_build)
-  . = MAX(., 0x87840);
-  *(.text.n64_ppu_desc)
-  . = MAX(., 0x87b60);
-  *(.text.enter_blue)
-  . = MAX(., 0x87c60);
+  . = MAX(., 0x71580);
+  *(.text.cpu_pull16)
+  . = MAX(., 0x71940);
+  *(.text.joypad_read_callback)
+  . = MAX(., 0x719c0);
+  *(.text.dispatch_has_rom_mirror)
+  . = MAX(., 0x71d80);
   *(.text.unlikely.jit_translate.constprop.0)
-  . = MAX(., 0x8baa0);
-  *(.text.n64_ppu_scene_tlut)
-  . = MAX(., 0x8c0c0);
-  *(.text.interp_bridge_lle_resume_pc)
-  . = MAX(., 0x8c100);
-  *(.text.interp_bridge_set_master_deadline)
-  . = MAX(., 0x8c3c0);
-  *(.text.rdpq_tex_upload_tlut)
-  . = MAX(., 0x8c560);
-  *(.text.n64_platform_time_us)
-  . = MAX(., 0x8c5a0);
-  *(.text.interp816_pullByte)
-  . = MAX(., 0x8c800);
-  *(.text.cpu_fast_map_validate)
-  . = MAX(., 0x8ca80);
+  . = MAX(., 0x75ec0);
+  *(.text.vi_write_idx_masked)
+  . = MAX(., 0x76140);
+  *(.text.__rdpq_write8)
+  . = MAX(., 0x76240);
+  *(.text.jit_tail_ret)
+  . = MAX(., 0x762c0);
+  *(.text.__vi_interrupt)
+  . = MAX(., 0x76900);
+  *(.text.rspq_sp_interrupt)
+  . = MAX(., 0x76a80);
+  *(.text.__rdpq_fixup_mode4)
+  . = MAX(., 0x76d20);
+  *(.text.joypad_poll.part.0)
+  . = MAX(., 0x77600);
+  *(.text.apu_yellow_running)
+  . = MAX(., 0x77640);
+  *(.text.vi_write_masked)
+  . = MAX(., 0x77680);
   *(.text.apu_yellow_progress)
-  . = MAX(., 0x8cb00);
-  *(.text.cpu_push_interrupt_frame_at.constprop.0)
-  . = MAX(., 0x8cf80);
-  *(.text.interp816_readWord)
-  . = MAX(., 0x8d280);
-  *(.text.joypad_auto_read)
-  . = MAX(., 0x8d700);
+  . = MAX(., 0x77ac0);
+  *(.text.rdpq_set_mode_copy)
+  . = MAX(., 0x77f00);
+  *(.text.vi_set_origin)
+  . = MAX(., 0x78080);
+  *(.text.__rdpq_write8_syncchange)
+  . = MAX(., 0x783c0);
+  *(.text.__rdpq_fixup_write8_syncchange)
+  . = MAX(., 0x78540);
+  *(.text.rdpq_set_mode_standard)
+  . = MAX(., 0x78620);
+  *(.text.interp_bridge_set_master_deadline)
+  . = MAX(., 0x78c00);
+  *(.text.obj_lines_collect)
+  . = MAX(., 0x78da0);
+  *(.text.__entropy_add)
+  . = MAX(., 0x79160);
+  *(.text.texload_set_rect)
+  . = MAX(., 0x79aa0);
   *(.text.red_dispatch)
-  . = MAX(., 0x8d7c0);
-  *(.text.rdpq_set_tile)
-  . = MAX(., 0x8db20);
-  *(.text.cpu_read_dpx16)
-  . = MAX(., 0x8dc40);
-  *(.text.__retarget_lock_release_recursive)
-  . = MAX(., 0x8e200);
-  *(.text.jit_tail_call)
-  . = MAX(., 0x8e740);
+  . = MAX(., 0x79b60);
+  *(.text.__rdpq_fixup_mode3)
+  . = MAX(., 0x79e00);
+  *(.text.recomp_return_slow)
+  . = MAX(., 0x7a300);
   *(.text.recomp_nest_state_save)
-  . = MAX(., 0x8eea0);
-  *(.text.tier2_discover)
-  . = MAX(., 0x8f200);
-  *(.text.GetPlayerLevelCollisionMap16ID_WallRun_M1X1)
-  . = MAX(., 0x8f240);
-  *(.text.RunPlayerBlockCode_00F309_M1X1)
-  . = MAX(., 0x8f580);
-  *(.text.interp_bridge_run_interrupt)
-  . = MAX(., 0x8f6a0);
-  *(.text.rspq_flush_internal)
-  . = MAX(., 0x8f700);
-  *(.text.__rdpq_set_scissor)
-  . = MAX(., 0x8f820);
-  *(.text.ProcessExtendedSprites_Return029B15_M1X1)
-  . = MAX(., 0x8f860);
-  *(.text.joypad_read_iobit)
-  . = MAX(., 0x8f8c0);
-  *(.text.ppu_rasterFieldBoundary)
-  . = MAX(., 0x8fa20);
-  *(.text.n64_tile_cache_empty2)
-  . = MAX(., 0x900c0);
-  *(.text.ltd_texloader)
-  . = MAX(., 0x90340);
-  *(.text.draw_cb.1)
-  . = MAX(., 0x904a0);
-  *(.text.interp816_pullWord)
-  . = MAX(., 0x90600);
-  *(.text.GetPlayerLevelCollisionMap16ID_Entry2_M0X1)
-  . = MAX(., 0x90700);
-  *(.text.GenericGFXRtMoveTileOffscreenVertically_M1X1)
-  . = MAX(., 0x907a0);
-  *(.text.interp816m_setFlags)
-  . = MAX(., 0x90aa0);
+  . = MAX(., 0x7a640);
+  *(.text.joybus_msg_send)
+  . = MAX(., 0x7a700);
+  *(.text.cpu_write_absX16)
+  . = MAX(., 0x7a760);
+  *(.text.ModifyMap16IDForSpecialBlocks_M1X1)
+  . = MAX(., 0x7ab80);
+  *(.text.interp816_adrDp)
+  . = MAX(., 0x7af60);
+  *(.text.interp816_readWord)
+  . = MAX(., 0x7b1a0);
+  *(.text.vi_write_begin)
+  . = MAX(., 0x7b2c0);
+  *(.text.interp816_pullByte)
+  . = MAX(., 0x7b320);
+  *(.text.bridge_bus_read_word)
+  . = MAX(., 0x7b400);
+  *(.text.n64_ppu_desc)
+  . = MAX(., 0x7b620);
+  *(.text.spc_pushWord)
+  . = MAX(., 0x7bb40);
+  *(.text.__rdpq_reset_render_mode)
+  . = MAX(., 0x7bc60);
+  *(.text.n64_tile_cache_empty4)
+  . = MAX(., 0x7bca0);
+  *(.text.cpu_write_dpx8)
+  . = MAX(., 0x7bd00);
+  *(.text.RecompStackPushInterpreter)
+  . = MAX(., 0x7be00);
+  *(.text.rdpq_tex_upload_tlut)
+  . = MAX(., 0x7c100);
   *(.text.graphics_draw_box)
-  . = MAX(., 0x90da0);
-  *(.text.interp_bridge_run_until_quiescent)
-  . = MAX(., 0x91300);
-  *(.text.snes_mod_audio_mix)
-  . = MAX(., 0x919c0);
-  *(.text.texload_tile)
-  . = MAX(., 0x91da0);
-  *(.text.n64_tile_cache_c4)
-  . = MAX(., 0x91de0);
-  *(.text.ProcessBounceAndSmokeSprites_BounceSprites_M1X1)
-  . = MAX(., 0x92000);
-  *(.text.CheckPlayerAttackToNormalSpriteCollision_M1X1)
-  . = MAX(., 0x92080);
-  *(.text.tier2_entry_mx.isra.0)
-  . = MAX(., 0x920e0);
-  *(.text.spc_adrDpWord)
-  . = MAX(., 0x92640);
-  *(.text.n64_scene_rsp_tiles)
-  . = MAX(., 0x927e0);
-  *(.text.cpu_push16)
-  . = MAX(., 0x928c0);
-  *(.text.get_ticks_us)
-  . = MAX(., 0x92960);
-  *(.text.ProcessBounceAndSmokeSprites_SmokeSprites_M1X1)
-  . = MAX(., 0x92b80);
-  *(.text.ProcessExtendedSprites_029B16_M1X1)
-  . = MAX(., 0x92bc0);
-  *(.text.n64_tile_cache_tlut)
-  . = MAX(., 0x92dc0);
+  . = MAX(., 0x7cb00);
+  *(.text.line_spans)
+  . = MAX(., 0x7d340);
+  *(.text.cpu_fast_map_validate)
+  . = MAX(., 0x7d700);
+  *(.text.spc_pushByte)
+  . = MAX(., 0x7d940);
   *(.text.__retarget_lock_acquire_recursive)
-  . = MAX(., 0x92e20);
-  *(.text.RunPlayerBlockCode_00F2C9_M1X1)
-  . = MAX(., 0x92f00);
-  *(.text.inst_cache_hit_invalidate)
-  . = MAX(., 0x92fa0);
-  *(.text.blue_run_until_quiescent)
-  . = MAX(., 0x93260);
-  *(.text.n64_tile_cache_c2)
-  . = MAX(., 0x933a0);
-  *(.text.ppu_wlog_note_reg)
-  . = MAX(., 0x93460);
-  *(.text.attach)
-  . = MAX(., 0x93800);
-  *(.text.graphics_draw_text)
-  . = MAX(., 0x93da0);
-  *(.text.rdpq_set_z_image)
-  . = MAX(., 0x93e80);
+  . = MAX(., 0x7d9a0);
+  *(.text.audio_callback)
+  . = MAX(., 0x7db20);
+  *(.text.GetPlayerLevelCollisionMap16ID_WallRun_M1X1)
+  . = MAX(., 0x7dca0);
   *(.text.addr_of)
-  . = MAX(., 0x94d00);
-  *(.text.audio_can_write)
-  . = MAX(., 0x94d60);
-  *(.text.render_audio)
-  . = MAX(., 0x94dc0);
-  *(.text.tier2_capture_enabled)
-  . = MAX(., 0x94f00);
-  *(.text.cpu_write_absY16)
-  . = MAX(., 0x95400);
-  *(.text.rdpq_set_color_image)
-  . = MAX(., 0x95640);
-  *(.text.display_try_get)
-  . = MAX(., 0x96000);
-  *(.text.__rdpq_interrupt)
-  . = MAX(., 0x960e0);
-  *(.text.tex_xblit_norotate_noscale)
-  . = MAX(., 0x962c0);
-  *(.text.acct_switch)
-  . = MAX(., 0x96360);
-  *(.text.apu_yellow_publish)
-  . = MAX(., 0x964e0);
+  . = MAX(., 0x7ea20);
+  *(.text.__retarget_lock_release_recursive)
+  . = MAX(., 0x7ee00);
+  *(.text.tier2_discover)
+  . = MAX(., 0x7f160);
+  *(.text.enter_blue)
+  . = MAX(., 0x7f420);
+  *(.text.n64_tile_cache_c4)
+  . = MAX(., 0x7f8e0);
+  *(.text.interp_bridge_run_interrupt)
+  . = MAX(., 0x7f980);
   *(.text.blue_trampoline)
-  . = MAX(., 0x96540);
-  *(.text.dsp_available)
-  . = MAX(., 0x96760);
-  *(.text.__rdpq_tex_blit)
-  . = MAX(., 0x96900);
-  *(.text.present_done)
-  . = MAX(., 0x96d00);
-  *(.text.display_show)
-  . = MAX(., 0x97100);
-  *(.text.GetDrawInfo_Bank01_Recomp_M1X1)
-  . = MAX(., 0x97240);
-  *(.text.read_line)
-  . = MAX(., 0x97440);
-  *(.text.interp_bridge_lle_took_wai)
-  . = MAX(., 0x97480);
-  *(.text.audio_get_buffer_length)
-  . = MAX(., 0x974c0);
-  *(.text.unlikely.jit_xfer_ok)
-  . = MAX(., 0x97560);
-  *(.text.n64_platform_read_pad)
-  . = MAX(., 0x976e0);
-  *(.text.st)
-  . = MAX(., 0x97ca0);
-  *(.text.PlayerGFXRt_00E45D_M1X1)
-  . = MAX(., 0x97d20);
-  *(.text.ppu_rasterRenderBegin)
-  . = MAX(., 0x98100);
-  *(.text.n64_platform_audio_pump)
-  . = MAX(., 0x98300);
-  *(.text.joypad_latch)
-  . = MAX(., 0x98400);
-  *(.text.SubSprGfx2Entry1_M1X1)
-  . = MAX(., 0x984c0);
-  *(.text.interp_bridge_nest_save)
-  . = MAX(., 0x98660);
-  *(.text.rdpq_set_texture_image)
-  . = MAX(., 0x98800);
-  *(.text.ProcessBounceAndSmokeSprites_Return02904C_M1X1)
-  . = MAX(., 0x98900);
-  *(.text.dsp_fe_envx)
-  . = MAX(., 0x989c0);
-  *(.text.n64_platform_set_phase)
-  . = MAX(., 0x98d40);
-  *(.text.__rdpq_texture_rectangle_offline)
-  . = MAX(., 0x98fe0);
-  *(.text.interp816_adrIax)
-  . = MAX(., 0x99060);
-  *(.text.dma_wait_and_disable_interrupts)
-  . = MAX(., 0x99360);
-  *(.text.rd)
-  . = MAX(., 0x99ea0);
-  *(.text.dma_hdmaLoadDescriptor)
-  . = MAX(., 0x9a220);
-  *(.text.resume_ring_note)
-  . = MAX(., 0x9a660);
-  *(.text.surface_make_sub)
-  . = MAX(., 0x9a7c0);
-  *(.text.RunPlayerBlockCode_00F2C2_M1X1)
-  . = MAX(., 0x9aa60);
-  *(.text.__rdpq_set_color_image)
-  . = MAX(., 0x9abe0);
-  *(.text.ppudma_note_interrupt)
-  . = MAX(., 0x9ada0);
-  *(.text.rdpq_tex_blit)
-  . = MAX(., 0x9aec0);
-  *(.text.expand_obj)
-  . = MAX(., 0x9b580);
-  *(.text.lle_resume_set)
-  . = MAX(., 0x9b680);
-  *(.text.audio_write_end)
-  . = MAX(., 0x9b720);
-  *(.text.cart_irq_pending)
-  . = MAX(., 0x9b800);
-  *(.text.tier2_record)
-  . = MAX(., 0x9bb60);
-  *(.text.tex_loader_load)
-  . = MAX(., 0x9bea0);
-  *(.text.__rdpq_fill_rectangle)
-  . = MAX(., 0x9c020);
-  *(.text.__rdpq_fill_rectangle_offline)
-  . = MAX(., 0x9c240);
-  *(.text.__clip_blit)
-  . = MAX(., 0x9c360);
-  *(.text.interp_bridge_lle_yield_unwind)
-  . = MAX(., 0x9c540);
-  *(.text.audio_write_begin)
-  . = MAX(., 0x9c660);
-  *(.text._flush_cache)
-  . = MAX(., 0x9c7c0);
-  *(.text.__rdpq_texture_rectangle)
-  . = MAX(., 0x9c9a0);
-  *(.text.apu_dspOutput)
-  . = MAX(., 0x9ca20);
-  *(.text.ProcessScrollSprites_Return_M1X1)
-  . = MAX(., 0x9ca60);
-  *(.text.UpdatePlayerSpritePosition_Axis_M1X1)
-  . = MAX(., 0x9caa0);
-  *(.text.cart_sync_coprocessors)
-  . = MAX(., 0x9ce40);
-  *(.text.__rdpq_set_fill_color)
-  . = MAX(., 0x9cf60);
-  *(.text.dma_wait_finished)
-  . = MAX(., 0x9d120);
-  *(.text.msu1_mix)
-  . = MAX(., 0x9d160);
-  *(.text.ProcessBounceAndSmokeSprites_Return0296D7_M1X1)
-  . = MAX(., 0x9d200);
-  *(.text.rspq_flush)
-  . = MAX(., 0x9d280);
-  *(.text.rdpq_attach)
-  . = MAX(., 0x9d2e0);
-  *(.text.HexToDec_M1X1)
-  . = MAX(., 0x9d320);
-  *(.text.display_get)
-  . = MAX(., 0x9d600);
-  *(.text.joypad_read_port)
-  . = MAX(., 0x9d660);
-  *(.text.ProcessScoreSprites_M1X1)
-  . = MAX(., 0x9d6a0);
-  *(.text.LoadStripeImage_M1X1)
-  . = MAX(., 0x9d700);
-  *(.text.SprStatus08_M1X1)
-  . = MAX(., 0x9d740);
-  *(.text.HandleScrollSpriteAndLayer3Scrolling_M1X1)
-  . = MAX(., 0x9d780);
-  *(.text.UploadLevelLayer1And2Tilemaps_M1X1)
-  . = MAX(., 0x9d7c0);
-  *(.text.fe_check.part.0)
-  . = MAX(., 0x9e0e0);
-  *(.text.n64_ppu_build_begin)
-  . = MAX(., 0x9e460);
-  *(.text.exit_edges.isra.0)
-  . = MAX(., 0x9e760);
-  *(.text.HandlePlayerLevelCollision_M1X1)
-  . = MAX(., 0x9e7a0);
+  . = MAX(., 0x7fb60);
+  *(.text.snes_mod_audio_mix)
+  . = MAX(., 0x804c0);
+  *(.text.__rdpq_write8_syncchangeuse)
+  . = MAX(., 0x80560);
+  *(.text.n64_platform_time_us)
+  . = MAX(., 0x805e0);
+  *(.text.n64_ppu_scene_tlut)
+  . = MAX(., 0x80d60);
+  *(.text.PpuDecodeOamX)
+  . = MAX(., 0x813a0);
+  *(.text.unlikely.bridge_ibrwatch_enter.isra.0)
+  . = MAX(., 0x81540);
+  *(.text.cpu_read_dpx16)
+  . = MAX(., 0x81580);
+  *(.text.joypad_auto_read)
+  . = MAX(., 0x81740);
+  *(.text.cpu_push_interrupt_frame_at.constprop.0)
+  . = MAX(., 0x818c0);
+  *(.text.GetPlayerLevelCollisionMap16ID_Entry2_M0X1)
+  . = MAX(., 0x82000);
+  *(.text.joypad_read_iobit)
+  . = MAX(., 0x82060);
+  *(.text.interp_bridge_run_until_quiescent)
+  . = MAX(., 0x82140);
   *(.text.apu_dspFrameSync)
-  . = MAX(., 0x9e820);
-  *(.text.GameMode14_InLevel_Bank02_M1X1)
-  . = MAX(., 0x9e860);
-  *(.text.PollJoypadInputs_M1X1)
-  . = MAX(., 0x9e8a0);
-  *(.text.ExtSpr10_SpinJumpStars_M1X1)
-  . = MAX(., 0x9e920);
-  *(.text.vi_get_bpp)
-  . = MAX(., 0x9ea00);
+  . = MAX(., 0x82900);
+  *(.text.ppu_rasterFieldBoundary)
+  . = MAX(., 0x82a60);
+  *(.text.rdpq_set_color_image)
+  . = MAX(., 0x82ca0);
+  *(.text.interp_bridge_lle_resume_pc)
+  . = MAX(., 0x82ce0);
+  *(.text.RunPlayerBlockCode_00F2C9_M1X1)
+  . = MAX(., 0x82f60);
+  *(.text.spc_adrDpWord)
+  . = MAX(., 0x83140);
+  *(.text.obj_lines_build)
+  . = MAX(., 0x83400);
+  *(.text.texload_tile)
+  . = MAX(., 0x83b00);
+  *(.text.jit_tail_call)
+  . = MAX(., 0x83d20);
+  *(.text.interp816m_setFlags)
+  . = MAX(., 0x83e40);
+  *(.text.__rdpq_tex_blit)
+  . = MAX(., 0x841a0);
+  *(.text.interp816_adrIax)
+  . = MAX(., 0x84520);
+  *(.text.__rdpq_interrupt)
+  . = MAX(., 0x84ba0);
+  *(.text.ltd_texloader)
+  . = MAX(., 0x84e20);
+  *(.text.rspq_flush_internal)
+  . = MAX(., 0x84e80);
+  *(.text.dma_wait_and_disable_interrupts)
+  . = MAX(., 0x850a0);
+  *(.text.ProcessExtendedSprites_029B16_M1X1)
+  . = MAX(., 0x850e0);
+  *(.text.ProcessExtendedSprites_Return029B15_M1X1)
+  . = MAX(., 0x85240);
+  *(.text.read_line)
+  . = MAX(., 0x85a00);
+  *(.text.n64_tile_cache_tlut)
+  . = MAX(., 0x85d20);
+  *(.text.draw_cb.1)
+  . = MAX(., 0x85e80);
+  *(.text.ProcessExtendedSprites_029B16_M1X0)
+  . = MAX(., 0x86000);
+  *(.text.blue_run_until_quiescent)
+  . = MAX(., 0x86220);
+  *(.text.PlayerGFXRt_00E45D_M1X1)
+  . = MAX(., 0x86260);
+  *(.text.interp816_pullWord)
+  . = MAX(., 0x862c0);
+  *(.text.n64_platform_audio_pump)
+  . = MAX(., 0x863a0);
+  *(.text.graphics_draw_text)
+  . = MAX(., 0x86540);
+  *(.text.__rdpq_set_scissor)
+  . = MAX(., 0x866c0);
+  *(.text.__clip_blit)
+  . = MAX(., 0x867e0);
+  *(.text.n64_tile_cache_empty2)
+  . = MAX(., 0x86820);
+  *(.text.__rdpq_fill_rectangle)
+  . = MAX(., 0x869a0);
+  *(.text.tier2_record)
+  . = MAX(., 0x86c40);
+  *(.text.inst_cache_hit_invalidate)
+  . = MAX(., 0x86d40);
+  *(.text.RunPlayerBlockCode_00F309_M1X1)
+  . = MAX(., 0x86e00);
+  *(.text.ProcessBounceAndSmokeSprites_SmokeSprites_M1X1)
+  . = MAX(., 0x86e40);
+  *(.text.attach)
+  . = MAX(., 0x870a0);
+  *(.text.cart_irq_pending)
+  . = MAX(., 0x87140);
+  *(.text.GetDrawInfo_Bank01_Recomp_M1X1)
+  . = MAX(., 0x872c0);
+  *(.text.ppu_wlog_note_reg)
+  . = MAX(., 0x87620);
+  *(.text.get_ticks_us)
+  . = MAX(., 0x877a0);
+  *(.text.resume_ring_note)
+  . = MAX(., 0x87c40);
+  *(.text.rdpq_set_tile)
+  . = MAX(., 0x88240);
+  *(.text.rd)
+  . = MAX(., 0x88c60);
+  *(.text.apu_dspOutput)
+  . = MAX(., 0x88ce0);
+  *(.text.cpu_write_absY16)
+  . = MAX(., 0x88d60);
+  *(.text.n64_platform_set_phase)
+  . = MAX(., 0x88da0);
+  *(.text.audio_can_write)
+  . = MAX(., 0x88e60);
+  *(.text.n64_scene_rsp_tiles)
+  . = MAX(., 0x89000);
+  *(.text.n64_ppu_build_begin)
+  . = MAX(., 0x89320);
+  *(.text.ProcessBounceAndSmokeSprites_BounceSprites_M1X1)
+  . = MAX(., 0x89480);
+  *(.text.unlikely.jit_xfer_ok)
+  . = MAX(., 0x89500);
+  *(.text.audio_get_buffer_length)
+  . = MAX(., 0x89540);
+  *(.text.GenericGFXRtMoveTileOffscreenVertically_M1X1)
+  . = MAX(., 0x89580);
+  *(.text.audio_write_end)
+  . = MAX(., 0x897c0);
+  *(.text.tier2_capture_enabled)
+  . = MAX(., 0x89980);
+  *(.text.tier2_entry_mx.isra.0)
+  . = MAX(., 0x89a00);
+  *(.text.SubSprGfx2Entry1_M1X1)
+  . = MAX(., 0x89c40);
+  *(.text.acct_switch)
+  . = MAX(., 0x89d00);
   *(.text.snes_set_hdma_beam_enabled)
-  . = MAX(., 0x9ed20);
-  *(.text.joypad_auto_read_reg_addr)
-  . = MAX(., 0x9ee40);
-  *(.text.GameMode07_9C8F_M1X1)
-  . = MAX(., 0x9ee80);
-  *(.text.UpdatePaletteFromIndexedTable_00AE47_M1X1)
-  . = MAX(., 0x9eec0);
-  *(.text.PlayerState00_00CD24_M1X1)
-  . = MAX(., 0x9ef00);
-  *(.text.ProcessGeneratorSprite_M1X1)
-  . = MAX(., 0x9ef80);
-  *(.text.audio_trace_on_output_priming)
-  . = MAX(., 0x9f000);
-  *(.text.Spr035_Yoshi_01EF18_M1X1)
-  . = MAX(., 0x9f060);
-  *(.text.CheckWhichControllersArePluggedIn_M1X1)
-  . = MAX(., 0x9f280);
-  *(.text.__rdpq_set_mode_fill)
-  . = MAX(., 0x9f380);
-  *(.text.EraseSmokeSprite_M1X0)
-  . = MAX(., 0x9f3c0);
-  *(.text.cpu_write_dpx16)
-  . = MAX(., 0x9f400);
-  *(.text.HandlePlayerPhysics_M1X1)
-  . = MAX(., 0x9f440);
-  *(.text.auto_01EC61_M1X1)
-  . = MAX(., 0x9f500);
-  *(.text.PlayerState00_CheckPlayerPitFall_M1X1)
-  . = MAX(., 0x9f580);
-  *(.text.Spr035_Yoshi_01F0A2_M1X1)
-  . = MAX(., 0x9f640);
-  *(.text.HandlePlayerPhysics_InAir_M1X1)
-  . = MAX(., 0x9f680);
-  *(.text.kirq_begin_wait_vi)
-  . = MAX(., 0x9f820);
-  *(.text.snes_master_clocks_until_line)
-  . = MAX(., 0x9f8e0);
-  *(.text.CheckIfLevelTilemapsNeedScrollUpdate_M1X1)
-  . = MAX(., 0x9f960);
-  *(.text.CODE_05BC4A_M1X1)
-  . = MAX(., 0x9fb00);
-  *(.text.emit_dp2)
-  . = MAX(., 0x9ffe0);
-  *(.text.ProcessSpinningCoinSprites_M1X1)
-  . = MAX(., 0xa0020);
-  *(.text.HandleStandardLevelCameraScroll_00F8AB_M0X1)
-  . = MAX(., 0xa0060);
-  *(.text.cpu_read_longx16)
-  . = MAX(., 0xa00a0);
-  *(.text.SmwRunDecompressFromWRAM_M1X1)
-  . = MAX(., 0xa01a0);
-  *(.text.ppu_rasterRenderEnd)
-  . = MAX(., 0xa0320);
-  *(.text.HandleStandardLevelCameraScroll_M1X1)
-  . = MAX(., 0xa06a0);
-  *(.text.sync_range)
-  . = MAX(., 0xa08a0);
-  *(.text.PlayerGFXRt_00F636_M1X1)
-  . = MAX(., 0xa0900);
-  *(.text.GameMode07_TitleScreenDemo_M1X1)
-  . = MAX(., 0xa0940);
-  *(.text.rspq_syncpoint_wait)
-  . = MAX(., 0xa0b20);
-  *(.text.GameMode14_InLevel_00C47E_M1X1)
-  . = MAX(., 0xa0b60);
-  *(.text.CalculateRowOrColumnOfTilemapToUpdate_M0X0)
-  . = MAX(., 0xa0ba0);
-  *(.text.PlayerState00_M1X1)
-  . = MAX(., 0xa0be0);
-  *(.text.Spr035_Yoshi_01F622_M1X1)
-  . = MAX(., 0xa0c20);
-  *(.text.PlayerDraw_M1X1)
-  . = MAX(., 0xa0ca0);
-  *(.text.GenericExtendedSpriteDraw_M1X1)
-  . = MAX(., 0xa1020);
-  *(.text.rdpq_sync_full)
-  . = MAX(., 0xa1180);
-  *(.text.PlayerState00_00CCE0_M1X1)
-  . = MAX(., 0xa11c0);
-  *(.text.RunPlayerBlockCode_M1X1)
-  . = MAX(., 0xa1220);
-  *(.text.ProcessBounceAndSmokeSprites_M1X1)
-  . = MAX(., 0xa1260);
-  *(.text.n64_cmprsp_frame_begin)
-  . = MAX(., 0xa12a0);
-  *(.text.PlayerState00_CDAD_M1X1)
-  . = MAX(., 0xa12e0);
-  *(.text.vi_get_refresh_rate)
-  . = MAX(., 0xa1440);
-  *(.text.joypad_poll)
-  . = MAX(., 0xa1500);
-  *(.text.HandlePlayerLevelColl_00EA0D_M1X1)
-  . = MAX(., 0xa1540);
-  *(.text.Spr035_Yoshi_HandleOffYoshi_M1X1)
-  . = MAX(., 0xa1580);
-  *(.text.HandleStandardLevelCameraScroll_00F7F4_M0X1)
-  . = MAX(., 0xa1620);
-  *(.text.graphics_set_color)
-  . = MAX(., 0xa17e0);
-  *(.text.n64_tile_cache_sync_dirty)
-  . = MAX(., 0xa19a0);
-  *(.text.GameMode07_TitleScreenDemo_009CBE_M1X1)
-  . = MAX(., 0xa1c60);
-  *(.text.interp_bridge_flush_apu_pending)
-  . = MAX(., 0xa1d60);
-  *(.text.UpdateStatusBarCounters_DrawItemBoxItem_M1X1)
-  . = MAX(., 0xa1fa0);
-  *(.text.n64_ppu_desc_begin)
-  . = MAX(., 0xa2260);
-  *(.text.interp_tier_dispatch_tail)
-  . = MAX(., 0xa23a0);
-  *(.text.n64_ppu_build_end)
-  . = MAX(., 0xa24a0);
-  *(.text.Spr035_Yoshi_01EDCC_M1X1)
-  . = MAX(., 0xa24e0);
-  *(.text.joypad_get_inputs)
-  . = MAX(., 0xa25a0);
-  *(.text.PlayerState00_HandleLRScrolling_M1X1)
-  . = MAX(., 0xa2600);
-  *(.text.UpdateNormalSpritePosition_Y_01ABD8_M1X1)
-  . = MAX(., 0xa2640);
-  *(.text.InitAndMainLoop_ProcessGameMode_M1X1)
-  . = MAX(., 0xa2680);
-  *(.text.n64_bgrsp_release_vram)
-  . = MAX(., 0xa2800);
-  *(.text.wr_dummy)
-  . = MAX(., 0xa2f60);
-  *(.text.UpdateCurrentPlayerPositionRAM_M1X1)
-  . = MAX(., 0xa3100);
-  *(.text.SmokeSpr03_TurnAroundSmoke_M1X1)
-  . = MAX(., 0xa3140);
-  *(.text.ProcessShooterSprites_M1X1)
-  . = MAX(., 0xa3300);
-  *(.text.n64_ppu_build_finish)
-  . = MAX(., 0xa34a0);
-  *(.text.ResetPlayerLevelCollisionRAM_M1X1)
-  . = MAX(., 0xa34e0);
-  *(.text.dma_initHdma)
-  . = MAX(., 0xa36e0);
-  *(.text.joypad_get_buttons)
-  . = MAX(., 0xa3820);
-  *(.text.Spr035_Yoshi_MouthState00_M1X1)
-  . = MAX(., 0xa3860);
-  *(.text.UpdatePlayerSpritePosition_M1X1)
-  . = MAX(., 0xa3ca0);
-  *(.text.rtl_render_wait)
-  . = MAX(., 0xa3d80);
-  *(.text.joypad_set_pad)
-  . = MAX(., 0xa3e20);
-  *(.text.snes_set_raster_irq_beam_enabled)
-  . = MAX(., 0xa3e60);
-  *(.text.CheckPowerUpSpecificPlayerAttacks_M1X1)
-  . = MAX(., 0xa4280);
-  *(.text.add_page)
-  . = MAX(., 0xa4320);
-  *(.text.n64_bgrsp_frame_begin)
-  . = MAX(., 0xa4400);
-  *(.text.times)
-  . = MAX(., 0xa4460);
-  *(.text.UploadLevelExAnimationData_M1X1)
-  . = MAX(., 0xa4500);
-  *(.text.UpdatePaletteFromIndexedTable_M1X1)
-  . = MAX(., 0xa45a0);
-  *(.text.Spr035_Yoshi_M1X1)
-  . = MAX(., 0xa4600);
-  *(.text.sys_hw_memset16)
-  . = MAX(., 0xa4680);
-  *(.text.n64_ppu_build_release_vram)
-  . = MAX(., 0xa46c0);
-  *(.text.UploadLevelTilemapHDMA_M1X1)
-  . = MAX(., 0xa4720);
-  *(.text.HandleNormalSpriteLevelColl_019441_M1X1)
-  . = MAX(., 0xa4780);
-  *(.text.UploadPlayerGFX_M1X1)
-  . = MAX(., 0xa47c0);
-  *(.text.Spr035_Yoshi_02D0E6_M1X1)
-  . = MAX(., 0xa48c0);
-  *(.text.graphics_make_color)
-  . = MAX(., 0xa4a80);
-  *(.text.joypad_inputs_from_n64_controller_read)
-  . = MAX(., 0xa4c00);
-  *(.text.joybus_get_identifier)
-  . = MAX(., 0xa4cc0);
-  *(.text.GameMode14_InLevel_HandlePlayerState_M1X1)
-  . = MAX(., 0xa4d00);
-  *(.text.DamagePlayer_DisableButtons_M1X1)
-  . = MAX(., 0xa4de0);
-  *(.text.Tier2CoverageTick)
-  . = MAX(., 0xa4ee0);
-  *(.text.ProcessScrollSprites_Layer1_M1X1)
-  . = MAX(., 0xa4fc0);
-  *(.text.PpuBeginDrawing)
-  . = MAX(., 0xa50a0);
-  *(.text.SetPlayerPose_M1X1)
-  . = MAX(., 0xa50e0);
-  *(.text.joypad_read_port.part.0)
-  . = MAX(., 0xa51e0);
-  *(.text.ParseLevelSpriteList_M1X1)
-  . = MAX(., 0xa5220);
-  *(.text.Spr035_Yoshi_CheckBerryTileCollisionWithAdultYoshiMouth_M1X1)
-  . = MAX(., 0xa5260);
-  *(.text.rdpq_detach_cb)
-  . = MAX(., 0xa5340);
-  *(.text.n64_ppu_desc_end)
-  . = MAX(., 0xa5380);
-  *(.text.UpdateStatusBarCounters_Loop2_M1X1)
-  . = MAX(., 0xa53c0);
-  *(.text.RestoreSP1AfterMarioStart_M1X1)
-  . = MAX(., 0xa5400);
-  *(.text.n64_bgrsp_kick)
-  . = MAX(., 0xa5440);
-  *(.text.CODE_0084C8_M1X1)
-  . = MAX(., 0xa5500);
-  *(.text._ram_guard_find)
-  . = MAX(., 0xa55a0);
-  *(.text.GenericExtendedSpriteGFXRt_FireballEntry_M1X1)
-  . = MAX(., 0xa55e0);
-  *(.text.RunPlayerBlockCode_EB77_M1X1)
-  . = MAX(., 0xa5620);
-  *(.text.rdpq_fence)
-  . = MAX(., 0xa57a0);
-  *(.text.n64_bgrsp_snapshot)
-  . = MAX(., 0xa57e0);
-  *(.text.PlayerState00_00CD82_M1X1)
-  . = MAX(., 0xa5a80);
-  *(.text.taken_exit)
-  . = MAX(., 0xa5f20);
-  *(.text.PlayerGFXRt_01EA70_M1X1)
-  . = MAX(., 0xa5f60);
-  *(.text.add_range)
-  . = MAX(., 0xa6040);
-  *(.text.draw_plane)
-  . = MAX(., 0xa6280);
-  *(.text.n64_run_frame)
-  . = MAX(., 0xa62c0);
-  *(.text.HandleLevelTileAnimations_M1X1)
-  . = MAX(., 0xa6300);
-  *(.text.UpdateSpritePos_M1X1)
-  . = MAX(., 0xa63c0);
-  *(.text.UpdateStatusBarCounters_009051_M1X1)
-  . = MAX(., 0xa6400);
-  *(.text.ProcessMinorExtendedSprites_M1X1)
-  . = MAX(., 0xa6460);
-  *(.text.CheckNormalSpriteToNormalSpriteCollision_M1X1)
-  . = MAX(., 0xa64a0);
-  *(.text.PlayerGFXRt_01EA8F_M1X1)
-  . = MAX(., 0xa64e0);
-  *(.text.CheckPlayerToNormalSpriteCollision_M1X1)
-  . = MAX(., 0xa6520);
-  *(.text.UpdateStatusBarCounters_M1X1)
-  . = MAX(., 0xa6560);
-  *(.text.HandleCapeInteraction_M1X1)
-  . = MAX(., 0xa65a0);
-  *(.text.math_color)
-  . = MAX(., 0xa6780);
-  *(.text.RunPlayerBlockCode_00F28C_M1X1)
-  . = MAX(., 0xa67c0);
-  *(.text.SprSpr_MarioSprRts_M1X1)
-  . = MAX(., 0xa6800);
-  *(.text.window_bit)
-  . = MAX(., 0xa6940);
-  *(.text.SetMode7PPUPointersAndLayer1Scroll_NMI_8449_M1X1)
-  . = MAX(., 0xa6980);
-  *(.text.HandlePlayerPhysics_00D764_M1X1)
-  . = MAX(., 0xa69c0);
-  *(.text.Spr0BD_SlidingNakedBlueKoopa_M1X1)
-  . = MAX(., 0xa6a00);
-  *(.text.ProcessScrollSprites_Layer2_M1X1)
-  . = MAX(., 0xa6a40);
-  *(.text.pi_manual_interrupt_poll)
-  . = MAX(., 0xa6ae0);
-  *(.text.branch_end)
-  . = MAX(., 0xa6ce0);
+  . = MAX(., 0x89fa0);
+  *(.text.tex_xblit_norotate_noscale)
+  . = MAX(., 0x8a1a0);
   *(.text.ppudma_frame_snapshot)
-  . = MAX(., 0xa6d20);
-  *(.text.n64_ppu_present_sync)
-  . = MAX(., 0xa6dc0);
-  *(.text.ppu_checkOverscan)
-  . = MAX(., 0xa6e00);
-  *(.text.ppu_handleVblank)
-  . = MAX(., 0xa6e60);
-  *(.text.n64_ppu_build_take_vram_dirty)
-  . = MAX(., 0xa6ee0);
-  *(.text.ProcessExtendedSprites_M1X1)
-  . = MAX(., 0xa6f60);
-  *(.text.set_zn)
-  . = MAX(., 0xa7020);
-  *(.text.HandlePlayerPhysics_UpdatePMeter_M1X1)
-  . = MAX(., 0xa7060);
-  *(.text.ppu_rasterBegin)
-  . = MAX(., 0xa7140);
-  *(.text.WatchdogFrameStart)
-  . = MAX(., 0xa7280);
-  *(.text.n64_bgrsp_sync_vram)
-  . = MAX(., 0xa73e0);
-  *(.text.GenericGFXRtDraw1Tile16x16_M1X1)
-  . = MAX(., 0xa7420);
+  . = MAX(., 0x8a220);
+  *(.text.__rdpq_texture_rectangle_offline)
+  . = MAX(., 0x8a500);
+  *(.text.ppudma_note_interrupt)
+  . = MAX(., 0x8a5e0);
+  *(.text.render_audio)
+  . = MAX(., 0x8aa20);
+  *(.text.interp_bridge_nest_save)
+  . = MAX(., 0x8aae0);
+  *(.text.display_try_get)
+  . = MAX(., 0x8ae20);
+  *(.text.__rdpq_fill_rectangle_offline)
+  . = MAX(., 0x8af00);
+  *(.text.fe_check.part.0)
+  . = MAX(., 0x8b220);
+  *(.text.CheckPlayerAttackToNormalSpriteCollision_M1X1)
+  . = MAX(., 0x8b260);
+  *(.text.display_show)
+  . = MAX(., 0x8b400);
+  *(.text.interp_bridge_lle_took_wai)
+  . = MAX(., 0x8b620);
+  *(.text.interp_bridge_flush_apu_pending)
+  . = MAX(., 0x8b780);
+  *(.text.lle_resume_set)
+  . = MAX(., 0x8c000);
+  *(.text.dsp_fe_envx)
+  . = MAX(., 0x8c0a0);
+  *(.text.msu1_mix)
+  . = MAX(., 0x8c3a0);
+  *(.text.st)
+  . = MAX(., 0x8cae0);
+  *(.text.rdpq_set_z_image)
+  . = MAX(., 0x8cd60);
+  *(.text.expand_obj)
+  . = MAX(., 0x8d6e0);
+  *(.text.audio_write_begin)
+  . = MAX(., 0x8d8e0);
+  *(.text.tex_loader_load)
+  . = MAX(., 0x8da40);
+  *(.text.interp_bridge_lle_yield_unwind)
+  . = MAX(., 0x8dcc0);
+  *(.text.dsp_available)
+  . = MAX(., 0x8dd00);
+  *(.text.Tier2CoverageTick)
+  . = MAX(., 0x8de40);
+  *(.text.__rdpq_set_color_image)
+  . = MAX(., 0x8e040);
+  *(.text.ProcessBounceAndSmokeSprites_Return02904C_M1X1)
+  . = MAX(., 0x8e320);
+  *(.text.__rdpq_texture_rectangle)
+  . = MAX(., 0x8e600);
+  *(.text.apu_yellow_publish)
+  . = MAX(., 0x8e760);
+  *(.text.dma_hdmaLoadDescriptor)
+  . = MAX(., 0x8e8a0);
+  *(.text.emit_dp2)
+  . = MAX(., 0x8ee00);
+  *(.text.CODE_05BC4A_M1X0)
+  . = MAX(., 0x8f100);
+  *(.text.surface_make_sub)
+  . = MAX(., 0x8f680);
+  *(.text.rdpq_set_texture_image)
+  . = MAX(., 0x8f820);
+  *(.text.n64_platform_read_pad)
+  . = MAX(., 0x8f9a0);
+  *(.text.RunPlayerBlockCode_00F2C2_M1X1)
+  . = MAX(., 0x8f9e0);
+  *(.text.n64_tile_cache_sync_dirty)
+  . = MAX(., 0x8fc40);
+  *(.text.graphics_make_color)
+  . = MAX(., 0x8fde0);
+  *(.text.ppu_rasterRenderEnd)
+  . = MAX(., 0x8ff40);
+  *(.text.SmokeSpr03_TurnAroundSmoke_M1X1)
+  . = MAX(., 0x8ff80);
+  *(.text.rdpq_tex_blit)
+  . = MAX(., 0x90020);
+  *(.text.cpu_push16)
+  . = MAX(., 0x90140);
+  *(.text.cart_sync_coprocessors)
+  . = MAX(., 0x90300);
+  *(.text.rdpq_detach_cb)
+  . = MAX(., 0x90600);
+  *(.text.n64_tile_cache_c2)
+  . = MAX(., 0x90640);
+  *(.text.dma_wait_finished)
+  . = MAX(., 0x90820);
+  *(.text.rspq_flush)
+  . = MAX(., 0x908e0);
+  *(.text.vi_get_bpp)
+  . = MAX(., 0x90940);
+  *(.text.SprStatus08_M1X1)
+  . = MAX(., 0x90a00);
+  *(.text.cpu_read_longx16)
+  . = MAX(., 0x90a40);
+  *(.text.present_done)
+  . = MAX(., 0x90aa0);
+  *(.text.rdpq_attach)
+  . = MAX(., 0x90ba0);
+  *(.text.wr_dummy)
+  . = MAX(., 0x917a0);
+  *(.text.exit_edges.isra.0)
+  . = MAX(., 0x91a60);
+  *(.text.UpdatePlayerSpritePosition_Axis_M1X1)
+  . = MAX(., 0x91b20);
+  *(.text.ResetPlayerLevelCollisionRAM_M1X1)
+  . = MAX(., 0x91b60);
+  *(.text.__rdpq_set_mode_fill)
+  . = MAX(., 0x91c20);
+  *(.text.UpdateStatusBarCounters_Loop2_M1X1)
+  . = MAX(., 0x91ca0);
+  *(.text.SmwRunDecompressFromWRAM_M1X1)
+  . = MAX(., 0x91ce0);
+  *(.text.HandlePlayerPhysics_InAir_M1X1)
+  . = MAX(., 0x91d40);
+  *(.text.UpdatePaletteFromIndexedTable_00AE47_M1X1)
+  . = MAX(., 0x91d80);
+  *(.text._flush_cache)
+  . = MAX(., 0x91e00);
+  *(.text.PlayerGFXRt_01EA8F_M1X1)
+  . = MAX(., 0x91e40);
+  *(.text.HandlePlayerPhysics_M1X1)
+  . = MAX(., 0x91ea0);
+  *(.text.ParseLevelSpriteList_M1X1)
+  . = MAX(., 0x91f40);
+  *(.text.kirq_begin_wait_vi)
+  . = MAX(., 0x91f80);
+  *(.text.PollJoypadInputs_M1X1)
+  . = MAX(., 0x92140);
+  *(.text.rtl_render_wait)
+  . = MAX(., 0x92260);
+  *(.text.ProcessScoreSprites_M1X1)
+  . = MAX(., 0x922a0);
+  *(.text.Spr035_Yoshi_MouthState00_M1X1)
+  . = MAX(., 0x922e0);
+  *(.text.snes_master_clocks_until_line)
+  . = MAX(., 0x92500);
+  *(.text.joypad_auto_read_reg_addr)
+  . = MAX(., 0x92620);
+  *(.text.RestoreSP1AfterMarioStart_M1X1)
+  . = MAX(., 0x92660);
+  *(.text.InitAndMainLoop_ProcessGameMode_M1X1)
+  . = MAX(., 0x92900);
+  *(.text.rspq_syncpoint_wait)
+  . = MAX(., 0x92ae0);
+  *(.text.n64_run_frame)
+  . = MAX(., 0x92b80);
+  *(.text.graphics_set_color)
+  . = MAX(., 0x92bc0);
+  *(.text.Spr035_Yoshi_01F622_M1X1)
+  . = MAX(., 0x92c00);
+  *(.text.CalculateRowOrColumnOfTilemapToUpdate_M0X0)
+  . = MAX(., 0x92c40);
+  *(.text.PlayerState00_CDAD_M1X1)
+  . = MAX(., 0x92c80);
+  *(.text.vi_get_refresh_rate)
+  . = MAX(., 0x92e00);
+  *(.text.sub_1EC50_M0X1)
+  . = MAX(., 0x92e40);
+  *(.text.CheckWhichControllersArePluggedIn_M1X1)
+  . = MAX(., 0x92f60);
+  *(.text.cpu_write_dpx16)
+  . = MAX(., 0x92fa0);
   *(.text.dsp_advance)
-  . = MAX(., 0xa74a0);
-  *(.text.kirq_begin_wait_pi)
-  . = MAX(., 0xa7500);
-  *(.text.HandleNormalSpriteLevelColl_01933B_M1X1)
-  . = MAX(., 0xa7540);
-  *(.text.CheckPlayerAndNormalSpriteCollisions_M1X1)
-  . = MAX(., 0xa7580);
-  *(.text.UpdateNormalSpritePosition_X_01ABCC_M1X1)
-  . = MAX(., 0xa75c0);
-  *(.text.HandleNormalSpriteLevelCollision_M1X1)
-  . = MAX(., 0xa7600);
-  *(.text.rdpq_tex_upload_sub)
-  . = MAX(., 0xa78a0);
+  . = MAX(., 0x93020);
+  *(.text.UploadLevelTilemapHDMA_M1X1)
+  . = MAX(., 0x93060);
+  *(.text.sync_range)
+  . = MAX(., 0x932c0);
+  *(.text.UploadLevelExAnimationData_M1X1)
+  . = MAX(., 0x93340);
+  *(.text.ppu_rasterRenderBegin)
+  . = MAX(., 0x934c0);
+  *(.text.ProcessExtendedSprites_M1X1)
+  . = MAX(., 0x93500);
+  *(.text.UpdateCurrentPlayerPositionRAM_M1X1)
+  . = MAX(., 0x93660);
+  *(.text.snes_set_raster_irq_beam_enabled)
+  . = MAX(., 0x936a0);
+  *(.text.ProcessMinorExtendedSprites_M1X1)
+  . = MAX(., 0x936e0);
+  *(.text.HandleNormalSpriteLevelColl_019441_M1X1)
+  . = MAX(., 0x937a0);
+  *(.text.CODE_05BC4A_M1X1)
+  . = MAX(., 0x937e0);
+  *(.text.n64_cmprsp_frame_begin)
+  . = MAX(., 0x93820);
+  *(.text.GenericExtendedSpriteGFXRt_FireballEntry_M1X0)
+  . = MAX(., 0x93860);
+  *(.text.UpdateStatusBarCounters_DrawItemBoxItem_M1X1)
+  . = MAX(., 0x93a00);
+  *(.text.__rdpq_set_fill_color)
+  . = MAX(., 0x93b20);
+  *(.text.ProcessBounceAndSmokeSprites_M1X1)
+  . = MAX(., 0x93b60);
+  *(.text.n64_ppu_build_release_vram)
+  . = MAX(., 0x93d20);
+  *(.text.joypad_read_port.part.0)
+  . = MAX(., 0x93e20);
+  *(.text.joypad_latch)
+  . = MAX(., 0x93f20);
+  *(.text.Spr035_Yoshi_HandleOffYoshi_M1X1)
+  . = MAX(., 0x93f60);
+  *(.text.joybus_get_identifier)
+  . = MAX(., 0x94020);
+  *(.text.UpdateNormalSpritePosition_Y_01ABD8_M1X1)
+  . = MAX(., 0x94060);
+  *(.text.SetMode7PPUPointersAndLayer1Scroll_NMI_8449_M1X1)
+  . = MAX(., 0x94100);
+  *(.text.HandleCapeInteraction_M1X1)
+  . = MAX(., 0x941a0);
+  *(.text.GameMode07_TitleScreenDemo_009CBE_M1X1)
+  . = MAX(., 0x941e0);
+  *(.text.UploadPlayerGFX_M1X1)
+  . = MAX(., 0x94220);
+  *(.text.SetPlayerPose_M1X1)
+  . = MAX(., 0x94260);
+  *(.text.ppu_handleVblank)
+  . = MAX(., 0x942c0);
+  *(.text.RunPlayerBlockCode_M1X1)
+  . = MAX(., 0x94320);
+  *(.text.sys_hw_memset16)
+  . = MAX(., 0x943a0);
+  *(.text.interp_tier_dispatch_tail)
+  . = MAX(., 0x94460);
+  *(.text.Spr035_Yoshi_CheckBerryTileCollisionWithAdultYoshiMouth_M1X1)
+  . = MAX(., 0x944a0);
+  *(.text.ExtSpr10_SpinJumpStars_M1X1)
+  . = MAX(., 0x944e0);
+  *(.text.EraseSmokeSprite_M0X0)
+  . = MAX(., 0x94880);
+  *(.text.window_bit)
+  . = MAX(., 0x949a0);
+  *(.text.Spr035_Yoshi_02D0E6_M1X1)
+  . = MAX(., 0x94a00);
+  *(.text.PlayerState00_00CD24_M1X1)
+  . = MAX(., 0x94a40);
+  *(.text.HandleStandardLevelCameraScroll_00F8AB_M0X1)
+  . = MAX(., 0x94b00);
+  *(.text.GameMode14_InLevel_00C47E_M1X1)
+  . = MAX(., 0x94b40);
+  *(.text.n64_bgrsp_frame_begin)
+  . = MAX(., 0x94ba0);
+  *(.text.n64_bgrsp_release_vram)
+  . = MAX(., 0x94cc0);
+  *(.text.joypad_get_buttons)
+  . = MAX(., 0x94d80);
+  *(.text.audio_trace_on_output_priming)
+  . = MAX(., 0x94e00);
+  *(.text.PlayerDraw_M1X1)
+  . = MAX(., 0x94fa0);
+  *(.text.rdpq_sync_full)
+  . = MAX(., 0x952a0);
+  *(.text.n64_bgrsp_sync_vram)
+  . = MAX(., 0x95400);
+  *(.text.ProcessGeneratorSprite_M1X1)
+  . = MAX(., 0x95440);
+  *(.text.CODE_0084C8_M1X0)
+  . = MAX(., 0x95480);
+  *(.text.HandleScrollSpriteAndLayer3Scrolling_M1X1)
+  . = MAX(., 0x954c0);
   *(.text.audio_trace_on_consume)
-  . = MAX(., 0xa7940);
+  . = MAX(., 0x95560);
+  *(.text.ProcessScrollSprites_Return_M1X1)
+  . = MAX(., 0x955a0);
+  *(.text.PlayerGFXRt_01EA70_M1X1)
+  . = MAX(., 0x95600);
+  *(.text.joypad_get_inputs)
+  . = MAX(., 0x956c0);
+  *(.text.PlayerState00_M1X1)
+  . = MAX(., 0x95700);
+  *(.text.RunPlayerBlockCode_EB77_M1X1)
+  . = MAX(., 0x95740);
+  *(.text.PlayerState00_00CD82_M1X1)
+  . = MAX(., 0x95780);
+  *(.text.UpdatePaletteFromIndexedTable_M1X1)
+  . = MAX(., 0x957c0);
+  *(.text.UpdatePlayerSpritePosition_M1X1)
+  . = MAX(., 0x95800);
+  *(.text.HexToDec_M1X1)
+  . = MAX(., 0x95840);
+  *(.text.HandlePlayerLevelCollision_M1X1)
+  . = MAX(., 0x959a0);
+  *(.text.add_page)
+  . = MAX(., 0x95a60);
+  *(.text.HandlePlayerLevelColl_00EA0D_M1X1)
+  . = MAX(., 0x95bc0);
+  *(.text.ppu_rasterBegin)
+  . = MAX(., 0x95cc0);
+  *(.text.joypad_read_port)
+  . = MAX(., 0x95d20);
+  *(.text.n64_bgrsp_snapshot)
+  . = MAX(., 0x95dc0);
+  *(.text.joypad_inputs_from_n64_controller_read)
+  . = MAX(., 0x95ea0);
+  *(.text.CheckPowerUpSpecificPlayerAttacks_M1X1)
+  . = MAX(., 0x95f00);
+  *(.text.HandleLevelTileAnimations_M1X1)
+  . = MAX(., 0x95f40);
+  *(.text.Spr035_Yoshi_01EF18_M1X1)
+  . = MAX(., 0x95f80);
+  *(.text.kirq_begin_wait_pi)
+  . = MAX(., 0x95fc0);
+  *(.text.dma_initHdma)
+  . = MAX(., 0x96080);
+  *(.text.display_get)
+  . = MAX(., 0x96220);
+  *(.text.Spr035_Yoshi_01F0A2_M1X1)
+  . = MAX(., 0x96260);
+  *(.text.PlayerState00_00CCE0_M1X1)
+  . = MAX(., 0x962a0);
+  *(.text.PlayerState00_CheckPlayerPitFall_M1X1)
+  . = MAX(., 0x962e0);
+  *(.text.pi_manual_interrupt_poll)
+  . = MAX(., 0x96380);
+  *(.text.HandleStandardLevelCameraScroll_00F7F4_M0X1)
+  . = MAX(., 0x963c0);
+  *(.text.ProcessSpinningCoinSprites_M1X1)
+  . = MAX(., 0x96400);
+  *(.text.auto_01EC61_M1X1)
+  . = MAX(., 0x96440);
+  *(.text.GameMode07_TitleScreenDemo_M1X1)
+  . = MAX(., 0x96480);
+  *(.text.PlayerGFXRt_00F636_M1X1)
+  . = MAX(., 0x96520);
+  *(.text.times)
+  . = MAX(., 0x96580);
+  *(.text.GameMode14_InLevel_Bank02_M1X1)
+  . = MAX(., 0x96a60);
+  *(.text.n64_ppu_build_end)
+  . = MAX(., 0x96ba0);
+  *(.text.taken_exit)
+  . = MAX(., 0x97040);
   *(.text.SubOffscreen_Bank03_Entry1_M1X1)
-  . = MAX(., 0xa7980);
-  *(.text.UpdateExtendedSpritePosition_Y_M1X1)
-  . = MAX(., 0xa79c0);
-  *(.text.sub_019435_M1X1)
-  . = MAX(., 0xa7a00);
-  *(.text.recomp_cache_poll)
-  . = MAX(., 0xa7a80);
+  . = MAX(., 0x97080);
   *(.text.StandardSpriteToSpriteCollisionChecks_03B8FB_M1X1)
-  . = MAX(., 0xa7ac0);
-  *(.text.io_write)
-  . = MAX(., 0xa7ba0);
-  *(.text.interp816_writeWord)
-  . = MAX(., 0xa7ca0);
-  *(.text.HandleNormalSpriteLevelColl_0192C9_M1X1)
-  . = MAX(., 0xa7ce0);
-  *(.text.pi_poll)
-  . = MAX(., 0xa8120);
-  *(.text.interp_tier_dispatch_tail_ex)
-  . = MAX(., 0xa8200);
-  *(.text.HandleNormalSpriteGravity_M1X1)
-  . = MAX(., 0xa83c0);
-  *(.text.rspq_syncpoint_new)
-  . = MAX(., 0xa8520);
-  *(.text.HandleNormalSpriteLevelColl_019211_M1X1)
-  . = MAX(., 0xa85a0);
-  *(.text.UpdateExtendedSpritePosition_X_M1X1)
-  . = MAX(., 0xa85e0);
-  *(.text.unlikely.jit_scan)
-  . = MAX(., 0xa89c0);
-  *(.text.apu_streamWriteSlowNow)
-  . = MAX(., 0xa8a80);
-  *(.text.StandardSpriteToSpriteCollisionChecks_GetSpriteClippingA_M1X1)
-  . = MAX(., 0xa8ac0);
-  *(.text.ProcessScoreSprites_Sub_M1X1)
-  . = MAX(., 0xa8b00);
+  . = MAX(., 0x97200);
+  *(.text._ram_guard_find)
+  . = MAX(., 0x972e0);
+  *(.text.RunPlayerBlockCode_00F28C_M1X1)
+  . = MAX(., 0x97320);
+  *(.text.UpdateStatusBarCounters_M1X1)
+  . = MAX(., 0x97360);
+  *(.text.joypad_set_pad)
+  . = MAX(., 0x973c0);
+  *(.text.ProcessScrollSprites_Layer1_M1X1)
+  . = MAX(., 0x97400);
+  *(.text.WatchdogFrameStart)
+  . = MAX(., 0x97460);
+  *(.text.n64_ppu_build_finish)
+  . = MAX(., 0x97600);
+  *(.text.PlayerState00_HandleLRScrolling_M1X1)
+  . = MAX(., 0x97960);
+  *(.text.PpuBeginDrawing)
+  . = MAX(., 0x97a40);
+  *(.text.CalculateRowOrColumnOfTilemapToUpdate_M1X1)
+  . = MAX(., 0x97a80);
+  *(.text.DamagePlayer_DisableButtons_M1X1)
+  . = MAX(., 0x97ba0);
+  *(.text.add_range)
+  . = MAX(., 0x97c40);
+  *(.text.n64_ppu_desc_end)
+  . = MAX(., 0x97c80);
   *(.text.CheckWhatSlopeSpriteIsOn_M1X1)
-  . = MAX(., 0xa8ca0);
-  *(.text.display_set_fps_limit)
-  . = MAX(., 0xa8e00);
-  *(.text.recomp_cache_call_absent)
-  . = MAX(., 0xa9200);
-  *(.text.apu_echoDivert.part.0)
-  . = MAX(., 0xa9660);
+  . = MAX(., 0x97cc0);
+  *(.text.CheckIfLevelTilemapsNeedScrollUpdate_M1X1)
+  . = MAX(., 0x97d00);
+  *(.text.GameMode14_InLevel_HandlePlayerState_M1X1)
+  . = MAX(., 0x97d40);
+  *(.text.LoadStripeImage_M1X1)
+  . = MAX(., 0x97e80);
+  *(.text.rdpq_tex_upload_sub)
+  . = MAX(., 0x98120);
+  *(.text.ppu_checkOverscan)
+  . = MAX(., 0x98160);
+  *(.text.CheckNormalSpriteToNormalSpriteCollision_M1X1)
+  . = MAX(., 0x981a0);
+  *(.text.HandleStandardLevelCameraScroll_M1X1)
+  . = MAX(., 0x981e0);
+  *(.text.UploadLevelLayer1And2Tilemaps_M1X1)
+  . = MAX(., 0x98220);
+  *(.text.ProcessScrollSprites_Layer2_M1X1)
+  . = MAX(., 0x98260);
+  *(.text.pi_poll)
+  . = MAX(., 0x986a0);
+  *(.text.GameMode07_9C8F_M1X1)
+  . = MAX(., 0x98700);
+  *(.text.ProcessShooterSprites_M1X1)
+  . = MAX(., 0x98740);
+  *(.text.UpdateStatusBarCounters_009051_M1X1)
+  . = MAX(., 0x98780);
+  *(.text.joypad_poll)
+  . = MAX(., 0x98ca0);
+  *(.text.branch_end)
+  . = MAX(., 0x98ea0);
+  *(.text.HandlePlayerPhysics_UpdatePMeter_M1X1)
+  . = MAX(., 0x98ee0);
+  *(.text.n64_ppu_build_take_vram_dirty)
+  . = MAX(., 0x98f60);
+  *(.text.n64_ppu_desc_begin)
+  . = MAX(., 0x99060);
   *(.text.exit_const.isra.0)
-  . = MAX(., 0xa9740);
-  *(.text.StandardSpriteToSpriteCollisionChecks_CheckContact_M1X1)
-  . = MAX(., 0xa9780);
-  *(.text.isviewer_write)
-  . = MAX(., 0xa9880);
-  *(.text.pi_enqueue)
-  . = MAX(., 0xa9b60);
-  *(.text.SetPlayerPose_Entry4_M1X1)
-  . = MAX(., 0xa9ba0);
-  *(.text.Spr0BD_SlidingNakedBlueKoopa_0389FF_M1X1)
-  . = MAX(., 0xa9be0);
-  *(.text.Sample11_M1X1)
-  . = MAX(., 0xa9c20);
-  *(.text.unlikely.jput)
-  . = MAX(., 0xa9c80);
-  *(.text.CheckPlayerPositionRelativeToSprite_Bank01_X_M1X1)
-  . = MAX(., 0xa9e60);
-  *(.text.n64_platform_codepack_begin)
-  . = MAX(., 0xa9fe0);
-  *(.text.RecompStackPopYield)
-  . = MAX(., 0xaa0a0);
+  . = MAX(., 0x99140);
+  *(.text.HandleNormalSpriteGravity_M1X1)
+  . = MAX(., 0x99180);
+  *(.text.unlikely.jit_scan)
+  . = MAX(., 0x994c0);
+  *(.text.HandleNormalSpriteLevelColl_019211_M1X1)
+  . = MAX(., 0x99600);
+  *(.text.interp816_writeWord)
+  . = MAX(., 0x99700);
+  *(.text.HandlePlayerPhysics_00D764_M1X1)
+  . = MAX(., 0x99780);
+  *(.text.UpdateExtendedSpritePosition_Y_M1X1)
+  . = MAX(., 0x997c0);
+  *(.text.UpdateSpritePos_M1X1)
+  . = MAX(., 0x99880);
+  *(.text.recomp_cache_poll)
+  . = MAX(., 0x99900);
+  *(.text.n64_bgrsp_kick)
+  . = MAX(., 0x99940);
   *(.text.joybus_identify_callback)
-  . = MAX(., 0xaa340);
-  *(.text.HandlePlayerPhysics_UpdatePMeterEx_M1X1)
-  . = MAX(., 0xaa380);
-  *(.text.dma_read_async)
-  . = MAX(., 0xaa500);
-  *(.text.StandardSpriteToSpriteCollisionChecks_GetSpriteClippingB_M1X1)
-  . = MAX(., 0xaa540);
+  . = MAX(., 0x99c40);
+  *(.text.draw_plane)
+  . = MAX(., 0x99e60);
+  *(.text.CheckPlayerToNormalSpriteCollision_M1X1)
+  . = MAX(., 0x99ea0);
+  *(.text.sub_019435_M1X1)
+  . = MAX(., 0x9a1a0);
+  *(.text.set_zn)
+  . = MAX(., 0x9a360);
+  *(.text.isviewer_write)
+  . = MAX(., 0x9a460);
+  *(.text.CheckPlayerAndNormalSpriteCollisions_M1X1)
+  . = MAX(., 0x9a4a0);
+  *(.text.Spr0BD_SlidingNakedBlueKoopa_M1X1)
+  . = MAX(., 0x9a4e0);
+  *(.text.recomp_cache_call_absent)
+  . = MAX(., 0x9a860);
+  *(.text.n64_ppu_present_sync)
+  . = MAX(., 0x9a900);
+  *(.text.SprSpr_MarioSprRts_M1X1)
+  . = MAX(., 0x9a980);
+  *(.text.rdpq_fence)
+  . = MAX(., 0x9ab00);
+  *(.text.UpdateNormalSpritePosition_X_01ABCC_M1X1)
+  . = MAX(., 0x9ab60);
+  *(.text.StandardSpriteToSpriteCollisionChecks_GetSpriteClippingA_M1X1)
+  . = MAX(., 0x9aba0);
   *(.text.write)
-  . = MAX(., 0xaa760);
-  *(.text.HandlePlayerPhysics_00D76B_M1X1)
-  . = MAX(., 0xaa7a0);
-  *(.text.CheckPlayerToNormalSpriteColl_ProcessInteract_M1X1)
-  . = MAX(., 0xaa7e0);
-  *(.text.n64_platform_codepack_finish)
-  . = MAX(., 0xaaa20);
-  *(.text.RunPlayerBlockCode_00EFBC_M1X1)
-  . = MAX(., 0xaaa60);
-  *(.text.SprStatus04_SpinJumpKill_M1X1)
-  . = MAX(., 0xaaaa0);
-  *(.text.rdpq_tex_upload)
-  . = MAX(., 0xaac20);
-  *(.text.apu_dspWriteSlow)
-  . = MAX(., 0xaad20);
-  *(.text.interp816m_getFlags)
-  . = MAX(., 0xaada0);
-  *(.text.recomp_nest_state_load)
-  . = MAX(., 0xaafa0);
-  *(.text.cpu_region_speed_inline)
-  . = MAX(., 0xab060);
-  *(.text.pi_interrupt)
-  . = MAX(., 0xab0e0);
-  *(.text.timer_poll)
-  . = MAX(., 0xab2a0);
+  . = MAX(., 0x9ada0);
+  *(.text.GenericGFXRtDraw1Tile16x16_M1X1)
+  . = MAX(., 0x9ae20);
+  *(.text.rspq_syncpoint_new)
+  . = MAX(., 0x9af80);
+  *(.text.SetPlayerPose_Entry4_M1X1)
+  . = MAX(., 0x9afc0);
+  *(.text.StandardSpriteToSpriteCollisionChecks_CheckContact_M1X1)
+  . = MAX(., 0x9b000);
+  *(.text.HandleNormalSpriteLevelColl_01933B_M1X1)
+  . = MAX(., 0x9b040);
+  *(.text.n64_platform_codepack_begin)
+  . = MAX(., 0x9b200);
+  *(.text.HandleNormalSpriteLevelCollision_M1X1)
+  . = MAX(., 0x9b240);
+  *(.text.display_set_fps_limit)
+  . = MAX(., 0x9b3a0);
+  *(.text.HandleNormalSpriteLevelColl_0192C9_M1X1)
+  . = MAX(., 0x9b420);
+  *(.text.interp_tier_dispatch_tail_ex)
+  . = MAX(., 0x9b520);
+  *(.text.math_color)
+  . = MAX(., 0x9b660);
+  *(.text.pi_enqueue)
+  . = MAX(., 0x9b940);
+  *(.text.HandlePlayerPhysics_UpdatePMeterEx_M1X1)
+  . = MAX(., 0x9b980);
   *(.text.cpu_resolve_ancestor_skip)
-  . = MAX(., 0xab680);
-  *(.text.n64_platform_log)
-  . = MAX(., 0xab700);
-  *(.text.Spr035_Yoshi_01F668_M1X1)
-  . = MAX(., 0xab740);
-  *(.text.call_cycle_at)
-  . = MAX(., 0xab920);
-  *(.text.adc_into.constprop.0)
-  . = MAX(., 0xabc00);
-  *(.text.code_cache_load)
-  . = MAX(., 0xabcc0);
-  *(.text.RunPlayerBlockCode_00EE85_M1X1)
-  . = MAX(., 0xabd00);
-  *(.text.CheckWaterSlope_M1X1)
-  . = MAX(., 0xabd40);
-  *(.text.dma_read)
-  . = MAX(., 0xabda0);
-  *(.text.unlikely.jit_op_x)
-  . = MAX(., 0xabe20);
-  *(.text.HandlePlayerPhysics_StoreAndReturn_M0X1)
-  . = MAX(., 0xabee0);
-  *(.text.n64_platform_codepack_load)
-  . = MAX(., 0xabf40);
-  *(.text.__stderr_write)
-  . = MAX(., 0xabfe0);
-  *(.text.apu_streamReadSlowNow)
-  . = MAX(., 0xac0a0);
-  *(.text.BufferScrollingTiles_Layer1_Main_M0X0)
-  . = MAX(., 0xac0e0);
-  *(.text.CheckPlayerToNormalSpriteColl_ReturnNoContact_M1X1)
-  . = MAX(., 0xac120);
-  *(.text.BufferScrollingTiles_Layer1_M1X1)
-  . = MAX(., 0xac160);
-  *(.text.SetPlayerPose_Entry2_M1X1)
-  . = MAX(., 0xac1a0);
+  . = MAX(., 0x9bd60);
+  *(.text.SprStatus04_SpinJumpKill_M1X1)
+  . = MAX(., 0x9bda0);
+  *(.text.n64_platform_codepack_finish)
+  . = MAX(., 0x9bfe0);
+  *(.text.interp816m_getFlags)
+  . = MAX(., 0x9c060);
+  *(.text.Sample11_M1X1)
+  . = MAX(., 0x9c0a0);
+  *(.text.ProcessScoreSprites_Sub_M1X1)
+  . = MAX(., 0x9c1e0);
+  *(.text.apu_streamWriteSlowNow)
+  . = MAX(., 0x9c2a0);
+  *(.text.timer_poll)
+  . = MAX(., 0x9c460);
+  *(.text.apu_echoDivert.part.0)
+  . = MAX(., 0x9c700);
+  *(.text.io_write)
+  . = MAX(., 0x9c7e0);
   *(.text.audio_trace_on_output_underflow)
-  . = MAX(., 0xac200);
-  *(.text.joypad_detect_callback)
-  . = MAX(., 0xac3a0);
-  *(.text.RunPlayerBlockCode_00EE3A_M1X1)
-  . = MAX(., 0xac3e0);
-  *(.text.debugfv)
-  . = MAX(., 0xac4e0);
-  *(.text.debugf)
-  . = MAX(., 0xac540);
-  *(.text.unlikely.jbr.constprop.1)
-  . = MAX(., 0xac5c0);
-  *(.text.unlikely.J_MFC1)
-  . = MAX(., 0xac640);
+  . = MAX(., 0x9c840);
   *(.text.joybus_identify_async.part.0)
-  . = MAX(., 0xac7a0);
-  *(.text.apu_feKeyOn)
-  . = MAX(., 0xac840);
-  *(.text.cmp_with.constprop.0)
-  . = MAX(., 0xac940);
+  . = MAX(., 0x9ca00);
+  *(.text.UpdateExtendedSpritePosition_X_M1X1)
+  . = MAX(., 0x9cb00);
+  *(.text.recomp_nest_state_load)
+  . = MAX(., 0x9cd00);
+  *(.text.dma_read)
+  . = MAX(., 0x9cd60);
+  *(.text.StandardSpriteToSpriteCollisionChecks_GetSpriteClippingB_M1X1)
+  . = MAX(., 0x9ce00);
+  *(.text.Spr0BD_SlidingNakedBlueKoopa_0389FF_M1X1)
+  . = MAX(., 0x9ce40);
+  *(.text.SetPlayerPose_Entry2_M1X1)
+  . = MAX(., 0x9ce80);
+  *(.text.dma_read_async)
+  . = MAX(., 0x9d000);
+  *(.text.unlikely.jput)
+  . = MAX(., 0x9d060);
+  *(.text.unlikely.jit_op_x)
+  . = MAX(., 0x9d0e0);
+  *(.text.RecompStackPopYield)
+  . = MAX(., 0x9d1a0);
+  *(.text.pi_interrupt)
+  . = MAX(., 0x9d220);
+  *(.text.rdpq_tex_upload)
+  . = MAX(., 0x9d280);
+  *(.text.debugf)
+  . = MAX(., 0x9d2e0);
+  *(.text.debugfv)
+  . = MAX(., 0x9d3e0);
+  *(.text.call_cycle_at)
+  . = MAX(., 0x9d5c0);
+  *(.text.CheckPlayerPositionRelativeToSprite_Bank01_X_M1X1)
+  . = MAX(., 0x9d600);
+  *(.text.CheckPlayerToNormalSpriteColl_ProcessInteract_M1X1)
+  . = MAX(., 0x9d640);
   *(.text.unlikely.J_MTC1)
-  . = MAX(., 0xac9c0);
-  *(.text.edge_sync.part.0)
-  . = MAX(., 0xacc40);
-  *(.text.unlikely.jit_xfer_target.isra.0)
-  . = MAX(., 0xaccc0);
-  *(.text.reserve)
-  . = MAX(., 0xacea0);
+  . = MAX(., 0x9d6c0);
+  *(.text.RunPlayerBlockCode_00EE85_M1X1)
+  . = MAX(., 0x9d700);
+  *(.text.cpu_region_speed_inline)
+  . = MAX(., 0x9d7c0);
+  *(.text.n64_platform_log)
+  . = MAX(., 0x9d840);
+  *(.text.unlikely.jbr.constprop.1)
+  . = MAX(., 0x9d8e0);
+  *(.text.n64_platform_codepack_load)
+  . = MAX(., 0x9db80);
+  *(.text.joypad_detect_callback)
+  . = MAX(., 0x9dd20);
+  *(.text.Spr035_Yoshi_01F668_M1X1)
+  . = MAX(., 0x9dd60);
+  *(.text.code_cache_load)
+  . = MAX(., 0x9de20);
   *(.text.unlikely.jli)
-  . = MAX(., 0xacf40);
-  *(.text.RunPlayerBlockCode_CheckIfGrabbingThrowBlock_M1X1)
-  . = MAX(., 0xacf80);
+  . = MAX(., 0x9dec0);
   *(.text.dsp_rate_values)
-  . = MAX(., 0xacfc0);
-  *(.text.__TI_handler)
-  . = MAX(., 0xad060);
-  *(.text.interp_bridge_nest_load)
-  . = MAX(., 0xad140);
-  *(.text.timer_callback)
-  . = MAX(., 0xad1c0);
-  *(.text.SmokeSpr02_ContactEffect_M1X1)
-  . = MAX(., 0xad200);
-  *(.text.unlikely.jit_set_table)
-  . = MAX(., 0xad280);
-  *(.text.CheckPlayerPositionRelativeToSprite_Bank01_Y_M1X1)
-  . = MAX(., 0xad2c0);
-  *(.text.joypad_accessory_polled)
-  . = MAX(., 0xad480);
-  *(.text.unlikely.jit_place)
-  . = MAX(., 0xad500);
-  *(.text.CheckNormalSpriteLevelColl_Floor_M1X1)
-  . = MAX(., 0xad540);
-  *(.text.interp_bridge_return_targets_owner)
-  . = MAX(., 0xad600);
-  *(.text.RunPlayerBlockCode_00F3E9_M1X1)
-  . = MAX(., 0xad640);
-  *(.text.sbrk)
-  . = MAX(., 0xad7a0);
-  *(.text.RunPlayerBlockCode_CheckIfPlayerTouchingHurtBlock_M1X1)
-  . = MAX(., 0xad7e0);
-  *(.text.blue_pause)
-  . = MAX(., 0xad880);
-  *(.text.interp_bridge_in_lle_scheduler)
-  . = MAX(., 0xad8c0);
-  *(.text.StandardSpriteToSpriteCollisionChecks_GetMarioClipping_M1X1)
-  . = MAX(., 0xad900);
-  *(.text.unlikely.jbr.constprop.0)
-  . = MAX(., 0xad980);
-  *(.text.emit_shared)
-  . = MAX(., 0xafcc0);
-  *(.text.timer_update_compare)
-  . = MAX(., 0xafd20);
-  *(.text.BufferScrollingTiles_Layer2_Main_M0X0)
-  . = MAX(., 0xafd60);
-  *(.text.BufferScrollingTiles_Layer2_VerticalLevel_M0X1)
-  . = MAX(., 0xafda0);
-  *(.text.unlikely.jfix_all.part.0)
-  . = MAX(., 0xafe60);
-  *(.text.blue_is_current)
-  . = MAX(., 0xafea0);
-  *(.text.BufferScrollingTiles_Layer2_Main_M1X0)
-  . = MAX(., 0xafee0);
-  *(.text.unlikely.jit_set_nz)
-  . = MAX(., 0xaff60);
-  *(.text.cpu_write_longx16)
-  . = MAX(., 0xaffa0);
-  *(.text.__get_exception_name.isra.0)
-  . = MAX(., 0xb0620);
-  *(.text.CheckIfNormalSpriteOffScreen_M1X1)
-  . = MAX(., 0xb0660);
-  *(.text.unlikely.jit_exit)
-  . = MAX(., 0xb0780);
-  *(.text.CheckNormalSpriteLevelColl_Ceiling_M1X1)
-  . = MAX(., 0xb07c0);
-  *(.text.ChangeNormalSpriteDirection_CheckIfTouchingWall_M1X1)
-  . = MAX(., 0xb0800);
-  *(.text.SprXXX_Generic_Spr0to13Gfx_M1X1)
-  . = MAX(., 0xb0840);
-  *(.text.unlikely.jit_spill_axy)
-  . = MAX(., 0xb08a0);
-  *(.text.unlikely.jaddr)
-  . = MAX(., 0xb0920);
-  *(.text.GenericGFXRtDraw2Tiles16x16sStacked_Sub_M1X1)
-  . = MAX(., 0xb0960);
-  *(.text.SetNormalSpriteAnimationFrame_M1X1)
-  . = MAX(., 0xb09a0);
-  *(.text.SprXXX_Generic_Spr0to13Main_M1X1)
-  . = MAX(., 0xb09e0);
-  *(.text.SetNormalSpriteYSpeedBasedOnSlope_M1X1)
-  . = MAX(., 0xb0a20);
-  *(.text.blue_yield)
-  . = MAX(., 0xb0a60);
-  *(.text.SpawnSpinJumpStars_07FC47_M1X1)
-  . = MAX(., 0xb0aa0);
-  *(.text.apu_echo_cache_drop)
-  . = MAX(., 0xb0ae0);
-  *(.text.SubOffscreen_Bank01_EraseSprite_M1X1)
-  . = MAX(., 0xb0b20);
-  *(.text.__onCriticalException)
-  . = MAX(., 0xb0bc0);
-  *(.text.unlikely.jit_read.constprop.0)
-  . = MAX(., 0xb0c60);
-  *(.text.apu_dspReadSlow)
-  . = MAX(., 0xb0e20);
-  *(.text.wait_seq.part.0)
-  . = MAX(., 0xb1060);
-  *(.text.dp_word)
-  . = MAX(., 0xb1140);
-  *(.text.SpawnContactEffectFromAbove_M1X1)
-  . = MAX(., 0xb1180);
+  . = MAX(., 0x9df00);
+  *(.text.RunPlayerBlockCode_00EFBC_M1X1)
+  . = MAX(., 0x9df40);
+  *(.text.HandlePlayerPhysics_StoreAndReturn_M0X1)
+  . = MAX(., 0x9df80);
+  *(.text.HandlePlayerPhysics_00D76B_M1X1)
+  . = MAX(., 0x9e060);
+  *(.text.apu_feKeyOn)
+  . = MAX(., 0x9e260);
   *(.text.spc_dbt_slow_write)
-  . = MAX(., 0xb1280);
-  *(.text.CheckPlayerToNormalSpriteColl_01A8E6_M1X1)
-  . = MAX(., 0xb12c0);
-  *(.text.SprXXX_Generic_Init_MakeSpriteFacePlayer_M1X1)
-  . = MAX(., 0xb1300);
-  *(.text.Spr0E0_Load3Platforms_M1X1)
-  . = MAX(., 0xb1340);
-  *(.text.SubOffscreen_Bank01_Entry4_M1X1)
-  . = MAX(., 0xb1380);
-  *(.text.CheckAvailableScoreSpriteSlot_M1X1)
-  . = MAX(., 0xb13c0);
-  *(.text.GameMode1B_EndingCinema_Bank0C_M0X0)
-  . = MAX(., 0xb1400);
-  *(.text.GivePoints_M1X1)
-  . = MAX(., 0xb1440);
-  *(.text.BoostMarioSpeed_M1X1)
-  . = MAX(., 0xb1480);
-  *(.text.InitializeNormalSpriteRAMTables_PropertyTables_M1X0)
-  . = MAX(., 0xb14c0);
-  *(.text.GetRand_01AD07_M1X1)
-  . = MAX(., 0xb1500);
-  *(.text.CheckPlayerToNormalSpriteColl_01AB46_M1X1)
-  . = MAX(., 0xb1540);
-  *(.text.SprStatus02_Dead_SetNorSprStatus04_M1X1)
-  . = MAX(., 0xb1580);
-  *(.text.CheckPlayerToNormalSpriteColl_01AA0B_M1X0)
-  . = MAX(., 0xb15c0);
-  *(.text.InitializeNormalSpriteRAMTables_YXPPCCCTAndPropertyTables_M1X1)
-  . = MAX(., 0xb1600);
-  *(.text.GetPlayerLevelCollisionMap16ID_Entry2_M1X1)
-  . = MAX(., 0xb1640);
-  *(.text.SpawnSpinJumpStars_M1X1)
-  . = MAX(., 0xb1680);
-  *(.text.SprXXX_Generic_Init_StandardSpritesInit_M1X1)
-  . = MAX(., 0xb16c0);
-  *(.text.InitializeNormalSpriteRAMTables_PropertyTables_M1X1)
-  . = MAX(., 0xb1700);
-  *(.text.GetRand_M1X1)
-  . = MAX(., 0xb1740);
-  *(.text.default_load)
-  . = MAX(., 0xb1780);
-  *(.text.Spr0C0_SinkingLavaPlatform_Init_M1X0)
-  . = MAX(., 0xb17c0);
-  *(.text.li)
-  . = MAX(., 0xb18c0);
-  *(.text.GenericGFXRtDraw4Tiles8x8Square_M0X1)
-  . = MAX(., 0xb1900);
-  *(.text.HandleNormalSpriteLevelColl_01928E_M1X1)
-  . = MAX(., 0xb1940);
-  *(.text.SprStatus01_Init_M1X1)
-  . = MAX(., 0xb1980);
-  *(.text.InitializeNormalSpriteRAMTables_ClearTables_M1X1)
-  . = MAX(., 0xb19c0);
+  . = MAX(., 0x9e360);
+  *(.text.cmp_with.constprop.0)
+  . = MAX(., 0x9e460);
+  *(.text.adc_into.constprop.0)
+  . = MAX(., 0x9e740);
+  *(.text.interp_bridge_return_targets_owner)
+  . = MAX(., 0x9e800);
+  *(.text.apu_dspWriteSlow)
+  . = MAX(., 0x9e8e0);
+  *(.text.blue_pause)
+  . = MAX(., 0x9e980);
+  *(.text.unlikely.jbr.constprop.0)
+  . = MAX(., 0x9ea00);
+  *(.text.apu_streamReadSlowNow)
+  . = MAX(., 0x9eac0);
+  *(.text.BufferScrollingTiles_Layer1_Main_M0X0)
+  . = MAX(., 0x9eb00);
+  *(.text.unlikely.J_MFC1)
+  . = MAX(., 0x9eb80);
+  *(.text.__stderr_write)
+  . = MAX(., 0x9ec20);
+  *(.text.joypad_accessory_polled)
+  . = MAX(., 0x9ede0);
+  *(.text.RunPlayerBlockCode_CheckIfPlayerTouchingHurtBlock_M1X1)
+  . = MAX(., 0x9ee20);
+  *(.text.CheckWaterSlope_M0X1)
+  . = MAX(., 0x9ee60);
+  *(.text.RunPlayerBlockCode_00EE3A_M1X1)
+  . = MAX(., 0x9eea0);
+  *(.text.reserve)
+  . = MAX(., 0x9f080);
+  *(.text.blue_is_current)
+  . = MAX(., 0x9f0c0);
+  *(.text.unlikely.jfix_all.part.0)
+  . = MAX(., 0x9f180);
+  *(.text.CheckPlayerToNormalSpriteColl_ReturnNoContact_M1X1)
+  . = MAX(., 0x9f1c0);
+  *(.text.unlikely.jit_place)
+  . = MAX(., 0x9f240);
+  *(.text.interp_bridge_nest_load)
+  . = MAX(., 0x9f320);
+  *(.text.unlikely.jit_set_table)
+  . = MAX(., 0x9f3a0);
+  *(.text.RunPlayerBlockCode_00F3E9_M1X1)
+  . = MAX(., 0x9f3e0);
+  *(.text.emit_shared)
+  . = MAX(., 0xa1720);
+  *(.text.CheckIfBlockWasHit_Entry3_M1X1)
+  . = MAX(., 0xa1760);
+  *(.text.BufferScrollingTiles_Layer1_M1X1)
+  . = MAX(., 0xa17a0);
+  *(.text.CheckNormalSpriteLevelColl_Floor_M1X1)
+  . = MAX(., 0xa17e0);
+  *(.text.unlikely.jit_xfer_target.isra.0)
+  . = MAX(., 0xa1860);
+  *(.text.__get_exception_name.isra.0)
+  . = MAX(., 0xa1ee0);
   *(.text.unlikely.jit_latch)
-  . = MAX(., 0xb1a80);
-  *(.text.apu_echo_read_uncached)
-  . = MAX(., 0xb1ac0);
-  *(.text.apu_yellow_wait)
-  . = MAX(., 0xb1bc0);
+  . = MAX(., 0xa1fa0);
+  *(.text.unlikely.jit_exit)
+  . = MAX(., 0xa20c0);
+  *(.text.wait_seq.part.0)
+  . = MAX(., 0xa2300);
+  *(.text.CheckPlayerPositionRelativeToSprite_Bank01_Y_M1X1)
+  . = MAX(., 0xa2340);
+  *(.text.timer_callback)
+  . = MAX(., 0xa23c0);
+  *(.text.SmokeSpr03_TurnAroundSmoke_M1X0)
+  . = MAX(., 0xa2400);
+  *(.text.unlikely.jaddr)
+  . = MAX(., 0xa2480);
+  *(.text.timer_update_compare)
+  . = MAX(., 0xa24e0);
+  *(.text.__TI_handler)
+  . = MAX(., 0xa2580);
+  *(.text.unlikely.jit_read.constprop.0)
+  . = MAX(., 0xa2620);
+  *(.text.edge_sync.part.0)
+  . = MAX(., 0xa28a0);
+  *(.text.unlikely.jit_spill_axy)
+  . = MAX(., 0xa2900);
+  *(.text.RunPlayerBlockCode_CheckIfGrabbingThrowBlock_M1X1)
+  . = MAX(., 0xa2940);
+  *(.text.StandardSpriteToSpriteCollisionChecks_GetMarioClipping_M1X1)
+  . = MAX(., 0xa2980);
+  *(.text.SmokeSpr02_ContactEffect_M1X1)
+  . = MAX(., 0xa29c0);
+  *(.text.unlikely.jit_set_nz)
+  . = MAX(., 0xa2a40);
+  *(.text.unlikely.jit816_flush)
+  . = MAX(., 0xa3d60);
+  *(.text.blue_yield)
+  . = MAX(., 0xa3da0);
+  *(.text.interp_bridge_in_lle_scheduler)
+  . = MAX(., 0xa3de0);
+  *(.text.sbrk)
+  . = MAX(., 0xa3f40);
+  *(.text.unlikely.jit_syncout_body)
+  . = MAX(., 0xa4020);
   *(.text.unlikely.bridge_port_poll_failed)
-  . = MAX(., 0xb1c40);
-  *(.text.spc_dbt_flush)
-  . = MAX(., 0xb1d60);
+  . = MAX(., 0xa40a0);
+  *(.text.unlikely.jit_syncin)
+  . = MAX(., 0xa4120);
+  *(.text.BufferScrollingTiles_Layer2_VerticalLevel_M0X0)
+  . = MAX(., 0xa4160);
+  *(.text.cpu_write_longx16)
+  . = MAX(., 0xa41a0);
+  *(.text.ProcessNormalSprites_GetNormalSpriteOAMIndexAndDecrementTimers_M0X0)
+  . = MAX(., 0xa41e0);
+  *(.text.CheckNormalSpriteLevelColl_Ceiling_M1X1)
+  . = MAX(., 0xa4220);
+  *(.text.CheckIfNormalSpriteOffScreen_M1X1)
+  . = MAX(., 0xa4260);
+  *(.text.BufferScrollingTiles_Layer2_Main_M0X1)
+  . = MAX(., 0xa42a0);
+  *(.text.SubOffscreen_Bank01_01AC33_M1X1)
+  . = MAX(., 0xa42e0);
+  *(.text.SprXXX_Generic_SpriteLockedPath_018B03_M1X1)
+  . = MAX(., 0xa4320);
+  *(.text.__onCriticalException)
+  . = MAX(., 0xa43c0);
+  *(.text.dp_word)
+  . = MAX(., 0xa44a0);
+  *(.text.Spr01A_ClassicPiranhaPlant_M1X1)
+  . = MAX(., 0xa44e0);
+  *(.text.UpdateNormalSpritePosition_Y_M1X1)
+  . = MAX(., 0xa4520);
+  *(.text.SpawnSpinJumpStars_07FC47_M1X1)
+  . = MAX(., 0xa4560);
+  *(.text.GameMode1B_EndingCinema_Bank0C_M0X1)
+  . = MAX(., 0xa45a0);
+  *(.text.apu_echo_cache_drop)
+  . = MAX(., 0xa45e0);
+  *(.text.apu_dspReadSlow)
+  . = MAX(., 0xa47a0);
+  *(.text.SpawnSpinJumpStars_M1X1)
+  . = MAX(., 0xa47e0);
+  *(.text.ChangeNormalSpriteDirection_CheckIfTouchingWall_M1X1)
+  . = MAX(., 0xa4820);
+  *(.text.SetNormalSpriteAnimationFrame_M1X1)
+  . = MAX(., 0xa4860);
+  *(.text.SprXXX_Generic_018B43_M1X1)
+  . = MAX(., 0xa48a0);
+  *(.text.SetFacingDirectionBasedOnSpeed_M1X0)
+  . = MAX(., 0xa48e0);
+  *(.text.SetNormalSpriteYSpeedBasedOnSlope_M1X1)
+  . = MAX(., 0xa4920);
+  *(.text.GenericGFXRtDraw2Tiles16x16sStacked_Sub_M1X1)
+  . = MAX(., 0xa4960);
+  *(.text.li)
+  . = MAX(., 0xa4a60);
+  *(.text.SprXXX_Generic_Init_MakeSpriteFacePlayer_M0X1)
+  . = MAX(., 0xa4aa0);
+  *(.text.SprStatus03_Smushed_M1X1)
+  . = MAX(., 0xa4ae0);
+  *(.text.InitializeNormalSpriteRAMTables_M1X0)
+  . = MAX(., 0xa4b20);
+  *(.text.GivePoints_M1X1)
+  . = MAX(., 0xa4b60);
+  *(.text.CheckPlayerToNormalSpriteColl_01AA42_M1X1)
+  . = MAX(., 0xa4ba0);
+  *(.text.CheckAvailableScoreSpriteSlot_M1X1)
+  . = MAX(., 0xa4be0);
+  *(.text.SubOffscreen_Bank01_Entry4_M1X0)
+  . = MAX(., 0xa4c20);
+  *(.text.CheckPlayerToNormalSpriteColl_01A8D8_M1X1)
+  . = MAX(., 0xa4c60);
+  *(.text.GetRand_M1X1)
+  . = MAX(., 0xa4ca0);
+  *(.text.GetRand_01AD07_M1X0)
+  . = MAX(., 0xa4ce0);
+  *(.text.CheckPlayerPositionRelativeToSprite_Bank01_X_M0X1)
+  . = MAX(., 0xa4d20);
+  *(.text.Spr0C0_SinkingLavaPlatform_Init_M0X0)
+  . = MAX(., 0xa4d60);
+  *(.text.SpawnContactEffectFromSide_M1X1)
+  . = MAX(., 0xa4da0);
+  *(.text.GetPlayerLevelCollisionMap16ID_Entry2_F461_M1X1)
+  . = MAX(., 0xa4de0);
+  *(.text.InitializeNormalSpriteRAMTables_PropertyTables_M0X1)
+  . = MAX(., 0xa4e20);
+  *(.text.apu_echo_read_uncached)
+  . = MAX(., 0xa4e60);
+  *(.text.apu_yellow_wait)
+  . = MAX(., 0xa4f60);
+  *(.text.InitializeNormalSpriteRAMTables_YXPPCCCTAndPropertyTables_M1X0)
+  . = MAX(., 0xa4fa0);
+  *(.text.auto_01_A924_M1X1)
+  . = MAX(., 0xa4fe0);
+  *(.text.InitializeNormalSpriteRAMTables_YXPPCCCTAndPropertyTables_M1X1)
+  . = MAX(., 0xa5020);
+  *(.text.sub_019330_M1X0)
+  . = MAX(., 0xa5060);
+  *(.text.Spr0DE_Load5Eeries_M1X1)
+  . = MAX(., 0xa50a0);
+  *(.text.HandleNormalSpriteLevelColl_01928E_M1X1)
+  . = MAX(., 0xa50e0);
+  *(.text.BoostMarioSpeed_M1X1)
+  . = MAX(., 0xa5120);
+  *(.text.default_load)
+  . = MAX(., 0xa5160);
+  *(.text.interp816_adrAbx.constprop.0)
+  . = MAX(., 0xa5240);
   *(.text.spc_dbt_code_written)
+  . = MAX(., 0xa52c0);
+  *(.text.spc_dbt_flush)
 }
