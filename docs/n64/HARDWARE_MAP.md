@@ -75,7 +75,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 | $4207-$420A H/V timer targets | When the IRQ fires | X | exact, generic path | Control; recompute the next event |
 | $420B MDMAEN | Starts general DMA | B + X | exact, generic path, a byte at a time | Section 4 |
 | $420C HDMAEN | Arms HDMA channels for the frame | X | exact, generic path | Section 4 |
-| $420D MEMSEL | FastROM access speed | L | no handler in the register file (the write is dropped); access speed comes from the CPU core's region table | Confirm the core charges FastROM regions at 6 master clocks when the bit is set; otherwise FastROM games run their code at SlowROM time |
+| $420D MEMSEL | FastROM access speed | L | native: `WriteReg` (the layer above the register file, which every path's `cpu_write8` goes through) keeps the bit in `g_memsel`; the interpreter's region speed, the compiled code's charge (`g_code_speed`) and the JIT (which drops its blocks when the bit changes) all follow it (checked 2026-11-30 by reading the code; Joe & Mac 2, Pitfall and Tetris Attack declare FastROM in their headers, but the write itself has not been logged in a run) | Stay in the block (the JIT must still drop its blocks) |
 | $4210 RDNMI | NMI flag, cleared on read | T | exact, generic path | Derive from the beam clock; stay in the block |
 | $4211 TIMEUP | IRQ flag, cleared on read | T | exact, generic path | Same |
 | $4212 HVBJOY | vblank, hblank, auto-joypad busy | T | exact, generic path | Same; the most polled register in boot and wait loops |
