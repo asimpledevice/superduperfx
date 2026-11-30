@@ -46,7 +46,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 | Emulation mode (E=1) | Interpreter only | - | exact, interpreted | Fine unless a game lives there; count it |
 | Decimal mode | In the flag model (D kept in P) | - | native | - |
 | Flags | Lazy N/Z, C and V in FPU registers | - | native | Dead-flag elimination (deferred) |
-| Block moves (MVN/MVP) | not audited | B | not audited | Should be one copy with the cycle charge, like DMA |
+| Block moves (MVN/MVP) | Interpreter only: one byte an execution, the instruction repeating itself (`pc -= 3`); the lean loop takes a trip a byte | B | exact, a byte at a time | One copy with the cycle charge, like DMA, when no interrupt falls inside; count its use first |
 | WAI, STP | Wait detector and replay skip idle time exactly | A | native | - |
 | Cycle timing (6/8/12 master clocks an access) | Charged per instruction; the beam and SPC run from it | - | native | - |
 | NMI | Scheduled at the beam's vblank edge | A | native | - |
@@ -60,7 +60,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 |---|---|---|---|---|
 | WRAM, 128 KB | RDRAM; inline loads and stores from blocks | - | native | Unpinned in the data cache (first pages share positions with other hot data) |
 | Cartridge ROM (LoROM, HiROM, mirrors) | Cart ROM through a TLB-paged window (`ROMPAGING`) or linked in | - | native | - |
-| Save RAM | not audited | - | not audited | Which N64 save type backs it, and whether it is written back at all |
+| Save RAM | A block of RDRAM (`cart->ram`); nothing in `n64/src` writes it to a save device | - | **gap**: saves are lost at power-off | Owner decision: which N64 save type (SRAM 32 KB fits most carts; FlashRAM 128 KB the rest), then write-back on change |
 | Open bus | Last bus value kept by the CPU core | T | exact, generic path | Only matters for reads of unmapped addresses |
 | WRAM port ($2180-$2183) | Generic bus function | L / B | exact, generic path | Inline; as a DMA target, one copy |
 
@@ -75,7 +75,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 | $4207-$420A H/V timer targets | When the IRQ fires | X | exact, generic path | Control; recompute the next event |
 | $420B MDMAEN | Starts general DMA | B + X | exact, generic path, a byte at a time | Section 4 |
 | $420C HDMAEN | Arms HDMA channels for the frame | X | exact, generic path | Section 4 |
-| $420D MEMSEL | FastROM access speed | L | not audited | Affects the cycle charge only |
+| $420D MEMSEL | FastROM access speed | L | no handler in the register file (the write is dropped); access speed comes from the CPU core's region table | Confirm the core charges FastROM regions at 6 master clocks when the bit is set; otherwise FastROM games run their code at SlowROM time |
 | $4210 RDNMI | NMI flag, cleared on read | T | exact, generic path | Derive from the beam clock; stay in the block |
 | $4211 TIMEUP | IRQ flag, cleared on read | T | exact, generic path | Same |
 | $4212 HVBJOY | vblank, hblank, auto-joypad busy | T | exact, generic path | Same; the most polled register in boot and wait loops |
@@ -135,7 +135,8 @@ missing is that the CPU side does not know these are latches.
 | Direct colour | Mode 7 and mode 3 native; mode 4 with a non-zero palette number is a software line | partial | - |
 | Hi-res (modes 5, 6), pseudo-hires | 256-wide picture; pseudo-hires ignored, as the reference renderer does | partial by decision | Revisit only if a title needs 512 columns |
 | Interlace, sprite interlace | Field rows in modes 5 and 6; sprites from planes | partial | - |
-| Overscan (239 lines), PAL timing | not audited | not audited | - |
+| Overscan (239 lines) | `ppu_checkOverscan` latches it per frame in the reference PPU; the RDP path not checked | partial | Check the RDP picture on an overscan frame (test ROM) |
+| PAL timing (312 lines, 50 Hz) | none: 262 lines is a constant in the beam code | **gap** (NTSC only) | Out of scope unless a PAL-only title is wanted |
 | Brightness | RDP combiner | native | - |
 
 ## 7. Sound
@@ -156,7 +157,7 @@ missing is that the CPU side does not know these are latches.
 
 | SNES feature | N64 counterpart | Status | Left to do |
 |---|---|---|---|
-| Auto-read pads | N64 controller state mapped once a frame | not audited | Confirm the busy flag's timing against $4212 |
+| Auto-read pads | N64 pad polled once a frame (`joypad_poll`), mapped to the SNES buttons; the busy flag runs 4224 master clocks from the vblank edge, as on hardware | native | - |
 | Manual serial read | Generic path | exact, generic path | - |
 | Multitap, mouse, Super Scope | not audited | not audited | Out of scope until a title needs one |
 
