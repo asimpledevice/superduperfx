@@ -3940,11 +3940,37 @@ void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
   static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
   const uint8_t *const off = kOff[mode & 7];
   const uint32_t base = g_ppu_reg_writes;
-  for (uint32_t k = 0; k < n; k++, a += (uint32_t)step) {
-    const uint8_t adr = (uint8_t)(bAdr + off[(offIndex + k) & 3]);
-    const uint8_t v = ram ? ram[a & 0xffff] : cart_read(cart, bank, (uint16_t)a);
-    ppu_writeData(ppu, adr, v);
+#define DMA_SRC(x) (ram ? ram[(x) & 0xffff] : cart_read(cart, bank, (uint16_t)(x)))
+  uint32_t k = 0;
+  /* The two shapes games use every frame, a word at a time (what the byte
+   * writes below do to the same state, pair by pair; ppu_writeData is some
+   * 70 instructions a byte). Anything else, and what is left of these, goes
+   * a byte at a time. */
+  if (bAdr == 0x18 && (mode & 7) == 1 && !(offIndex & 3) && ppu->vramRemapMode == 0 &&
+      ppu->vramIncrementOnHigh && !g_ws_shadow_any) {
+    /* VMDATAL then VMDATAH, stepping after the high byte, no remap. */
+    for (; k + 2 <= n; k += 2, a += 2u * (uint32_t)step) {
+      const uint16_t p = ppu->vramPointer;
+      ppu->vram[p & 0x7fff] = (uint16_t)(DMA_SRC(a) | DMA_SRC(a + (uint32_t)step) << 8);
+      ppu_markVramDirty(ppu, p);
+      ppu->vramPointer = (uint16_t)(p + ppu->vramIncrement);
+    }
+    ppu->vramWriteCount += k;
+  } else if (bAdr == 0x04 && !off[1] && !off[2] && !off[3]) {
+    /* OAMDATA: whole words of the low table. */
+    for (; k + 2 <= n && !ppu->oamInHigh && !ppu->oamSecondWrite; k += 2, a += 2u * (uint32_t)step) {
+      const uint8_t lo = DMA_SRC(a);
+      ppu->oamBuffer = lo;
+      ppu->oam[ppu->oamAdr++] = (uint16_t)(lo | DMA_SRC(a + (uint32_t)step) << 8);
+      ppu->oamWriteCount++;
+      if (ppu->oamAdr == 0) ppu->oamInHigh = true;
+    }
   }
+  for (; k < n; k++, a += (uint32_t)step) {
+    const uint8_t adr = (uint8_t)(bAdr + off[(offIndex + k) & 3]);
+    ppu_writeData(ppu, adr, DMA_SRC(a));
+  }
+#undef DMA_SRC
   for (uint32_t k = n > 4 ? n - 4 : 0; k < n; k++)
     g_ppu_reg_stamp[(uint8_t)(bAdr + off[(offIndex + k) & 3]) & 0x3f] = base + k + 1;
   g_ppu_reg_writes = base + n;
