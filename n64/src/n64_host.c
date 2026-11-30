@@ -1140,6 +1140,19 @@ static int host_main(void) {
         n64_platform_log("[state] frame %lu wram %08lx aram %08lx dsp-out %08lx (%lu samples)\n",
                          (unsigned long)frame, (unsigned long)h, (unsigned long)ha,
                          (unsigned long)s_out_hash, (unsigned long)s_out_pos);
+        { /* Video memory and the data ports' state: what a DMA leaves behind. */
+          uint32_t hv = 2166136261u, ho = 2166136261u, hc = 2166136261u;
+          const Ppu *const pp = g_ppu;
+          for (int i = 0; i < 0x8000; ++i) hv = (hv ^ pp->vram[i]) * 16777619u;
+          for (int i = 0; i < 0x100; ++i) ho = (ho ^ pp->oam[i]) * 16777619u;
+          for (int i = 0; i < 0x20; ++i) ho = (ho ^ pp->highOam[i]) * 16777619u;
+          for (int i = 0; i < 0x100; ++i) hc = (hc ^ pp->cgram[i]) * 16777619u;
+          n64_platform_log("[ppumem] frame %lu vram %08lx oam %08lx cgram %08lx ports %04x %04x %02x%d%02x %02x%d%d%02x counts %lu %lu %lu\n",
+                           (unsigned long)frame, (unsigned long)hv, (unsigned long)ho, (unsigned long)hc,
+                           pp->vramPointer, pp->vramReadBuffer, pp->cgramPointer, pp->cgramSecondWrite, pp->cgramBuffer,
+                           pp->oamAdr, pp->oamInHigh, pp->oamSecondWrite, pp->oamBuffer,
+                           (unsigned long)pp->vramWriteCount, (unsigned long)pp->oamWriteCount, (unsigned long)pp->cgramWriteCount);
+        }
         n64_platform_log("[spctime] frame %lu cycles %lu samples %lu pc %04x\n", (unsigned long)frame,
                          (unsigned long)g_snes->apu->cycles, (unsigned long)s_out_pos,
                          g_snes->apu->spc->pc);
