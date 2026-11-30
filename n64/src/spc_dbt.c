@@ -368,9 +368,18 @@ static void emit_shared(void) {
   jal((void *)spc_dbt_edge);
   NOP();
   LW(T1, F_FLAG, SP);
+#ifdef SNESRECOMP_FE_EDGE_FLAG
+  ANDI(T2, V0, 1);
+  OR(T1, T1, T2);
+  SW(T1, F_FLAG, SP);
+  LW(T2, F_FE, SP);
+  SRL(T1, V0, 1);
+  OR(T1, T1, T2);
+#else
   OR(T1, T1, V0);
   SW(T1, F_FLAG, SP);
   ORI(T1, ZERO, 1);
+#endif
   SW(T1, F_FE, SP);
   LW(RBUD, F_T8, SP);
   LW(REDGE, F_T9, SP);

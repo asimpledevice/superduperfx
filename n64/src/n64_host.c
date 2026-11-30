@@ -1423,6 +1423,14 @@ static int host_main(void) {
     }
 #endif
     if (++frame % 60 == 0) {
+#ifdef N64_FE_PROF
+      { extern uint32_t g_fe_prof[8];
+        #define FEUS(t) ((unsigned long)((uint64_t)(t) * 64 / 3000 / 60))
+        n64_platform_log("[feprof] us a frame: dsp_fe_run %lu in all; echo catch-up %lu, the block's bytes %lu, on_read %lu, on_block %lu, envelope %lu, next event %lu; %lu decodes a frame\n",
+                         FEUS(g_fe_prof[5]), FEUS(g_fe_prof[0]), FEUS(g_fe_prof[1]), FEUS(g_fe_prof[2]), FEUS(g_fe_prof[3]),
+                         FEUS(g_fe_prof[4]), FEUS(g_fe_prof[6]), (unsigned long)(g_fe_prof[7] / 60));
+        memset(g_fe_prof, 0, sizeof g_fe_prof); }
+#endif
 #ifdef N64_APU_PORTSTAT
       { extern uint32_t g_apu_portstat[6];
         n64_platform_log("[portstat] 60 frames: SPC port reads %lu, writes %lu (%lu changing a port); catch-ups %lu, %lu master clocks each on average\n",

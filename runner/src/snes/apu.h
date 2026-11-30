@@ -192,8 +192,13 @@ struct Apu {
 #define APU_FE_EDGE(apu) ((apu)->dspEdges++)
 /* Before an SPC write to ARAM: the front end reads blocks at their sample,
  * so it must have processed every sample before this write. */
+#ifndef SNESRECOMP_FE_LAG
+#define SNESRECOMP_FE_LAG 0
+#endif
+#define APU_FE_DUE(apu) \
+  ((apu)->fe.next < (apu)->dspEdges && (apu)->dspEdges - (apu)->fe.next > (uint32_t)SNESRECOMP_FE_LAG)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) \
-  do { if ((apu)->feValid) dsp_fe_advance(&(apu)->fe, (apu)->dspEdges); } while (0)
+  do { if ((apu)->feValid && APU_FE_DUE(apu)) dsp_fe_run(&(apu)->fe, (apu)->dspEdges); } while (0)
 #if SNESRECOMP_ECHO_LOG
 /* Host diagnostic: SPC accesses to bytes the echo has written or the ring
  * region in use (apu.c). */
