@@ -562,20 +562,21 @@ void dma_hdma_pending_init_set(Dma* dma, uint8_t mask) {
  * dma_startDma; channels it does not take (and every channel from the
  * first such on, to keep their order) are left active for dma_cycle. The
  * transfer's guest time is charged by the caller before either path. */
+uint32_t g_dma_bulk_why[8];   /* why a channel was left: B bus, cartridge, registers, wrap, source */
 uint32_t g_dma_bulk_stat[2];   /* channels taken, channels left to dma_cycle */
 static bool dma_bulkChannel(Dma* dma, DmaChannel* c) {
   Snes *const snes = dma->snes;
   Cart *const cart = snes->cart;
-  if (c->fromB || !cart || dma_debug_enabled()) return false;
-  if (cart->type != CART_LOROM && cart->type != CART_HIROM) return false;
-  if (!ppu_dmaRunOk(c->bAdr, c->mode)) return false;
+  if (c->fromB || !cart || dma_debug_enabled()) { g_dma_bulk_why[0]++; return false; }
+  if (cart->type != CART_LOROM && cart->type != CART_HIROM) { g_dma_bulk_why[1]++; return false; }
+  if (!ppu_dmaRunOk(c->bAdr, c->mode)) { g_dma_bulk_why[2]++; return false; }
   const uint32_t n = c->size ? c->size : 0x10000u;
   /* The source's addresses, which must not wrap in the bank and must all
    * be work RAM, or all the cartridge's (reads without side effects). */
   const uint32_t first = c->aAdr;
   const int step = c->fixed ? 0 : c->decrement ? -1 : 1;
   const int64_t last = (int64_t)first + (int64_t)step * (int64_t)(n - 1);
-  if (last < 0 || last > 0xffff) return false;
+  if (last < 0 || last > 0xffff) { g_dma_bulk_why[3]++; return false; }
   const uint32_t lo = step < 0 ? (uint32_t)last : first, hi = step < 0 ? first : (uint32_t)last;
   const uint8_t bank = c->aBank;
   const uint8_t *ram = NULL;
@@ -583,7 +584,7 @@ static bool dma_bulkChannel(Dma* dma, DmaChannel* c) {
     ram = snes->ram + ((uint32_t)(bank & 1) << 16);
   } else if (bank < 0x40 || (bank >= 0x80 && bank < 0xc0)) {
     if (hi < 0x2000) ram = snes->ram;
-    else if (lo < 0x8000) return false;   /* registers, or a mix */
+    else if (lo < 0x8000) { g_dma_bulk_why[4]++; return false; }   /* registers, or a mix */
   }
   uint8_t buf[256];
   uint32_t done = 0, a = first;

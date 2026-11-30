@@ -1475,10 +1475,18 @@ static int host_main(void) {
 #endif
 #ifdef N64_DMA_STAT
       { extern uint32_t g_dma_stat[8];
-        n64_platform_log("[dmastat] a frame: bytes to VRAM %lu, OAM %lu, CGRAM %lu, WRAM %lu, other %lu in %lu transfers; %lu us\n",
+        n64_platform_log("[dmastat] a frame: bytes to VRAM %lu, OAM %lu, CGRAM %lu, WRAM %lu, other %lu in %lu transfers; %lu us, and %lu us charging their guest time before\n",
                          (unsigned long)(g_dma_stat[0] / 60), (unsigned long)(g_dma_stat[1] / 60), (unsigned long)(g_dma_stat[2] / 60),
                          (unsigned long)(g_dma_stat[3] / 60), (unsigned long)(g_dma_stat[4] / 60), (unsigned long)(g_dma_stat[5] / 60),
-                         (unsigned long)((uint64_t)g_dma_stat[6] * 1000000 / 46875000 / 60));
+                         (unsigned long)((uint64_t)g_dma_stat[6] * 1000000 / 46875000 / 60),
+                         (unsigned long)((uint64_t)g_dma_stat[7] * 1000000 / 46875000 / 60));
+#if SNESRECOMP_DMA_BULK
+        { extern uint32_t g_dma_bulk_stat[2], g_dma_bulk_why[8];
+          n64_platform_log("[dmastat] 60 frames: %lu channels as one run, %lu left to the byte loop (from the B bus %lu, cartridge type %lu, registers %lu, wraps %lu, source %lu)\n",
+                           (unsigned long)g_dma_bulk_stat[0], (unsigned long)g_dma_bulk_stat[1], (unsigned long)g_dma_bulk_why[0],
+                           (unsigned long)g_dma_bulk_why[1], (unsigned long)g_dma_bulk_why[2], (unsigned long)g_dma_bulk_why[3], (unsigned long)g_dma_bulk_why[4]);
+          g_dma_bulk_stat[0] = g_dma_bulk_stat[1] = 0; memset(g_dma_bulk_why, 0, sizeof g_dma_bulk_why); }
+#endif
         memset(g_dma_stat, 0, sizeof g_dma_stat); }
 #endif
 #ifdef N64_APU_PORTSTAT

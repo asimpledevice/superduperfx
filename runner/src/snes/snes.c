@@ -954,7 +954,13 @@ void snes_writeReg_raw(Snes* snes, uint16_t adr, uint8_t val) {
          * the beam itself installs its own (see snes.h). With no hook the
          * device layer advances its own beam, so snes.c needs no CpuState. */
         if (s_master_clock_charge_hook) {
+#ifdef N64_DMA_STAT
+          uint32_t ct0; __asm__ volatile("mfc0 %0, $9" : "=r"(ct0));
+#endif
           s_master_clock_charge_hook(snes, dma_master);
+#ifdef N64_DMA_STAT
+          { extern uint32_t g_dma_stat[8]; uint32_t ct1; __asm__ volatile("mfc0 %0, $9" : "=r"(ct1)); g_dma_stat[7] += ct1 - ct0; }
+#endif
         } else {
           while (dma_master) {
             uint32_t chunk = dma_master > 0xffffffffull
