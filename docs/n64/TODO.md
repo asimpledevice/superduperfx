@@ -431,6 +431,50 @@ rather than time. Not started: an emitter change (host tool) with the
 whole recompiled corpus to re-validate; SMW is the consumer (the other
 two games spend 1.4-2.4 ms a frame in compiled code).
 
+## DMA as one run (2026-11-30)
+
+`DMABULK=1` (`SNESRECOMP_DMA_BULK`; 0, the byte-at-a-time path, is still
+the default until Pitfall is hash-checked). See docs/n64/HARDWARE_MAP.md
+section 4.
+
+General DMA cost 7.5 ms a frame in Super Mario World (about 1,560 bytes:
+1,000 to VRAM, 544 to OAM, 20 to CGRAM) and 2.4-5.3 ms in Joe & Mac 2,
+about 450 CPU cycles a byte (`-DN64_DMA_STAT`, `[dmastat]`): four
+`dma_cycle` calls, a bus read through the address decoder and a full PPU
+register write for each byte, though the transfer's guest time is charged
+in one step before it.
+
+`dma_bulk` takes a channel from work RAM or a plain cartridge to OAMDATA,
+VMDATAL/H or CGDATA. The VMDATAL/VMDATAH pair without remap and whole
+words of the low OAM table go a word at a time; other shapes and leftovers
+go through `ppu_writeData`, the code `ppu_write_raw` uses for those ports
+(about 70 instructions a byte). Other transfers are left to `dma_cycle`.
+
+| ms a frame (plain builds) | reference | DMABULK=1 |
+|---|---|---|
+| Super Mario World (900-1560) | 52.41 | 46.20 |
+| Joe & Mac 2 (1300-2620) | 37.96 | 35.35 |
+| Pitfall play (840-1680) | 37.16 | 34.20 |
+| Pitfall later play (2160-4000) | 48.51 | 45.28 |
+| Pitfall loading (four samples) | 222 226 259 308 | 222 227 259 308 |
+
+Exact against the reference on SMW (33 states) and Joe & Mac 2 (46): WRAM,
+ARAM, S-DSP output marks, and `[ppumem]` (VRAM, OAM, CGRAM, the ports'
+address registers and latches, the write counters). Pitfall: not yet.
+
+Time inside DMA: SMW 7.5 -> 0.86 ms, with 1,456 of 1,508 bytes a frame a
+word at a time; the 32 bytes of high OAM are the only regular bytes on the
+slow loop. What the remaining 0.8 ms is has not been measured (a guess:
+the transfer's half-dozen functions out of the instruction cache each
+time). Two wrong guesses on the way, recorded so they are not made again:
+a stack buffer evicting PPU state (removing it changed nothing), and
+"15-30 instructions a byte" for the shared routine (it is about 70; the
+disassembly said so at once).
+
+Still to do: Pitfall's hash check, then the default; a host-side test of
+random channel set-ups through both paths; DMA to the work-RAM port
+(unused by the three games in these runs).
+
 ## SPC audit (2026-11-30)
 
 **The SPC ran two frames for each of the game's.** Per frame in SMW and
