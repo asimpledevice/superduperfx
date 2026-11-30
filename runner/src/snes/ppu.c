@@ -3966,6 +3966,15 @@ void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
       if (ppu->oamAdr == 0) ppu->oamInHigh = true;
     }
   }
+#ifdef N64_DMA_STAT   /* bytes a word at a time, bytes one at a time, and the first shapes that went one at a time */
+  { extern uint32_t g_dma_bulk_why[8]; extern void n64_platform_log(const char *fmt, ...);
+    static int shown;
+    g_dma_bulk_why[5] += k; g_dma_bulk_why[6] += n - k; g_dma_bulk_why[7] += ram ? 0 : n;
+    if (n - k > 8 && shown < 12) { shown++;
+      n64_platform_log("[dmastat] a byte at a time: %lu of %lu bytes to $21%02x mode %u (VMAIN high %d remap %u step %u; OAM high %d second %d) from %s\n",
+                       (unsigned long)(n - k), (unsigned long)n, bAdr, mode & 7, ppu->vramIncrementOnHigh, ppu->vramRemapMode,
+                       ppu->vramIncrement, ppu->oamInHigh, ppu->oamSecondWrite, ram ? "work RAM" : "the cartridge"); } }
+#endif
   for (; k < n; k++, a += (uint32_t)step) {
     const uint8_t adr = (uint8_t)(bAdr + off[(offIndex + k) & 3]);
     ppu_writeData(ppu, adr, DMA_SRC(a));

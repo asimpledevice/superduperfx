@@ -1485,6 +1485,8 @@ static int host_main(void) {
           n64_platform_log("[dmastat] 60 frames: %lu channels as one run, %lu left to the byte loop (from the B bus %lu, cartridge type %lu, registers %lu, wraps %lu, source %lu)\n",
                            (unsigned long)g_dma_bulk_stat[0], (unsigned long)g_dma_bulk_stat[1], (unsigned long)g_dma_bulk_why[0],
                            (unsigned long)g_dma_bulk_why[1], (unsigned long)g_dma_bulk_why[2], (unsigned long)g_dma_bulk_why[3], (unsigned long)g_dma_bulk_why[4]);
+          n64_platform_log("[dmastat] a frame: %lu bytes a word at a time, %lu a byte at a time; %lu read from the cartridge\n",
+                           (unsigned long)(g_dma_bulk_why[5] / 60), (unsigned long)(g_dma_bulk_why[6] / 60), (unsigned long)(g_dma_bulk_why[7] / 60));
           g_dma_bulk_stat[0] = g_dma_bulk_stat[1] = 0; memset(g_dma_bulk_why, 0, sizeof g_dma_bulk_why); }
 #endif
         memset(g_dma_stat, 0, sizeof g_dma_stat); }
