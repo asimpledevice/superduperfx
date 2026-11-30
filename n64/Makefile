@@ -317,9 +317,12 @@ N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
 JITDENSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
 # With the JIT, both exact and faster on all three test games: the wait
-# detector behind its one-word filter, and the SPC caught up every 16,384
-# master clocks once it has guest time (instead of every 1,024).
-N64_CFLAGS += -DSNESRECOMP_QUIESCENT_FILTER=1 -DSNESRECOMP_LLE_APU_FLUSH_READY=16384
+# detector behind its one-word filter, and the SPC caught up once a field
+# once it has guest time (APUFLUSH master clocks: more than a field's
+# 357,368, so only a port read and the frame's end catch it up; it was
+# 16,384, and 1,024 before that; state hashes are the same for each).
+APUFLUSH ?= 400000
+N64_CFLAGS += -DSNESRECOMP_QUIESCENT_FILTER=1 -DSNESRECOMP_LLE_APU_FLUSH_READY=$(APUFLUSH)
 endif
 # PORTPOLL=1: a loop that polls a sound port is replayed like a stable wait
 # while the port keeps its value (SNESRECOMP_PORT_POLL_REPLAY,

@@ -842,6 +842,23 @@ bool RtlRunFrame(uint32 inputs) {
   g_fp_max_frame = (uint64_t)snes_frame_counter;
 #endif
 
+  /* The bridge's pending SPC time belongs to the frame that is ending: bring
+   * the SPC up to it before the frame number moves. Guest time is the frame
+   * number plus the clocks since the frame began (rtl_apu_guest_cycle_at);
+   * flushed after the increment, the same clocks were counted from the next
+   * frame's number, a whole frame ahead. The SPC then stood a frame past
+   * every port write of the following frame, each such write re-anchored
+   * guest time there (apu_schedulePortWrite), and a game that writes a port
+   * every frame ran its SPC two frames for each one of its own (measured on
+   * the N64: 34,154 SPC cycles a frame in Super Mario World and Joe & Mac 2,
+   * against 17,088). SNESRECOMP_APU_FLUSH_AFTER_FRAME=1 keeps the old order. */
+#ifndef SNESRECOMP_APU_FLUSH_AFTER_FRAME
+#define SNESRECOMP_APU_FLUSH_AFTER_FRAME 0
+#endif
+  if (!SNESRECOMP_APU_FLUSH_AFTER_FRAME && !g_rtl_speculative_frame) {
+    extern void interp_bridge_flush_apu_pending(void);
+    interp_bridge_flush_apu_pending();
+  }
   snes_frame_counter++;
   Tier2CoverageTick(snes_frame_counter);
   /* Every runner client gets the same guest-frame/APU coupling. Presentation
@@ -860,8 +877,10 @@ bool RtlRunFrame(uint32 inputs) {
    * frames in 1,200. Not running it is both the correct answer and the
    * cheaper one -- the audio from those frames was discarded regardless. */
   if (!g_rtl_speculative_frame) {
-    extern void interp_bridge_flush_apu_pending(void);
-    interp_bridge_flush_apu_pending();
+    if (SNESRECOMP_APU_FLUSH_AFTER_FRAME) {
+      extern void interp_bridge_flush_apu_pending(void);
+      interp_bridge_flush_apu_pending();
+    }
     rtl_sync_apu_frame_boundary();
   }
 

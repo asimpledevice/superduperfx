@@ -57,6 +57,7 @@
 #endif
 #endif
 #ifdef N64_APU_PORTSTAT
+uint32_t g_frame_clk[3];
 uint32_t g_apu_portstat[6];
 #endif
 static N64PpuFrame *s_rdp_frame;
@@ -718,7 +719,15 @@ static int host_main(void) {
 #if N64_CODE_CACHE
     recomp_cache_poll();   /* background code-cache load (nothing to do without one) */
 #endif
+#ifdef N64_APU_PORTSTAT
+    { extern uint64_t g_master_cycles; extern uint32_t g_frame_clk[3];
+      const uint64_t m0 = g_master_cycles, a0 = g_snes->apu->portClock;
+      RtlRunFrame(inputs);
+      g_frame_clk[0] += (uint32_t)(g_master_cycles - m0); g_frame_clk[1] += (uint32_t)(g_snes->apu->portClock - a0);
+      g_frame_clk[2] += (uint32_t)(g_snes->vPos); }
+#else
     RtlRunFrame(inputs);
+#endif
     HOST_WHERE(0x02);
     uint64_t t1 = n64_platform_time_us();
     n64_platform_set_phase(N64_PHASE_PRESENT);
@@ -1420,6 +1429,10 @@ static int host_main(void) {
                          (unsigned long)g_apu_portstat[0], (unsigned long)g_apu_portstat[1], (unsigned long)g_apu_portstat[2],
                          (unsigned long)g_apu_portstat[3], (unsigned long)(g_apu_portstat[3] ? g_apu_portstat[4] / g_apu_portstat[3] : 0));
         memset(g_apu_portstat, 0, sizeof g_apu_portstat); }
+      { extern uint32_t g_frame_clk[3];
+        n64_platform_log("[frameclk] a frame: %lu master clocks (a field is 357368), %lu SPC cycles (17088)\n",
+                         (unsigned long)(g_frame_clk[0] / 60), (unsigned long)(g_frame_clk[1] / 60));
+        memset(g_frame_clk, 0, sizeof g_frame_clk); }
 #if SNESRECOMP_PORT_POLL_REPLAY
       { extern uint32_t g_port_replay_stat[5];
         n64_platform_log("[portpoll] 60 frames: laps recorded %lu, replays begun %lu, steps replayed %lu, left for a changed port %lu, otherwise %lu\n",

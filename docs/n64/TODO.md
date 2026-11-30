@@ -431,6 +431,51 @@ rather than time. Not started: an emitter change (host tool) with the
 whole recompiled corpus to re-validate; SMW is the consumer (the other
 two games spend 1.4-2.4 ms a frame in compiled code).
 
+## SPC audit (2026-11-30)
+
+**The SPC ran two frames for each of the game's.** Per frame in SMW and
+Joe & Mac 2: 357,368 master clocks (one field) and 34,154 SPC cycles, where
+a field holds 17,088. `RtlRunFrame` counted the frame, then flushed the
+bridge's pending SPC time: guest time is the frame number plus the clocks
+since the frame began, so those clocks were counted from the next frame's
+number, a frame ahead. The SPC then stood a frame past every port write of
+the following frame, each of which re-anchored guest time to where the SPC
+was (`apu_schedulePortWrite`: `[spcanchor]` showed one re-anchor a frame, of
+17,067 cycles), so a game that writes a port every frame ran its SPC at
+twice the 65816's rate; one that seldom does (Pitfall in play) ran it at
+the right rate, a frame early. The flush now comes before the frame number
+moves (`SNESRECOMP_APU_FLUSH_AFTER_FRAME=1` keeps the old order): 1,025,280
+SPC cycles in every 60 frames in all three games, Pitfall's loading scene
+included (it ran 1.9M), and no re-anchors. **This changes what is heard:**
+music in SMW and Joe & Mac 2 played at twice its tempo relative to the game
+and now plays in step with it.
+
+Then the catch-up interval: with the SPC no longer ahead, catching it up
+every 16,384 master clocks was 22 runs a frame, each a change of working set.
+`APUFLUSH=400000` (more than a field) leaves the port reads and the frame's
+end; the state hashes are the same as with 16,384 in all three games (SMW
+29 frames, Joe & Mac 2 59, Pitfall 97 to frame 5760).
+
+| ms a frame (ares) | before | flush before the count | and once a field |
+|---|---|---|---|
+| SMW | 61.4 | 52.7 | 52.5 |
+| Joe & Mac 2 | 47.8 | 39.1 | 38.0 |
+| Pitfall, play | 35.8 | 38.1 | 37.2 |
+| Pitfall, loading (two bins) | 244 / 228 | 224 / 228 | 222 / 226 |
+
+Pitfall's play is 1.4 ms slower than with the SPC a frame early: its port
+reads then found the answer already there and now wait for it, as the
+console does.
+
+**What the sound side costs now** (PC samples of the CPU phase, 40 frames
+of play): Joe & Mac 2 34% of the phase (about 9 ms), SMW 23% (about 10 ms).
+Of the sound side: the SPC's translated code 40% / 32%, the DSP front end
+(`dsp_fe_run`) 24% / 23%, the run loop (`apu_runCycles_native`) 5% / 7%,
+interpreted SPC instructions 2% / 5%, and the rest in pieces of 1 to 4%
+(the translator's edge and front-end tests, port and RAM access functions,
+timers). The translated code is about 0.7 us an SPC instruction, some 65
+host cycles: the next thing to look at, with the front end's 2.2 ms.
+
 ## Where the 65816's time is now, and the port handshake (2026-11-29)
 
 Measured with `-DN64_TIME_CATS -DN64_INTERP_REPORT -DN64_JIT_EXITS
