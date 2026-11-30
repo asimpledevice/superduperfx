@@ -897,11 +897,11 @@ static int host_main(void) {
 #ifdef N64_TIME_CATS
     { /* Exclusive time by category over the frame (time_cats.h), in us. */
       extern uint64_t g_tcat_acc[];
-      static uint64_t s_tc_sum[7];
+      static uint64_t s_tc_sum[TCAT_N];
       static uint32_t s_tc_it, s_tc_op;
       static uint32_t s_tc_frames;
       (void)tcat_enter(TCAT_OTHER);
-      for (int k = 0; k < 7; k++) { s_tc_sum[k] += g_tcat_acc[k]; g_tcat_acc[k] = 0; }
+      for (int k = 0; k < TCAT_N; k++) { s_tc_sum[k] += g_tcat_acc[k]; g_tcat_acc[k] = 0; }
       s_tc_it += g_tcat_iters; s_tc_op += g_tcat_ops; g_tcat_iters = g_tcat_ops = 0;
       { extern unsigned long long g_interp_bridge_bounces; static unsigned long long s_b0;
         if (frame >= 360 && s_tc_frames == 59)
@@ -997,9 +997,12 @@ static int host_main(void) {
                          (unsigned long)(s_tc_sum[5] * 8 / 375 / 60), (unsigned long)(s_tc_sum[0] * 8 / 375 / 60),
                          (unsigned long)(s_tc_sum[6] * 8 / 375 / 60), (unsigned long)(s_tc_op / 60),
                          (unsigned long)(s_tc_it / 60));
+        n64_platform_log("[tcat2] frame %lu, per frame: big loop %lu us, wait replay %lu us, lean loop %lu us\n", (unsigned long)frame,
+                         (unsigned long)(s_tc_sum[1] * 8 / 375 / 60), (unsigned long)(s_tc_sum[TCAT_REPLAY] * 8 / 375 / 60),
+                         (unsigned long)(s_tc_sum[TCAT_LEAN] * 8 / 375 / 60));
 #ifdef N64_TIME_SWITCHES
         { /* Moves between categories per frame (time_cats.h), most frequent first. */
-          static const char *const nm[TCAT_N] = { "other", "interp", "compiled", "spc", "io", "beam", "opcode" };
+          static const char *const nm[TCAT_N] = { "other", "interp", "compiled", "spc", "io", "beam", "opcode", "replay", "lean" };
           for (int n = 0; n < 12; n++) {
             int bf = 0, bt = 1;
             for (int f = 0; f < TCAT_N; f++)
@@ -1015,7 +1018,7 @@ static int host_main(void) {
 #endif
         s_tc_frames = 0;
       }
-      if (s_tc_frames == 0) { for (int k = 0; k < 7; k++) s_tc_sum[k] = 0; s_tc_it = s_tc_op = 0; }
+      if (s_tc_frames == 0) { for (int k = 0; k < TCAT_N; k++) s_tc_sum[k] = 0; s_tc_it = s_tc_op = 0; }
     }
 #endif
     if (frame < 8 || frame % 50 == 0)

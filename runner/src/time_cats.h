@@ -8,7 +8,8 @@
  * code calls compiled bodies, which call I/O registers, which run the SPC,
  * and so on; each instant is charged to the innermost one. */
 #include <stdint.h>
-enum { TCAT_OTHER, TCAT_INTERP, TCAT_COMPILED, TCAT_APU, TCAT_IO, TCAT_BEAM, TCAT_OPCODE, TCAT_N };
+/* (REPLAY: a stable wait or port poll replayed; LEAN: the lean loop between blocks. Both were INTERP until 2026-11-30.) */
+enum { TCAT_OTHER, TCAT_INTERP, TCAT_COMPILED, TCAT_APU, TCAT_IO, TCAT_BEAM, TCAT_OPCODE, TCAT_REPLAY, TCAT_LEAN, TCAT_N };
 extern uint32_t g_tcat_iters, g_tcat_ops;   /* (interpreter loop iterations, opcodes) */
 #ifdef N64_TIME_CATS
 extern uint32_t g_tcat_cur, g_tcat_t;

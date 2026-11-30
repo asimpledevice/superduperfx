@@ -3840,12 +3840,14 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     if (hi == 8) s_port_heads[s_port_head_next++ & 7u] = pc_before;
                 }
 #endif
+                const uint32_t tcat_wr = tcat_enter(TCAT_REPLAY);
                 const int _wr = bridge_wait_replay(
                     cpu, &in, wr_lap, wr_n, idle_cost, wr_first, steps, step_cap, apu_flush_thresh,
                     apu_batch_always || rtl_apu_extended_frame_timing() ||
                     !interp_bridge_use_absolute_apu_timeline(
                         rtl_apu_frame_timeline_active(),
                         g_snes && cart_has_sa1(g_snes->cart), false), wr_port, &wr_done);
+                tcat_leave(tcat_wr);
                 if (_wr == BRIDGE_COLD_RETURN_1) return 1;
 #if SNESRECOMP_PORT_POLL_REPLAY
                 if (_wr == BRIDGE_COLD_CONTINUE) {
@@ -4887,7 +4889,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             la.out_landing = out_landing;
             la.ret_limit = (yield_pc || stop_on_rti) ? 0xFFFFFFFFu : (uint32_t)s_enter;
             la.tail_frames = tail_frames; la.tail_n = &tail_n;
-            bridge_lean_run(cpu, &in, &la);
+            { const uint32_t tcat_ln = tcat_enter(TCAT_LEAN);
+              bridge_lean_run(cpu, &in, &la);
+              tcat_leave(tcat_ln); }
             steps = la.steps; q_prev_pc = la.q_prev_pc;
             progress_write_epoch = la.progress_write_epoch;
             progress_dynamic_epoch = la.progress_dynamic_epoch;
