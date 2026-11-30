@@ -495,6 +495,23 @@ end is worth at most ~0.8 ms here. An exact version (lag only while stores
 avoid the pages the front end reads; off when echo writes overlap sample
 data) is designed but not built: the bound is small for its risk.
 
+**Follow-up results (same day).**
+- One copy of each BRR block (`SNESRECOMP_FE_BLOCK_COPY=1` is the old
+  path): exact (states and S-DSP marks: JM2 25/11, SMW 29/13; Pitfall not
+  run), SMW 52.51 -> 52.41 ms, JM2 38.02 -> 37.96, Pitfall unchanged. The
+  front end's cost is cold caches at entry, not the copies.
+- Keeping $F2/$F3 accesses inside a block: rejected unbuilt. JM2 makes ~70
+  DSP writes a frame; the saved exits are ~0.05 ms.
+- The next-event division: left. A reciprocal needs 4 more bytes a voice,
+  which moves the Apu's pinned data-cache positions, for ~0.06 ms.
+- Layout retrained on the post-fix traces (seed 6; simulated misses SMW
+  -1%, Pitfall play -33%, loading -6%, JM2 held out -8%): reverted.
+  Measured SMW 52.41 -> 52.33, JM2 37.96 -> 37.26, Pitfall loading 222/226
+  -> 219/222, but Pitfall play 37.16 -> 37.56 (frames 840-1680), against
+  the simulator's prediction. One run each; the Pitfall difference is the
+  size of the wobble seen before between layouts, so the simulator is not
+  seeing what costs Pitfall play its time (likely data, not code).
+
 ## Where the 65816's time is now, and the port handshake (2026-11-29)
 
 Measured with `-DN64_TIME_CATS -DN64_INTERP_REPORT -DN64_JIT_EXITS
