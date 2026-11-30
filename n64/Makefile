@@ -329,6 +329,11 @@ endif
 # interp_bridge.c; the default); 0 steps every poll (the reference).
 PORTPOLL ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_POLL_REPLAY=$(PORTPOLL)
+# DMABULK=1: a general DMA to the PPU's data ports (VRAM, OAM, CGRAM) from
+# work RAM or a plain cartridge runs as one loop (dma_bulk, ppu_dmaRun);
+# 0 is the byte-at-a-time reference.
+DMABULK ?= 0
+N64_CFLAGS += -DSNESRECOMP_DMA_BULK=$(DMABULK)
 INTERPREGS ?= 0
 N64_CFLAGS += -DSNESRECOMP_INTERP_REGS=$(INTERPREGS)
 ifeq ($(INTERPREGS),1)

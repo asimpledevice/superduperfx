@@ -602,6 +602,9 @@ void ppu_sec_read(double *eval, double *line, double *bg, double *spr,
                   double *compose, double *hdma);
 uint8_t ppu_read(Ppu* ppu, uint8_t adr);
 void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val);
+/* SNESRECOMP_DMA_BULK: a DMA to the data ports as one run (ppu.c). */
+bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode);
+void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex, const uint8_t *src, uint32_t n);
 #ifdef N64_TIME_CATS
 uint8_t ppu_read_raw(Ppu* ppu, uint8_t adr);
 void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val);

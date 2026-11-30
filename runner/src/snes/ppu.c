@@ -3831,6 +3831,116 @@ int ppu_rasterDebugDump(char *out, int cap) {
 uint32_t g_ppu_reg_writes = 1;
 uint32_t g_ppu_reg_stamp[0x40];
 
+/* The four data ports (OAMDATA, VMDATAL/H, CGDATA): what a write does to the
+ * PPU, for ppu_write_raw and for a DMA run alike (ppu_dmaRun). */
+static inline void ppu_writeData(Ppu* ppu, uint8_t adr, uint8_t val) {
+  switch(adr) {
+    case 0x04: {
+      if(ppu->oamInHigh) {
+        int hidx = ((ppu->oamAdr & 0xf) << 1) | ppu->oamSecondWrite;
+        ppu->highOam[hidx] = val;
+        ppu->oamWriteCount++;
+        debug_server_on_oam_write(1, (uint16_t)hidx, (uint16_t)val);
+        if(ppu->oamSecondWrite) {
+          ppu->oamAdr++;
+          if(ppu->oamAdr == 0) ppu->oamInHigh = false;
+        }
+      } else {
+        if(!ppu->oamSecondWrite) {
+          ppu->oamBuffer = val;
+        } else {
+          uint16_t widx = ppu->oamAdr;
+          uint16_t word = (uint16_t)((val << 8) | ppu->oamBuffer);
+          ppu->oam[ppu->oamAdr++] = word;
+          ppu->oamWriteCount++;
+          debug_server_on_oam_write(0, widx, word);
+          if(ppu->oamAdr == 0) ppu->oamInHigh = true;
+        }
+      }
+      ppu->oamSecondWrite = !ppu->oamSecondWrite;
+      break;
+    }
+    case 0x18: {
+      // TODO: vram access during rendering (also cgram and oam)
+      uint16_t vramAdr = ppu_getVramRemap(ppu);
+      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0xff00) | val;
+      ppu->vramWriteCount++;
+      ppu_markVramDirty(ppu, vramAdr);
+      // $2118 == low byte of word; byte_addr = word << 1.
+      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1), val);
+      if (s_vram_write_log_hook)
+        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1), val);
+#if SNESRECOMP_ENABLE_MODS
+      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
+#endif
+      WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
+                               ppu->vram[vramAdr & 0x7fff]);
+      if(!ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
+      break;
+    }
+    case 0x19: {
+      uint16_t vramAdr = ppu_getVramRemap(ppu);
+      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0x00ff) | (val << 8);
+      ppu->vramWriteCount++;
+      ppu_markVramDirty(ppu, vramAdr);
+      // $2119 == high byte of word; byte_addr = (word << 1) + 1.
+      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
+      if (s_vram_write_log_hook)
+        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
+#if SNESRECOMP_ENABLE_MODS
+      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
+#endif
+      WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
+                               ppu->vram[vramAdr & 0x7fff]);
+      if(ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
+      break;
+    }
+    case 0x22:
+      if(!ppu->cgramSecondWrite) {
+        ppu->cgramBuffer = val;
+      } else {
+        ppu->cgram[ppu->cgramPointer++] = (val << 8) | ppu->cgramBuffer;
+        ppu->cgramWriteCount++;
+      }
+      ppu->cgramSecondWrite = !ppu->cgramSecondWrite;
+      break;
+  }
+}
+
+#ifndef SNESRECOMP_DMA_BULK
+#define SNESRECOMP_DMA_BULK 0
+#endif
+#if SNESRECOMP_DMA_BULK
+/* A general DMA whose B-bus registers are all data ports, as one run: the
+ * same writes in the same order with the same stamps, without the bus, the
+ * register switch and the journal's filter around each byte (none of these
+ * registers is journaled or in the write log). dma.c asks ppu_dmaRunOk
+ * first; SNESRECOMP_DMA_BULK=0 is the byte-at-a-time reference. */
+bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) {
+#if SNESRECOMP_ENABLE_MODS
+  (void)bAdr; (void)mode;
+  return false;
+#else
+  static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
+  if (s_vram_write_log_hook) return false;
+  for (int k = 0; k < 4; k++) {
+    const uint8_t r = (uint8_t)(bAdr + kOff[mode & 7][k]);
+    if (r != 0x04 && r != 0x18 && r != 0x19 && r != 0x22) return false;
+  }
+  return true;
+#endif
+}
+void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex, const uint8_t *src, uint32_t n) {
+  static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
+  const uint8_t *const off = kOff[mode & 7];
+  for (uint32_t k = 0; k < n; k++) {
+    const uint8_t adr = (uint8_t)(bAdr + off[(offIndex + k) & 3]);
+    g_ppu_reg_stamp[adr & 0x3f] = ++g_ppu_reg_writes;
+    ppu_writeData(ppu, adr, src[k]);
+  }
+}
+#endif
+
 void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
   g_ppu_reg_stamp[adr & 0x3f] = ++g_ppu_reg_writes;
   ppu_wlog_note(adr, val);
@@ -3860,31 +3970,9 @@ void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
       ppu->oamAdr = ppu->oamaddl;
       ppu->oamSecondWrite = false;
       break;
-    case 0x04: {
-      if(ppu->oamInHigh) {
-        int hidx = ((ppu->oamAdr & 0xf) << 1) | ppu->oamSecondWrite;
-        ppu->highOam[hidx] = val;
-        ppu->oamWriteCount++;
-        debug_server_on_oam_write(1, (uint16_t)hidx, (uint16_t)val);
-        if(ppu->oamSecondWrite) {
-          ppu->oamAdr++;
-          if(ppu->oamAdr == 0) ppu->oamInHigh = false;
-        }
-      } else {
-        if(!ppu->oamSecondWrite) {
-          ppu->oamBuffer = val;
-        } else {
-          uint16_t widx = ppu->oamAdr;
-          uint16_t word = (uint16_t)((val << 8) | ppu->oamBuffer);
-          ppu->oam[ppu->oamAdr++] = word;
-          ppu->oamWriteCount++;
-          debug_server_on_oam_write(0, widx, word);
-          if(ppu->oamAdr == 0) ppu->oamInHigh = true;
-        }
-      }
-      ppu->oamSecondWrite = !ppu->oamSecondWrite;
+    case 0x04:
+      ppu_writeData(ppu, adr, val);
       break;
-    }
     case BGMODE & 0xff:
       /* Bits 4-7: 16x16 tiles for BG1-BG4 (PPU_bigTiles). Joe & Mac 2 sets
        * them; this was an assert from before large tiles were supported. */
@@ -3953,41 +4041,10 @@ void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
       ppu->vramReadBuffer = ppu->vram[ppu_getVramRemap(ppu) & 0x7fff];
       break;
     }
-    case 0x18: {
-      // TODO: vram access during rendering (also cgram and oam)
-      uint16_t vramAdr = ppu_getVramRemap(ppu);
-      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0xff00) | val;
-      ppu->vramWriteCount++;
-      ppu_markVramDirty(ppu, vramAdr);
-      // $2118 == low byte of word; byte_addr = word << 1.
-      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1), val);
-      if (s_vram_write_log_hook)
-        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1), val);
-#if SNESRECOMP_ENABLE_MODS
-      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
-#endif
-      WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
-                               ppu->vram[vramAdr & 0x7fff]);
-      if(!ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
+    case 0x18:
+    case 0x19:
+      ppu_writeData(ppu, adr, val);
       break;
-    }
-    case 0x19: {
-      uint16_t vramAdr = ppu_getVramRemap(ppu);
-      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0x00ff) | (val << 8);
-      ppu->vramWriteCount++;
-      ppu_markVramDirty(ppu, vramAdr);
-      // $2119 == high byte of word; byte_addr = (word << 1) + 1.
-      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
-      if (s_vram_write_log_hook)
-        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
-#if SNESRECOMP_ENABLE_MODS
-      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
-#endif
-      WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
-                               ppu->vram[vramAdr & 0x7fff]);
-      if(ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
-      break;
-    }
     case M7SEL & 0xff:
       ppu->m7sel = val;
       break;
@@ -4008,13 +4065,7 @@ void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
       ppu->cgramSecondWrite = false;
       break;
     case 0x22:
-      if(!ppu->cgramSecondWrite) {
-        ppu->cgramBuffer = val;
-      } else {
-        ppu->cgram[ppu->cgramPointer++] = (val << 8) | ppu->cgramBuffer;
-        ppu->cgramWriteCount++;
-      }
-      ppu->cgramSecondWrite = !ppu->cgramSecondWrite;
+      ppu_writeData(ppu, adr, val);
       break;
     case 0x23:
       ppu->windowsel = (ppu->windowsel & ~0xff) | val;

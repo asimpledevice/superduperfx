@@ -552,6 +552,66 @@ void dma_hdma_pending_init_set(Dma* dma, uint8_t mask) {
   if(dma) dma->hdmaPendingInit = mask;
 }
 
+#ifndef SNESRECOMP_DMA_BULK
+#define SNESRECOMP_DMA_BULK 0
+#endif
+#if SNESRECOMP_DMA_BULK
+/* General DMA to the PPU's data ports (VRAM, OAM, CGRAM) from work RAM or a
+ * plain cartridge, a channel at a time as runs of bytes instead of four
+ * dma_cycle calls, a bus read and a register write a byte. Called after
+ * dma_startDma; channels it does not take (and every channel from the
+ * first such on, to keep their order) are left active for dma_cycle. The
+ * transfer's guest time is charged by the caller before either path. */
+uint32_t g_dma_bulk_stat[2];   /* channels taken, channels left to dma_cycle */
+static bool dma_bulkChannel(Dma* dma, DmaChannel* c) {
+  Snes *const snes = dma->snes;
+  Cart *const cart = snes->cart;
+  if (c->fromB || !cart || dma_debug_enabled()) return false;
+  if (cart->type != CART_LOROM && cart->type != CART_HIROM) return false;
+  if (!ppu_dmaRunOk(c->bAdr, c->mode)) return false;
+  const uint32_t n = c->size ? c->size : 0x10000u;
+  /* The source's addresses, which must not wrap in the bank and must all
+   * be work RAM, or all the cartridge's (reads without side effects). */
+  const uint32_t first = c->aAdr;
+  const int step = c->fixed ? 0 : c->decrement ? -1 : 1;
+  const int64_t last = (int64_t)first + (int64_t)step * (int64_t)(n - 1);
+  if (last < 0 || last > 0xffff) return false;
+  const uint32_t lo = step < 0 ? (uint32_t)last : first, hi = step < 0 ? first : (uint32_t)last;
+  const uint8_t bank = c->aBank;
+  const uint8_t *ram = NULL;
+  if (bank == 0x7e || bank == 0x7f) {
+    ram = snes->ram + ((uint32_t)(bank & 1) << 16);
+  } else if (bank < 0x40 || (bank >= 0x80 && bank < 0xc0)) {
+    if (hi < 0x2000) ram = snes->ram;
+    else if (lo < 0x8000) return false;   /* registers, or a mix */
+  }
+  uint8_t buf[256];
+  uint32_t done = 0, a = first;
+  unsigned off = c->offIndex;
+  while (done < n) {
+    const uint32_t m = n - done < sizeof buf ? n - done : (uint32_t)sizeof buf;
+    for (uint32_t k = 0; k < m; k++, a += (uint32_t)step)
+      buf[k] = ram ? ram[a & 0xffff] : cart_read(cart, bank, (uint16_t)a);
+    ppu_dmaRun(g_ppu, c->bAdr, c->mode, off, buf, m);
+    off = (off + m) & 3;
+    done += m;
+  }
+  c->aAdr = (uint16_t)(first + (uint32_t)step * n);
+  c->size = 0;
+  c->offIndex = 0;
+  c->dmaActive = false;
+  return true;
+}
+void dma_bulk(Dma* dma) {
+  for (int i = 0; i < 8; i++) {
+    DmaChannel *c = &dma->channel[i];
+    if (!c->dmaActive) continue;
+    if (!dma_bulkChannel(dma, c)) { g_dma_bulk_stat[1]++; return; }
+    g_dma_bulk_stat[0]++;
+  }
+}
+#endif
+
 bool dma_cycle(Dma* dma) {
   if(dma->dmaBusy) {
     dma_doDma(dma);

@@ -976,6 +976,9 @@ void snes_writeReg_raw(Snes* snes, uint16_t adr, uint8_t val) {
       uint32_t dma_t0; __asm__ volatile("mfc0 %0, $9" : "=r"(dma_t0));
 #endif
       dma_startDma(snes->dma, val, false);
+#if SNESRECOMP_DMA_BULK
+      { extern void dma_bulk(Dma* dma); dma_bulk(snes->dma); }
+#endif
       while (dma_cycle(snes->dma)) {}
 #ifdef N64_DMA_STAT
       { extern uint32_t g_dma_stat[8]; uint32_t t1; __asm__ volatile("mfc0 %0, $9" : "=r"(t1)); g_dma_stat[6] += t1 - dma_t0; }
@@ -1081,6 +1084,9 @@ void snes_write(Snes* snes, uint32_t adr, uint8_t val) {
   cart_write(snes->cart, bank, adr, val);
 }
 
+#ifndef SNESRECOMP_DMA_BULK
+#define SNESRECOMP_DMA_BULK 0
+#endif
 #ifdef N64_DMA_STAT
 uint32_t g_dma_stat[8];   /* bytes to VRAM, OAM, CGRAM, WRAM, other; transfers; ticks */
 #endif
