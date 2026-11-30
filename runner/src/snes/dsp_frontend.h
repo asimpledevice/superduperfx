@@ -99,8 +99,8 @@ typedef struct DspFrontEnd {
 void dsp_fe_init(DspFrontEnd *fe, const struct Dsp *dsp, const uint8_t *aram, uint32_t now,
                  DspFeBlockFn *on_block, void *ctx);
 /* Process every sample before `sample` (no-op unless an event is due). */
+void dsp_fe_run(DspFrontEnd *fe, uint32_t sample);
 static inline void dsp_fe_advance(DspFrontEnd *fe, uint32_t sample) {
-  extern void dsp_fe_run(DspFrontEnd *fe, uint32_t sample);
   if (fe->next < sample) dsp_fe_run(fe, sample);
   else fe->now = sample;
 }
