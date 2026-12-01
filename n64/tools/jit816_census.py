@@ -6,8 +6,10 @@ counted per frame from a report build's log.
 
 LOG is the isviewer.log of a build made with JIT816=1 APUTIME=1 and
   EXTRA_CFLAGS="-DN64_TIME_CATS -DN64_INTERP_REPORT -DN64_JIT_REPORT -DN64_JIT_EXITS"
-(the report prints its counters every 60 frames; the window is the reports
-whose frame number falls in FIRST..LAST, default the whole log).
+(the report prints its counters every 60 frames once it has started, and
+its first print covers everything since power-on; the window is the reports
+whose frame number falls in FIRST..LAST, default the whole log, and the
+counts are divided by the frames those reports cover).
 
 The classes, from the inside out:
 
@@ -64,22 +66,23 @@ def main():
     if not args:
         sys.exit(__doc__)
     lo, hi = (int(args[1]), int(args[2])) if len(args) >= 3 else (0, 1 << 30)
-    acc, ops, frames, frame, prev_runs = {}, {"lean-break-op": {}, "jit816-end": {}}, 0, 0, None
+    acc, ops, frames, frame, prev_runs = {}, {"lean-break-op": {}, "jit816-end": {}}, 0, 0, (0, 0)
     runs = instr = 0
+    last_report = 0
     for line in open(args[0], errors="replace"):
         m = re.match(r"\[n64\] frames (\d+):", line)
         if m:
             frame = int(m.group(1))
-            if lo < frame <= hi:
-                frames += 60
             continue
         m = re.match(r"\[jit816\] blocks.*runs (\d+), instructions run (\d+)", line)
         if m:
             cur = (int(m.group(1)), int(m.group(2)))
-            if prev_runs and lo <= frame < hi:
+            if lo <= frame < hi:
                 runs += cur[0] - prev_runs[0]
                 instr += cur[1] - prev_runs[1]
+                frames += frame - last_report
             prev_runs = cur
+            last_report = frame
             continue
         if not lo <= frame < hi:
             continue

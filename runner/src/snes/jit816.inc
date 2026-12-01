@@ -414,6 +414,9 @@ static void jfix_all(void) {
 #endif
 uint32_t g_jit816_iokeep[2];              /* (N64_JIT_REPORT) register accesses from a block: event times kept, dropped */
 static inline int jit_io_quiet(uint32_t adr, int write) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 6   /* (a deliberate error, never in a real build: every register taken as quiet) */
+    (void)adr; (void)write; return 1;
+#endif
     const uint32_t bank = (adr >> 16) & 0xffu, a = adr & 0xffffu;
     if (!(bank < 0x40u || (bank >= 0x80u && bank < 0xC0u))) return 0;
     if (a >= 0x2100u && a <= 0x213Fu) return a != 0x2133u;
