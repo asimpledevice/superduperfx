@@ -916,7 +916,8 @@ static int host_main(void) {
               n64_platform_log("[jit816-census] kind:instructions/words%s\n", b);
               { extern uint32_t g_jit816_dense[2];
                 n64_platform_log("[jit816-dense] instructions %lu, words %lu\n", (unsigned long)g_jit816_dense[0], (unsigned long)g_jit816_dense[1]);
-                { extern uint32_t g_jit816_dense_kind[6];
+                { extern uint32_t g_jit816_dense_kind[7];
+                  n64_platform_log("[jit816-dense] pointers read dense: %lu\n", (unsigned long)g_jit816_dense_kind[6]);
                   n64_platform_log("[jit816-dense] by kind: fixed address %lu, its read-modify-write %lu, indexed %lu, indexed read-modify-write %lu, push %lu, pull %lu\n",
                                    (unsigned long)g_jit816_dense_kind[0], (unsigned long)g_jit816_dense_kind[1], (unsigned long)g_jit816_dense_kind[2],
                                    (unsigned long)g_jit816_dense_kind[3], (unsigned long)g_jit816_dense_kind[4], (unsigned long)g_jit816_dense_kind[5]); }

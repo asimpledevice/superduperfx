@@ -427,7 +427,7 @@ static void jfix_all(void) {
 #ifndef SNESRECOMP_JIT_IO_KEEP_EVENT
 #define SNESRECOMP_JIT_IO_KEEP_EVENT 0
 #endif
-uint32_t g_jit816_dense_kind[6];          /* (statistics) dense instructions translated: fixed address, its read-modify-write, indexed, indexed read-modify-write, push, pull */
+uint32_t g_jit816_dense_kind[7];          /* (statistics) dense instructions translated: fixed address, its read-modify-write, indexed, indexed read-modify-write, push, pull; [6] pointers read dense (their instructions' data accesses are general) */
 uint32_t g_jit816_bothctx;                /* (statistics) blocks entered under both values of the dense bit */
 uint32_t g_jit816_iokeep[2];              /* (N64_JIT_REPORT) register accesses from a block: event times kept, dropped */
 static inline int jit_io_quiet(uint32_t adr, int write) {
@@ -1455,6 +1455,29 @@ static bool jit_stack_dense(bool is_push, bool byte, int lgen) {
     }
     return true;
 }
+/* The dense read of a pointer in the direct page (SNESRECOMP_JIT_DENSE:
+ * D = 0, so the pointer is in WRAM's first page or, with an 8-bit X added,
+ * its second): (dp), (dp),Y, (dp,X) -- nb 2 -- and [dp], [dp],Y -- nb 3.
+ * The pointer in v0; left as the C read leaves it: the bus latch (its last
+ * byte), and its accesses' clocks added to the instruction's (s4). The data
+ * access that follows is the general one. False (nothing emitted): the
+ * bytes' host addresses do not share their upper half. idx: JCX or -1. */
+static bool jit_ptr_dense(uint32_t dp, int nb, int idx) {
+    const uint32_t host = (uint32_t)(uintptr_t)g_snes->ram + dp;
+    const int hi = (int)(((host + 0x8000u) >> 16) & 0xffffu), lo = (int)(int16_t)(host & 0xffffu);
+    if ((int)((((host + (uint32_t)nb - 1u) + 0x8000u) >> 16) & 0xffffu) != hi || lo + nb - 1 > 32767) return false;
+    J_LUI(JAT, hi);
+    if (idx >= 0) J_ADDU(JAT, JAT, idx);
+    J_LBU(JV0, lo, JAT);
+    J_LBU(JT1, lo + 1, JAT);
+    if (nb == 3) J_LBU(JT2, lo + 2, JAT);
+    { const int l = jaddr(&g_open_bus); J_SB(nb == 3 ? JT2 : JT1, l, JB); }
+    J_SLL(JT1, JT1, 8); J_OR(JV0, JV0, JT1);
+    if (nb == 3) { J_SLL(JT2, JT2, 16); J_OR(JV0, JV0, JT2); }
+    J_ADDIU(JS4, JS4, (int)cpu_region_speed_inline(dp) * nb);
+    g_jit816_dense_kind[6]++;
+    return true;
+}
 /* A dense operand's bytes are reached from one lui (and, indexed, one add):
  * true when the last byte's host address has the same upper half as the
  * first's. (Not so for one address in 65,536; the general form serves it.) */
@@ -2098,12 +2121,17 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     if (!byte) { J_ADDIU(JS3, JT0, (int)adr + 1); J_ANDI(JS3, JS3, 0xffff); }
                 } else if (o.mode == JM_IDP || o.mode == JM_IDY || o.mode == JM_IDX || o.mode == JM_ISY) {
                     /* The 16-bit pointer (in the data bank), then Y for (dp),Y and (sr,S),Y. */
+                    if (dense && o.mode != JM_ISY && (o.mode != JM_IDX || (xf && s_jit_cache)) &&
+                        jit_ptr_dense(adr, 2, o.mode == JM_IDX ? JCX : -1)) {
+                        /* (read at its host address: jit_ptr_dense) */
+                    } else {
                     J_MFC1(JT0, o.mode == JM_ISY ? FS : FD);   /* (D's low byte not 0: a cycle more, in `fixed`) */
                     if (o.mode == JM_IDX) { J_MFC1(JT2, FX); J_ADDU(JT0, JT0, JT2); }
                     J_ADDIU(JA0, JT0, (int)adr); J_ANDI(JA0, JA0, 0xffff);
                     J_ADDIU(JA1, JT0, (int)adr + 1);
                     jjal_code(s_jit_c[JC_RD16]);
                     J_ANDI(JA1, JA1, 0xffff);
+                    }
                     J_MFC1(JT0, FDB);
                     J_SLL(JT0, JT0, 16);
                     if (o.mode == JM_IDY || o.mode == JM_ISY) {
@@ -2123,12 +2151,16 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     } else J_ADDU(JS2, JT0, JV0);
                     if (!byte) { J_ADDIU(JS3, JS2, 1); J_SLL(JS3, JS3, 8); J_SRL(JS3, JS3, 8); }
                 } else if (o.mode == JM_ILY || o.mode == JM_IDL) {
+                    if (dense && jit_ptr_dense(adr, 3, -1)) {
+                        /* (read at its host address: jit_ptr_dense) */
+                    } else {
                     J_MFC1(JT0, FD);                  /* (D's low byte not 0: a cycle more, in `fixed`) */
                     J_ADDIU(JA0, JT0, (int)adr); J_ANDI(JA0, JA0, 0xffff);
                     J_ADDIU(JA1, JT0, (int)adr + 1); J_ANDI(JA1, JA1, 0xffff);
                     J_ADDIU(JA2, JT0, (int)adr + 2);
                     jjal_code(s_jit_c[JC_PTR24]);
                     J_ANDI(JA2, JA2, 0xffff);
+                    }
                     if (o.mode == JM_IDL) J_MOVE(JS2, JV0);
                     else {
                     if (s_jit_cache) J_ADDU(JS2, JV0, JCY);
