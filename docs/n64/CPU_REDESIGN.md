@@ -155,6 +155,25 @@ chaining has to keep. Not done: more seeds, and the write-only latches
 
 ### Step 1. Blocks chain; C is the exception
 
+**Status (2026-12-01).** This step has two parts, and only the first is
+built:
+
+- **1a. Chaining.** Blocks jump to the next block without going through
+  C. Forward exits: built, `JITCHAIN`, **on by default by owner decision
+  of 2026-12-01**. Backward exits under the lean loop's progress rule:
+  built, `JITBACK`, off until the game state hashes pass (torture `--io`
+  seeds 3 and 7 pass). Indirect calls and jumps (`JSR (a,X)`, `JMP (a)`,
+  `JMP (a,X)`, `JML [a]`): queued next, as their own option.
+- **1b. The block-level time test.** Time checked once a block when
+  enough is left, instead of three words on every instruction. Not
+  started. It is where the code-size gain of this step is.
+
+Known when the default changed: chaining is exact on Joe & Mac 2 and the
+torture ROM; Pitfall and Super Mario World state hashes with it were
+still running. With the layout of that day, Pitfall was level to slightly
+slower with chaining (table below); a layout trained on chaining builds
+was being confirmed.
+
 - A block's end jumps to the next block's code when it is known (direct
   branch, fall through), through a patched link as the SPC translator
   does; unknown targets (returns, computed jumps) go through a small

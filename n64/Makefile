@@ -327,8 +327,9 @@ N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 JITSOFT ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_SOFT_REFRESH=$(JITSOFT)
 # JITCHAIN=1: translated blocks jump to the next block at a forward exit
-# when no event is due (docs/n64/CPU_REDESIGN.md step 1); 0 is the reference.
-JITCHAIN ?= 0
+# when no event is due (docs/n64/CPU_REDESIGN.md step 1a); 0 is the reference.
+# On by default by owner decision, 2026-12-01.
+JITCHAIN ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN=$(JITCHAIN)
 # JITBACK=1 (with JITCHAIN=1): exits that are not forward chain too, under
 # the lean loop's progress rule. 0 is the reference.
