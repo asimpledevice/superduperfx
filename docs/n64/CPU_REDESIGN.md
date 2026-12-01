@@ -142,9 +142,16 @@ of random shapes, NMI and a line IRQ with handlers that hash the address
 they interrupted, and waits on the blank flag and on the NMI's counter.
 `[ppumem]` is compared as well as WRAM; `REF_FLAGS` compares two
 translator builds. Seed 3: interpreter against translator with DMABULK=1,
-1,312 lines the same. Not done: a planted error for each new case, more
-seeds, register rows the generator does not reach yet (window, colour
-math and mode registers are write-only latches with nothing to read back).
+1,312 lines the same. Planted errors (`PLANT=n`, `-DSNESRECOMP_PLANT=n`, never in a real
+build): 1 the blank flag 16 dots late, caught (997 of 1,312 lines differ);
+2 one word in 128 of a DMA to VRAM wrong, caught (638); 5 a latched IRQ
+taken a block late half the time, caught (683). Plants 3 and 4 (the lean
+loop's entry check for `inIrq`, and `inIrq` cutting the settle's next
+event short) pass: with `N64_TORTURE_COUNTS` the ROM's handlers are seen
+to take one NMI and one IRQ a frame with changing hashes, so those two
+checks are redundant beside the one before each block, which is the one
+chaining has to keep. Not done: more seeds, and the write-only latches
+(window, colour math, mode registers), which have nothing to read back.
 
 ### Step 1. Blocks chain; C is the exception
 
