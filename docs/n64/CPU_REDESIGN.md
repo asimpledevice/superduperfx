@@ -192,9 +192,26 @@ with 64 slots, 34.31 with 256 (the default), 34.52 with 512; one function
 (`jit816_flush`, which emits the shared routines) is 188 bytes over its
 layout slot in these builds, so the comparison is not clean. Lean loop,
 instrumented: 3.7 -> 2.2-3.0 ms a frame; what is left is about 420 trips a
-frame at 5-7 us, mostly event exits (step 2's subject). Still to do:
-Pitfall and the Super Mario World seed build, more seeds, backward exits
-under the lean loop's own rule (`bridge_lean_back_ok`), the layout.
+frame at 5-7 us, mostly event exits (step 2's subject). Other games, same day (256 slots, plain builds, one run each):
+
+| | without | chaining |
+|---|---|---|
+| Joe & Mac 2 | 35.35 ms | 34.31 |
+| Pitfall play (840-1680) | 34.20 | 34.38 |
+| Pitfall later play (2160-4000) | 45.28 | 46.09 |
+| Pitfall loading (660, 720) | 222, 227 | 226, 238 |
+| Super Mario World, seed build, 768 KB | 47.72 | 49.14 |
+
+Torture: `--io` seeds 3 and 7 and plain seed 11 pass with chaining.
+
+So it is exact wherever it has been checked, a gain in one game and
+level-to-worse in two, with every chaining build carrying five functions
+off their layout positions. It stays off by default: by the rule, the
+Pitfall and seed-build numbers have to be explained (layout, the table's
+data-cache lines, or the extra instructions on exits that do not chain)
+before it can be on. Next: a layout made for the chaining build so the
+comparison is clean; then backward exits under the lean loop's own rule
+(`bridge_lean_back_ok`).
 
 *Expected:* the 789 trips a frame and their 1,700 misses in Joe & Mac 2;
 4 words fewer per instruction in the common form. *Stop if:* the bound
