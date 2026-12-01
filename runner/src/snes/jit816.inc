@@ -173,6 +173,9 @@ uint8_t g_jit816_xlat[256];                /* by opcode: translated at least onc
 enum { kJitChain = SNESRECOMP_JIT_CHAIN_SLOTS };   /* a power of two; 16 bytes a slot */
 typedef struct { uint32_t key, code; const uint8_t *pg; uint32_t arith; } JitChain;   /* arith: 8 (the D flag's bit) when the block holds ADC/SBC */
 static JitChain s_jit_chain[kJitChain] __attribute__((aligned(16)));
+static uint32_t s_jit_chain_want;         /* the key the exit code looked for and did not find: jit816_run fills the table for that
+                                           * key only (a fill at every entry was a data-cache miss an entry in Pitfall's loading
+                                           * scenes, whose exits are events and never chain) */
 static int32_t s_jit_chain_room;          /* a block may be chained to while fewer instructions than this have run */
 uint32_t g_jit816_nochain[7];              /* (N64_JIT_REPORT) not chained: the event, not forward, time due, the cap, no entry, the page, decimal */
 uint32_t g_jit816_chained;                /* (statistics: N64_JIT_REPORT counts them) */
@@ -472,8 +475,13 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
             J_ANDI(JT6, JT8, kJitChain - 1); J_SLL(JT6, JT6, 4);
             { const int lo = jaddr_at(s_jit_chain); J_ADDU(JAT, JAT, JT6);
               J_LW(JT6, lo, JAT); J_LW(JT9, lo + 4, JAT); J_LW(JT7, lo + 8, JAT); J_LW(JT0, lo + 12, JAT); }
-            jbr(5, JT6, JT3, CH_NO(4));                      /* no block the lean loop has entered at this key */
-            J_OR(JT6, JT2, JT8);
+            { const int lhit = jlabel();
+              jbr(4, JT6, JT3, lhit);                         /* beq: a block the lean loop has entered at this key */
+              J_OR(JT6, JT2, JT8);
+              { const int lo = jaddr_at(&s_jit_chain_want); J_SW(JT3, lo, JAT); }   /* not there: jit816_run is to put it there */
+              jbr(4, JZERO, JZERO, CH_NO(4));
+              J_NOP();
+              jbind(lhit); }
             J_SRL(JT6, JT6, kCpuFastMapPageShift); J_SLL(JT6, JT6, 2);
             { const int lo = jaddr_at(g_cpu_fast_read_page); J_ADDU(JAT, JAT, JT6); J_LW(JT6, lo, JAT); }
             jbr(5, JT6, JT7, CH_NO(5));                      /* the page is not where the block was made from */
@@ -1999,6 +2007,8 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, n - 1);
     jbind(lsoft);
     if (kJitBias) {   /* ra = the step's successor; s2, s3: free between instructions */
+        { const int lo = jaddr(&s_lean_event); J_LD(JT1, lo, JB); }
+        jbr(4, JT1, JZERO, lthunk_next);    /* the event time was dropped (a register access): an event, nothing to ask */
         J_MOVE(JS3, JRA);
         jjal_code(s_jit_c[JC_SOFT]);
         J_MOVE(JS2, JT0);
@@ -2141,7 +2151,8 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
     if (!(e->n & kJitUsed)) e->n |= kJitUsed;   /* (for collections: this block runs) */
 #if SNESRECOMP_JIT_CHAIN
     const int32_t chain_room_was = s_jit_chain_room;   /* (a run nested in this one sets its own) */
-    if (!SNESRECOMP_JIT_DENSE) {
+    if (!SNESRECOMP_JIT_DENSE && s_jit_chain_want == key) {
+        s_jit_chain_want = 0;
         JitChain *const c = &s_jit_chain[pc24 & (kJitChain - 1)];
         c->key = key; c->code = (uint32_t)(uintptr_t)&s_jit_code[e->code]; c->pg = pg;
         c->arith = (e->n & 0x80000000u) ? 8u : 0u;
