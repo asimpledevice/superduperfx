@@ -1277,14 +1277,10 @@ static bool jit_op_store(int op) { return op == JO_STA || op == JO_STX || op == 
 /* nz = the lazy N/Z register (cpu_regs.h): an 8-bit result in bits 8-15, a
  * 16-bit one as it is. r holds the result (any high bits); uses JT5. */
 static void jit_set_nz(int r, bool byte) {
-    if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) {   /* straight into the copy */
-        if (byte) { J_ANDI(JCNZ, r, 0xff); J_SLL(JCNZ, JCNZ, 8); }
-        else J_ANDI(JCNZ, r, 0xffff);
-        return;
-    }
-    if (byte) { J_ANDI(JT5, r, 0xff); J_SLL(JT5, JT5, 8); }
-    else J_ANDI(JT5, r, 0xffff);
-    J_MTC1(JT5, FNZ);
+    const int d = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? JCNZ : JT5;   /* (straight into N/Z's copy when there is one) */
+    J_ANDI(d, r, byte ? 0xff : 0xffff);
+    if (byte) J_SLL(d, d, 8);
+    if (d == JT5) J_MTC1(JT5, FNZ);
 }
 /* The traces of the last opcode/operand byte's read: the open-bus latch and
  * the cartridge's bus address. */
@@ -1372,6 +1368,46 @@ static int jit_scan(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool cou
 /* dl: the direct page register's low byte is not 0 (a direct-page access
  * then costs a cycle more). Part of a block's key: nothing a block runs
  * changes D. */
+/* A read-modify-write's operation: the value read in v0, the result in t0
+ * (not yet masked), C and (TSB, TRB) Z set. */
+static void jit_rmw_op(int op, bool byte, uint32_t m) {
+    switch (op) {
+    case JO_ASL:
+        J_SLL(JT0, JV0, 1);
+        J_SRL(JT1, JT0, byte ? 8 : 16); J_ANDI(JT1, JT1, 1); J_MTC1(JT1, FC);
+        break;
+    case JO_ROL:
+        J_MFC1(JT2, FC);
+        J_SLL(JT0, JV0, 1); J_OR(JT0, JT0, JT2);
+        J_SRL(JT1, JT0, byte ? 8 : 16); J_ANDI(JT1, JT1, 1); J_MTC1(JT1, FC);
+        break;
+    case JO_LSR:
+        J_ANDI(JT0, JV0, (int)m);
+        J_ANDI(JT1, JT0, 1); J_MTC1(JT1, FC);
+        J_SRL(JT0, JT0, 1);
+        break;
+    case JO_ROR:
+        J_MFC1(JT2, FC);
+        J_ANDI(JT0, JV0, (int)m);
+        J_ANDI(JT1, JT0, 1); J_MTC1(JT1, FC);
+        J_SRL(JT0, JT0, 1);
+        J_SLL(JT2, JT2, byte ? 7 : 15); J_OR(JT0, JT0, JT2);
+        break;
+    case JO_TSB: case JO_TRB:
+        /* Z from A & value (N stays): the lazy register as (N ? 0x10000 : 0) | (Z ? 0 : 1) */
+        J_MFC1(JT2, FA); J_ANDI(JT2, JT2, (int)m);
+        J_AND(JT1, JT2, JV0); J_SLTU(JT1, JZERO, JT1);
+        J_MFC1(JT3, FNZ);
+        J_SRL(JT3, JT3, 15); J_SLTU(JT3, JZERO, JT3); J_SLL(JT3, JT3, 16);
+        J_OR(JT1, JT1, JT3); J_MTC1(JT1, FNZ);
+        if (op == JO_TSB) J_OR(JT0, JV0, JT2);
+        else { J_NOR(JT2, JT2, JZERO); J_AND(JT0, JV0, JT2); }
+        break;
+    default:
+        J_ADDIU(JT0, JV0, op == JO_INC ? 1 : -1);
+        break;
+    }
+}
 static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool dl, bool place, bool dense_key) {
     const uint32_t w_block = s_jit_n;
     const uint32_t mx = (mf ? 2u : 0u) | (xf ? 1u : 0u);
@@ -1839,7 +1875,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
              * high byte's address). */
             if (o.mode == JM_IMM) {
                 J_ORI(JS2, JZERO, byte ? b1 : (b1 | b2 << 8));
-            } else if (dense && !rmw && !ptr &&
+            } else if (dense && !ptr &&
                        (o.mode == JM_DP || (o.mode == JM_ABS && (uint32_t)(b1 | b2 << 8) < (byte ? 0x2000u : 0x1fffu)) ||
                         (o.mode == JM_AL && (b3 == 0x7e || b3 == 0x7f) &&
                          ((uint32_t)(b1 | b2 << 8) | (uint32_t)b3 << 16) < (byte ? 0x800000u : 0x7fffffu)))) {
@@ -1850,10 +1886,38 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 const uint32_t host = (uint32_t)(uintptr_t)g_snes->ram + off;
                 const uint32_t h1 = host + nb - 1u;                    /* the last byte's */
                 const uint32_t speed = cpu_region_speed_inline(o.mode == JM_AL ? ((uint32_t)b3 << 16 | a16) : a16);
-                s_jit_code[w_fixed] += speed * nb;                     /* (the ori of `fixed`) */
+                s_jit_code[w_fixed] += speed * nb * (rmw ? 2u : 1u);  /* (the ori of `fixed`) */
                 #define JDHI(h) (int)((((h) + 0x8000u) >> 16) & 0xffffu)
                 #define JDLO(h) (int)(int16_t)((h) & 0xffffu)
-                if (jit_op_store(o.op)) {
+                if (rmw) {
+                    /* Read (low byte first), change, write back (a word: high
+                     * byte first), leaving what the bus functions leave: the
+                     * latch and the bus address the last byte written's (the
+                     * low one), the write count, and the instruction's
+                     * address where the write log would look for it. */
+                    jli(JT0, ia);
+                    { const int lo = jaddr(&g_interp_wlog_pc24); J_SW(JT0, lo, JB); }
+                    { const int lo = jaddr(&g_interp816_cur_pc); J_SW(JT0, lo, JB); }
+                    J_LUI(JAT, JDHI(host));
+                    J_LBU(JV0, JDLO(host), JAT);
+                    if (!byte) {
+                        if (JDHI(h1) != JDHI(host)) J_LUI(JAT, JDHI(h1));
+                        J_LBU(JT0, JDLO(h1), JAT);
+                        J_SLL(JT0, JT0, 8); J_OR(JV0, JV0, JT0);
+                    }
+                    jit_rmw_op(o.op, byte, m);
+                    J_ANDI(JT0, JT0, (int)m);
+                    if (!byte) {
+                        J_SRL(JT1, JT0, 8);
+                        J_LUI(JAT, JDHI(h1));
+                        J_SB(JT1, JDLO(h1), JAT);
+                    }
+                    J_LUI(JAT, JDHI(host));
+                    J_SB(JT0, JDLO(host), JAT);
+                    { const int lo = jaddr(&g_open_bus); J_SB(JT0, lo, JB); }
+                    { const int lo = jaddr(&g_interp_bridge_write_epoch); J_LD(JT2, lo, JB); jI(25, JT2, JT2, (int)nb); J_SD(JT2, lo, JB); }
+                    if (o.op != JO_TSB && o.op != JO_TRB) jit_set_nz(JT0, byte);
+                } else if (jit_op_store(o.op)) {
                     const int f = o.op == JO_STA ? FA : o.op == JO_STX ? FX : FY;
                     int rv = JZERO;
                     if (o.op != JO_STZ) { rv = JT0; J_MFC1(JT0, f); }
@@ -1881,9 +1945,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 }
                 #undef JDHI
                 #undef JDLO
-                dbus[i] = o.mode == JM_DP ? (a16 + nb - 1u)
-                        : o.mode == JM_ABS ? (0x1000000u | (a16 + nb - 1u))
-                        : (((uint32_t)b3 << 16 | a16) + nb - 1u);
+                { const uint32_t lastb = rmw ? 0u : nb - 1u;         /* (a read-modify-write ends on its low byte) */
+                  dbus[i] = o.mode == JM_DP ? (a16 + lastb)
+                          : o.mode == JM_ABS ? (0x1000000u | (a16 + lastb))
+                          : (((uint32_t)b3 << 16 | a16) + lastb); }
                 ldense[i] = jlabel();
             } else {
                 const uint32_t adr = (dpm || ptr || o.mode == JM_SR) ? b1 : (uint32_t)(b1 | b2 << 8);
@@ -1989,42 +2054,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     if (byte) { jjal_code(s_jit_c[JC_RD8]); J_MOVE(JA0, JS2); }
                     else { J_MOVE(JA1, JS3); jjal_code(s_jit_c[JC_RD16]); J_MOVE(JA0, JS2); }
                     /* (the flags before the stores: nothing in between reads them) */
-                    switch (o.op) {
-                    case JO_ASL:
-                        J_SLL(JT0, JV0, 1);
-                        J_SRL(JT1, JT0, byte ? 8 : 16); J_ANDI(JT1, JT1, 1); J_MTC1(JT1, FC);
-                        break;
-                    case JO_ROL:
-                        J_MFC1(JT2, FC);
-                        J_SLL(JT0, JV0, 1); J_OR(JT0, JT0, JT2);
-                        J_SRL(JT1, JT0, byte ? 8 : 16); J_ANDI(JT1, JT1, 1); J_MTC1(JT1, FC);
-                        break;
-                    case JO_LSR:
-                        J_ANDI(JT0, JV0, (int)m);
-                        J_ANDI(JT1, JT0, 1); J_MTC1(JT1, FC);
-                        J_SRL(JT0, JT0, 1);
-                        break;
-                    case JO_ROR:
-                        J_MFC1(JT2, FC);
-                        J_ANDI(JT0, JV0, (int)m);
-                        J_ANDI(JT1, JT0, 1); J_MTC1(JT1, FC);
-                        J_SRL(JT0, JT0, 1);
-                        J_SLL(JT2, JT2, byte ? 7 : 15); J_OR(JT0, JT0, JT2);
-                        break;
-                    case JO_TSB: case JO_TRB:
-                        /* Z from A & value (N stays): the lazy register as (N ? 0x10000 : 0) | (Z ? 0 : 1) */
-                        J_MFC1(JT2, FA); J_ANDI(JT2, JT2, (int)m);
-                        J_AND(JT1, JT2, JV0); J_SLTU(JT1, JZERO, JT1);
-                        J_MFC1(JT3, FNZ);
-                        J_SRL(JT3, JT3, 15); J_SLTU(JT3, JZERO, JT3); J_SLL(JT3, JT3, 16);
-                        J_OR(JT1, JT1, JT3); J_MTC1(JT1, FNZ);
-                        if (o.op == JO_TSB) J_OR(JT0, JV0, JT2);
-                        else { J_NOR(JT2, JT2, JZERO); J_AND(JT0, JV0, JT2); }
-                        break;
-                    default:
-                        J_ADDIU(JT0, JV0, o.op == JO_INC ? 1 : -1);
-                        break;
-                    }
+                    jit_rmw_op(o.op, byte, m);
                     J_ANDI(JT0, JT0, (int)m);
                     J_SD(JT0, F_RMW, JSP);                         /* (kept across the stores) */
                     if (byte) { J_MOVE(JA1, JT0); J_MOVE(JV1, JZERO); J_MOVE(JT5, JZERO); jjal_code(s_jit_st8); J_MOVE(JA0, JS2); }
