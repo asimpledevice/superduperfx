@@ -156,6 +156,23 @@ extern uint32_t g_jit816_exit[3], g_jit816_exit_op[256];
 #endif
 uint32_t g_jit816_ended[256];
 uint8_t g_jit816_xlat[256];                /* by opcode: translated at least once (which opcodes a run exercises) */             /* by opcode: translations that stopped at it (no code for it yet) */
+/* SNESRECOMP_JIT_CHAIN=1 (CPU_REDESIGN step 1, first form): a block that
+ * leaves by a forward branch or at its end, with time left before the event
+ * and room before the step cap, jumps to the next block without going back
+ * to bridge_lean_run. The next block is found in a small direct-mapped
+ * table that jit816_run fills as it enters blocks itself, so only a block
+ * the lean loop would have entered is entered; the tests the loop makes
+ * between two blocks are made here (the key from the widths and the direct
+ * page, the page's mapping, decimal mode, the cap). 0 is the reference. */
+#ifndef SNESRECOMP_JIT_CHAIN
+#define SNESRECOMP_JIT_CHAIN 0
+#endif
+enum { kJitChain = 64 };
+typedef struct { uint32_t key, code; const uint8_t *pg; uint32_t arith; } JitChain;   /* arith: 8 (the D flag's bit) when the block holds ADC/SBC */
+static JitChain s_jit_chain[kJitChain] __attribute__((aligned(16)));
+static int32_t s_jit_chain_room;          /* a block may be chained to while fewer instructions than this have run */
+uint32_t g_jit816_chained;                /* (statistics: N64_JIT_REPORT counts them) */
+static inline void jit_chain_clear(void) { memset(s_jit_chain, 0, sizeof s_jit_chain); }
 uint32_t g_jit816_make[2];                /* (N64_JIT_REPORT) ticks making blocks, blocks made or refused with a translation */
 uint32_t g_jit816_stats[8];               /* blocks, instructions translated, runs, instructions run, flushes or collections, refused, blocks dropped by collections, blocks kept */
 /* Words emitted, by what they are for: 0 the instruction's own work, 1 its
@@ -378,6 +395,7 @@ static void jit_layout_reset(void);
 uint32_t g_jit816_nested;                 /* a block asked for while another was running (nothing is made then) */
 static void jit816_flush(void) {
     memset(s_jit_ent, 0, sizeof s_jit_ent);
+    jit_chain_clear();
     for (unsigned i = 0; i < kJitSeen; i++)   /* (blocks translated before stay known) */
         if ((s_jit_seen[i] & 0x60000000u) != 0x20000000u) s_jit_seen[i] = 0;
     s_jit_nent = 0;
@@ -628,6 +646,46 @@ static void jit816_flush(void) {
           jbind(ldone);
           { const int lo = jaddr_at(g_jit816_exit); J_ADDU(JAT, JAT, JT6); J_LW(JT7, lo, JAT); J_ADDIU(JT7, JT7, 1); J_SW(JT7, lo, JAT); } }
 #endif
+#if SNESRECOMP_JIT_CHAIN
+        {   /* t5: -1 the event, -2 the block's end, else the target; t8 = the next pc, t4 = this instruction's, t2 = the bank */
+            const int lno = jlabel();
+            J_ADDIU(JT0, JT5, 1);
+            jbr(4, JT0, JZERO, lno);                    /* the event: the lean loop's */
+            J_ANDI(JT8, JT8, 0xffff);
+            J_SLTU(JT0, JT4, JT8);
+            jbr(4, JT0, JZERO, lno);                    /* not forward: a loop head is the lean loop's to judge */
+            J_NOP();
+            jbr(6, JR, JZERO, lno);                     /* blez: the event is due */
+            J_NOP();
+            { const int lo = jaddr_at(&s_jit_chain_room); J_LW(JT0, lo, JAT); }
+            J_SLT(JT0, JS1, JT0);
+            jbr(4, JT0, JZERO, lno);                    /* the step cap is near */
+            J_MFC1_RAW(JT1, FPMX);
+            J_SRL(JT3, JT1, 4); J_ANDI(JT3, JT3, 3); J_SLL(JT3, JT3, 24);
+            J_MFC1_RAW(JT6, FD); J_ANDI(JT6, JT6, 0xff); J_SLTU(JT6, JZERO, JT6); J_SLL(JT6, JT6, 26);
+            J_OR(JT3, JT3, JT6); J_OR(JT3, JT3, JT2); J_OR(JT3, JT3, JT8);
+            J_LUI(JT6, 0x8000); J_OR(JT3, JT3, JT6);   /* the next block's key */
+            J_ANDI(JT6, JT8, kJitChain - 1); J_SLL(JT6, JT6, 4);
+            { const int lo = jaddr_at(s_jit_chain); J_ADDU(JAT, JAT, JT6);
+              J_LW(JT6, lo, JAT); J_LW(JT9, lo + 4, JAT); J_LW(JT7, lo + 8, JAT); J_LW(JT0, lo + 12, JAT); }
+            jbr(5, JT6, JT3, lno);                      /* no block the lean loop has entered at this key */
+            J_OR(JT6, JT2, JT8);
+            J_SRL(JT6, JT6, kCpuFastMapPageShift); J_SLL(JT6, JT6, 2);
+            { const int lo = jaddr_at(g_cpu_fast_read_page); J_ADDU(JAT, JAT, JT6); J_LW(JT6, lo, JAT); }
+            jbr(5, JT6, JT7, lno);                      /* the page is not where the block was made from */
+            J_ANDI(JT1, JT1, 8);
+            J_AND(JT0, JT0, JT1);
+            jbr(5, JT0, JZERO, lno);                    /* decimal mode and ADC/SBC: the interpreter's */
+            J_ORI(JT0, JZERO, kJitLaps);
+            J_SD(JT0, F_LAPS, JSP);
+#ifdef N64_JIT_REPORT
+            { const int lo = jaddr_at(&g_jit816_chained); J_LW(JT0, lo, JAT); J_ADDIU(JT0, JT0, 1); J_SW(JT0, lo, JAT); }
+#endif
+            J_JR(JT9);
+            J_NOP();
+            jbind(lno);
+        }
+#endif
         jit_spill_axy();
         jit_syncout_body();
         jj(s_jit_epilogue);
@@ -671,7 +729,7 @@ static JitEntry *jit_find(uint32_t key) {
 static void jit_add(uint32_t key, uint32_t code, const uint8_t *pg, uint32_t n) {
     for (uint32_t h = JIT_HASH(key);; h = (h + 1) & (kJitEntries - 1)) {
         JitEntry *e = &s_jit_ent[h];
-        if (e->key == key) { e->code = code; e->pg = pg; e->n = n; return; }   /* (the newer block: it may hold a loop) */
+        if (e->key == key) { e->code = code; e->pg = pg; e->n = n; jit_chain_clear(); return; }   /* (the newer block: it may hold a loop) */
         if (!e->key) { e->key = key; e->code = code; e->pg = pg; e->n = n; s_jit_nent++; return; }
     }
 }
@@ -705,7 +763,7 @@ enum { kJitUsed = 0x40000000u, kJitHdrLen = 0x000FFFFFu, kJitHdrNShift = 20,
        kJitHoldSteps = 100000,   /* 65816 instructions (translated or not): some frames' worth */
        kJitTileEnd = kJitCodeWords - kJitBlockRoom };   /* the buffer's last words: where a block is made, before it is placed */
 static struct { uint32_t base, arith, at[kJitMaxInsns]; uint16_t pc[kJitMaxInsns]; } s_jit_made;   /* the block just made */
-static void jit_del(JitEntry *e) {   /* (linear probing: the entries after it move up) */
+static void jit_del(JitEntry *e) {   /* (linear probing: the entries after it move up; only jit_collect calls it, which clears the chain table) */
     uint32_t i = (uint32_t)(e - s_jit_ent), j = i;
     for (;;) {
         j = (j + 1) & (kJitEntries - 1);
@@ -753,6 +811,7 @@ static void jit_block_entries(uint32_t w, uint32_t len, uint32_t n, JitEntry **e
     }
 }
 static void jit_collect(void) {
+    jit_chain_clear();
     const uint32_t top = s_jit_top;
     uint32_t src = s_jit_shared_end, dst = s_jit_shared_end;
     while (src < top) {
@@ -1995,9 +2054,21 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
     if (e->pg != pg || (long)kJitRunMax + 2 * kJitMaxInsns >= room) return 0;
     if ((e->n & 0x80000000u) && cpu_flag_D()) return 0;   /* decimal arithmetic: the interpreter's */
     if (!(e->n & kJitUsed)) e->n |= kJitUsed;   /* (for collections: this block runs) */
+#if SNESRECOMP_JIT_CHAIN
+    const int32_t chain_room_was = s_jit_chain_room;   /* (a run nested in this one sets its own) */
+    if (!SNESRECOMP_JIT_DENSE) {
+        JitChain *const c = &s_jit_chain[pc24 & (kJitChain - 1)];
+        c->key = key; c->code = (uint32_t)(uintptr_t)&s_jit_code[e->code]; c->pg = pg;
+        c->arith = (e->n & 0x80000000u) ? 8u : 0u;
+    }
+    s_jit_chain_room = (int32_t)(room - ((long)kJitRunMax + 2 * kJitMaxInsns));
+#endif
     s_jit_running = true;
     const uint32_t ran = ((JitEnterFn)(void *)&s_jit_code[0])(&s_jit_code[e->code], in);
     s_jit_running = false;
+#if SNESRECOMP_JIT_CHAIN
+    s_jit_chain_room = chain_room_was;
+#endif
     g_jit816_stats[2]++;
     g_jit816_stats[3] += ran;
     return ran;

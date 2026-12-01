@@ -313,6 +313,10 @@ JIT816 ?= 0
 ifeq ($(JIT816),1)
 INTERPREGS := 1
 N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
+# JITCHAIN=1: translated blocks jump to the next block at a forward exit
+# when no event is due (docs/n64/CPU_REDESIGN.md step 1); 0 is the reference.
+JITCHAIN ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN=$(JITCHAIN)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
 JITDENSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
