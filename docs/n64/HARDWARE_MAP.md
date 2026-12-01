@@ -180,3 +180,23 @@ the CPU half of 5 are almost entirely "exact, generic path".
 5. Fill in every "not audited" row.
 
 The generic path stays selectable as the reference for each step.
+
+## 10. Open accuracy and coverage items
+
+Kept in one place so they are not lost (owner, 2026-12-01). None is a
+speed item. Each needs a reference measurement before and after it is
+touched.
+
+| Item | What is known | What is needed |
+|---|---|---|
+| HDMA's CPU pause is not charged | The transfer takes no guest time; snes.c says so beside the DMA charge. A game with HDMA on gets slightly more CPU time a frame than on hardware | Charge it at the transfer; compare frame counts of a known scene with a reference emulator before and after |
+| FastROM select ($420D) not seen written in a run | The bit is kept by `WriteReg` and the interpreter, compiled code and translator all follow it (read 2026-11-30); Joe & Mac 2, Pitfall and Tetris Attack declare FastROM in their headers | One log line in a check build that the write happens and the access speed changes |
+| Save RAM (`SAVE=1`) never run | `n64_save.c` and the header's save type are written; it compiles; `SAVE` defaults to 0 | The two-boot test in ares (`-DN64_SAVE_SELFTEST`), then the owner's EverDrive (whose model may copy saves to the card only on reset) |
+| Pitfall has no video-memory reference | `[ppumem]` did not exist when its reference states were taken; bulk DMA, sparse beam events and the replay fix are checked on it by WRAM, ARAM and S-DSP marks only | One reference run with today's check build |
+| `WriteRegWord` to $2118 ignores the VRAM address remap and the write stamps | Seen while reading the compiled-C register path (2026-11-30): a 16-bit store to $2118 writes the word at the plain address | Check against `ppu_write` with remap modes 1-3; a torture case |
+| Overscan on the RDP path | Latched per frame in the reference renderer; the RDP picture not checked | A test-ROM scene |
+| PAL timing | None: 262 lines is a constant in the beam code | Out of scope unless a PAL-only title is wanted |
+| BRK, COP, reset, ABORT | Not read | Read the paths; rare in games |
+| Multitap, mouse, Super Scope | Not read | Out of scope until a title needs one |
+| Not on hardware | Every default changed on 2026-12-01 (the lookup hash, bulk DMA, sparse beam events, the replay fix) and the sound-tempo fix before it are measured in ares only; the owner's ROM set predates them | A new ROM set and a timing page |
+| A 768 KB translation buffer with 32,768 table entries hangs before the first frame | Seen once (Super Mario World seed build); about 1 MB more static memory than the default; not looked into | Find out whether it is memory or the table |
