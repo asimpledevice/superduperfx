@@ -315,11 +315,12 @@ INTERPREGS := 1
 N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
 # BEAMSPARSE=1: the beam's next event is an IRQ latch or the start of line
 # 225, not every half line (SNESRECOMP_BEAM_SPARSE_EVENTS, snes.c); 0 is the reference.
-BEAMSPARSE ?= 0
+# Default since 2026-12-01 (owner), with PORTKEEP.
+BEAMSPARSE ?= 1
 N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
 # PORTKEEP=1: a replayed port poll keeps the beam's cached next event
 # (SNESRECOMP_PORT_REPLAY_KEEP_EVENT, interp_bridge.c); 0 is the reference.
-PORTKEEP ?= 0
+PORTKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 # JITCHAIN=1: translated blocks jump to the next block at a forward exit
 # when no event is due (docs/n64/CPU_REDESIGN.md step 1); 0 is the reference.
@@ -343,8 +344,8 @@ PORTPOLL ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_POLL_REPLAY=$(PORTPOLL)
 # DMABULK=1: a general DMA to the PPU's data ports (VRAM, OAM, CGRAM) from
 # work RAM or a plain cartridge runs as one loop (dma_bulk, ppu_dmaRun);
-# 0 is the byte-at-a-time reference.
-DMABULK ?= 0
+# 0 is the byte-at-a-time reference. Default since 2026-12-01 (owner).
+DMABULK ?= 1
 N64_CFLAGS += -DSNESRECOMP_DMA_BULK=$(DMABULK)
 INTERPREGS ?= 0
 N64_CFLAGS += -DSNESRECOMP_INTERP_REGS=$(INTERPREGS)

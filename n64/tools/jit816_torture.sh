@@ -20,7 +20,7 @@ mkdir -p "$OUT"
 # TORTURE_IO=1: the generator's --io (I/O registers, DMA, NMI and IRQ handlers that
 # record where they struck, waits); video memory, sprite table, palette and the
 # data ports are then compared too ([ppumem]). REF_FLAGS: make flags of the
-# reference build (default JIT816=0), to compare two translator builds.
+# reference build (default JIT816=0 DMABULK=0), to compare two translator builds.
 IOFLAG=; [ "${TORTURE_IO:-0}" = 1 ] && IOFLAG=--io
 python3 "$HERE/jit816_torture.py" "$OUT/torture.sfc" --seed "$SEED" --set 16 --repeat 8 $IOFLAG || exit 1
 
@@ -37,7 +37,7 @@ run() {   # run NAME "MAKE FLAGS"
 # (1 a timed read's value, 2 a DMA's data, 3 an interrupt noticed late): the test
 # must then FAIL, which is how its new cases are shown to see anything.
 # REUSE_REF=1: keep the reference run of an earlier call with the same TORTURE_DIR.
-[ "${REUSE_REF:-0}" = 1 ] && [ -s "$OUT/interp.states" ] || run interp "${REF_FLAGS:-JIT816=0}" ""
+[ "${REUSE_REF:-0}" = 1 ] && [ -s "$OUT/interp.states" ] || run interp "${REF_FLAGS:-JIT816=0 DMABULK=0}" ""
 run jit "JIT816=1 $JITFLAGS" "${PLANT:+-DSNESRECOMP_PLANT=$PLANT}"
 
 n=$(wc -l < "$OUT/interp.states"); m=$(wc -l < "$OUT/jit.states"); [ "$m" -lt "$n" ] && n=$m

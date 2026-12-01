@@ -479,8 +479,9 @@ What follows from it:
 
 ## DMA as one run (2026-11-30)
 
-`DMABULK=1` (`SNESRECOMP_DMA_BULK`; 0, the byte-at-a-time path, is still
-the default until Pitfall is hash-checked). See docs/n64/HARDWARE_MAP.md
+`DMABULK=1` (`SNESRECOMP_DMA_BULK`), the default since 2026-12-01 (owner
+decision; Pitfall hash-checked: 121 states, 58 marks); 0 is the
+byte-at-a-time reference. See docs/n64/HARDWARE_MAP.md
 section 4.
 
 General DMA cost 7.5 ms a frame in Super Mario World (about 1,560 bytes:

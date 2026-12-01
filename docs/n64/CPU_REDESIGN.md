@@ -335,6 +335,11 @@ Exact with all three on: `--io` torture seeds 3 and 7; Joe & Mac 2 (42
 states, 19 marks, 42 `[ppumem]`), Super Mario World (19, 9, 19), Pitfall
 (121 states, 58 marks; no `[ppumem]` reference for it). No scene slower.
 
+**Defaults, owner decision 2026-12-01:** `DMABULK=1`, `BEAMSPARSE=1` and
+`PORTKEEP=1` are the Makefile's defaults; 0 selects each reference. (The
+torture test's reference build is `JIT816=0 DMABULK=0`; without the JIT
+the other two are off anyway.) Not yet on the owner's hardware.
+
 Next in this step: the refresh charge, the other stop a line, applied
 where translated code tests the clock; then chaining again on top, since
 fewer event exits leave more exits chainable.
