@@ -195,6 +195,13 @@ enum { kJitBias = SNESRECOMP_JIT_SOFT_REFRESH ? 1 : 0 };
 static int s_jit_soft_autoq;              /* the lean run's auto_quiescent and SPC threshold, for jit_soft */
 static uint64_t s_jit_soft_thresh;
 uint32_t g_jit816_soft[2];                /* refresh lines charged in a block; times jit_soft said no */
+uint32_t g_jit816_make_part[4];           /* (N64_JIT_REPORT) of those ticks: translating, finding room (collections), copy and entries, cache writes */
+#ifdef N64_JIT_REPORT
+#define JIT_PART(i_, stmt_) do { uint32_t a_, b_; __asm__ volatile("mfc0 %0, $9" : "=r"(a_)); stmt_; \
+        __asm__ volatile("mfc0 %0, $9" : "=r"(b_)); g_jit816_make_part[i_] += b_ - a_; } while (0)
+#else
+#define JIT_PART(i_, stmt_) do { stmt_; } while (0)
+#endif
 uint32_t g_jit816_make[2];                /* (N64_JIT_REPORT) ticks making blocks, blocks made or refused with a translation */
 uint32_t g_jit816_stats[8];               /* blocks, instructions translated, runs, instructions run, flushes or collections, refused, blocks dropped by collections, blocks kept */
 /* Words emitted, by what they are for: 0 the instruction's own work, 1 its
@@ -2108,21 +2115,23 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         }
         if (s_jit_nent > kJitEntries - kJitEntries / 4) jit816_flush();   /* (not expected: the buffer bounds the entries) */
         s_jit_n = kJitTileEnd + 2; s_jit_limit = kJitCodeWords; s_jit_full = false;
-        const int n = jit_translate(pc24, pg, (mx & 2) != 0, (mx & 1) != 0, dl != 0, false, dense != 0);
+        int n; JIT_PART(0, n = jit_translate(pc24, pg, (mx & 2) != 0, (mx & 1) != 0, dl != 0, false, dense != 0));
         if (n <= 0) {
             s_jit_full = false;
             g_jit816_stats[5]++; *seen = key ^ 0x40000000u;
             return 0;
         }
         const uint32_t len = s_jit_n - kJitTileEnd;
-        const uint32_t start = jit_take(len);
+        uint32_t start; JIT_PART(1, start = jit_take(len));
         if (!start) return 0;                                            /* (still known as seen: made when there is room) */
+        JIT_PART(2, {
         memcpy(&s_jit_code[start + 2], &s_jit_code[kJitTileEnd + 2], (len - 2) * 4);
         s_jit_code[start] = len | (uint32_t)n << kJitHdrNShift;
         s_jit_code[start + 1] = s_jit_made.base;
         jit_set_table(start, len, (uint32_t)n);
         for (int i = 0; i < n; i++)
             jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith);
+        });
         s_jit_n = start + len;   /* (the range to write back, below) */
 #else
         if (s_jit_nent > kJitEntries / 2 || s_jit_n > kJitCodeWords - kJitBlockRoom) jit816_flush();
@@ -2139,8 +2148,8 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
             return 0;
         }
 #endif
-        data_cache_hit_writeback(&s_jit_code[start], (s_jit_n - start) * 4);
-        inst_cache_hit_invalidate(&s_jit_code[start], (s_jit_n - start) * 4);
+        JIT_PART(3, { data_cache_hit_writeback(&s_jit_code[start], (s_jit_n - start) * 4);
+        inst_cache_hit_invalidate(&s_jit_code[start], (s_jit_n - start) * 4); });
         *seen = key ^ 0x20000000u;
         e = jit_find(key);
         if (!e) return 0;
