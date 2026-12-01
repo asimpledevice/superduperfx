@@ -352,6 +352,16 @@ N64_CFLAGS += -DSNESRECOMP_JIT_NZ_REG=$(JITNZ)
 # interp_bridge.c; docs/n64/CPU_REDESIGN.md step 3). 0 is the reference.
 JITREG ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_REG_DIRECT=$(JITREG)
+# JITKB=n: the JIT's code buffer in KB (SNESRECOMP_JIT_CODE_KB; the default
+# is jit816.inc's). A small one makes a test fill it many times.
+ifneq ($(JITKB),)
+N64_CFLAGS += -DSNESRECOMP_JIT_CODE_KB=$(JITKB)
+endif
+# JITRING=1: the JIT's code buffer as a ring -- the oldest code is written
+# over, nothing is moved (SNESRECOMP_JIT_RING, jit816.inc). 0 is the
+# reference (collections that keep what ran).
+JITRING ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_RING=$(JITRING)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
 JITDENSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)

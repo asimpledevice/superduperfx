@@ -1031,7 +1031,31 @@ static bool s_jit_holding;
 static uint32_t s_jit_collect_at;   /* g_interp_bridge_steps at the last collection */
 static bool s_jit_collected;
 #if SNESRECOMP_JIT_EVICT
-static void jit_layout_reset(void) { s_jit_top = s_jit_shared_end; s_jit_holding = false; s_jit_collected = false; }
+/* SNESRECOMP_JIT_RING=1: the buffer as a ring. A new block is placed after
+ * the last one; at the buffer's end placing starts again at its beginning,
+ * and whatever lies where a block is about to be written -- the oldest code
+ * there is -- leaves first, entries and chain slots with it. Nothing is
+ * moved, nothing but the new block is written to the caches, and a block's
+ * making costs what it evicts and no more; a block evicted while still in
+ * use is made again when it is next reached (its address stays known as
+ * translated, so at once). 0 is the reference: the collections of
+ * jit_collect, which keep what ran and move it together -- every block
+ * read, the survivors copied and the whole buffer written to the caches at
+ * one time (about 7 ms at 192 KB), and when that frees too little nothing
+ * is made for a while and what does not fit is interpreted.
+ * The ring's state: [s_jit_shared_end, s_jit_top) the blocks placed since
+ * the last wrap, headers one after another; [s_jit_ring_evict,
+ * s_jit_ring_end) the blocks of before it that have not been written over
+ * yet, the same (empty when the two are equal). */
+#ifndef SNESRECOMP_JIT_RING
+#define SNESRECOMP_JIT_RING 0
+#endif
+static uint32_t s_jit_ring_evict, s_jit_ring_end;
+uint32_t g_jit816_ring[2];                /* (statistics) wraps, blocks evicted */
+static void jit_layout_reset(void) {
+    s_jit_top = s_jit_shared_end; s_jit_holding = false; s_jit_collected = false;
+    s_jit_ring_evict = s_jit_ring_end = s_jit_shared_end;
+}
 /* The place for a block of len words at or after w: past the shared
  * routines' lines if it would lie on them. */
 static uint32_t jit_place(uint32_t w, uint32_t len) {
@@ -1112,6 +1136,50 @@ static void jit_collect(void) {
     inst_cache_hit_invalidate(&s_jit_code[s_jit_shared_end], (top - s_jit_shared_end) * 4);
     g_jit816_stats[4]++;
 }
+#if SNESRECOMP_JIT_RING
+static uint32_t jit_take(uint32_t len) {
+    uint32_t w = jit_place(s_jit_top, len);
+    if (w + len > (uint32_t)kJitTileEnd) {
+        /* The end: start again at the beginning. What was placed since the
+         * last wrap becomes what is written over next; old blocks not yet
+         * reached stay, behind a skip over the words between. */
+        if (s_jit_ring_evict < s_jit_ring_end) {
+            if (s_jit_ring_evict > s_jit_top) s_jit_code[s_jit_top] = s_jit_ring_evict - s_jit_top;
+        } else s_jit_ring_end = s_jit_top;
+        s_jit_ring_evict = s_jit_top = s_jit_shared_end;
+        g_jit816_ring[0]++;
+        w = jit_place(s_jit_top, len);
+        if (w + len > (uint32_t)kJitTileEnd) return 0;            /* (no block is that long) */
+    }
+    /* Out with what lies in the way. */
+    const uint32_t ev0 = s_jit_ring_evict;
+    while (s_jit_ring_evict < s_jit_ring_end && s_jit_ring_evict < w + len) {
+        const uint32_t b = s_jit_ring_evict;
+        const uint32_t hdr = s_jit_code[b], blen = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
+        if (!blen) { s_jit_ring_evict = s_jit_ring_end; break; }  /* (not a header: nothing after it can be trusted) */
+        if (n) {
+            /* (one at a time: taking an entry out moves others) */
+            for (uint32_t v = 0; v < jit_block_keys(b); v++)
+                for (uint32_t i = 0; i < n; i++) {
+                    JitEntry *e = jit_find(jit_block_base(b, v) | (s_jit_code[b + blen - n + i] & 0xFFFFu));
+                    if (e && e->code >= b && e->code < b + blen) jit_del(e);
+                }
+            g_jit816_stats[6]++; g_jit816_ring[1]++;
+        }
+        s_jit_ring_evict = b + blen;
+    }
+#if SNESRECOMP_JIT_CHAIN
+    if (s_jit_ring_evict != ev0) {                               /* the chain slots of what left */
+        const uint32_t lo = (uint32_t)(uintptr_t)&s_jit_code[ev0], hi = (uint32_t)(uintptr_t)&s_jit_code[s_jit_ring_evict];
+        for (unsigned k = 0; k < kJitChain; k++)
+            if (s_jit_chain[k].code >= lo && s_jit_chain[k].code < hi) s_jit_chain[k].key = 0;
+    }
+#endif
+    if (w != s_jit_top) s_jit_code[s_jit_top] = w - s_jit_top;
+    s_jit_top = w + len;
+    return w;
+}
+#else
 /* The place for the block of len words just made, or 0: none for now. */
 static uint32_t jit_take(uint32_t len) {
     for (int pass = 0; pass < 2; pass++) {
@@ -1133,6 +1201,7 @@ static uint32_t jit_take(uint32_t len) {
     { s_jit_hold = (uint32_t)g_interp_bridge_steps; s_jit_holding = true; }
     return 0;
 }
+#endif
 #endif
 
 /* (N64_JIT_REPORT) The blocks in the buffer now, read back: words, and the
