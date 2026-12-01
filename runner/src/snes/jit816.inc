@@ -1368,6 +1368,13 @@ static int jit_scan(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool cou
 /* dl: the direct page register's low byte is not 0 (a direct-page access
  * then costs a cycle more). Part of a block's key: nothing a block runs
  * changes D. */
+/* A dense operand's bytes are reached from one lui (and, indexed, one add):
+ * true when the last byte's host address has the same upper half as the
+ * first's. (Not so for one address in 65,536; the general form serves it.) */
+static bool jit_dense_one_base(int mode, bool byte, uint32_t host) {
+    (void)mode;
+    return byte || (((host + 0x8000u) >> 16) == ((host + 1u + 0x8000u) >> 16) && (host & 0xffffu) != 0x7fffu);
+}
 /* A read-modify-write's operation: the value read in v0, the result in t0
  * (not yet masked), C and (TSB, TRB) Z set. */
 static void jit_rmw_op(int op, bool byte, uint32_t m) {
@@ -1878,17 +1885,42 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             } else if (dense && !ptr &&
                        (o.mode == JM_DP || (o.mode == JM_ABS && (uint32_t)(b1 | b2 << 8) < (byte ? 0x2000u : 0x1fffu)) ||
                         (o.mode == JM_AL && (b3 == 0x7e || b3 == 0x7f) &&
-                         ((uint32_t)(b1 | b2 << 8) | (uint32_t)b3 << 16) < (byte ? 0x800000u : 0x7fffffu)))) {
-                /* WRAM at an address known now. off: its offset in WRAM. */
-                const uint32_t a16 = o.mode == JM_DP ? b1 : (uint32_t)(b1 | b2 << 8);
-                const uint32_t off = o.mode == JM_AL ? ((uint32_t)(b3 - 0x7e) << 16 | a16) : a16;
+                         ((uint32_t)(b1 | b2 << 8) | (uint32_t)b3 << 16) < (byte ? 0x800000u : 0x7fffffu)) ||
+                        /* The same with an 8-bit index (the index registers' high bytes are 0 then, and
+                         * A, X and Y are in their copies): the base and 255 more stay inside WRAM. */
+                        (xf && s_jit_cache &&
+                         (o.mode == JM_DPX || o.mode == JM_DPY ||
+                          ((o.mode == JM_ABX || o.mode == JM_ABY) && (uint32_t)(b1 | b2 << 8) + 255u + (byte ? 0u : 1u) < 0x2000u) ||
+                          (o.mode == JM_ALX && (b3 == 0x7e || b3 == 0x7f) &&
+                           ((uint32_t)(b3 - 0x7e) << 16 | (uint32_t)(b1 | b2 << 8)) + 255u + (byte ? 0u : 1u) < 0x20000u))) ) &&
+                       /* (the two bytes' host addresses under one upper half, so one indexed base serves both) */
+                       jit_dense_one_base(o.mode, byte, (uint32_t)(uintptr_t)g_snes->ram +
+                                          ((o.mode == JM_AL || o.mode == JM_ALX) ? ((uint32_t)(b3 - 0x7e) << 16 | (uint32_t)(b1 | b2 << 8))
+                                           : (o.mode == JM_DP || o.mode == JM_DPX || o.mode == JM_DPY) ? (uint32_t)b1 : (uint32_t)(b1 | b2 << 8)))) {
+                /* WRAM at an address known now, or that and an 8-bit index. off: the base's offset in WRAM. */
+                const bool m_dp = o.mode == JM_DP || o.mode == JM_DPX || o.mode == JM_DPY;
+                const bool m_al = o.mode == JM_AL || o.mode == JM_ALX;
+                const int idx = (o.mode == JM_DPX || o.mode == JM_ABX || o.mode == JM_ALX) ? JCX
+                              : (o.mode == JM_DPY || o.mode == JM_ABY) ? JCY : -1;
+                const uint32_t a16 = m_dp ? b1 : (uint32_t)(b1 | b2 << 8);
+                const uint32_t off = m_al ? ((uint32_t)(b3 - 0x7e) << 16 | a16) : a16;
                 const uint32_t nb = byte ? 1u : 2u;
                 const uint32_t host = (uint32_t)(uintptr_t)g_snes->ram + off;
                 const uint32_t h1 = host + nb - 1u;                    /* the last byte's */
-                const uint32_t speed = cpu_region_speed_inline(o.mode == JM_AL ? ((uint32_t)b3 << 16 | a16) : a16);
+                const uint32_t speed = cpu_region_speed_inline(m_al ? ((uint32_t)b3 << 16 | a16) : a16);
+                if ((o.mode == JM_ABX || o.mode == JM_ABY) && !jit_op_store(o.op) && !rmw) {
+                    /* a read that crosses a page: 1 extra cycle (as the general form counts it) */
+                    jli(JT1, a16);
+                    J_ADDU(JT3, JT1, idx);
+                    J_SRL(JT4, JT3, 8); J_XORI(JT4, JT4, (int)(a16 >> 8));
+                    J_SLTU(JT4, JZERO, JT4);
+                    J_SLL(JT5, JT4, 2); J_SLL(JT4, JT4, 1); J_ADDU(JT4, JT4, JT5);
+                    J_ADDU(JS4, JS4, JT4);
+                }
                 s_jit_code[w_fixed] += speed * nb * (rmw ? 2u : 1u);  /* (the ori of `fixed`) */
                 #define JDHI(h) (int)((((h) + 0x8000u) >> 16) & 0xffffu)
                 #define JDLO(h) (int)(int16_t)((h) & 0xffffu)
+                #define JDBASE(h) do { J_LUI(JAT, JDHI(h)); if (idx >= 0) J_ADDU(JAT, JAT, idx); } while (0)
                 if (rmw) {
                     /* Read (low byte first), change, write back (a word: high
                      * byte first), leaving what the bus functions leave: the
@@ -1898,10 +1930,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     jli(JT0, ia);
                     { const int lo = jaddr(&g_interp_wlog_pc24); J_SW(JT0, lo, JB); }
                     { const int lo = jaddr(&g_interp816_cur_pc); J_SW(JT0, lo, JB); }
-                    J_LUI(JAT, JDHI(host));
+                    JDBASE(host);
                     J_LBU(JV0, JDLO(host), JAT);
                     if (!byte) {
-                        if (JDHI(h1) != JDHI(host)) J_LUI(JAT, JDHI(h1));
+                        if (JDHI(h1) != JDHI(host)) JDBASE(h1);
                         J_LBU(JT0, JDLO(h1), JAT);
                         J_SLL(JT0, JT0, 8); J_OR(JV0, JV0, JT0);
                     }
@@ -1909,10 +1941,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     J_ANDI(JT0, JT0, (int)m);
                     if (!byte) {
                         J_SRL(JT1, JT0, 8);
-                        J_LUI(JAT, JDHI(h1));
+                        JDBASE(h1);
                         J_SB(JT1, JDLO(h1), JAT);
                     }
-                    J_LUI(JAT, JDHI(host));
+                    JDBASE(host);
                     J_SB(JT0, JDLO(host), JAT);
                     { const int lo = jaddr(&g_open_bus); J_SB(JT0, lo, JB); }
                     { const int lo = jaddr(&g_interp_bridge_write_epoch); J_LD(JT2, lo, JB); jI(25, JT2, JT2, (int)nb); J_SD(JT2, lo, JB); }
@@ -1921,21 +1953,21 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     const int f = o.op == JO_STA ? FA : o.op == JO_STX ? FX : FY;
                     int rv = JZERO;
                     if (o.op != JO_STZ) { rv = JT0; J_MFC1(JT0, f); }
-                    J_LUI(JAT, JDHI(host));
+                    JDBASE(host);
                     J_SB(rv, JDLO(host), JAT);
                     int rl = rv;                                       /* the last byte stored */
                     if (!byte) {
                         if (rv != JZERO) { J_SRL(JT1, JT0, 8); rl = JT1; }
-                        if (JDHI(h1) != JDHI(host)) J_LUI(JAT, JDHI(h1));
+                        if (JDHI(h1) != JDHI(host)) JDBASE(h1);
                         J_SB(rl, JDLO(h1), JAT);
                     }
                     { const int lo = jaddr(&g_open_bus); J_SB(rl, lo, JB); }
                     { const int lo = jaddr(&g_interp_bridge_write_epoch); J_LD(JT2, lo, JB); jI(25, JT2, JT2, (int)nb); J_SD(JT2, lo, JB); }
                 } else {
-                    J_LUI(JAT, JDHI(host));
+                    JDBASE(host);
                     J_LBU(JS2, JDLO(host), JAT);
                     if (!byte) {
-                        if (JDHI(h1) != JDHI(host)) J_LUI(JAT, JDHI(h1));
+                        if (JDHI(h1) != JDHI(host)) JDBASE(h1);
                         J_LBU(JT0, JDLO(h1), JAT);
                         { const int lo = jaddr(&g_open_bus); J_SB(JT0, lo, JB); }
                         J_SLL(JT0, JT0, 8); J_OR(JS2, JS2, JT0);
@@ -1945,10 +1977,13 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 }
                 #undef JDHI
                 #undef JDLO
+                #undef JDBASE
                 { const uint32_t lastb = rmw ? 0u : nb - 1u;         /* (a read-modify-write ends on its low byte) */
-                  dbus[i] = o.mode == JM_DP ? (a16 + lastb)
-                          : o.mode == JM_ABS ? (0x1000000u | (a16 + lastb))
-                          : (((uint32_t)b3 << 16 | a16) + lastb); }
+                  dbus[i] = m_dp ? (a16 + lastb)
+                          : m_al ? (((uint32_t)b3 << 16 | a16) + lastb)
+                          : (0x1000000u | (a16 + lastb));
+                  if (idx == JCX) dbus[i] |= 0x2000000u;               /* (and the index, which the instruction leaves as it was) */
+                  if (idx == JCY) dbus[i] |= 0x4000000u; }
                 ldense[i] = jlabel();
             } else {
                 const uint32_t adr = (dpm || ptr || o.mode == JM_SR) ? b1 : (uint32_t)(b1 | b2 << 8);
@@ -2217,7 +2252,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
      * a dense last instruction, on the way past it) */
     #define JIT_DBUS(k) do { \
         if (dbus[k] & 0x1000000u) { J_MFC1(JT6, FDB); J_SLL(JT6, JT6, 16); J_ORI(JT6, JT6, (int)(dbus[k] & 0xffffu)); } \
-        else jli(JT6, dbus[k]); } while (0)
+        else jli(JT6, dbus[k] & 0xFFFFFFu); \
+        if (dbus[k] & 0x2000000u) J_ADDU(JT6, JT6, JCX); \
+        if (dbus[k] & 0x4000000u) J_ADDU(JT6, JT6, JCY); } while (0)
     { const int lover = jlabel();
       bool any = false;
       for (int i = 0; i < n; i++) any |= ldense[i] >= 0;
