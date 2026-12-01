@@ -167,6 +167,19 @@ uint8_t g_jit816_xlat[256];                /* by opcode: translated at least onc
 #ifndef SNESRECOMP_JIT_CHAIN
 #define SNESRECOMP_JIT_CHAIN 0
 #endif
+/* SNESRECOMP_JIT_CHAIN_BACK=1 (with SNESRECOMP_JIT_CHAIN): an exit that is
+ * not forward (a loop's head, a call or return to a lower address) chains
+ * too, when the lean loop would have let it pass: bridge_lean_back_ok's
+ * rule, made here on the same table (s_lean_back) -- the address is not a
+ * port poll's head (s_port_head_mask, one bit a head by the address's low
+ * five bits: a false match only goes the long way round), and A, X or Y
+ * differ from the last arrival there, or have repeated fewer than
+ * SNESRECOMP_LEAN_BACK_LAPS times. The test is the last one before the
+ * jump, so an arrival is counted once: here when it chains, by the lean
+ * loop when it does not. 0 is the reference (every such exit to the loop). */
+#ifndef SNESRECOMP_JIT_CHAIN_BACK
+#define SNESRECOMP_JIT_CHAIN_BACK 0
+#endif
 #ifndef SNESRECOMP_JIT_CHAIN_SLOTS
 #define SNESRECOMP_JIT_CHAIN_SLOTS 256   /* (Joe & Mac 2: 64 slots 35.00 ms, 256 34.31, 512 34.52; 35.35 without chaining) */
 #endif
@@ -466,9 +479,11 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
             J_ADDIU(JT0, JT5, 1);
             jbr(4, JT0, JZERO, CH_NO(0));                    /* the event: the lean loop's */
             J_ANDI(JT8, JT8, 0xffff);
+#if !(SNESRECOMP_JIT_CHAIN_BACK && SNESRECOMP_LEAN_BACK_LAPS > 0)
             J_SLTU(JT0, JT4, JT8);
             jbr(4, JT0, JZERO, CH_NO(1));                    /* not forward: a loop head is the lean loop's to judge */
             J_NOP();
+#endif
             if (kJitBias) jbr(1, JR, JZERO, CH_NO(2)); else jbr(6, JR, JZERO, CH_NO(2));   /* the event is due (blez; bltz with the bias) */
             J_NOP();
             { const int lo = jaddr_at(&s_jit_chain_room); J_LW(JT0, lo, JAT); }
@@ -495,6 +510,39 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
             J_ANDI(JT1, JT1, 8);
             J_AND(JT0, JT0, JT1);
             jbr(5, JT0, JZERO, CH_NO(6));                    /* decimal mode and ADC/SBC: the interpreter's */
+#if SNESRECOMP_JIT_CHAIN_BACK && SNESRECOMP_LEAN_BACK_LAPS > 0
+            J_SLTU(JT0, JT4, JT8);                           /* (the delay slot) */
+            { const int lfwd = jlabel(), lsame = jlabel();
+              jbr(5, JT0, JZERO, lfwd);                       /* forward */
+              J_OR(JT6, JT2, JT8);                            /* the address arrived at */
+#if SNESRECOMP_PORT_POLL_REPLAY
+              { const int lo = jaddr_at(&s_port_head_mask); J_LW(JT0, lo, JAT); }
+              jR(JT6, JT0, JT0, 0, 6);                        /* srlv t0, t0, t6 */
+              J_ANDI(JT0, JT0, 1);
+              jbr(5, JT0, JZERO, CH_NO(1));                   /* (maybe) a port poll's head: the big loop's */
+#endif
+              J_LUI(JT1, 0x9E37);
+              J_ORI(JT1, JT1, 0x79B1);
+              jR(JT6, JT1, 0, 0, 0x19);                       /* multu t6, t1 */
+              jR(0, 0, JT1, 0, 0x12);                         /* mflo t1 */
+              J_ANDI(JT0, JCA, 0xffff); J_XOR(JT1, JT1, JT0);
+              J_ANDI(JT0, JCX, 0xffff); J_SLL(JT0, JT0, 8); J_XOR(JT1, JT1, JT0);
+              J_ANDI(JT0, JCY, 0xffff); J_SLL(JT0, JT0, 16); J_XOR(JT1, JT1, JT0);   /* the arrival's mark, as bridge_lean_back_ok makes it */
+              J_SRL(JT0, JT6, 4); J_XOR(JT0, JT0, JT6); J_ANDI(JT0, JT0, 15); J_SLL(JT0, JT0, 3);
+              { const int lo = jaddr_at(s_lean_back); J_ADDU(JAT, JAT, JT0);
+                J_LW(JT0, lo, JAT); J_LW(JT7, lo + 4, JAT);
+                jbr(4, JT0, JT1, lsame);
+                J_NOP();
+                J_SW(JT1, lo, JAT);                           /* another state: progress */
+                jbr(4, JZERO, JZERO, lfwd);
+                J_SW(JZERO, lo + 4, JAT);
+                jbind(lsame);
+                J_SLTIU(JT0, JT7, SNESRECOMP_LEAN_BACK_LAPS);
+                jbr(4, JT0, JZERO, CH_NO(1));                 /* the same state again and again: a wait, the big loop's to see */
+                J_ADDIU(JT7, JT7, 1);
+                J_SW(JT7, lo + 4, JAT); }
+              jbind(lfwd); }
+#endif
             J_ORI(JT0, JZERO, kJitLaps);
             J_SD(JT0, F_LAPS, JSP);
 #ifdef N64_JIT_REPORT

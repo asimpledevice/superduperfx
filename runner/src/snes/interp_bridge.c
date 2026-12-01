@@ -120,6 +120,7 @@ static uint8_t s_step_port_mask, s_step_port_val[4];
  * big loop at once (bridge_lean_back_ok), which records a lap right away. */
 static uint32_t s_port_heads[8];
 static unsigned s_port_head_next;
+static uint32_t s_port_head_mask;   /* a bit a head, by its low five bits (never cleared: heads only replace heads) */
 /* Learning one: the lean loop notes where the run stands after a step that
  * read a port (a translated block leaves at once after such a step); the
  * third time in a row at the same pc it hands the run to the big loop to
@@ -3126,6 +3127,12 @@ enum { kBridgeTailFrames = 16 };
 #ifndef SNESRECOMP_JIT816
 #define SNESRECOMP_JIT816 0
 #endif
+/* (bridge_lean_back_ok's table, below: translated code keeps it too) */
+#ifndef SNESRECOMP_LEAN_BACK_LAPS
+#define SNESRECOMP_LEAN_BACK_LAPS 4
+#endif
+typedef struct { uint32_t fp, n; } BridgeLeanBack;
+static BridgeLeanBack s_lean_back[16];
 #if SNESRECOMP_JIT816
 #if !SNESRECOMP_INTERP_REGS
 #error "SNESRECOMP_JIT816 needs SNESRECOMP_INTERP_REGS=1 (the registers translated code uses)"
@@ -3147,10 +3154,6 @@ uint32_t g_lean_break[8], g_lean_break_op[256], g_lean_interp_op[256];
  * Once they repeat (SNESRECOMP_LEAN_BACK_LAPS times in a row) every further
  * arrival is handed to the big loop until they change, so its wait detector
  * sees each lap of a wait as before. 0 = always hand over. */
-#ifndef SNESRECOMP_LEAN_BACK_LAPS
-#define SNESRECOMP_LEAN_BACK_LAPS 4
-#endif
-static struct { uint32_t fp, n; } s_lean_back[16];
 static inline int bridge_lean_back_ok(const Interp816 *in, uint32_t bpc) {
     (void)in;
 #if SNESRECOMP_PORT_POLL_REPLAY
@@ -3158,7 +3161,7 @@ static inline int bridge_lean_back_ok(const Interp816 *in, uint32_t bpc) {
 #endif
     const uint32_t fp = (bpc * 0x9E3779B1u) ^ (uint32_t)BINP_R(a) ^ ((uint32_t)BINP_R(x) << 8) ^
                         ((uint32_t)BINP_R(y) << 16);
-    typeof(s_lean_back[0]) *const sl = &s_lean_back[(bpc ^ (bpc >> 4)) & 15u];
+    BridgeLeanBack *const sl = &s_lean_back[(bpc ^ (bpc >> 4)) & 15u];
     if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return SNESRECOMP_LEAN_BACK_LAPS > 0; }
     if (sl->n < (uint32_t)(SNESRECOMP_LEAN_BACK_LAPS)) { sl->n++; return 1; }
     return 0;
@@ -3855,7 +3858,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     unsigned hi;
                     g_port_replay_stat[1]++;
                     for (hi = 0; hi < 8; hi++) if (s_port_heads[hi] == pc_before) break;
-                    if (hi == 8) s_port_heads[s_port_head_next++ & 7u] = pc_before;
+                    if (hi == 8) { s_port_heads[s_port_head_next++ & 7u] = pc_before; s_port_head_mask |= 1u << (pc_before & 31u); }
                 }
 #endif
                 const uint32_t tcat_wr = tcat_enter(TCAT_REPLAY);

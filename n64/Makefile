@@ -330,6 +330,10 @@ N64_CFLAGS += -DSNESRECOMP_JIT_SOFT_REFRESH=$(JITSOFT)
 # when no event is due (docs/n64/CPU_REDESIGN.md step 1); 0 is the reference.
 JITCHAIN ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN=$(JITCHAIN)
+# JITBACK=1 (with JITCHAIN=1): exits that are not forward chain too, under
+# the lean loop's progress rule. 0 is the reference.
+JITBACK ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
 JITDENSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
