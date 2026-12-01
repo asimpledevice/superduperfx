@@ -408,13 +408,75 @@ With chaining, the timeline and waits by shape in, `bridge_lean_run` and
 the hot half of `_interp_run_core` serve only the slow path. Remove what
 no build option reaches; keep the reference build whole.
 
-### Step 8. The SPC700 on the same core
+### Step 8. The SPC700: its own timeline first
 
-The SPC translator already chains and keeps block-level time; it spends
-45% of its words on time-keeping with an edge every 32 cycles. Port it to
-the shared block cache, linker and timeline, with the sample edge as a
-timeline entry. Separate plan when step 2 has landed; the sound side is
-about 10 ms a frame in every game.
+Order unchanged: this follows the 65816 chaining work (steps 1 and 2),
+because it uses the same measurement tools and the same layout retraining.
+The notes below are from the owner discussion of 2026-12-01 and replace the
+earlier one-paragraph version of this step.
+
+**Where the sound side stands.** The SPC700 runs through its own
+translator (`n64/src/spc_dbt.c`); the DSP runs behind it on the RSP. The
+translator already chains blocks and keeps time per block. It stops for a
+sample edge every 32 SPC cycles, 533 times a frame, and each stop calls
+into C. The front end (`dsp_frontend.c`) tracks which sample blocks each
+voice reads and is entered about 180 times a frame. In Joe & Mac 2 the
+sound side is 9 to 10 ms a frame: about 3.6 ms in translated code (roughly
+half of it instruction-cache misses), 2.2 ms in the front end, the rest in
+the C calls around them.
+
+**8a. Sample edges are not events.** Same finding as the beam's half-line
+stop in step 2. Nothing the SPC can observe changes at an edge: the DSP is
+deferred, and the SPC meets it only through register reads and writes and
+a few watched memory pages. The edge count is the cycle count divided by
+32 and can be computed when something asks. A slice for the SPC ends at
+the earliest of:
+
+| Event | Why it needs a stop |
+|---|---|
+| End of the stretch it was asked to run | the 65816 needs it caught up to a point |
+| Next queued port write from the 65816 | must arrive at the right cycle |
+| The front end's next sample-block read | only if the SPC writes sound RAM before it |
+| End of a DSP batch | the RSP is handed whole batches |
+
+Timer reads, DSP register accesses and writes to watched pages settle the
+timeline at the access, as register accesses do on the 65816 side.
+
+Evidence so far: letting the front end lag (`SNESRECOMP_FE_LAG`) saved
+0.8 ms; removing the per-edge question alone (`SNESRECOMP_FE_EDGE_FLAG`)
+saved nothing. The gain is in not stopping, not in a cheaper stop, which
+is what the refresh soft call showed on the 65816 side.
+
+**8b. Layout.** About 2,000 of the 3,300 instruction-cache misses a frame
+in translated SPC code are evictions by engine code. The SPC's shared
+routines and the C helpers it calls need cache positions that do not
+collide with its blocks (found the same way as the `bridge_bus_read_slow`
+collision: icprof by colour). Fewer calls into C means fewer evictions.
+The SPC runs in one long stretch a frame, so it and the 65816 code mostly
+take turns; keep that.
+
+**8c. Density.** The SPC700 is 8-bit with no width modes, so the
+narrow-operation notes in section 8 apply without the split accumulator.
+The translator is at about 18 words an instruction with nearly half on
+time-keeping; 8a shrinks the code as well as the stop count.
+
+**What does not transfer.**
+
+- Pre-translation and translating ahead: the driver is uploaded to sound
+  RAM at run time and can be overwritten, so blocks are invalidated on
+  writes. The translator does this already; it limits how far ahead
+  anything can work.
+- Idle skipping: Super Mario World's driver idles about a third of the
+  time and that is skipped today. Joe & Mac 2's never idles.
+
+**Expectation.** Roughly 2 to 3 ms of the 10, mostly from 8a, with 8b on
+top. Held loosely: the front-end lag was estimated at more than it gave.
+
+**Rules.** The per-edge path stays as the reference behind a build option.
+Check with the SPC state hashes (`dbpair.sh`) on all three games, and
+listen in ares, before any default changes. Porting the SPC onto the
+65816's block cache and linker is a later question, and only if 8a to 8c
+leave duplicated mechanism worth sharing.
 
 ## 7. Order and size
 
