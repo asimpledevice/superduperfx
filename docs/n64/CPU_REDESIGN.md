@@ -219,18 +219,59 @@ makes most links fail (measure the share of block entries that take the
 slow form; above a quarter means the bound needs to be per path, not per
 block).
 
-### Step 2. One timeline
+### Step 2. One timeline: master clocks, slices, events
 
-- Replace "drop the event time on any access outside RAM and ROM" with:
-  each register handler says whether it can move an event (class X of
-  HARDWARE_MAP). Only those recompute the deadline.
-- The settle's four-way minimum becomes a small table of next times kept
-  current by whoever changes them (timer registers, interrupt enable, the
-  beam's own next event, the SPC threshold, the frame end).
-- Timed reads become functions of the clock: the blank flags, the
-  interrupt flags with their clear-on-read, the beam counters and their
-  latch. The beam's position is walked when one of its events is due and
-  at frame end, not before each access.
+**The stopwatch is the console's master clock** (owner question,
+2026-12-01), not the CPU's. It is the 21.48 MHz crystal everything divides
+down from, and it never pauses. What pauses is the CPU: during a refresh
+(40 clocks a line), a DMA (8 clocks a byte) or an HDMA transfer the master
+clock runs on and the CPU executes nothing. `g_master_cycles` (an FPU
+register in translated code) is that clock: an instruction adds its bus
+and internal cycles to it, a refresh adds 40, a DMA its length. So "the
+CPU was paused" is already a number of master clocks added with no
+instruction run, and the beam, the interrupt comparators and the frame
+are all read off the same count. A count of CPU cycles would be the wrong
+stopwatch for exactly the reason raised: it stops when the CPU does.
+(Gap, in HARDWARE_MAP: HDMA's pause is not added today. The sound CPU has
+its own crystal and is tied to this clock by a fixed ratio.)
+
+**A slice is the unit of work:** the stretch of CPU execution from now to
+the next event, in master clocks. Translated code is given one number, the
+slice's length, counts it down, and comes back to C only when it runs out.
+
+**An event** is only something that can interrupt the CPU or that it would
+otherwise have to be told about. The list is short:
+
+| Event | When |
+|---|---|
+| NMI | the start of line 225 (delivered by the frame driver at the frame's end today) |
+| IRQ latch | the line and column the game programmed |
+| the frame's end | the driver's deadline |
+| the SPC's catch-up | when its pending time reaches the threshold |
+| the pad read's window | lines 225-228, while its timer and an IRQ can interact |
+| HDMA | each visible line, only when the beam runs it (not on the N64 host) |
+
+Everything else the CPU learns by reading a register, and a register
+access brings the device up to date first. Those are not events.
+
+**The timeline** is the one place that holds "now" and each source's next
+time, and the slice ends at the earliest. What is built around it:
+
+- Who may change an event's time: the handlers of class X registers
+  (interrupt enable, the timer targets, DMA and HDMA enable) and the
+  devices themselves when they fire. An access that cannot move an event
+  leaves the slice alone. Today any access outside RAM and ROM drops the
+  event time and it is rebuilt (`BRIDGE_LEAN_EVENT_RESET`,
+  `bridge_beam_catchup`); PORTKEEP below is the first case of not doing so.
+- Stolen time inside a slice: refresh is regular (40 clocks for every 1,364
+  clocks of CPU work, on a counter of its own, not the beam's), so a
+  slice's length can be given in clocks of CPU work with the refresh
+  charges folded in, and refresh stops being a stop. DMA is charged in one
+  step at its start, as now.
+- Timed reads as functions of the clock: the blank and interrupt flags
+  with their clear-on-read, the beam counters and their latch. The beam's
+  position is walked when one of its events is due, at a register access
+  and at the frame's end.
 
 *Proved by:* Step 0's register cases; the lazy values compared with the
 walked beam on every timed read in a check build

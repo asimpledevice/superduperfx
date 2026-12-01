@@ -96,6 +96,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 | DMA to the sound ports | Per byte, each a port write | T | exact, generic path | Leave generic: rare |
 | DMA's CPU halt (8 master clocks a byte) | Charged before the transfer | - | native | - |
 | HDMA, per-line register writes | Applied by the beam at each line; recorded in the raster journal | L | native (journal) | The per-line cost on the CPU is part of the PPU stage |
+| HDMA's CPU pause (about 18 master clocks a line plus 8 a byte while any channel is on) | Not charged: the transfer takes no guest time (snes.c says so beside the DMA charge) | - | **gap** (timing) | Charge it at the transfer, as general DMA is; an accuracy item, measured against a reference before and after |
 | HDMA indirect tables, mid-frame enable | Journal records $420C with its line | X | native | - |
 
 ## 5. PPU registers ($2100-$213F)
