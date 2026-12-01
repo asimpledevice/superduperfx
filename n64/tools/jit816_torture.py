@@ -338,7 +338,7 @@ class Gen:
 
     def io_construct(self, pc_of):
         r = self.r
-        kinds = ['mul', 'div', 'wmport', 'timed', 'vram', 'cgram', 'oam', 'port', 'dma', 'dma']
+        kinds = ['mul', 'div', 'wmport', 'timed', 'vram', 'cgram', 'oam', 'port', 'dma', 'dma', 'timer']
         if r.random() < 0.03: kinds = ['waitvbl', 'waitnmi']
         kinds = [k for k in kinds if self.allowed(k, 'io')] or ['timed']
         k = r.choice(kinds)
@@ -403,6 +403,14 @@ class Gen:
             self.lsta(0x4305, n); self.lsta(0x4306, 0)
             self.lsta(0x420B, 0x01)
             tail = [0x4302, 0x4305, {0x18: 0x2139, 0x19: 0x2139, 0x04: 0x2138, 0x22: 0x213B, 0x80: 0x2180}[dest]]
+        elif k == 'timer':                                                  # move the IRQ: its line, its column, its mode
+            # (an event's time changed by the program itself: a slice that kept
+            # the old time takes the IRQ at another instruction, and the
+            # handler's hash of the address it interrupted shows it)
+            if r.random() < 0.7: self.lsta(0x4209, r.randrange(262)); self.lsta(0x420A, 0)
+            if r.random() < 0.5: self.lsta(0x4207, r.randrange(256)); self.lsta(0x4208, r.choice([0, 0, 1]))
+            self.lsta(0x4200, r.choice([0xA1, 0xA1, 0xA1, 0xB1, 0xB1, 0x81, 0x91]))   # NMI and the pad read stay on
+            tail = [0x4212]
         elif k == 'waitvbl':                                                # wait for the blank to start, then to end
             self.emit(0xAF, 0x12, 0x42, 0x00, 0x10, 0xFA, 0xAF, 0x12, 0x42, 0x00, 0x30, 0xFA)
         elif k == 'waitnmi':                                                # wait for the NMI handler's counter to move
