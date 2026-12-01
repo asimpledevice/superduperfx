@@ -332,13 +332,15 @@ N64_CFLAGS += -DSNESRECOMP_JIT_SOFT_REFRESH=$(JITSOFT)
 JITCHAIN ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN=$(JITCHAIN)
 # JITBACK=1 (with JITCHAIN=1): exits that are not forward chain too, under
-# the lean loop's progress rule. 0 is the reference.
-JITBACK ?= 0
+# the lean loop's progress rule. 0 is the reference. On by default by owner
+# decision, 2026-12-01 (exact on the torture ROM and the three games).
+JITBACK ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
 # JITIOKEEP=1: a register access from a translated block that cannot move
 # an event keeps the slice going (SNESRECOMP_JIT_IO_KEEP_EVENT, jit816.inc;
-# docs/n64/CPU_REDESIGN.md step 2). 0 is the reference.
-JITIOKEEP ?= 0
+# docs/n64/CPU_REDESIGN.md step 2). 0 is the reference. On by default by
+# owner decision, 2026-12-01 (exact on the torture ROM and the three games).
+JITIOKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_IO_KEEP_EVENT=$(JITIOKEEP)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
 JITDENSE ?= 0

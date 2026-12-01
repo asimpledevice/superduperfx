@@ -179,6 +179,36 @@ built:
   register access that moves the next event must re-test. (5) Plant a
   too-small bound and see the torture test's interrupt cases fail first.
 
+**Later the same day:** `JITBACK=1` and `JITIOKEEP=1` (step 2's register
+accesses that cannot move an event) are defaults too, by owner decision,
+with a layout trained on chaining builds (`n64/icache_order.ld`). Exact
+with all of them: torture `--io` seeds 3 and 7 on the ROM whose programs
+move the IRQ (the planted error, every register taken as quiet, fails);
+Joe & Mac 2, Super Mario World and Pitfall states, S-DSP marks and video
+memory against the earlier defaults. Plain builds, ms a frame, the earlier
+defaults and layout against chaining, backward chaining and the refresh
+call with the new layout (JITIOKEEP not in these timings):
+
+| | before | now |
+|---|---|---|
+| Joe & Mac 2 | 34.02 | 31.99 |
+| Super Mario World | 45.90 | 45.88 |
+| Pitfall play (840-1680) | 33.04 | 32.36 |
+| Pitfall later play (2160-4000) | 43.50 | 42.52 |
+| Pitfall loading (660, 720) | 217, 225 | 221, 221 |
+| Pitfall loading (1860, 1920) | 211, 249 | 215, 251 |
+
+The loading scenes are 0.7% slower summed, from the layout (the same
+with chaining off); accepted by the owner as immaterial at 200 ms a
+frame, which later work is aimed at. `JITSOFT` stays off: its torture run
+predates the stronger ROM.
+
+The census (`n64/tools/jit816_census.py`) on the torture ROM showed it
+chains 23 times a frame against 439 in Joe & Mac 2: its programs reach a
+register so often that most blocks end there. For chaining the games'
+hashes are the stronger evidence until the generator has longer
+register-free stretches with loops and calls.
+
 Known when the default changed: chaining is exact on Joe & Mac 2 and the
 torture ROM; Pitfall and Super Mario World state hashes with it were
 still running. With the layout of that day, Pitfall was level to slightly
