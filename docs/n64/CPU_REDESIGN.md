@@ -238,6 +238,40 @@ walked beam on every timed read in a check build
 at fixed positions (HDMA, pad read, blank flag); each must be a timeline
 entry before the walk can be skipped.
 
+*Built, first piece (2026-12-01, `BEAMSPARSE=1`, off by default):* what
+the stops are, from `[lean-settle]` in Joe & Mac 2: of about 175 a frame,
+105 are the beam's "next event" and 65 a refresh charge for a new line.
+The beam's next event was the next half line (column 1024 of a visible
+line, then the line's end) whether or not anything happens there: the
+column for HDMA the beam runs itself, the split for the pad read's timer.
+With `hdmaBeamOff` and the timer idle, `SNESRECOMP_BEAM_SPARSE_EVENTS=1`
+gives the start of line 225, or the IRQ latch if sooner; lines 225-228 keep
+the old stops. The walk itself is unchanged.
+
+Exact: `--io` torture seed 7; Joe & Mac 2 (22 states, 10 marks, 22
+`[ppumem]`) and Super Mario World (28, 13, 28) against the reference.
+Plain builds, every function at its layout position, ms a frame, against
+the build with the new lookup hash:
+
+| | without | BEAMSPARSE=1 |
+|---|---|---|
+| Joe & Mac 2 | 35.35 | 33.99 |
+| Super Mario World | 46.20 | 45.90 |
+| Pitfall play (840-1680) | 34.11 | 33.07 |
+| Pitfall later play (2160-4000) | 45.28 (old hash) | 43.52 |
+| Pitfall loading (660, 720) | 222, 229 | 227, 235 |
+
+Play gains 0.3 to 1.8 ms; Pitfall's first loading scene is 2-3% slower,
+outside the +-2 ms those two samples have shown across five other builds.
+Not explained yet (the replay of port polls uses the beam's next event as
+a bound; that is the first place to look), so it stays off by default.
+(Pitfall's second loading scene, frames 1860 and 1920, went 259/308 ->
+221/260 with the lookup hash alone: its gain, not this change's.)
+
+Next in this step: the refresh charge, the other stop a line, applied
+where translated code tests the clock; then chaining again on top, since
+fewer event exits leave more exits chainable.
+
 ### Step 3. Register accesses decided when the block is made
 
 - For a constant address the translator emits by class: L a call to that
