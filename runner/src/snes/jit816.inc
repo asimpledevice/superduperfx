@@ -568,6 +568,19 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
             J_MFC1_RAW(JT6, FD); J_ANDI(JT6, JT6, 0xff); J_SLTU(JT6, JZERO, JT6); J_SLL(JT6, JT6, 26);
             J_OR(JT3, JT3, JT6); J_OR(JT3, JT3, JT2); J_OR(JT3, JT3, JT8);
             J_LUI(JT6, 0x8000); J_OR(JT3, JT3, JT6);   /* the next block's key */
+#if SNESRECOMP_JIT_DENSE
+            /* The dense forms' context, as jit816_run works it out: D = 0, plain
+             * WRAM stores (as sampled when the run began), and a data bank that
+             * shows WRAM's first 8 KB ($00-$3F, $80-$BF: bit 6 clear; or $7E). */
+            J_MFC1_RAW(JT6, FD); J_ANDI(JT6, JT6, 0xffff); J_SLTIU(JT6, JT6, 1);
+            { const int lo = jaddr_at(&s_jit_store_ok); J_LBU(JT7, lo, JAT); }
+            J_SLTU(JT7, JZERO, JT7); J_AND(JT6, JT6, JT7);
+            J_MFC1_RAW(JT7, FDB); J_ANDI(JT7, JT7, 0xff);
+            J_ANDI(JT0, JT7, 0x40); J_SLTIU(JT0, JT0, 1);
+            J_XORI(JT7, JT7, 0x7e); J_SLTIU(JT7, JT7, 1);
+            J_OR(JT0, JT0, JT7); J_AND(JT6, JT6, JT0);
+            J_SLL(JT6, JT6, 27); J_OR(JT3, JT3, JT6);
+#endif
             J_ANDI(JT6, JT8, kJitChain - 1); J_SLL(JT6, JT6, 4);
             { const int lo = jaddr_at(s_jit_chain); J_ADDU(JAT, JAT, JT6);
               J_LW(JT6, lo, JAT); J_LW(JT9, lo + 4, JAT); J_LW(JT7, lo + 8, JAT); J_LW(JT0, lo + 12, JAT); }
@@ -1081,6 +1094,31 @@ static uint32_t jit_take(uint32_t len) {
 }
 #endif
 
+/* (N64_JIT_REPORT) The blocks in the buffer now, read back: words, and the
+ * moves from and to each FPU register (the state kept there: fpu_slots.h),
+ * for step 4 of docs/n64/CPU_REDESIGN.md. Static: each block counted once,
+ * whatever it runs; the buffer keeps the blocks that run. */
+void jit816_fpr_census(uint32_t from[32], uint32_t to[32], uint32_t *words, uint32_t *insns) {
+    memset(from, 0, 32 * sizeof from[0]); memset(to, 0, 32 * sizeof to[0]);
+    *words = *insns = 0;
+#if SNESRECOMP_JIT_EVICT
+    for (uint32_t w = s_jit_shared_end; w < s_jit_top; ) {
+        const uint32_t hdr = s_jit_code[w], len = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
+        if (!len) break;
+        if (n) {
+            *words += len - 2 - n; *insns += n;
+            for (uint32_t k = w + 2; k < w + len - n; k++) {
+                const uint32_t x = s_jit_code[k];
+                if ((x & 0xFC0007FFu) != 0x44000000u) continue;     /* cop1, no function bits: a move */
+                const uint32_t rs = (x >> 21) & 31u, fs = (x >> 11) & 31u;
+                if (rs == 0u || rs == 1u) from[fs]++;                /* mfc1, dmfc1 */
+                else if (rs == 4u || rs == 5u) to[fs]++;             /* mtc1, dmtc1 */
+            }
+        }
+        w += len;
+    }
+#endif
+}
 /* One translated instruction's description. */
 enum { JM_NONE, JM_IMM, JM_DP, JM_ABS, JM_ABX, JM_ABY, JM_REL, JM_ALX, JM_ILY, JM_IMM8, JM_XABS, JM_XLONG,
        JM_DPX, JM_DPY,
@@ -2282,7 +2320,7 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
     if (!(e->n & kJitUsed)) e->n |= kJitUsed;   /* (for collections: this block runs) */
 #if SNESRECOMP_JIT_CHAIN
     const int32_t chain_room_was = s_jit_chain_room;   /* (a run nested in this one sets its own) */
-    if (!SNESRECOMP_JIT_DENSE && s_jit_chain_want == key) {
+    if (s_jit_chain_want == key) {
         s_jit_chain_want = 0;
         JitChain *const c = &s_jit_chain[pc24 & (kJitChain - 1)];
         c->key = key; c->code = (uint32_t)(uintptr_t)&s_jit_code[e->code]; c->pg = pg;

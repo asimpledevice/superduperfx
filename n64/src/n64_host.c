@@ -924,6 +924,15 @@ static int host_main(void) {
                              (unsigned long)g_jit816_stats[0], (unsigned long)g_jit816_stats[1],
                              (unsigned long)g_jit816_stats[2], (unsigned long)g_jit816_stats[3],
                              (unsigned long)g_jit816_stats[4], (unsigned long)g_jit816_stats[5]);
+            { extern void jit816_fpr_census(uint32_t from[32], uint32_t to[32], uint32_t *words, uint32_t *insns);
+              static const char *const nm[32] = { [17] = "A", [18] = "X", [19] = "Y", [20] = "S", [21] = "D", [22] = "DB", [23] = "PB",
+                                                  [24] = "P", [26] = "clock", [27] = "coprocessor clock", [28] = "NZ", [29] = "C", [30] = "V" };
+              uint32_t from[32], to[32], words, insns; char b[400]; int o = 0;
+              jit816_fpr_census(from, to, &words, &insns);
+              for (int k = 0; k < 32; k++)
+                if (from[k] | to[k]) o += snprintf(b + o, sizeof b - (size_t)o, " %s %lu/%lu", nm[k] ? nm[k] : "?", (unsigned long)from[k], (unsigned long)to[k]);
+              n64_platform_log("[jit816-fpr] blocks in the buffer: %lu instructions, %lu words; moves from/to FPU registers:%s\n",
+                               (unsigned long)insns, (unsigned long)words, b); }
             { extern uint32_t g_jit816_iokeep[2];
               n64_platform_log("[jit816-io] register accesses from a block since the last report: event times kept %lu, dropped %lu\n",
                                (unsigned long)g_jit816_iokeep[0], (unsigned long)g_jit816_iokeep[1]);
