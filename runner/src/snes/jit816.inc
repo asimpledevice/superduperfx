@@ -143,6 +143,7 @@ extern uint32_t g_jit816_exit[3], g_jit816_exit_op[256];
 #endif
 uint32_t g_jit816_ended[256];
 uint8_t g_jit816_xlat[256];                /* by opcode: translated at least once (which opcodes a run exercises) */             /* by opcode: translations that stopped at it (no code for it yet) */
+uint32_t g_jit816_make[2];                /* (N64_JIT_REPORT) ticks making blocks, blocks made or refused with a translation */
 uint32_t g_jit816_stats[8];               /* blocks, instructions translated, runs, instructions run, flushes or collections, refused, blocks dropped by collections, blocks kept */
 /* Words emitted, by what they are for: 0 the instruction's own work, 1 its
  * step end (clock, SPC time, count, event test), 2 its exit stub (latch and
@@ -1912,6 +1913,14 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
                             (db < 0x40u || (db >= 0x80u && db < 0xC0u) || db == 0x7Eu)) ? 1u : 0u;
     const uint32_t key = 0x80000000u | dense << 27 | dl << 26 | mx << 24 | (pc24 & 0xFFFFFFu);
     JitEntry *e = jit_find(key);
+#ifdef N64_JIT_REPORT   /* host ticks spent making blocks (translation, copy, cache flushes), and the makes */
+    uint32_t make_t0; __asm__ volatile("mfc0 %0, $9" : "=r"(make_t0));
+    const uint32_t make_b0 = g_jit816_stats[0] + g_jit816_stats[5];
+#define JIT_MAKE_NOTE() do { if (g_jit816_stats[0] + g_jit816_stats[5] != make_b0) { uint32_t t1_; \
+        __asm__ volatile("mfc0 %0, $9" : "=r"(t1_)); g_jit816_make[0] += t1_ - make_t0; g_jit816_make[1]++; } } while (0)
+#else
+#define JIT_MAKE_NOTE() ((void)0)
+#endif
     if (!e) {
         /* (the widths well away from the address's low bits: a REP or SEP and the
          * instruction after it differ in both, and must not share an entry --
@@ -1964,6 +1973,7 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         e = jit_find(key);
         if (!e) return 0;
     }
+    JIT_MAKE_NOTE();
     if (e->pg != pg || (long)kJitRunMax + 2 * kJitMaxInsns >= room) return 0;
     if ((e->n & 0x80000000u) && cpu_flag_D()) return 0;   /* decimal arithmetic: the interpreter's */
     if (!(e->n & kJitUsed)) e->n |= kJitUsed;   /* (for collections: this block runs) */

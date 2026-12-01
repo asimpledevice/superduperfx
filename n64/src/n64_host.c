@@ -924,6 +924,11 @@ static int host_main(void) {
                              (unsigned long)g_jit816_stats[0], (unsigned long)g_jit816_stats[1],
                              (unsigned long)g_jit816_stats[2], (unsigned long)g_jit816_stats[3],
                              (unsigned long)g_jit816_stats[4], (unsigned long)g_jit816_stats[5]);
+            { extern uint32_t g_jit816_make[2];
+              n64_platform_log("[jit816-make] since the last report: %lu blocks made or refused, %lu us in all, %lu us each\n",
+                               (unsigned long)g_jit816_make[1], (unsigned long)((uint64_t)g_jit816_make[0] * 64 / 3000),
+                               (unsigned long)(g_jit816_make[1] ? (uint64_t)g_jit816_make[0] * 64 / 3000 / g_jit816_make[1] : 0));
+              g_jit816_make[0] = g_jit816_make[1] = 0; }
             n64_platform_log("[jit816-buffer] collections: blocks dropped %lu, kept %lu (in all); asked for while one ran %lu\n",
                              (unsigned long)g_jit816_stats[6], (unsigned long)g_jit816_stats[7], (unsigned long)g_jit816_nested);
 #ifdef N64_JIT_EXITS
