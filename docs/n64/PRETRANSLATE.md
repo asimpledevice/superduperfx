@@ -205,6 +205,37 @@ from 52 to 203 ms.)
    this build is the next step). Until it is, the pack has nothing to
    stand on for this game.
 
+### P0, the answer (2026-12-01, later): yes, once the lookup is fixed
+
+A sampling profile of the seed build: `jit_find` 57.7% of the CPU phase's
+samples. The entry table holds one entry a translated instruction, hashed
+so that consecutive instructions take consecutive slots, with linear
+probing; this game fills it, and a lookup that misses walks the run. Reason
+3 above was this, not the blocks. `SNESRECOMP_JIT_HASH_MUL=1` (a
+multiplicative hash) and `SNESRECOMP_JIT_ENTRIES` (commit 37288fc):
+
+| Super Mario World, frames 900-1560 | total | CPU phase |
+|---|---|---|
+| compiled C, `CODECACHE=1` | 46.2 ms | 36.5 |
+| seed, old hash, 192 KB, 4,096 entries | 112.8 | 102.4 |
+| seed, new hash, 192 KB, 4,096 entries | 84.4 | 74.1 |
+| seed, new hash, 384 KB, 8,192 entries | 58.1 | 47.9 |
+| seed, new hash, 768 KB, 16,384 entries | **47.7** | 37.6 |
+
+(768 KB with 32,768 entries hung before the first frame; about 1 MB more
+static memory than the default, not looked into.)
+
+So the console translator as it is, with room and a working lookup, runs
+Super Mario World at the compiled-C build's speed, before chaining or any
+other redesign step. What is left between them is the seconds that make
+many blocks (single seconds of 106 and 124 ms against 40-50 around them):
+the 1.9 ms a block that a pack removes. The pack plan stands, and its
+case is now start-up and bursts, with the steady state already level.
+
+Not checked: that this build is exact against the interpreter for this
+game (the torture test covers the translator, not this run), and the same
+hash on Joe & Mac 2 and Pitfall, which decides the default.
+
 ## 5. What the cfg files become
 
 Unchanged as inputs. The manifest's node states map across:
