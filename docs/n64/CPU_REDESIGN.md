@@ -171,6 +171,31 @@ chaining has to keep. Not done: more seeds, and the write-only latches
 - `bridge_lean_run` remains as the slow path and the reference
   (`JITCHAIN=0`).
 
+*Built, first form (2026-12-01, `JITCHAIN=1`, off by default):* the
+shared exit code, after it has set the pc, the last-instruction record and
+the bus latch as it always did, looks the next block up in a small
+direct-mapped table (`s_jit_chain`, filled by `jit816_run` as it enters
+blocks) and jumps to it when: the exit is a branch out or the block's end
+(not the event), the target is forward of the instruction left, time is
+left, the step cap is not near, the key (widths, direct page's low byte,
+pc) matches, the page is mapped where the block was made from, and not
+decimal mode with ADC/SBC. Backward exits and events go to
+`bridge_lean_run` as before. Not yet the block-level time test of the
+plan: the per-instruction test is still there.
+
+Joe & Mac 2: exact against the reference (42 states, 19 S-DSP marks, 42
+`[ppumem]`); the `--io` torture ROM, seed 3, passes. A second of play:
+about 26,000 exits chained; not chained: the event 7,600, a backward
+branch 6,400, time due 500, no table entry 700-2,600 (6,900-18,400 with 64
+slots), cap/page/decimal 0. Frame, plain builds: 35.35 ms without, 35.00
+with 64 slots, 34.31 with 256 (the default), 34.52 with 512; one function
+(`jit816_flush`, which emits the shared routines) is 188 bytes over its
+layout slot in these builds, so the comparison is not clean. Lean loop,
+instrumented: 3.7 -> 2.2-3.0 ms a frame; what is left is about 420 trips a
+frame at 5-7 us, mostly event exits (step 2's subject). Still to do:
+Pitfall and the Super Mario World seed build, more seeds, backward exits
+under the lean loop's own rule (`bridge_lean_back_ok`), the layout.
+
 *Expected:* the 789 trips a frame and their 1,700 misses in Joe & Mac 2;
 4 words fewer per instruction in the common form. *Stop if:* the bound
 makes most links fail (measure the share of block entries that take the
