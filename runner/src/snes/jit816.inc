@@ -71,7 +71,7 @@ extern const uint8_t cyclesPerOpcode[256];   /* interp816.c */
  * Mario World (112.8 -> 84.4 ms a frame with the hash alone; Joe & Mac 2
  * 35.35 -> 35.45 and Pitfall play 34.20 -> 34.11, level; 2026-12-01). */
 #ifndef SNESRECOMP_JIT_ENTRIES
-#define SNESRECOMP_JIT_ENTRIES (SNESRECOMP_JIT_CODE_KB > 192 ? 8192 : SNESRECOMP_JIT_CODE_KB > 96 ? 4096 : 2048)
+#define SNESRECOMP_JIT_ENTRIES ((SNESRECOMP_JIT_CODE_KB > 192 ? 8192 : SNESRECOMP_JIT_CODE_KB > 96 ? 4096 : 2048) * (SNESRECOMP_JIT_DENSE ? 2 : 1))   /* (dense: a block may be entered under two keys, kJitBothCtx) */
 #endif
 #ifndef SNESRECOMP_JIT_HASH_MUL
 #define SNESRECOMP_JIT_HASH_MUL 1
@@ -427,6 +427,7 @@ static void jfix_all(void) {
 #ifndef SNESRECOMP_JIT_IO_KEEP_EVENT
 #define SNESRECOMP_JIT_IO_KEEP_EVENT 0
 #endif
+uint32_t g_jit816_bothctx;                /* (statistics) blocks entered under both values of the dense bit */
 uint32_t g_jit816_iokeep[2];              /* (N64_JIT_REPORT) register accesses from a block: event times kept, dropped */
 static inline int jit_io_quiet(uint32_t adr, int write) {
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 6   /* (a deliberate error, never in a real build: every register taken as quiet) */
@@ -1007,7 +1008,7 @@ static void jit_add(uint32_t key, uint32_t code, const uint8_t *pg, uint32_t n) 
 enum { kJitUsed = 0x40000000u, kJitHdrLen = 0x000FFFFFu, kJitHdrNShift = 20,
        kJitHoldSteps = 100000,   /* 65816 instructions (translated or not): some frames' worth */
        kJitTileEnd = kJitCodeWords - kJitBlockRoom };   /* the buffer's last words: where a block is made, before it is placed */
-static struct { uint32_t base, arith, at[kJitMaxInsns]; uint16_t pc[kJitMaxInsns]; } s_jit_made;   /* the block just made */
+static struct { uint32_t base, arith, at[kJitMaxInsns]; uint16_t pc[kJitMaxInsns]; bool both; } s_jit_made;   /* the block just made */
 static void jit_del(JitEntry *e) {   /* (linear probing: the entries after it move up; only jit_collect calls it, which clears the chain table) */
     uint32_t i = (uint32_t)(e - s_jit_ent), j = i;
     for (;;) {
@@ -1045,14 +1046,27 @@ static void jit_set_table(uint32_t w, uint32_t len, uint32_t n) {   /* the thunk
 }
 /* A block's entries (those that are still its own) and whether it ran
  * since the last collection. */
-static void jit_block_entries(uint32_t w, uint32_t len, uint32_t n, JitEntry **ent, bool *used) {
-    const uint32_t base = s_jit_code[w + 1];
+/* kJitBothCtx, in a block's key base (the header's second word; never in a
+ * key): the block holds no dense form, so nothing in it depends on the
+ * dense context, and its instructions are entered under both values of the
+ * key's dense bit -- the code is made once whichever context reaches it
+ * first from then on. A block's keys: jit_block_keys of them, the v-th
+ * with base jit_block_base(w, v). */
+enum { kJitBothCtx = 0x10000000u, kJitDenseBit = 0x08000000u };
+static uint32_t jit_block_keys(uint32_t w) { return (s_jit_code[w + 1] & kJitBothCtx) ? 2u : 1u; }
+static uint32_t jit_block_base(uint32_t w, uint32_t v) {
+    return (s_jit_code[w + 1] & ~(uint32_t)kJitBothCtx) ^ (v ? (uint32_t)kJitDenseBit : 0u);
+}
+static void jit_block_entries(uint32_t w, uint32_t len, uint32_t n, JitEntry **ent, bool *used) {   /* ent: jit_block_keys(w) * n of them */
     *used = false;
-    for (uint32_t i = 0; i < n; i++) {
-        JitEntry *e = jit_find(base | (s_jit_code[w + len - n + i] & 0xFFFFu));
-        if (e && (e->code < w || e->code >= w + len)) e = NULL;   /* (a newer block's) */
-        if (e && (e->n & kJitUsed)) *used = true;
-        ent[i] = e;
+    for (uint32_t v = 0; v < jit_block_keys(w); v++) {
+        const uint32_t base = jit_block_base(w, v);
+        for (uint32_t i = 0; i < n; i++) {
+            JitEntry *e = jit_find(base | (s_jit_code[w + len - n + i] & 0xFFFFu));
+            if (e && (e->code < w || e->code >= w + len)) e = NULL;   /* (a newer block's) */
+            if (e && (e->n & kJitUsed)) *used = true;
+            ent[v * n + i] = e;
+        }
     }
 }
 static void jit_collect(void) {
@@ -1062,14 +1076,15 @@ static void jit_collect(void) {
     while (src < top) {
         const uint32_t hdr = s_jit_code[src], len = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
         if (!n) { src += len; continue; }                       /* a skip */
-        const uint32_t base = s_jit_code[src + 1];
-        JitEntry *ent[kJitMaxInsns];
+        const uint32_t nkeys = jit_block_keys(src);
+        JitEntry *ent[2 * kJitMaxInsns];
         bool used;
         jit_block_entries(src, len, n, ent, &used);
         if (!used) {
             /* (one at a time: taking an entry out moves others) */
+            for (uint32_t v = 0; v < nkeys; v++)
             for (uint32_t i = 0; i < n; i++) {
-                JitEntry *e = jit_find(base | (s_jit_code[src + len - n + i] & 0xFFFFu));
+                JitEntry *e = jit_find(jit_block_base(src, v) | (s_jit_code[src + len - n + i] & 0xFFFFu));
                 if (e && e->code >= src && e->code < src + len) jit_del(e);
             }
             g_jit816_stats[6]++;
@@ -1078,7 +1093,7 @@ static void jit_collect(void) {
         }
         const uint32_t d = jit_place(dst, len);                 /* (never past src: the same rule placed it there) */
         if (d != dst) s_jit_code[dst] = d - dst;
-        for (uint32_t i = 0; i < n; i++)
+        for (uint32_t i = 0; i < n * nkeys; i++)
             if (ent[i]) {
                 ent[i]->n &= ~(uint32_t)kJitUsed;
                 ent[i]->code -= src - d;
@@ -2404,6 +2419,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
 #if SNESRECOMP_JIT_EVICT   /* (the caller places the block, then adds its entries) */
     s_jit_made.base = 0x80000000u | (dense_key ? 1u << 27 : 0u) | (dl ? 1u << 26 : 0u) | mx << 24 | bank;
     s_jit_made.arith = arith;
+    /* Made in the dense context and no dense form in it: good for both (kJitBothCtx). */
+    s_jit_made.both = dense_key;
+    for (int i = 0; i < n; i++) if (ldense[i] >= 0) s_jit_made.both = false;
     for (int i = 0; i < n; i++) { s_jit_made.pc[i] = ipc[i]; s_jit_made.at[i] = at[i]; }
 #else
     for (int i = 0; i < n; i++)
@@ -2467,10 +2485,15 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         JIT_PART(2, {
         memcpy(&s_jit_code[start + 2], &s_jit_code[kJitTileEnd + 2], (len - 2) * 4);
         s_jit_code[start] = len | (uint32_t)n << kJitHdrNShift;
-        s_jit_code[start + 1] = s_jit_made.base;
+        s_jit_code[start + 1] = s_jit_made.base | (s_jit_made.both ? (uint32_t)kJitBothCtx : 0u);
         jit_set_table(start, len, (uint32_t)n);
         for (int i = 0; i < n; i++)
             jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith);
+        if (s_jit_made.both) {
+            for (int i = 0; i < n; i++)
+                jit_add((s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith);
+            g_jit816_bothctx++;
+        }
         });
         s_jit_n = start + len;   /* (the range to write back, below) */
 #else
