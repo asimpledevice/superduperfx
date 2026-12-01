@@ -478,6 +478,30 @@ uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = 
     return cpu_latch_read8(cpu, *RomPtr(((uint32)bank << 16) | addr));
 }
 
+/* cpu_read8 and cpu_write8 for an address the caller has already found to
+ * be a hardware register (is_hw_reg: $2000-$5FFF in banks $00-$3F and
+ * $80-$BF, which is never WRAM): the same steps without the decode
+ * (interp_bridge.c, SNESRECOMP_JIT_REG_DIRECT). */
+uint8 cpu_read8_hwreg(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
+    if (g_snes && g_snes->cart)
+        cart_note_cpu_bus(g_snes->cart, bank, addr);
+    cpu_pace_cycles(addr);
+    cpu_hw_log(addr, 1, 0);
+    return cpu_latch_read8(cpu, ReadRegOpenBus(addr, g_open_bus));
+}
+void cpu_write8_hwreg(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg; uint8 v = (uint8)v_arg;
+    (void)cpu;
+    if (g_snes && g_snes->cart)
+        cart_note_cpu_bus(g_snes->cart, bank, addr);
+    g_open_bus = v;
+    if (g_wlog_active) wlog_note(bank, addr, v, 1);
+    if (g_wlog_addr_enabled) {
+        if (g_wlog_addr_enabled < 0) wlog_addr_lazy();
+        if (g_wlog_addr_enabled > 0) wlog_addr_note(bank, addr, v, 1);
+    }
+    cpu_pace_cycles(addr); cpu_hw_log(addr, 0, v); WriteReg(addr, v);
+}
+
 uint16 cpu_read16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     if (g_snes && g_snes->cart)
         cart_note_cpu_bus(g_snes->cart, bank, addr);

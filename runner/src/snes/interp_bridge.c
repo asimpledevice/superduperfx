@@ -585,14 +585,21 @@ static uint8_t bridge_bus_read(void *mem, uint32_t adr) {
     return bridge_bus_read_slow(cpu, adr);
 }
 
-static uint8_t bridge_bus_read_slow(CpuState *cpu, uint32_t adr) {
+/* known: what the caller has already found the address to be. 0 nothing (the
+ * general path); 1 a hardware register that is not a sound port; 2 a sound
+ * port. With 1 or 2 the tests whose answers follow from that are not made
+ * (SNESRECOMP_JIT_REG_DIRECT): a register is not ROM, is not stable, and is
+ * read by cpu_read8's register branch. One body, so the two cannot drift. */
+static inline __attribute__((always_inline)) uint8_t bridge_bus_read_slow_body(CpuState *cpu, uint32_t adr, const int known) {
 #ifdef N64_JIT_REPORT
     s_jr_slow = 1;
 #endif
     uint8_t value;
     bridge_beam_catchup(cpu);
     int stable_rom = 0;
+    const int is_port = known ? known == 2 : bridge_is_apu_port(adr);
 #if SNESRECOMP_INTERP_FUSED_ROM_READ
+    if (!known)
     /* A ROM fetch used to decode the same mapping twice: once to establish
      * stable-poll eligibility, then again inside cpu_read8 -> RomPtr. Claim
      * the immutable plain-cart case once. Device and invalid reads retain the
@@ -601,7 +608,7 @@ static uint8_t bridge_bus_read_slow(CpuState *cpu, uint32_t adr) {
         stable_rom = cpu_read8_plain_rom(cpu, (uint8_t)(adr >> 16),
                                          (uint16_t)adr, &value);
 #endif
-    if (!stable_rom && !bridge_read_is_stable(adr)) s_interp_volatile_read_epoch++;
+    if (known || (!stable_rom && !bridge_read_is_stable(adr))) s_interp_volatile_read_epoch++;
     int continuous=bridge_continuous_read(adr);
     if (continuous) {
         s_interp_continuous_read_epoch++;
@@ -611,11 +618,13 @@ static uint8_t bridge_bus_read_slow(CpuState *cpu, uint32_t adr) {
          * replay requires that one unchanged too. */
         if (!s_idle_poll_now) s_interp_idle_live_epoch++;
     }
-    if (bridge_is_apu_port(adr)) bridge_apu_flush(cpu);
-    if (!stable_rom)
+    if (is_port) bridge_apu_flush(cpu);
+    if (known)
+        value=cpu_read8_hwreg(cpu,(uint8)((adr>>16)&0xff),(uint16)adr);
+    else if (!stable_rom)
         value=cpu_read8(cpu,(uint8)((adr>>16)&0xff),(uint16)adr);
 #if SNESRECOMP_PORT_POLL_REPLAY
-    if (bridge_is_apu_port(adr)) {   /* (volatile and continuous: each epoch moved once above) */
+    if (is_port) {   /* (volatile and continuous: each epoch moved once above) */
         s_port_reads++; s_port_vol++; s_port_cont++;
         s_step_port_mask |= (uint8_t)(1u << (adr & 3));
         s_step_port_val[adr & 3] = value;
@@ -630,6 +639,7 @@ static uint8_t bridge_bus_read_slow(CpuState *cpu, uint32_t adr) {
     }
     return value;
 }
+static uint8_t bridge_bus_read_slow(CpuState *cpu, uint32_t adr) { return bridge_bus_read_slow_body(cpu, adr, 0); }
 /* The bridge's own look at instruction bytes (poll-shape recognition), not a
  * guest access: it must not count as a volatile read, or a shape check that
  * peeks below a bank's ROM window would disqualify the loop it is looking at. */
@@ -656,7 +666,7 @@ static int bridge_yield_diag(void) {
     if (v < 0) v = getenv("SNESRECOMP_YIELD_DIAG") ? 1 : 0;
     return v;
 }
-static void bridge_bus_write(void *mem, uint32_t adr, uint8_t val) {
+static inline __attribute__((always_inline)) void bridge_bus_write_body(void *mem, uint32_t adr, uint8_t val, const int known) {   /* (known: as bridge_bus_read_slow_body's) */
     /* SNESRECOMP_REGWRITE_DIAG=1: announce every hardware-register write
      * BEFORE it is issued. For a bus access that does not return, the last
      * line printed names the register that blocked. */
@@ -669,21 +679,27 @@ static void bridge_bus_write(void *mem, uint32_t adr, uint8_t val) {
     bridge_timing_bus(adr);
     g_interp_bridge_write_epoch++;
     CpuState *cpu = (CpuState *)mem;
-    {
+    if (known) {
+        bridge_beam_catchup(cpu);
+#ifdef N64_JIT_REPORT
+        s_jr_slow = 1;
+#endif
+    } else {
         const uint8_t k = g_cpu_fast_page_kind[(adr & 0xFFFFFFu) >> kCpuFastMapPageShift];
         if (k != kCpuFastMapWram && k != kCpuFastMapWramLow) bridge_beam_catchup(cpu);
 #ifdef N64_JIT_REPORT
         if (k != kCpuFastMapWram && k != kCpuFastMapWramLow) s_jr_slow = 1;
 #endif
     }
-    const int is_apu_port = bridge_is_apu_port(adr);
+    const int is_apu_port = known ? known == 2 : bridge_is_apu_port(adr);
     if (is_apu_port && bridge_apu_port_diag_enabled()) {
         static unsigned reports;
         if(reports++<131072) fprintf(stderr,"[apu_port] write $%04X=%02X master=%llu\n",
           (unsigned)(uint16_t)adr,val,(unsigned long long)g_master_cycles);
     }
     if (is_apu_port) bridge_apu_flush(cpu);
-    cpu_write8(cpu, (uint8)((adr >> 16) & 0xFF), (uint16)(adr & 0xFFFF), val);
+    if (known) cpu_write8_hwreg(cpu, (uint8)((adr >> 16) & 0xFF), (uint16)(adr & 0xFFFF), val);
+    else cpu_write8(cpu, (uint8)((adr >> 16) & 0xFF), (uint16)(adr & 0xFFFF), val);
     /* Re-sync the SPC after the port write so it can see the new data.
      * bridge_apu_flush above consumed s_apu_pending_master, so calling it
      * again would be a no-op.  Instead advance the SPC directly so the
@@ -701,6 +717,32 @@ static void bridge_bus_write(void *mem, uint32_t adr, uint8_t val) {
           fprintf(stderr, "[regwrite]    $%04X done\n", (unsigned)a16); } }
 }
 
+static void bridge_bus_write(void *mem, uint32_t adr, uint8_t val) { bridge_bus_write_body(mem, adr, val, 0); }
+/* SNESRECOMP_JIT_REG_DIRECT=1 (docs/n64/CPU_REDESIGN.md step 3): a byte
+ * access from a translated block that reaches C is outside plain RAM and
+ * ROM already; when its address is a hardware register ($2100-$5FFF in a
+ * system bank) these do what bridge_bus_read and bridge_bus_write do for
+ * it, without the tests that sort registers from everything else: the page
+ * lookups, ROM and stable-memory classification, and cpu_read8/cpu_write8's
+ * decode. A sound port and any other register each have their own, so that
+ * test is not made either. 0 is the reference. */
+#ifndef SNESRECOMP_JIT_REG_DIRECT
+#define SNESRECOMP_JIT_REG_DIRECT 0
+#endif
+#if SNESRECOMP_JIT_REG_DIRECT
+static inline int bridge_adr_is_reg(uint32_t adr) {
+    return ((adr & 0xFFFFu) - 0x2100u) < 0x3F00u && !(adr & 0x400000u);   /* $2100-$5FFF; banks $00-$3F, $80-$BF */
+}
+static __attribute__((noinline)) uint8_t bridge_reg_read(CpuState *cpu, uint32_t adr) {
+    bridge_timing_bus(adr);
+    if (((adr & 0xFFFFu) - 0x2140u) < 0x40u) return bridge_bus_read_slow_body(cpu, adr, 2);
+    return bridge_bus_read_slow_body(cpu, adr, 1);
+}
+static __attribute__((noinline)) void bridge_reg_write(CpuState *cpu, uint32_t adr, uint8_t val) {
+    if (((adr & 0xFFFFu) - 0x2140u) < 0x40u) bridge_bus_write_body(cpu, adr, val, 2);
+    else bridge_bus_write_body(cpu, adr, val, 1);
+}
+#endif
 /* Word bus (interp816 read_word/write_word): claim a CONTIGUOUS pair that
  * lands in the HW-register window and perform it through the same
  * width-preserving AOT bus the compiled code uses (cpu_read16/cpu_write16 →

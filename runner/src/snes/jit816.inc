@@ -460,7 +460,11 @@ static inline int jit_io_quiet(uint32_t adr, int write) {
 #endif
 static uint32_t jit_rd8(uint32_t adr) {
     JIT_IO_BEGIN();
+#if SNESRECOMP_JIT_REG_DIRECT
+    const uint32_t v = bridge_adr_is_reg(adr) ? bridge_reg_read(s_jit_cpu, adr) : bridge_bus_read(s_jit_cpu, adr);
+#else
     const uint32_t v = bridge_bus_read(s_jit_cpu, adr);
+#endif
     JIT_IO_END(jit_io_quiet(adr, 0));
     return v;
 }
@@ -478,6 +482,10 @@ static uint32_t jit_rd16(uint32_t lo, uint32_t hi) {
 }
 static void jit_wr8(uint32_t adr, uint32_t v) {
     JIT_IO_BEGIN();
+#if SNESRECOMP_JIT_REG_DIRECT
+    if (bridge_adr_is_reg(adr)) bridge_reg_write(s_jit_cpu, adr, (uint8_t)v);
+    else
+#endif
     bridge_bus_write(s_jit_cpu, adr, (uint8_t)v);
     JIT_IO_END(jit_io_quiet(adr, 1));
 }
