@@ -17,7 +17,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 N64="$HERE/.."
 OUT=${TORTURE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/jit816_torture.XXXXXX")}
 mkdir -p "$OUT"
-python3 "$HERE/jit816_torture.py" "$OUT/torture.sfc" --seed "$SEED" --set 16 --repeat 8 || exit 1
+# TORTURE_IO=1: the generator's --io (I/O registers, DMA, NMI and IRQ handlers that
+# record where they struck, waits); video memory, sprite table, palette and the
+# data ports are then compared too ([ppumem]). REF_FLAGS: make flags of the
+# reference build (default JIT816=0), to compare two translator builds.
+IOFLAG=; [ "${TORTURE_IO:-0}" = 1 ] && IOFLAG=--io
+python3 "$HERE/jit816_torture.py" "$OUT/torture.sfc" --seed "$SEED" --set 16 --repeat 8 $IOFLAG || exit 1
 
 run() {   # run NAME "MAKE FLAGS"
   ( cd "$N64" && make clean >/dev/null &&
@@ -25,9 +30,10 @@ run() {   # run NAME "MAKE FLAGS"
       > "$OUT/make_$1.log" 2>&1 ) || { echo "build $1 failed: $OUT/make_$1.log"; exit 1; }
   cp "$N64/snesrecomp_interp.z64" "$OUT/$1.z64"
   "$N64/profile/ares_run.sh" "$OUT/$1.z64" "$OUT/run_$1" "$SECS" >/dev/null 2>&1
-  grep -a '^\[state\]' "$OUT/run_$1/isviewer.log" | awk '{print $3, $5}' > "$OUT/$1.states"
+  { grep -a '^\[state\]' "$OUT/run_$1/isviewer.log" | awk '{print $3, $5}'
+    grep -a '^\[ppumem\]' "$OUT/run_$1/isviewer.log" | awk '{print $3, $5, $7, $9, $11, $12, $13, $14}'; } | sort -n -s -k1,1 > "$OUT/$1.states"
 }
-run interp "JIT816=0"
+run interp "${REF_FLAGS:-JIT816=0}"
 run jit "JIT816=1 $JITFLAGS"
 
 n=$(wc -l < "$OUT/interp.states"); m=$(wc -l < "$OUT/jit.states"); [ "$m" -lt "$n" ] && n=$m

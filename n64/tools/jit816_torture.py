@@ -42,6 +42,10 @@ RESULTS = 0x7FE000          # 256 slots of 16 bytes
 PASSES = 0x7FFFF0
 REPEAT = 0x7FFFF2            # passes left of the set of tests running
 SEED = 0x7FFFF4              # a value every test's result changes, mixed into the next test's accumulator
+NMIH = 0x7FFFF6              # --io: a hash of the addresses the NMIs interrupted
+NMIC = 0x7FFFF8              # --io: NMIs taken
+IRQH = 0x7FFFFA              # --io: the same for the IRQs
+IRQC = 0x7FFFFC
 
 ALU = {'ORA': 0x00, 'AND': 0x20, 'EOR': 0x40, 'ADC': 0x60, 'STA': 0x80, 'LDA': 0xA0, 'CMP': 0xC0, 'SBC': 0xE0}
 ALU_MODES = {'idx': 0x01, 'sr': 0x03, 'dp': 0x05, 'idl': 0x07, 'imm': 0x09, 'abs': 0x0D, 'al': 0x0F,
@@ -85,9 +89,10 @@ BRANCHES = [0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0]
 
 
 class Gen:
-    def __init__(self, rng, only):
+    def __init__(self, rng, only, io=False):
         self.r = rng
         self.only = only
+        self.io = io
         self.mf = self.xf = True
         self.xw = self.yw = False      # the index register may hold a large value
         self.out = bytearray()
@@ -321,6 +326,91 @@ class Gen:
         else:
             self.one()
 
+    # ---- I/O registers, DMA, interrupts and waits (--io) --------------------
+    # Registers are reached with long addressing (the data bank is $7E), set
+    # up in 8-bit mode between PHP and PLP, and what they return is mixed into
+    # the accumulator, so a wrong value, a wrong clock at a timed read or a
+    # write in the wrong order changes the test's result.
+    def lsta(self, reg, val):
+        self.emit(0xA9, val, 0x8F, reg & 0xFF, (reg >> 8) & 0xFF, 0x00)    # LDA #val, STA long reg
+    def leor(self, reg):
+        self.emit(0x4F, reg & 0xFF, (reg >> 8) & 0xFF, 0x00)               # EOR long reg
+
+    def io_construct(self, pc_of):
+        r = self.r
+        kinds = ['mul', 'div', 'wmport', 'timed', 'vram', 'cgram', 'oam', 'port', 'dma', 'dma']
+        if r.random() < 0.03: kinds = ['waitvbl', 'waitnmi']
+        kinds = [k for k in kinds if self.allowed(k, 'io')] or ['timed']
+        k = r.choice(kinds)
+        b = lambda: r.randrange(256)
+        self.emit(0x08, 0xE2, 0x20)                                        # PHP, SEP #$20
+        tail = []
+        if k == 'mul':
+            self.lsta(0x4202, b()); self.lsta(0x4203, b()); tail = [0x4216]
+        elif k == 'div':
+            self.lsta(0x4204, b()); self.lsta(0x4205, b()); self.lsta(0x4206, r.choice([0, 1, b(), b()]))
+            tail = [0x4214, 0x4216]
+        elif k == 'wmport':                                                # WRAM through $2180, $7F:D000-DFFF
+            lo, hi = b(), 0xD0 | r.randrange(16)
+            def adr(): self.lsta(0x2181, lo); self.lsta(0x2182, hi); self.lsta(0x2183, 1)
+            adr()
+            for _ in range(r.randrange(1, 5)): self.lsta(0x2180, b())
+            adr(); tail = [0x2180]
+        elif k == 'timed':
+            if r.random() < 0.3:
+                self.emit(0xAF, 0x37, 0x21, 0x00)                           # LDA $2137: latch the counters
+                tail = [0x213C, 0x213D, 0x213F]
+            else:
+                tail = [r.choice([0x4212, 0x4212, 0x4210, 0x4211, 0x4218, 0x421A, 0x4016, 0x213F, 0x4213])]
+        elif k == 'vram':
+            lo, hi = b(), r.randrange(0x80)
+            def adr(): self.lsta(0x2116, lo); self.lsta(0x2117, hi)
+            self.lsta(0x2115, r.choice([0x80, 0x80, 0x00, 0x81, 0x84]))
+            adr()
+            for _ in range(r.randrange(1, 4)): self.lsta(0x2118, b()); self.lsta(0x2119, b())
+            self.lsta(0x2115, 0x80); adr()
+            self.emit(0xAF, 0x39, 0x21, 0x00)                               # (the read buffer's first value)
+            tail = [0x2139]
+        elif k == 'cgram':
+            i = b()
+            self.lsta(0x2121, i); self.lsta(0x2122, b()); self.lsta(0x2122, b()); self.lsta(0x2121, i)
+            tail = [0x213B]
+        elif k == 'oam':
+            i = b()
+            def adr(): self.lsta(0x2102, i); self.lsta(0x2103, r.choice([0, 0, 1]))
+            adr(); self.lsta(0x2104, b()); self.lsta(0x2104, b()); adr()
+            tail = [0x2138]
+        elif k == 'port':                                                   # (not port 0: the IPL ROM's handshake)
+            self.lsta(0x2141 + r.randrange(3), b()); tail = [0x2140, 0x2142]
+        elif k == 'dma':                                                    # a general DMA on channel 0
+            dest = r.choice([0x18, 0x18, 0x18, 0x19, 0x04, 0x22, 0x80])
+            mode = r.choice([1, 1, 0]) if dest == 0x18 else r.choice([0, 0, 2])
+            if r.random() < 0.15: mode |= 0x08                              # a fixed source
+            if r.random() < 0.10: mode |= 0x10                              # a source that steps down
+            n = r.choice([1, 2, 3, 4, 7, 8, 16, 31, 32, 33, 64])
+            if r.random() < 0.5: src = 0x7E0000 | r.randrange(0x200, 0x1C00)
+            else: src = pc_of(0) & 0xFF8000 | (0x8000 + r.randrange(0x100, 0x7E00))
+            if dest in (0x18, 0x19):
+                self.lsta(0x2115, r.choice([0x80, 0x80, 0x80, 0x00, 0x81])); self.lsta(0x2116, b()); self.lsta(0x2117, r.randrange(0x80))
+            elif dest == 0x04:
+                self.lsta(0x2102, b()); self.lsta(0x2103, r.choice([0, 0, 0, 1]))
+            elif dest == 0x22:
+                self.lsta(0x2121, b())
+            else:
+                self.lsta(0x2181, b()); self.lsta(0x2182, 0xD0 | r.randrange(16)); self.lsta(0x2183, 1)
+            self.lsta(0x4300, mode); self.lsta(0x4301, dest)
+            self.lsta(0x4302, src & 0xFF); self.lsta(0x4303, (src >> 8) & 0xFF); self.lsta(0x4304, src >> 16)
+            self.lsta(0x4305, n); self.lsta(0x4306, 0)
+            self.lsta(0x420B, 0x01)
+            tail = [0x4302, 0x4305, {0x18: 0x2139, 0x19: 0x2139, 0x04: 0x2138, 0x22: 0x213B, 0x80: 0x2180}[dest]]
+        elif k == 'waitvbl':                                                # wait for the blank to start, then to end
+            self.emit(0xAF, 0x12, 0x42, 0x00, 0x10, 0xFA, 0xAF, 0x12, 0x42, 0x00, 0x30, 0xFA)
+        elif k == 'waitnmi':                                                # wait for the NMI handler's counter to move
+            c = [NMIC & 0xFF, (NMIC >> 8) & 0xFF, NMIC >> 16]
+            self.emit(0xAF, *c, 0xCF, *c, 0xF0, 0xFA)
+        self.emit(0x28)                                                     # PLP
+        for reg in tail: self.leor(reg)
+
     def test(self, index, pc_of):
         r = self.r
         # Prologue (entered with 16-bit registers).
@@ -346,7 +436,9 @@ class Gen:
         self.emit(0x4F, SEED & 0xFF, (SEED >> 8) & 0xFF, SEED >> 16)   # EOR seed: a set's passes differ
         # Body.
         for _ in range(r.randrange(6, 29)):
-            if r.random() < 0.12:
+            if self.io and r.random() < 0.10:
+                self.io_construct(pc_of)
+            elif r.random() < 0.12:
                 self.construct(pc_of)
             else:
                 self.one()
@@ -367,7 +459,7 @@ class Gen:
         self.emit(0xC2, 0x30, 0xD8)                                    # REP #$30, CLD
 
 
-def build(seed, banks, only, set_size, repeat):
+def build(seed, banks, only, set_size, repeat, io=False):
     rng = random.Random(seed)
     rom = bytearray([0xFF]) * (banks * BANK)
     # Bank 0: reset, an RTI for every other vector, the header.
@@ -379,6 +471,23 @@ def build(seed, banks, only, set_size, repeat):
                    0x5C, 0x00, 0x80, 0x01])
     rom[0:len(reset)] = reset
     rom[0x100] = 0x40                                                   # RTI
+    if io:
+        # NMI on, an IRQ at a line of the picture, the pad read on: the handlers
+        # mix the address they interrupted into WRAM, so an interrupt taken at
+        # another instruction than the reference's changes the hash.
+        def handler(h, c, ack):
+            l3 = lambda v: [v & 0xFF, (v >> 8) & 0xFF, v >> 16]
+            return bytes([0xC2, 0x30, 0x48, 0xA3, 0x04, 0x4F] + l3(h) + [0x1A, 0x8F] + l3(h) +
+                         [0xAF] + l3(c) + [0x1A, 0x8F] + l3(c) + [0x4F] + l3(h) + [0x8F] + l3(h) +
+                         [0xE2, 0x20, 0xAF, ack, 0x42, 0x00, 0xC2, 0x20, 0x68, 0x40])
+        hn = handler(NMIH, NMIC, 0x10); hi = handler(IRQH, IRQC, 0x11)
+        rom[0x100:0x100 + len(hn)] = hn
+        rom[0x180:0x180 + len(hi)] = hi
+        # (the reset code's STZ $4200 becomes a jump to this, which comes back)
+        line = rng.randrange(20, 200)
+        setup = bytes([0xE2, 0x20, 0xA9, line, 0x8D, 0x09, 0x42, 0x9C, 0x0A, 0x42,
+                       0xA9, 0xA1, 0x8D, 0x00, 0x42, 0xC2, 0x30, 0x58, 0x60])     # ... LDA #$A1, STA $4200, REP #$30, CLI, RTS
+        rom[0x200:0x200 + len(setup)] = setup
     title = b'JIT816 TORTURE'.ljust(21)
     rom[0x7FC0:0x7FC0 + 21] = title
     rom[0x7FD5] = 0x20; rom[0x7FD6] = 0x00
@@ -387,6 +496,11 @@ def build(seed, banks, only, set_size, repeat):
     for v in range(0x7FE0, 0x8000, 2):
         rom[v] = 0x00; rom[v + 1] = 0x81                                # $8100: RTI
     rom[0x7FFC] = 0x00; rom[0x7FFD] = 0x80                              # RESET -> $8000
+    if io:
+        rom[0x7FEE] = 0x80; rom[0x7FEF] = 0x81                          # native IRQ -> $8180 (NMI is $8100 already)
+        j = reset.rindex(bytes([0x5C, 0x00, 0x80, 0x01]))
+        patched = reset[:j] + bytes([0x20, 0x00, 0x82]) + reset[j:]     # JSR $8200 before the JML
+        rom[0:len(patched)] = patched
     index = 0
     for bank in range(1, banks):
         base = bank * BANK
@@ -405,7 +519,7 @@ def build(seed, banks, only, set_size, repeat):
 
         while pos < BANK - 0x440:
             for _ in range(50):
-                g = Gen(rng, only)
+                g = Gen(rng, only, io)
                 try:
                     g.test(index, lambda off, p=pos, b=bank: (b << 16) | (0x8000 + p + off))
                 except OverflowError:
@@ -442,9 +556,10 @@ def main():
     ap.add_argument('--set', type=int, default=40, help='tests in a set (default 40: its translation fits the JIT buffer)')
     ap.add_argument('--repeat', type=int, default=6, help='passes over each set before the next (default 6)')
     ap.add_argument('--only', default='', help='comma-separated mnemonics, modes or constructs to keep')
+    ap.add_argument('--io', action='store_true', help='also I/O registers, DMA, NMI and IRQ with handlers that record where they struck, and waits')
     a = ap.parse_args()
     only = set(x for x in a.only.split(',') if x)
-    rom, n = build(a.seed, a.banks, only, a.set, a.repeat)
+    rom, n = build(a.seed, a.banks, only, a.set, a.repeat, a.io)
     with open(a.out, 'wb') as f:
         f.write(rom)
     print(f'{a.out}: {len(rom)} bytes, {n} tests, seed {a.seed}')
