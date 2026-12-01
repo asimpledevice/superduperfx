@@ -306,8 +306,23 @@ static void jR(int rs, int rt, int rd, int sa, int fn) { jput((uint32_t)rs << 21
 #define JCA 16   /* s0 */
 #define JCX 21   /* s5 */
 #define JCY 22   /* s6 */
+/* SNESRECOMP_JIT_NZ_REG=1 (docs/n64/CPU_REDESIGN.md step 4): the lazy N/Z
+ * value is kept in a3 in a block as A, X and Y are in theirs. Nothing the
+ * translator emits uses a3; a C function may, so the copy is written to its
+ * FPU register with the other three (jit_spill_axy: before every C call and
+ * on every way out) and taken again wherever the clock is (jit_syncin: on
+ * the way in and after every C call). The count that chose it: of the moves
+ * between FPU and integer registers in the blocks two games keep, N/Z's are
+ * the most (Joe & Mac 2: 1,446 of about 3,000 in 1,736 instructions).
+ * 0 is the reference. */
+#ifndef SNESRECOMP_JIT_NZ_REG
+#define SNESRECOMP_JIT_NZ_REG 0
+#endif
+#define JCNZ 7   /* a3 */
 static bool s_jit_cache;
-static int jit_creg(int fs) { return fs == 17 ? JCA : fs == 18 ? JCX : fs == 19 ? JCY : -1; }
+static int jit_creg(int fs) {
+    return fs == 17 ? JCA : fs == 18 ? JCX : fs == 19 ? JCY : (SNESRECOMP_JIT_NZ_REG && fs == 28) ? JCNZ : -1;
+}
 static void jput(uint32_t w);
 static void J_MFC1(int rt, int fs) {
     const int c = s_jit_cache ? jit_creg(fs) : -1;
@@ -527,12 +542,14 @@ static void jit_syncout_body(void) {   /* (t0-t3) */
 static void jit_spill_axy(void) {      /* the FPU registers from their copies */
     if (!SNESRECOMP_JIT_AXY_REGS) return;
     J_MTC1_RAW(JCA, FA); J_MTC1_RAW(JCX, FX); J_MTC1_RAW(JCY, FY);
+    if (SNESRECOMP_JIT_NZ_REG) J_MTC1_RAW(JCNZ, 28);
 }
 static void jit_syncin(void) {         /* (t0, t1) */
     { const int lo = jaddr(&s_lean_event); J_LD(JT0, lo, JB); }
     J_DMFC1(JT1, FMC);
     J_DSUBU(JR, JT0, JT1);
     if (kJitBias) jI(25, JR, JR, -kJitBias);   /* (daddiu) */
+    if (SNESRECOMP_JIT_AXY_REGS && SNESRECOMP_JIT_NZ_REG) J_MFC1_RAW(JCNZ, 28);   /* (N/Z's copy: see SNESRECOMP_JIT_NZ_REG) */
 }
 #if SNESRECOMP_JIT_EVICT
 static void jit_layout_reset(void);
@@ -1252,6 +1269,11 @@ static bool jit_op_store(int op) { return op == JO_STA || op == JO_STX || op == 
 /* nz = the lazy N/Z register (cpu_regs.h): an 8-bit result in bits 8-15, a
  * 16-bit one as it is. r holds the result (any high bits); uses JT5. */
 static void jit_set_nz(int r, bool byte) {
+    if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) {   /* straight into the copy */
+        if (byte) { J_ANDI(JCNZ, r, 0xff); J_SLL(JCNZ, JCNZ, 8); }
+        else J_ANDI(JCNZ, r, 0xffff);
+        return;
+    }
     if (byte) { J_ANDI(JT5, r, 0xff); J_SLL(JT5, JT5, 8); }
     else J_ANDI(JT5, r, 0xffff);
     J_MTC1(JT5, FNZ);
@@ -1450,9 +1472,11 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             const int ltaken = jlabel();
             if (o.op == JO_BR) {
                 const int sel = opc >> 6, want = (opc >> 5) & 1;
-                if (sel == 0) { J_MFC1(JT0, FNZ); J_SRL(JT0, JT0, 15); J_SLTU(JT0, JZERO, JT0); }
+                if (sel == 0 && SNESRECOMP_JIT_NZ_REG && s_jit_cache) { J_SRL(JT0, JCNZ, 15); J_SLTU(JT0, JZERO, JT0); }
+                else if (sel == 0) { J_MFC1(JT0, FNZ); J_SRL(JT0, JT0, 15); J_SLTU(JT0, JZERO, JT0); }
                 else if (sel == 1) { J_MFC1(JT0, FV); }
                 else if (sel == 2) { J_MFC1(JT0, FC); }
+                else if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) { J_ANDI(JT0, JCNZ, 0xffff); J_SLTIU(JT0, JT0, 1); }
                 else { J_MFC1(JT0, FNZ); J_ANDI(JT0, JT0, 0xffff); J_SLTIU(JT0, JT0, 1); }
                 jbr(want ? 5 : 4, JT0, JZERO, ltaken);
                 jI(25, JR, JR, -(int)fixed);        /* (delay slot, both ways) the branch's 2 cycles */
@@ -1539,10 +1563,14 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 /* the call's record, as the big loop makes it for a call it interprets */
                 jli(JA2, (ia + ilen[i]) & 0xFFFFFFu);
                 J_ORI(JA1, JZERO, cpu_dispatch_inline_arg_bytes(target) ? 0 : (lng ? 3 : 2));
+                if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) J_MTC1_RAW(JCNZ, 28);   /* (a C function: a3 is its to use) */
                 jjal(jit_tail_call); J_MOVE(JA0, JS2);
+                if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) J_MFC1_RAW(JCNZ, 28);
             } else if (ret) {
                 J_ORI(JA1, JZERO, lng ? 3 : 2);
+                if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) J_MTC1_RAW(JCNZ, 28);   /* (a C function: a3 is its to use) */
                 jjal(jit_tail_ret); J_MOVE(JA0, JS2);
+                if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) J_MFC1_RAW(JCNZ, 28);
                 /* pullWord + 1 (two byte reads), then pullByte for K */
                 J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);
                 jit_read(true, JS2, 0, last_adr, last_byte);

@@ -342,6 +342,11 @@ N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
 # owner decision, 2026-12-01 (exact on the torture ROM and the three games).
 JITIOKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_IO_KEEP_EVENT=$(JITIOKEEP)
+# JITNZ=1: the lazy N/Z value in a general register inside a block
+# (SNESRECOMP_JIT_NZ_REG, jit816.inc; docs/n64/CPU_REDESIGN.md step 4).
+# 0 is the reference.
+JITNZ ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_NZ_REG=$(JITNZ)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
 JITDENSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
