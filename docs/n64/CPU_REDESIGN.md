@@ -1,0 +1,276 @@
+# The 65816 core, translator first: a plan
+
+2026-12-01. Owner direction: the execution core came from a project that
+interpreted; we now translate. Redesign it for that, in steps. Companion:
+[PRETRANSLATE.md](PRETRANSLATE.md) (translating on the host during
+recompilation). Background: [HARDWARE_MAP.md](HARDWARE_MAP.md), and "The
+loop between blocks" in [TODO.md](TODO.md).
+
+Nothing here is built. Each step states how it is proved and what would
+make us stop.
+
+## 1. Why
+
+Measured 2026-12-01 (ares; Joe & Mac 2 unless said):
+
+- The 65816's own work is small: about 4,000 instructions a frame in play.
+- Around it: the lean loop 3.7 ms a frame for 789 block trips (4.7 us a
+  trip), translated blocks 7 ms, the big loop 0.8 ms (4.2 ms in Super
+  Mario World).
+- About a third of the CPU phase is instruction-cache misses (13,759 a
+  frame, 7.6 ms; Super Mario World 24,210, 13.4 ms). `bridge_lean_run` and
+  the blocks evict each other 1,700 times a frame.
+- A translated instruction is about 21 words, 4 of them a time test after
+  every instruction; Pitfall's translated set is 254 KB against a 16 KB
+  cache.
+
+The structure that produces this: the interpreter's loop is the host and a
+block is called like one large instruction. Every block end returns to C;
+time, events and waits are found out by that loop at run time.
+
+## 2. Starting point: keep the translator, replace what is around it
+
+Not from scratch. What exists and is proved stays:
+
+- `jit816.inc`'s instruction selection: 239 of 256 opcodes, every address
+  mode, checked by the torture test (random programs, interpreter against
+  translator, WRAM hash every second frame, cycle-exact by the frame
+  deadline).
+- The interpreter (`interp816`), as the reference and as the fallback for
+  what is not translated.
+- The devices (PPU, DMA, APU) and their register handlers.
+- The exactness harness: state hashes, `[ppumem]`, S-DSP marks, the
+  torture test.
+
+What is replaced, piece by piece: who owns the loop, how time and events
+are kept, how a register access is emitted, how a wait is recognised, where
+the 65816's state lives, and how code is laid out.
+
+The reference path (interpreter in its present loop, `JIT816=0`) stays
+selectable at build time through every step, as the HLE/LLE policy asks.
+
+## 3. The contract
+
+What must stay the same as the reference, exactly:
+
+1. Every value a timed read returns (blank and interrupt flags, beam
+   counters, sound ports, pad data), which means the clock at each such
+   read.
+2. The order and the clock of every register write and DMA.
+3. The instruction boundary at which each interrupt is taken.
+4. WRAM, save RAM, video memory and sound output, at every frame end.
+
+What may differ: everything between those points. How often C is entered,
+when the beam's internal position is walked, where state is kept, how a
+wait is passed.
+
+## 4. Target structure
+
+| Part | Today | Target |
+|---|---|---|
+| Who runs | `_interp_run_core` and `bridge_lean_run` call a block and get it back | A dispatcher in generated code; blocks jump to blocks; C is entered for an event, an untranslated instruction, a missing block |
+| Time | Master clock in an FPU register; a time-left register tested after every instruction; the event time "dropped" by any register access | One clock, one deadline. A block subtracts its cost and tests once where it can prove the bound; the deadline is recomputed only by accesses that can move it |
+| Events | Found by a settle step: refresh, beam walk, SPC flush, then the minimum of four things | A small timeline of next times (beam event, interrupt, HDMA line, pad timer, SPC threshold, frame end); the deadline is its minimum |
+| Devices | Beam walked before any access outside RAM and ROM | Lazy: a timed read computes its value from the clock; the beam is walked only when one of its events is due |
+| Register access | A shared read or store routine finds the page is not plain memory and calls the generic bus | Decided when the block is made: the register's own handler for a constant address, a run-time test only for computed addresses |
+| Waits | Learned at run time: state ring, epochs, lap replay, port-poll replay | Recognised from the block's shape where possible and emitted as "advance to the deadline"; the learned machinery stays behind it |
+| State | A, X, Y in integer registers; S, D, DB, PB, P, N/Z, C, V, clock in FPU registers | The same set, re-measured: which of them a chain keeps in integer registers is decided by counting moves, not assumed |
+| Code layout | Blocks in arrival order; exits beside the work; dispatcher and loop at whatever address the engine's layout gives | Hot paths contiguous, rare exits out of line, fixed cache positions for the dispatcher and helpers |
+| SPC700 | Its own translator with its own block cache, linking and time-keeping | The same core, second front end, once the 65816's has settled |
+
+## 5. The duties that must not be lost
+
+From a read of the present loop (2026-12-01). Each is a line a step below
+must account for.
+
+- **Time:** clocks per bus transfer by region speed, 6 per internal cycle;
+  the coprocessor clock is the instruction-start clock; 40 clocks of
+  refresh per line crossed, shared with compiled code's count; the beam
+  walk stops one clock past an interrupt latch.
+- **Interrupts:** the beam latches an IRQ at the comparator; it is sampled
+  between instructions with I clear; delivery is by the frame driver, which
+  pushes the frame and runs the handler until RTI (never on the stack
+  mark: handlers switch stacks). NMI at frame start when enabled; the
+  blank flag set at line 225 and cleared at 0. WAI yields.
+- **Pad and HDMA:** auto-read at line 225 with a 4224-clock busy timer;
+  HDMA at column 1024 of visible lines, initialised at line 0.
+- **Waits:** the quiescent detector (64 states, three epochs), the wait
+  replay (refused for coprocessors and HDMA to the WRAM port), the
+  port-poll replay, declared idle polls, the stable-poll and pad-wait
+  detectors.
+- **SPC:** pending clocks flushed at a threshold, before every sound-port
+  access, on every exit, before a quiescent yield; advanced again after a
+  port write; 16-bit port accesses as one word, high byte first.
+- **Entries:** run to a return above a stack mark; run an interrupt
+  handler to RTI; run until quiescent; resume a task; scheduler runs with
+  no stack mark; calls into compiled C bodies and back ("bounces"),
+  including non-local returns and deadline unwinds.
+- **Frame:** NMI, slices to the frame end measured from the beam's next
+  line 225, IRQs, park, walk the beam to the boundary, flush the SPC
+  before the frame counter moves.
+- **Rules learned the hard way:** DMA's time is charged before the
+  transfer; a beam exactly on the match column has not latched; rollback
+  saves and restores bridge state including the deadline.
+
+## 6. Steps
+
+Each step: a build option with the previous behaviour as its reference;
+the torture test and state hashes on the three games; frame times on plain
+builds; no game slower.
+
+### Step 0. Make the tests cover what the steps touch
+
+The torture test does not cover register accesses from translated code,
+interrupts inside a run of blocks, or waits. Add:
+
+- a register case generator: every row of HARDWARE_MAP sections 3 to 5,
+  read and written from translated code at random clocks, compared with
+  the interpreter (values, clocks, order);
+- interrupt cases: IRQ at a random column and line with the handler
+  writing WRAM, so a boundary off by one instruction changes the hash;
+- wait cases: loops on the blank flag, on a WRAM byte an interrupt
+  changes, on a sound port.
+
+*Proved by:* each new case failing when a deliberate error is planted
+(late event test, swapped write order).
+
+### Step 1. Blocks chain; C is the exception
+
+- A block's end jumps to the next block's code when it is known (direct
+  branch, fall through), through a patched link as the SPC translator
+  does; unknown targets (returns, computed jumps) go through a small
+  lookup in generated code.
+- The time test moves from every instruction to the points where it is
+  needed for exactness. A block carries an upper bound on its clocks
+  (fixed costs are known when it is made; an access is at most 12). A link
+  is taken only when the time left exceeds the next block's bound;
+  otherwise the present per-instruction form of the block runs, so the
+  event is still taken at the exact instruction.
+- The interrupt sample between instructions becomes part of the deadline:
+  an IRQ latch is a timeline entry, so a block that could not see `inIrq`
+  change is cut by time, not by a flag.
+- `bridge_lean_run` remains as the slow path and the reference
+  (`JITCHAIN=0`).
+
+*Expected:* the 789 trips a frame and their 1,700 misses in Joe & Mac 2;
+4 words fewer per instruction in the common form. *Stop if:* the bound
+makes most links fail (measure the share of block entries that take the
+slow form; above a quarter means the bound needs to be per path, not per
+block).
+
+### Step 2. One timeline
+
+- Replace "drop the event time on any access outside RAM and ROM" with:
+  each register handler says whether it can move an event (class X of
+  HARDWARE_MAP). Only those recompute the deadline.
+- The settle's four-way minimum becomes a small table of next times kept
+  current by whoever changes them (timer registers, interrupt enable, the
+  beam's own next event, the SPC threshold, the frame end).
+- Timed reads become functions of the clock: the blank flags, the
+  interrupt flags with their clear-on-read, the beam counters and their
+  latch. The beam's position is walked when one of its events is due and
+  at frame end, not before each access.
+
+*Proved by:* Step 0's register cases; the lazy values compared with the
+walked beam on every timed read in a check build
+(`SNESRECOMP_LAZY_DEVICE_CHECK`). *Risk:* the beam walk has side effects
+at fixed positions (HDMA, pad read, blank flag); each must be a timeline
+entry before the walk can be skipped.
+
+### Step 3. Register accesses decided when the block is made
+
+- For a constant address the translator emits by class: L a call to that
+  register's handler (or the store itself for plain latches), no bus
+  decode, no beam; C the arithmetic; T the lazy read of step 2; X the
+  handler and a deadline recompute; B (DMA start) as today.
+- Computed addresses keep the run-time page test, then the same table.
+- The table is HARDWARE_MAP's class column as data, one row a register,
+  shared with the pre-translator.
+
+*Expected:* small in the three games (registers and DMA are 1.1 to 1.6 ms
+after bulk DMA), larger where a game writes registers per line. Do it
+after step 2 because it falls out of it, not for its own gain.
+
+### Step 4. Where the state lives
+
+- Count, per chained path, the moves between FPU and integer registers
+  for S, D, DB, flags and the clock. Move to integer registers only what
+  the count justifies; the VR4300 has the registers but every one kept
+  must be saved around C calls.
+- Lazy flags: a chain knows which flags its successor reads before it
+  writes them (within the chain), so dead flag work can be left out. This
+  is the translator's version of the dead-flag item deferred for compiled
+  C.
+
+*Expected:* words per instruction, measured by the existing class
+counters (`g_jit816_words`).
+
+### Step 5. Waits by shape
+
+- When a block is made, recognise: a backward branch to itself whose body
+  only reads (RAM, a timed register, a sound port) and tests. Emit: if the
+  condition cannot change before the deadline, advance the clock by whole
+  laps to the deadline (the lap's cost is known); else run the lap.
+- "Cannot change before the deadline" comes from step 2: a WRAM byte
+  changes only by an interrupt (a timeline entry); a timed register's next
+  change is a timeline time; a sound port needs the SPC caught up, as the
+  port-poll replay does today.
+- The detector, the replay and the port-poll replay stay for loops the
+  shapes do not match, and as the reference (`JITWAIT=0`).
+
+*Proved by:* Step 0's wait cases and the three games' hashes; the count of
+laps passed must equal the replay's.
+
+### Step 6. Layout for a 16 KB cache
+
+- Blocks are built into traces along taken links; exits that were never
+  taken at trace time go to an out-of-line area.
+- The dispatcher, the lookup, the read and store helpers and the event
+  entry get fixed cache positions that blocks avoid (the avoidance exists
+  today for the shared routines only).
+- Density: the per-instruction bookkeeping (pc table entry, bus latch,
+  open bus) once per straight run. Target stated after step 1's numbers;
+  today 21 words.
+
+*Measured by:* misses a frame in run-time code (5,981 in Joe & Mac 2) and
+evictions between run-time code and the engine (the icprof report).
+
+### Step 7. The loop shrinks to what is left
+
+With chaining, the timeline and waits by shape in, `bridge_lean_run` and
+the hot half of `_interp_run_core` serve only the slow path. Remove what
+no build option reaches; keep the reference build whole.
+
+### Step 8. The SPC700 on the same core
+
+The SPC translator already chains and keeps block-level time; it spends
+45% of its words on time-keeping with an edge every 32 cycles. Port it to
+the shared block cache, linker and timeline, with the sample edge as a
+timeline entry. Separate plan when step 2 has landed; the sound side is
+about 10 ms a frame in every game.
+
+## 7. Order and size
+
+Steps 0, 1 and 2 are the redesign; 3 to 6 are what it then allows. Step 1
+is the first measurable gain and the smallest change that inverts who owns
+the loop. I have not sized the steps in days; step 2 is the one with the
+most unknowns, because the beam's side effects have to be found and moved
+one by one.
+
+Target for the 65816 side of the CPU phase in play: 7 ms a frame (today
+about 12 in Joe & Mac 2 and 16 in Pitfall, loop and blocks together, by
+instrumented builds). Whether step 6 reaches it depends on code size, which
+is the part no step here can promise from measurements we have.
+
+## 8. Open questions
+
+- Compiled C bodies (Super Mario World) are entered by a "bounce" from the
+  loop. A chain cannot jump into a C function without a call frame. Until
+  pre-translation replaces them, a bounce stays an exit to C; see
+  PRETRANSLATE.md.
+- Emulation mode and code in RAM are interpreted today. Leave them so
+  unless a game lives there; count it in step 0.
+- Rollback and speculative frames save bridge state. The timeline is new
+  state and must be in that set.
+- Hardware: every number here is from ares. The miss cost is measured on
+  hardware (52 cycles); the miss counts are not.
