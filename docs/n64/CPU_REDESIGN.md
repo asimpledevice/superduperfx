@@ -681,6 +681,30 @@ report (an ARM dynamic recompiler), the apple-one-jit project (6502 to
 AArch64), and A. Kelley's account of statically recompiling NES games
 through LLVM, which concludes for a dynamic approach.
 
+### The code buffer: owner notes (2026-12-01)
+
+- **384 KB now** (default). 192 KB held the timed windows, but Joe & Mac 2
+  past frame 3,000 runs more code than that: 54.4 -> 42.1 ms a frame over
+  frames 3,060-4,380 in report builds. That scene is past the end of the
+  game's timing window (2,620); a second window for it is to be added.
+- **A megabyte later.** Once RDRAM use is being optimised, the owner wants
+  the translator's code to have a lot of room, about 1 MB to itself. To do
+  first: find why 768 KB with 32,768 entries hung before the first frame.
+- **A ring, then two generations** (`JITRING`, opt-in; block-making, item
+  4). The buffer as a ring: the oldest code is written over, nothing is
+  moved, no pause longer than making one block. Then two rings: a block
+  is first made in the young one; evicted and asked for again, it is made
+  in the old one. Being asked for twice is the evidence that code is hot,
+  and the translator already keeps it (the table of addresses translated
+  before), so nothing is marked in generated code. Considered and not
+  taken: second chance (a used mark, stepped over by the ring), because
+  chained blocks never pass through C, so marking would need a store on
+  every block entry.
+- **To check:** the reference collections rely on a used mark set only
+  when a block is entered from C. With chaining on by default, blocks
+  entered only from other blocks may look unused and be dropped. Read
+  from the code, not measured.
+
 ## 9. Open questions
 
 - Compiled C bodies (Super Mario World) are entered by a "bounce" from the
