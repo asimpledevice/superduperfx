@@ -63,8 +63,19 @@ extern const uint8_t cyclesPerOpcode[256];   /* interp816.c */
 #ifndef SNESRECOMP_JIT_CODE_KB
 #define SNESRECOMP_JIT_CODE_KB (SNESRECOMP_JIT_EVICT ? 192 : 384)
 #endif
+/* The entry table (one entry a translated instruction; a power of two).
+ * SNESRECOMP_JIT_HASH_MUL=1: a multiplicative hash. The default one maps
+ * consecutive instructions to consecutive slots, and with linear probing a
+ * lookup that misses walks the whole run: 58% of the CPU phase's samples
+ * were in jit_find in a seed build of Super Mario World (2026-12-01). */
+#ifndef SNESRECOMP_JIT_ENTRIES
+#define SNESRECOMP_JIT_ENTRIES (SNESRECOMP_JIT_CODE_KB > 192 ? 8192 : SNESRECOMP_JIT_CODE_KB > 96 ? 4096 : 2048)
+#endif
+#ifndef SNESRECOMP_JIT_HASH_MUL
+#define SNESRECOMP_JIT_HASH_MUL 0
+#endif
 enum { kJitCodeWords = SNESRECOMP_JIT_CODE_KB * 256,
-       kJitEntries = SNESRECOMP_JIT_CODE_KB > 192 ? 8192 : SNESRECOMP_JIT_CODE_KB > 96 ? 4096 : 2048, kJitMaxInsns = 32, kJitSeen = 2048,
+       kJitEntries = SNESRECOMP_JIT_ENTRIES, kJitMaxInsns = 32, kJitSeen = 2048,
        kJitBlockRoom = 3072,   /* words kept free for the block being made (a block of 32 long instructions) */
        kJitLaps = 8,       /* laps in a row without progress before a loop inside a block leaves for the big loop */
        kJitRunMax = 4096   /* instructions after which a loop leaves in any case */ };
@@ -643,15 +654,20 @@ static void jit816_flush(void) {
 #endif
 }
 
+#if SNESRECOMP_JIT_HASH_MUL
+#define JIT_HASH(key) ((uint32_t)((key) * 0x9E3779B1u) >> (32 - __builtin_ctz(kJitEntries)))
+#else
+#define JIT_HASH(key) (((key) ^ ((key) >> 11)) & (kJitEntries - 1))
+#endif
 static JitEntry *jit_find(uint32_t key) {
-    for (uint32_t h = (key ^ (key >> 11)) & (kJitEntries - 1);; h = (h + 1) & (kJitEntries - 1)) {
+    for (uint32_t h = JIT_HASH(key);; h = (h + 1) & (kJitEntries - 1)) {
         JitEntry *e = &s_jit_ent[h];
         if (e->key == key) return e;
         if (!e->key) return NULL;
     }
 }
 static void jit_add(uint32_t key, uint32_t code, const uint8_t *pg, uint32_t n) {
-    for (uint32_t h = (key ^ (key >> 11)) & (kJitEntries - 1);; h = (h + 1) & (kJitEntries - 1)) {
+    for (uint32_t h = JIT_HASH(key);; h = (h + 1) & (kJitEntries - 1)) {
         JitEntry *e = &s_jit_ent[h];
         if (e->key == key) { e->code = code; e->pg = pg; e->n = n; return; }   /* (the newer block: it may hold a loop) */
         if (!e->key) { e->key = key; e->code = code; e->pg = pg; e->n = n; s_jit_nent++; return; }
@@ -693,7 +709,7 @@ static void jit_del(JitEntry *e) {   /* (linear probing: the entries after it mo
         j = (j + 1) & (kJitEntries - 1);
         const uint32_t kj = s_jit_ent[j].key;
         if (!kj) break;
-        const uint32_t k = (kj ^ (kj >> 11)) & (kJitEntries - 1);
+        const uint32_t k = JIT_HASH(kj);
         if (i <= j ? (i < k && k <= j) : (i < k || k <= j)) continue;
         s_jit_ent[i] = s_jit_ent[j];
         i = j;
