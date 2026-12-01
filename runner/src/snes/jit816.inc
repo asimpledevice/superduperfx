@@ -167,7 +167,10 @@ uint8_t g_jit816_xlat[256];                /* by opcode: translated at least onc
 #ifndef SNESRECOMP_JIT_CHAIN
 #define SNESRECOMP_JIT_CHAIN 0
 #endif
-enum { kJitChain = 64 };
+#ifndef SNESRECOMP_JIT_CHAIN_SLOTS
+#define SNESRECOMP_JIT_CHAIN_SLOTS 64
+#endif
+enum { kJitChain = SNESRECOMP_JIT_CHAIN_SLOTS };   /* a power of two; 16 bytes a slot */
 typedef struct { uint32_t key, code; const uint8_t *pg; uint32_t arith; } JitChain;   /* arith: 8 (the D flag's bit) when the block holds ADC/SBC */
 static JitChain s_jit_chain[kJitChain] __attribute__((aligned(16)));
 static int32_t s_jit_chain_room;          /* a block may be chained to while fewer instructions than this have run */
