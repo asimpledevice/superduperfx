@@ -1,5 +1,7 @@
+
 """Per-IR-op smoke tests for v2 codegen. Assert the emitted C contains
 the expected substrings for each op kind."""
+import pytest
 from _helpers import make_lorom_bank0  # noqa: E402
 
 from v2.codegen import emit_op  # noqa: E402
@@ -11,7 +13,15 @@ from v2.ir import (  # noqa: E402
     CondBranch, Goto, IndirectGoto, Call, Return, Transfer,
     Nop, Break, Stop, PushEffectiveAddress,
     Reg, SegRef, SegKind, Value, IRBlock,
+
 )
+
+
+@pytest.fixture(autouse=True)
+def _default_emission(monkeypatch):
+    """These tests pin the default emitted text; SNESRECOMP_EMIT_LEAN has its
+    own (test_emit_lean.py)."""
+    monkeypatch.delenv("SNESRECOMP_EMIT_LEAN", raising=False)
 
 
 def _joined(lines):
@@ -37,7 +47,7 @@ def test_write_emits_cpu_write_call():
 
 def test_readreg_emits_cpustate_field():
     """ReadReg of A should route through the typed helper cpu_read_a16
-    rather than reaching into cpu->A directly. Same value, but the
+    rather than reaching into cpu_A() directly. Same value, but the
     helper name carries the hardware contract and the lint can spot
     bypass attempts."""
     op = ReadReg(reg=Reg.A, out=Value(vid=3))
@@ -67,7 +77,7 @@ def test_alu_add_uses_carry():
     op = Alu(op=AluOp.ADD, lhs=Value(vid=1), rhs=Value(vid=2),
              width=1, out=Value(vid=3))
     s = _joined(emit_op(op))
-    assert "cpu->_flag_C" in s
+    assert "flag_C(" in s
     assert "_v1" in s and "_v2" in s and "_v3" in s
 
 
@@ -75,84 +85,80 @@ def test_alu_cmp_no_destination():
     op = Alu(op=AluOp.CMP, lhs=Value(vid=1), rhs=Value(vid=2),
              width=1, out=None)
     s = _joined(emit_op(op))
-    assert "cpu->_flag_C" in s
-    assert "cpu->_flag_Z" in s
-    assert "cpu->_flag_N" in s
+    assert "cpu_set_flag_C(" in s
+    assert "cpu_set_nz8(" in s
 
 
 def test_shift_asl_updates_carry_and_z_n():
     op = Shift(op=ShiftOp.ASL, src=Value(vid=1), width=1, out=Value(vid=2))
     s = _joined(emit_op(op))
     assert "<< 1" in s
-    assert "cpu->_flag_C" in s
-    assert "cpu->_flag_Z" in s
-    assert "cpu->_flag_N" in s
+    assert "cpu_set_flag_C(" in s
+    assert "cpu_set_nz8(" in s
 
 
 def test_increg_x_emits_x_plus_1():
     op = IncReg(reg=Reg.X, delta=+1)
     s = _joined(emit_op(op))
-    assert "cpu->X" in s
+    assert "cpu_X()" in s
     assert "+ (1)" in s or "+ 1" in s
 
 
 def test_bittest_emits_a_and_operand():
     op = BitTest(operand=Value(vid=1), width=1)
     s = _joined(emit_op(op))
-    assert "cpu->A" in s and "_v1" in s
-    assert "_flag_V" in s
+    assert "cpu_A()" in s and "_v1" in s
+    assert "cpu_set_flag_V(" in s
 
 
 def test_setflag_c_1():
     op = SetFlag(flag=Reg.C, value=1)
     s = _joined(emit_op(op))
-    assert "cpu->_flag_C" in s
-    assert "= 1" in s
+    assert "cpu_set_flag_C(1);" in s
 
 
 def test_rep_emits_p_clear_with_mask():
     op = RepFlags(mask=0x30)
     s = _joined(emit_op(op))
-    assert "cpu->P" in s and "0x30" in s
-    assert "cpu_p_to_mirrors" in s
+    assert "cpu_set_P_mxid(cpu_P_mxid() & ~0x30u);" in s
 
 
 def test_sep_emits_p_set_with_mask():
     op = SepFlags(mask=0x10)
     s = _joined(emit_op(op))
-    assert "cpu->P" in s and "0x10" in s
+    assert "cpu_P()" in s and "0x10" in s
 
 
 def test_xce_swaps_emulation_and_carry():
     op = XCE()
     s = _joined(emit_op(op))
-    assert "cpu->emulation" in s
-    assert "cpu->_flag_C" in s
+    assert "cpu_emulation()" in s
+    assert "flag_C(" in s
 
 
 def test_xba_swaps_a_high_low():
-    """XBA must operate on cpu->A only — never read cpu->B (which doesn't
+    """XBA must operate on cpu_A() only — never read cpu->B (which doesn't
     exist as a separate field, see CpuState in cpu_state.h). A previous
     shadow-field implementation went stale every time a 16-bit LDA wrote
-    cpu->A without syncing the shadow; the regression caused SMW Layer-3
+    cpu_A() without syncing the shadow; the regression caused SMW Layer-3
     stripe-image header parses to mis-derive their byte counts (visible
     attract-demo border garbage). See docs/TROUBLESHOOTING.md.
 
     Invariants the emit must satisfy:
-      - References cpu->A.
+      - References cpu_A().
       - Does NOT read cpu->B (forbidden — field removed).
-      - Sets _flag_Z and _flag_N from the new low byte.
-      - Computes a byte-swap of the prior cpu->A bits (text shape).
+      - Sets N and Z from the new low byte.
+      - Computes a byte-swap of the prior cpu_A() bits (text shape).
     """
     op = XBA()
     s = _joined(emit_op(op))
-    assert "cpu->A" in s, "XBA must reference cpu->A"
+    assert "cpu_A()" in s, "XBA must reference cpu_A()"
     assert "cpu->B" not in s, (
         "XBA must NOT read or write cpu->B — that field has been removed "
         "and B is now derived from (A >> 8). Reading a stale shadow was "
         "the SMW Layer-3 stripe-corruption bug class."
     )
-    assert "cpu->_flag_Z" in s and "cpu->_flag_N" in s, (
+    assert "cpu_set_nz8(cpu_A());" in s, (
         "XBA must set Z and N from the new low byte"
     )
     # The emit must perform a byte swap. We don't pin the specific
@@ -162,7 +168,7 @@ def test_xba_swaps_a_high_low():
     assert "<< 8" in s, "XBA must shift the old low byte up"
     assert ">> 8" in s, "XBA must shift the old high byte down"
     # And the swap result must land back in cpu->A.
-    assert "cpu->A =" in s
+    assert "cpu_set_A(" in s
 
 
 def test_xba_independent_of_b_shadow():
@@ -179,7 +185,7 @@ def test_xba_independent_of_b_shadow():
     s = _joined(emit_op(op))
     assert "cpu->B" not in s, (
         "ReadReg(Reg.B) must not emit a literal cpu->B read; the canonical "
-        "form is `(cpu->A >> 8) & 0xFF`."
+        "form is `(cpu_A() >> 8) & 0xFF`."
     )
     # Spot-check: ReadReg(Reg.A) routes through the typed helper, so the
     # test isn't silently passing because nothing has any A reference at
@@ -193,7 +199,7 @@ def test_xba_independent_of_b_shadow():
 def test_pushreg_a_uses_m_flag_path():
     op = PushReg(reg=Reg.A)
     s = _joined(emit_op(op))
-    assert "cpu->m_flag" in s
+    assert "cpu_m_flag()" in s
     assert "cpu_write8" in s
     assert "cpu_write16" in s
 
@@ -201,7 +207,7 @@ def test_pushreg_a_uses_m_flag_path():
 def test_pushreg_x_uses_x_flag_path():
     op = PushReg(reg=Reg.X)
     s = _joined(emit_op(op))
-    assert "cpu->x_flag" in s
+    assert "cpu_x_flag()" in s
 
 
 # Static-width PHA/PHX/PHY/PLA/PLX/PLY emit — decoder's per-instruction
@@ -213,7 +219,7 @@ def test_pushreg_x_uses_x_flag_path():
 def test_pushreg_x_static_x1_emits_unconditional_byte():
     op = PushReg(reg=Reg.X, static_x=1)
     s = _joined(emit_op(op))
-    assert "cpu->x_flag" not in s   # no runtime branch
+    assert "cpu_x_flag()" not in s   # no runtime branch
     assert "cpu_write8" in s        # fixed 1-byte push
     assert "cpu_write16" not in s
 
@@ -221,7 +227,7 @@ def test_pushreg_x_static_x1_emits_unconditional_byte():
 def test_pushreg_x_static_x0_emits_unconditional_word():
     op = PushReg(reg=Reg.X, static_x=0)
     s = _joined(emit_op(op))
-    assert "cpu->x_flag" not in s
+    assert "cpu_x_flag()" not in s
     assert "cpu_write16" in s
     assert "cpu_write8" not in s
 
@@ -229,7 +235,7 @@ def test_pushreg_x_static_x0_emits_unconditional_word():
 def test_pullreg_x_static_x1_emits_unconditional_byte():
     op = PullReg(reg=Reg.X, static_x=1)
     s = _joined(emit_op(op))
-    assert "cpu->x_flag" not in s
+    assert "cpu_x_flag()" not in s
     assert "cpu_read8" in s
     assert "cpu_read16" not in s
 
@@ -237,7 +243,7 @@ def test_pullreg_x_static_x1_emits_unconditional_byte():
 def test_pushreg_a_static_m0_emits_unconditional_word():
     op = PushReg(reg=Reg.A, static_m=0)
     s = _joined(emit_op(op))
-    assert "cpu->m_flag" not in s
+    assert "cpu_m_flag()" not in s
     assert "cpu_write16" in s
     assert "cpu_write8" not in s
 
@@ -245,24 +251,24 @@ def test_pushreg_a_static_m0_emits_unconditional_word():
 def test_pullreg_a_static_m1_emits_unconditional_byte():
     op = PullReg(reg=Reg.A, static_m=1)
     s = _joined(emit_op(op))
-    assert "cpu->m_flag" not in s
+    assert "cpu_m_flag()" not in s
     assert "cpu_read8" in s
     assert "cpu_read16" not in s
 
 
-def test_pullreg_p_calls_mirrors_sync():
+def test_pullreg_p_writes_the_whole_status_byte():
     op = PullReg(reg=Reg.P)
     s = _joined(emit_op(op))
-    assert "cpu_p_to_mirrors" in s
+    assert "cpu_set_P(cpu_read8(cpu, 0x00, cpu_S()));" in s
 
 
 def test_transfer_a_to_x():
     op = Transfer(src=Reg.A, dst=Reg.X)
     s = _joined(emit_op(op))
     # v2 transfer is width-aware (X width follows x_flag) and updates N/Z.
-    assert "cpu->X" in s and "cpu->A" in s
+    assert "cpu_X()" in s and "cpu_A()" in s
     assert "x_flag" in s
-    assert "_flag_Z" in s and "_flag_N" in s
+    assert "cpu_set_nz8(_v);" in s and "cpu_set_nz16(" in s
 
 
 def test_call_long_emits_function_call():
@@ -280,7 +286,7 @@ def test_terminal_jsr_pushes_inline_frame_but_inherits_outer_context():
                   entry_m=0, entry_x=0, terminal=True)
         s = _joined(emit_op(op))
         assert "terminal JSR: callee consumes inline return frame" in s
-        assert "JSR return frame -> cpu->S" in s
+        assert "JSR return frame -> S" in s
         assert "cpu_tailcall_inherit_return_context(_entry_s, _hrv)" in s
         assert "interp_tier_dispatch_tail" in s
         assert "interp_tier_run_call_frame" not in s
@@ -296,7 +302,7 @@ def test_noreturn_jsr_preserves_frame_and_uses_exceptional_lle_path():
               entry_m=0, entry_x=0, noreturn=True)
     s = _joined(emit_op(op))
     assert "no-return JSR: preserve frame" in s
-    assert "JSR return frame -> cpu->S" in s
+    assert "JSR return frame -> S" in s
     assert "interp_tier_dispatch_tail" in s
     assert "interp_tier_run_call_frame" not in s
     assert "cpu_tailcall_inherit_return_context" not in s
@@ -363,31 +369,30 @@ def test_return_short_emits_return_stmt():
 def test_blockmove_mvn_increments():
     op = BlockMove(direction='mvn', src_bank=0x7E, dst_bank=0x7F)
     s = _joined(emit_op(op, source_pc24=0x808E7A))
-    assert "cpu->X = (uint16)(cpu->X +1)" in s
-    assert "cpu->Y = (uint16)(cpu->Y +1)" in s
+    assert "cpu_set_X((uint16)(cpu_X() +1))" in s
+    assert "cpu_set_Y((uint16)(cpu_Y() +1))" in s
     assert "do {" in s
-    assert "while (cpu->A != 0xFFFF)" in s
-    assert "cpu->cycles += 7" in s
-    assert "cpu->master_cycles += 7 * ((g_memsel && (cpu->PB & 0x80)) ? 6 : 8)" in s
-    assert "interp_bridge_lle_master_deadline_reached(cpu)" in s
-    assert "interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu->PB << 16) | 0x8e7au))" in s
-    assert "cpu->X &= 0x00FFu" in s
+    assert "while (cpu_A() != 0xFFFF)" in s
+    assert "g_master_cycles += 7 * ((g_memsel && (cpu_PB() & 0x80)) ? 6 : 8)" in s
+    assert "interp_bridge_lle_deadline_pause(cpu, (((uint32)cpu_PB() << 16) | 0x8e7au))" in s
+    assert "interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu_PB() << 16) | 0x8e7au))" in s
+    assert "cpu_set_X(cpu_X() & (0x00FFu))" in s
 
 
 def test_blockmove_mvp_decrements_and_can_move_65536_bytes():
     op = BlockMove(direction='mvp', src_bank=0x7F, dst_bank=0x7E)
     s = _joined(emit_op(op, source_pc24=0x008000))
-    assert "cpu->X = (uint16)(cpu->X -1)" in s
-    assert "cpu->Y = (uint16)(cpu->Y -1)" in s
+    assert "cpu_set_X((uint16)(cpu_X() -1))" in s
+    assert "cpu_set_Y((uint16)(cpu_Y() -1))" in s
     # A=$FFFF means 65,536 bytes, not zero bytes, so the first transfer must
     # occur before the continuation test.
-    assert s.index("do {") < s.index("while (cpu->A != 0xFFFF)")
+    assert s.index("do {") < s.index("while (cpu_A() != 0xFFFF)")
 
 
 def test_pea_pushes_immediate_onto_stack():
     op = PushEffectiveAddress(seg=SegRef(kind=SegKind.ABS_BANK, offset=0x1234))
     s = _joined(emit_op(op))
-    assert "cpu->S" in s
+    assert "cpu_S()" in s
     assert "0x1234" in s
     assert "cpu_write16" in s
 
@@ -396,7 +401,7 @@ def test_wai_unwinds_to_owning_lle_scheduler_at_architectural_pc():
     """A bounced compiled WAI is a scheduler boundary, not a guest return."""
     s = _joined(emit_op(Stop(wait=True), source_pc24=0x808652))
     assert "interp_bridge_in_lle_scheduler()" in s
-    assert "interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu->PB << 16) | 0x8653u))" in s
+    assert "interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu_PB() << 16) | 0x8653u))" in s
 
 
 def test_stp_does_not_arm_the_wai_scheduler_resume_contract():
@@ -414,7 +419,7 @@ def test_emit_block_wraps_in_braces():
     assert lines[0] == "{"
     assert lines[-1] == "}"
     body = "\n".join(lines[1:-1])
-    assert "cpu->_flag_C" in body
+    assert "flag_C(" in body
 
 
 if __name__ == '__main__':

@@ -1,25 +1,16 @@
 #pragma once
 
 /*
- * snesrecomp v2 runtime CpuState.
+ * snesrecomp v2 runtime: the 65816 CPU state.
  *
- * The single mutable container for 65816 register + flag state at
- * runtime. Every v2-recompiled function takes `CpuState *cpu` as its
- * sole parameter and mutates `cpu->A`, `cpu->X`, etc., directly. No
- * return values, no per-function locals masquerading as registers.
+ * There is one CPU, g_cpu. Generated functions take `CpuState *cpu` and
+ * reach its registers and flags through the accessors in cpu_regs.h
+ * (cpu_A(), cpu_set_A(v), cpu_flag_C(), cpu_set_nz8(v), ...), which decide
+ * where each one lives: in reserved FPU registers on N64 (CPUFPU=1), in
+ * g_cpu's reg_* fields otherwise. A CpuState record also serves as a saved
+ * copy of the whole state (cpu_regs_store / cpu_regs_load).
  *
- * REPLACES v1's per-function locals + decode-time M/X metadata fiction
- * + struct-packed return types (RetAY, RetY, PairU16, HdmaPtrs, etc.).
- *
- * v2 hand-written runtime bodies (NMI/IRQ entry, PPU/DMA orchestration,
- * etc.) keep working because `cpu->ram` aliases `g_ram` and existing
- * `g_ram[addr]` reads/writes from those bodies see the same bytes the
- * recompiled code sees.
- *
- * `m_flag` / `x_flag` / `emulation` are mirrors of P bits 5, 4, and the
- * E flag respectively. They're carried as their own slots so codegen
- * doesn't have to re-decode P every memory access; `RepFlags` /
- * `SepFlags` keep them in sync with `P` on every update.
+ * WRAM is g_ram; the data bus latch is g_open_bus.
  */
 
 #include "types.h"
@@ -95,93 +86,56 @@ typedef struct CpuState {
      * (Layer-3 stripe corruption — see TROUBLESHOOTING.md). Reads of
      * "B" route through the cpu_read_b() helper below or `(A >> 8)`
      * inline; nothing ever writes B as separate state. */
-    uint16 A;
-    uint16 X;
-    uint16 Y;
+    uint16 reg_A;
+    uint16 reg_X;
+    uint16 reg_Y;
 
     /* Stack and direct-page pointers, bank registers. */
-    uint16 S;
-    uint16 D;
-    uint8  DB;
-    uint8  PB;
+    uint16 reg_S;
+    uint16 reg_D;
+    uint8  reg_DB;
+    uint8  reg_PB;
 
-    /* Option-1 cpu->S return-frame ABI (see docs/MULTI_TIER.md). NON-ZERO
-     * when the current function was entered via a direct generated JSR/JSL
-     * C call (a paired host-C caller exists and pushed a matching return
-     * frame on cpu->S) — and the value IS the pushed frame size in bytes:
-     * 2 for a JSR-paired caller, 3 for a JSL-paired caller. 0 when entered
-     * via cpu_dispatch_pc_from / PEI-RTL trampoline / interrupt / dynarec
-     * (no proven paired host caller). Each function captures it into a
-     * local `_hrv` at entry; the caller sets it right before every invoke
-     * (direct JSR call -> 2, JSL -> 3; tail JMP/JML -> propagate the
-     * caller's _hrv; dispatch -> 0). RTS/RTL may return RECOMP_RETURN_NORMAL
-     * only when _hrv!=0 AND the stack was balanced at entry (cpu->S ==
-     * _entry_s); otherwise it dispatches on the popped PC24. The frame-size
-     * payload exists for cpu_unresolved_abandon_balanced(): at an
-     * unresolved control transfer there is no RTS/RTL op to take a static
-     * frame size from, so the abandon path pops the caller's frame by the
-     * size the caller actually pushed. The legacy boolean value 1 is
-     * INVALID — every setter must write 0/2/3. */
-    uint8  host_return_valid;
+    /* host_return_valid (the size of the return frame a paired host caller
+     * pushed: 2 JSR, 3 JSL, 0 none) is not CPU state: generated functions
+     * receive it as their second argument (RecompEntryFn). */
 
-    /* Status register P (full byte). Individual bit mirrors below for
-     * codegen efficiency — they MUST be kept in sync via the helpers
-     * declared below (or RepFlags / SepFlags / SetFlag IR ops). */
-    uint8  P;
+    /* The status register in parts (cpu_regs.h): M, X, I and D in place;
+     * the last N/Z result; C and V. cpu_P() assembles the byte. */
+    uint8  reg_P_mxid;
+    uint32_t reg_nz;
+    uint8  reg_flag_C;
+    uint8  reg_flag_V;
 
-    /* Mirrors of P bits 5 and 4 plus the E flag. 1 = 8-bit width. */
-    uint8  m_flag;
-    uint8  x_flag;
-    uint8  emulation;
+    /* The E flag. */
+    uint8  reg_emulation;
 
-    /* Per-flag bit mirrors. v2 codegen reads/writes `cpu->_flag_C`
-     * etc. directly (rather than masking P each access). They MUST be
-     * kept in sync with `P` via cpu_p_to_mirrors / cpu_mirrors_to_p
-     * on every operation that updates P (REP/SEP/PLP/RTI). */
-    uint8  _flag_N;
-    uint8  _flag_V;
-    uint8  _flag_Z;
-    uint8  _flag_C;
-    uint8  _flag_I;
-    uint8  _flag_D;
+    /* A saved copy's whole status byte (cpu_regs_store); its N and Z bits
+     * agree with reg_nz. */
+    uint8  reg_P;
 
-    /* Last value driven on the CPU data bus. Unmapped reads return this
-     * latch, and every byte read or written replaces it. */
-    uint8  open_bus;
-
-    /* RAM. Points at the runtime's `g_ram[]` 128KB region — same bytes
-     * the existing hand-written runtime reads/writes. v2 codegen will
-     * issue cpu_readN / cpu_writeN against this pointer so DB / D / S
-     * / PB-relative addressing all resolve through the cpu_ helpers. */
-    uint8 *ram;
-
-    /* Axis-2 cycle accounting (docs/validation/accuracy-history.md). Cumulative 65816
-     * CPU (bus) cycles, charged by the v2 emitter as a per-block integer
-     * constant (recompiler/snes_cycles.py is the authority; the interp816
-     * reference + bsnes hook validate it). One add per block — near-free, the
-     * "cheap inline accounting" of the anchors-not-lockstep model. Nothing
-     * reads it yet, so adding it is behavior-identical; once validated against
-     * bsnes it can drive APU pacing (Axis 5 off-cue) and H/V derivation. */
-    uint64_t cycles;
-
-    /* Axis-5 off-cue: cumulative SNES MASTER clocks (21.47727 MHz), the
-     * region-weighted companion to `cycles`. Each block charges its CPU-cycle
-     * contribution multiplied by the code region's access speed (6 fast /
-     * 8 slow / 12 xslow; memsel-aware for $80-FF), per recompiler/snes_cycles.py
-     * region_speed(). Unlike `cycles` (bus cycles, validated vs bsnes), this is
-     * elapsed *time* in master clocks — the correct unit to pace the SPC700,
-     * which runs in its own clock domain. rtl_accumulate_apu_catchup() converts
-     * the per-touch delta to SPC cycles (x 1.024MHz / 21.477MHz), REPLACING the
-     * old +256-main-cycles-per-APU-touch synthetic estimate (the off-cue root).
-     * Charged in the same one-add-per-block spot as `cycles` (near-free). */
-    uint64_t master_cycles;
-
-    /* Master-clock timestamp visible to cartridge coprocessors during the
-     * current generated basic block. Generated blocks latch this before
-     * applying their aggregate cycle charge, so a device cannot execute to
-     * the end of the block before observing a CPU bus access inside it. */
-    uint64_t coprocessor_master_cycles;
+    /* Saved copies, for code that keeps a CpuState record (the rollback
+     * residue): cpu_regs_store/cpu_regs_load fill them. The live values are
+     * g_open_bus (the data bus latch: unmapped reads return it, every byte
+     * read or written replaces it), g_master_cycles (elapsed SNES master
+     * clocks, charged per block at the code region's speed; it paces the
+     * SPC700) and g_coprocessor_master_cycles (the master clock a cartridge
+     * coprocessor sees during the current block, latched before the block's
+     * charge). See cpu_regs.h. WRAM is g_ram. */
+    uint8  reg_open_bus;
+    uint64_t reg_master_cycles;
+    uint64_t reg_coprocessor_master_cycles;
 } CpuState;
+
+/* The 65816 registers (A..PB, P and its m/x/E bits) are reached only through
+ * these accessors (cpu_regs.h), never as fields: there is one CPU state,
+ * g_cpu, and the accessors decide where its registers live. The fields are
+ * named reg_* so that a direct access fails to compile; a saved copy of the
+ * state (rollback) is the one place they are named. */
+extern struct CpuState g_cpu;
+extern uint8 g_ram[0x20000];   /* WRAM (common_rtl.c) */
+extern uint8 g_open_bus;       /* the CPU data bus latch (cpu_state.c) */
+#include "cpu_regs.h"
 
 /* NB: NLR pending-skip state is intentionally NOT a CpuState field.
  * It's declared as a function-local `RecompReturn _pending_skip` at
@@ -201,8 +155,8 @@ typedef struct CpuState {
  * than reaching into A bits directly. There is no `cpu_write_b` — the
  * way to "write B" on real hardware is XBA (or TCD/TDC), and those
  * route through full-A arithmetic. */
-static inline uint8 cpu_read_b(const CpuState *cpu) {
-    return (uint8)((cpu->A >> 8) & 0xFF);
+static inline uint8 cpu_read_b(const CpuState *cpu) { (void)cpu;
+    return (uint8)((cpu_A() >> 8) & 0xFF);
 }
 
 /* ── Non-local return signaling ────────────────────────────────────────
@@ -240,6 +194,18 @@ typedef enum RecompReturn {
     RECOMP_RETURN_SKIP_3 = 3,
 } RecompReturn;
 
+/* A generated function. hrv is the size of the return frame its paired
+ * host-C caller pushed on the guest stack: 2 for a direct JSR, 3 for a JSL,
+ * 0 when there is no paired caller (dispatch, PEI/RTL trampoline, interrupt).
+ * The caller passes it on every invoke (a tail JMP/JML passes its own hrv
+ * on); the function captures it as _hrv. RTS/RTL may host-return
+ * RECOMP_RETURN_NORMAL only when _hrv != 0 and the stack is balanced
+ * (S == entry S); otherwise they dispatch on the popped PC. The size, not a
+ * flag, so cpu_unresolved_abandon_balanced() can pop exactly the caller's
+ * frame. The old boolean value 1 is invalid. (docs/MULTI_TIER.md) */
+struct CpuState;
+typedef RecompReturn (*RecompEntryFn)(struct CpuState *cpu, uint32 hrv);
+
 /* ── Typed register access ────────────────────────────────────────────────
  *
  * The 65816 accumulator/index registers carry semantic width via M/X
@@ -273,45 +239,45 @@ typedef enum RecompReturn {
 
 /* ── A-register typed access ── */
 
-static inline uint8  cpu_read_a8(const CpuState *cpu) {
-    return (uint8)(cpu->A & 0xFF);
+static inline uint8  cpu_read_a8(const CpuState *cpu) { (void)cpu;
+    return (uint8)(cpu_A() & 0xFF);
 }
-static inline uint16 cpu_read_a16(const CpuState *cpu) {
-    return cpu->A;
+static inline uint16 cpu_read_a16(const CpuState *cpu) { (void)cpu;
+    return cpu_A();
 }
 /* M-flag-driven read. Returns A.low zero-extended in m=1, full A in m=0.
  * Matches what `LDA` would observe when reading the accumulator at the
  * current width. */
 static inline uint16 cpu_read_a_m(const CpuState *cpu) {
-    return cpu->m_flag ? (uint16)cpu_read_a8(cpu) : cpu_read_a16(cpu);
+    return cpu_m_flag() ? (uint16)cpu_read_a8(cpu) : cpu_read_a16(cpu);
 }
 
 /* 8-bit A write — preserve high byte (= B). 65816 hw contract: in M=1
  * mode, ops on A leave the high half untouched (XBA / TDC observe the
  * preserved value). Distinct from cpu_write_x8 which ZEROS the high. */
-static inline void cpu_write_a8(CpuState *cpu, uint8 v) {
-    cpu->A = (uint16)((cpu->A & 0xFF00) | (uint16)v);
+static inline void cpu_write_a8(CpuState *cpu, uint8 v) { (void)cpu;
+    cpu_set_A((uint16)((cpu_A() & 0xFF00) | (uint16)v));
 }
-static inline void cpu_write_a16(CpuState *cpu, uint16 v) {
-    cpu->A = v;
+static inline void cpu_write_a16(CpuState *cpu, uint16 v) { (void)cpu;
+    cpu_set_A(v);
 }
 /* M-flag-driven write. 8-bit semantics in m=1 (preserve high), full
  * 16-bit in m=0. Caller passes a 16-bit value; we mask in m=1. */
-static inline void cpu_write_a_m(CpuState *cpu, uint16 v) {
-    if (cpu->m_flag) cpu_write_a8(cpu, (uint8)(v & 0xFF));
+static inline void cpu_write_a_m(CpuState *cpu, uint32 v) {
+    if (cpu_m_flag()) cpu_write_a8(cpu, (uint8)(v & 0xFF));
     else             cpu_write_a16(cpu, v);
 }
 
 /* ── X-register typed access ── */
 
-static inline uint8  cpu_read_x8(const CpuState *cpu) {
-    return (uint8)(cpu->X & 0xFF);
+static inline uint8  cpu_read_x8(const CpuState *cpu) { (void)cpu;
+    return (uint8)(cpu_X() & 0xFF);
 }
-static inline uint16 cpu_read_x16(const CpuState *cpu) {
-    return cpu->X;
+static inline uint16 cpu_read_x16(const CpuState *cpu) { (void)cpu;
+    return cpu_X();
 }
 static inline uint16 cpu_read_x_x(const CpuState *cpu) {
-    return cpu->x_flag ? (uint16)cpu_read_x8(cpu) : cpu_read_x16(cpu);
+    return cpu_x_flag() ? (uint16)cpu_read_x8(cpu) : cpu_read_x16(cpu);
 }
 
 /* 8-bit X write — ZEROS high byte (65816 hw contract for x=1). This is
@@ -319,36 +285,36 @@ static inline uint16 cpu_read_x_x(const CpuState *cpu) {
  * historical "8-bit X/Y zero-extend" bug class (snesrecomp 6o, b39e99b)
  * happened because emitters treated X/Y like A and let stale high bytes
  * leak through indexed reads. */
-static inline void cpu_write_x8(CpuState *cpu, uint8 v) {
-    cpu->X = (uint16)v;
+static inline void cpu_write_x8(CpuState *cpu, uint8 v) { (void)cpu;
+    cpu_set_X((uint16)v);
 }
-static inline void cpu_write_x16(CpuState *cpu, uint16 v) {
-    cpu->X = v;
+static inline void cpu_write_x16(CpuState *cpu, uint16 v) { (void)cpu;
+    cpu_set_X(v);
 }
-static inline void cpu_write_x_x(CpuState *cpu, uint16 v) {
-    if (cpu->x_flag) cpu_write_x8(cpu, (uint8)(v & 0xFF));
+static inline void cpu_write_x_x(CpuState *cpu, uint32 v) {
+    if (cpu_x_flag()) cpu_write_x8(cpu, (uint8)(v & 0xFF));
     else             cpu_write_x16(cpu, v);
 }
 
 /* ── Y-register typed access (mirrors X) ── */
 
-static inline uint8  cpu_read_y8(const CpuState *cpu) {
-    return (uint8)(cpu->Y & 0xFF);
+static inline uint8  cpu_read_y8(const CpuState *cpu) { (void)cpu;
+    return (uint8)(cpu_Y() & 0xFF);
 }
-static inline uint16 cpu_read_y16(const CpuState *cpu) {
-    return cpu->Y;
+static inline uint16 cpu_read_y16(const CpuState *cpu) { (void)cpu;
+    return cpu_Y();
 }
 static inline uint16 cpu_read_y_x(const CpuState *cpu) {
-    return cpu->x_flag ? (uint16)cpu_read_y8(cpu) : cpu_read_y16(cpu);
+    return cpu_x_flag() ? (uint16)cpu_read_y8(cpu) : cpu_read_y16(cpu);
 }
-static inline void cpu_write_y8(CpuState *cpu, uint8 v) {
-    cpu->Y = (uint16)v;  /* x=1 zeros high */
+static inline void cpu_write_y8(CpuState *cpu, uint8 v) { (void)cpu;
+    cpu_set_Y((uint16)v);  /* x=1 zeros high */
 }
-static inline void cpu_write_y16(CpuState *cpu, uint16 v) {
-    cpu->Y = v;
+static inline void cpu_write_y16(CpuState *cpu, uint16 v) { (void)cpu;
+    cpu_set_Y(v);
 }
-static inline void cpu_write_y_x(CpuState *cpu, uint16 v) {
-    if (cpu->x_flag) cpu_write_y8(cpu, (uint8)(v & 0xFF));
+static inline void cpu_write_y_x(CpuState *cpu, uint32 v) {
+    if (cpu_x_flag()) cpu_write_y8(cpu, (uint8)(v & 0xFF));
     else             cpu_write_y16(cpu, v);
 }
 
@@ -362,36 +328,6 @@ static inline void cpu_write_y_x(CpuState *cpu, uint16 v) {
 #define CPU_P_V  0x40u  /* Overflow */
 #define CPU_P_N  0x80u  /* Negative */
 
-/* Sync P <-> mirrors. Codegen calls these whenever P is touched in a
- * way that updates the bit mirrors (REP, SEP, PLP, RTI). */
-static inline void cpu_p_to_mirrors(CpuState *cpu) {
-    cpu->m_flag  = (cpu->P & CPU_P_M) ? 1 : 0;
-    cpu->x_flag  = (cpu->P & CPU_P_X) ? 1 : 0;
-    cpu->_flag_C = (cpu->P & CPU_P_C) ? 1 : 0;
-    cpu->_flag_Z = (cpu->P & CPU_P_Z) ? 1 : 0;
-    cpu->_flag_I = (cpu->P & CPU_P_I) ? 1 : 0;
-    cpu->_flag_D = (cpu->P & CPU_P_D) ? 1 : 0;
-    cpu->_flag_V = (cpu->P & CPU_P_V) ? 1 : 0;
-    cpu->_flag_N = (cpu->P & CPU_P_N) ? 1 : 0;
-    /* 65816: with X set the index registers are 8-bit and their high bytes
-     * read as zero (SEP #$10, PLP, RTI). 8-bit X/Y writes zero-extend, but a
-     * register kept across the switch would otherwise carry its old high byte
-     * into the next 16-bit use (e.g. an IRQ handler's REP #$30; PHX). */
-    if (cpu->x_flag) { cpu->X &= 0xFFu; cpu->Y &= 0xFFu; }
-}
-
-static inline void cpu_mirrors_to_p(CpuState *cpu) {
-    cpu->P = (uint8)(
-        (cpu->m_flag  ? CPU_P_M : 0) |
-        (cpu->x_flag  ? CPU_P_X : 0) |
-        (cpu->_flag_C ? CPU_P_C : 0) |
-        (cpu->_flag_Z ? CPU_P_Z : 0) |
-        (cpu->_flag_I ? CPU_P_I : 0) |
-        (cpu->_flag_D ? CPU_P_D : 0) |
-        (cpu->_flag_V ? CPU_P_V : 0) |
-        (cpu->_flag_N ? CPU_P_N : 0)
-    );
-}
 
 /* ── Memory access ──────────────────────────────────────────────────────── */
 
@@ -410,10 +346,12 @@ static inline void cpu_mirrors_to_p(CpuState *cpu) {
  * ship just the raw byte/word read/write primitives.
  */
 
-uint8  cpu_read8 (CpuState *cpu, uint8 bank, uint16 addr);
-uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr);
-void   cpu_write8 (CpuState *cpu, uint8 bank, uint16 addr, uint8  v);
-void   cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v);
+uint8  cpu_read8 (CpuState *cpu, uint32 bank, uint32 addr);
+uint16 cpu_read16(CpuState *cpu, uint32 bank, uint32 addr);
+void   cpu_write8 (CpuState *cpu, uint32 bank, uint32 addr, uint32 v);
+void   cpu_write16(CpuState *cpu, uint32 bank, uint32 addr, uint32 v);
+/* Addressing-mode helpers for lean generated code (SNESRECOMP_EMIT_LEAN). */
+#include "cpu_lean_access.h"
 
 /* Region-paced AOT bus (2026-08-31): the AOT emitter charges block const
  * cycles minus data transfers, and paces each data/stack/pointer access
@@ -421,6 +359,24 @@ void   cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v);
  * model exactly. Only generated (AOT) code calls the _paced forms; the
  * interpreter's bridge shims use the plain accessors (they account
  * transfers themselves). */
+/* Master clocks for one bus transfer at adr (FastROM per $420D). Inline for
+ * the interpreter's per-transfer timing; cpu_region_speed is the same. */
+extern uint8_t g_memsel;
+static inline uint32_t cpu_region_speed_inline(uint32_t adr) {
+    uint8_t bank = (uint8_t)(adr >> 16);
+    uint16_t a = (uint16_t)adr;
+    if (bank >= 0x40 && bank <= 0x7f) return 8;
+    if (bank >= 0xc0) return g_memsel ? 6 : 8;
+    if (a >= 0x8000) {
+        if (bank <= 0x3f) return 8;
+        return g_memsel ? 6 : 8;
+    }
+    if (a < 0x2000) return 8;
+    if (a < 0x4000) return 6;
+    if (a < 0x4200) return 12;
+    if (a < 0x6000) return 6;
+    return 8;
+}
 uint32_t  cpu_region_speed(uint32_t adr);
 /* SNESRECOMP_WLOG_ADDR hook for direct-WRAM stores that bypass cpu_write8/16
  * (DMA A-bus writes in snes_write, WMDATA $2180). wa = g_ram offset. */
@@ -443,27 +399,24 @@ void   cpu_write16_paced(CpuState *cpu, uint8 bank, uint16 addr, uint16 v);
  * restores the frame before returning through the C call structure. */
 static inline void cpu_push_interrupt_frame_at(CpuState *cpu, uint32 pc24) {
     /* Interpreter/event-loop callers provide the architectural 24-bit PC so
-     * RTI resumes the suspended instruction stream. Materialize P from the
-     * generated flag mirrors before placing the real frame on the stack. */
-    cpu_mirrors_to_p(cpu);
-    if (!cpu->emulation) {
-        cpu_write8(cpu, 0x00, cpu->S, (uint8)(pc24 >> 16)); cpu->S = (uint16)(cpu->S - 1);
+     * RTI resumes the suspended instruction stream. */
+    if (!cpu_emulation()) {
+        cpu_write8(cpu, 0x00, cpu_S(), (uint8)(pc24 >> 16)); cpu_set_S((uint16)(cpu_S() - 1));
     }
-    cpu_write8(cpu, 0x00, cpu->S, (uint8)(pc24 >> 8)); cpu->S = (uint16)(cpu->S - 1);  /* PCH */
-    cpu_write8(cpu, 0x00, cpu->S, (uint8)pc24); cpu->S = (uint16)(cpu->S - 1);  /* PCL */
-    cpu_write8(cpu, 0x00, cpu->S, cpu->P); cpu->S = (uint16)(cpu->S - 1);
+    cpu_write8(cpu, 0x00, cpu_S(), (uint8)(pc24 >> 8)); cpu_set_S((uint16)(cpu_S() - 1));  /* PCH */
+    cpu_write8(cpu, 0x00, cpu_S(), (uint8)pc24); cpu_set_S((uint16)(cpu_S() - 1));  /* PCL */
+    cpu_write8(cpu, 0x00, cpu_S(), cpu_P()); cpu_set_S((uint16)(cpu_S() - 1));
     /* Preserve the interrupted flags in the frame, then enter the handler
      * with IRQ masked and binary arithmetic. RTI restores the saved P. */
-    cpu->_flag_I = 1;
-    cpu->_flag_D = 0;
-    cpu->P = (uint8)((cpu->P | 0x04u) & ~0x08u);
+    cpu_set_flag_I(1);
+    cpu_set_flag_D(0);
 }
 
 /* Generated host-C control flow has no runtime PC offset. Its generated RTI
  * pops this frame and returns through C, so the bank value and live P are the
  * only meaningful fields in this wrapper. */
 static inline void cpu_push_interrupt_frame(CpuState *cpu) {
-    cpu_push_interrupt_frame_at(cpu, (uint32)cpu->PB << 16);
+    cpu_push_interrupt_frame_at(cpu, (uint32)cpu_PB() << 16);
 }
 
 /* Model a 65816 hardware JSR's 2-byte return-frame push. Used by game glue
@@ -475,29 +428,29 @@ static inline void cpu_push_interrupt_frame(CpuState *cpu) {
  * by 2 on every call (SMW's per-frame GameMode dispatch leaked exactly this).
  * PC bytes are placeholders — the trampoline-RTS dispatch-misses on them and
  * miss-restores S to entry_s + 2. Symmetric to cpu_push_interrupt_frame. */
-static inline void cpu_push_jsr_return_frame(CpuState *cpu) {
-    cpu_write8(cpu, 0x00, cpu->S, 0x00); cpu->S = (uint16)(cpu->S - 1);  /* PCH */
-    cpu_write8(cpu, 0x00, cpu->S, 0x00); cpu->S = (uint16)(cpu->S - 1);  /* PCL */
-    cpu->host_return_valid = 2;  /* JSR-paired: 2-byte frame */
+static inline uint32 cpu_push_jsr_return_frame(CpuState *cpu) {
+    cpu_write8(cpu, 0x00, cpu_S(), 0x00); cpu_set_S((uint16)(cpu_S() - 1));  /* PCH */
+    cpu_write8(cpu, 0x00, cpu_S(), 0x00); cpu_set_S((uint16)(cpu_S() - 1));  /* PCL */
+    return 2;  /* JSR-paired: pass as the callee's hrv */
 }
 
 /* Model a 65816 hardware JSL's 3-byte return-frame push for host glue
  * that calls a long subroutine alias directly. The sentinel address is
  * only observed on a trampoline miss; a balanced RTL host-returns before
  * dispatching on it. */
-static inline void cpu_push_jsl_return_frame(CpuState *cpu) {
-    cpu_write8(cpu, 0x00, cpu->S, 0xFF); cpu->S = (uint16)(cpu->S - 1);  /* PB */
-    cpu_write8(cpu, 0x00, cpu->S, 0xFF); cpu->S = (uint16)(cpu->S - 1);  /* PCH */
-    cpu_write8(cpu, 0x00, cpu->S, 0xFF); cpu->S = (uint16)(cpu->S - 1);  /* PCL */
-    cpu->host_return_valid = 3;  /* JSL-paired: 3-byte frame */
+static inline uint32 cpu_push_jsl_return_frame(CpuState *cpu) {
+    cpu_write8(cpu, 0x00, cpu_S(), 0xFF); cpu_set_S((uint16)(cpu_S() - 1));  /* PB */
+    cpu_write8(cpu, 0x00, cpu_S(), 0xFF); cpu_set_S((uint16)(cpu_S() - 1));  /* PCH */
+    cpu_write8(cpu, 0x00, cpu_S(), 0xFF); cpu_set_S((uint16)(cpu_S() - 1));  /* PCL */
+    return 3;  /* JSL-paired: pass as the callee's hrv */
 }
 
 /* ── Initialisation ─────────────────────────────────────────────────────── */
 
 /* Initialise `cpu` to a 65816 reset state: emulation=1, P=0x34
- * (M=X=I=1, others clear), S=0x01FF, D=0, DB=PB=0, A/B/X/Y zero.
- * Caller supplies the ram pointer (typically &g_ram[0]). */
-void cpu_state_init(CpuState *cpu, uint8 *ram);
+ * (M=X=I=1, others clear), S=0x01FF, D=0, DB=PB=0, A/B/X/Y zero, and
+ * the clocks and open bus to zero. WRAM is g_ram. */
+void cpu_state_init(CpuState *cpu);
 
 /* The singleton runtime CpuState. Defined alongside g_ram in
  * common_rtl.c. v2-recompiled code passes &g_cpu when it doesn't
@@ -509,6 +462,7 @@ extern CpuState g_cpu;
  * arm/disarm around a function scope (AOT body via RecompStackPush/Pop,
  * interp via interp_tier_dispatch_balanced). See cpu_state.c. */
 extern int g_wlog_active;
+int cpu_wram_store_plain(void);   /* cpu_state.c */
 extern int g_wlog_configured;
 int wlog_scope_available(void);
 void wlog_scope_enter(const char *tag);
@@ -520,6 +474,14 @@ void wlog_scope_exit(void);
  * declared here so every generated translation unit (which always includes
  * cpu_state.h) can see it. SlowROM games never set it and emit no reference. */
 extern uint8_t g_memsel;
+/* Code-region master clocks per CPU cycle for a $00-$3F/$80-$BF ROM body,
+ * indexed by PB >> 7: [0] = 8, [1] = 6 when MEMSEL is set, else 8. Kept by
+ * common_rtl.c wherever g_memsel changes; read by lean generated code
+ * (SNESRECOMP_EMIT_LEAN) in place of the g_memsel/PB test. */
+extern uint8_t g_code_speed[2];
+
+/* A void alias's callee returned a non-local result: report and abort. */
+void recomp_void_alias_leak(int r, const char *name) __attribute__((noreturn, cold));
 
 /* Diagnostic — generated functions can call this to log entry. */
 void cpu_dbg_funcname(const char *name);
@@ -547,7 +509,7 @@ typedef struct DispatchEntry {
      *   0 = M0X0, 1 = M0X1, 2 = M1X0, 3 = M1X1.
      * NULL = this exact architectural variant remains authoritative LLE.
      * The row itself still marks pc24 as a known function boundary. */
-    RecompReturn (*variant[4])(CpuState *);
+    RecompEntryFn variant[4];
     /* Bytes embedded after a JSR/JSL and consumed by this callee.  The
      * interpreter bridge uses this to resume a bounced call at the same
      * continuation the decoder selected for compiled callers. */
@@ -699,6 +661,12 @@ RecompReturn interp_tier_dispatch_interrupt(CpuState *cpu,
  * Ordinary continuations must record their entry, even when target == site. */
 RecompReturn interp_tier_dispatch_balanced(CpuState *cpu, uint32 target_pc24,
     uint32 site_pc24, uint16 entry_s, uint8 hrv, bool from_indirect);
+/* A whole routine in the interpreter in place of its compiled body, after
+ * that body's prologue ran and popped its frame (the code cache's fallback,
+ * recomp_cache_interp.c): as _balanced, but a guest return past the routine's
+ * own frame resolves into the SKIP_N its body's RTS/RTL would return. */
+RecompReturn interp_tier_dispatch_routine(CpuState *cpu, uint32 target_pc24,
+    uint32 site_pc24, uint16 entry_s, uint8 hrv, int tail_entered);
 /* Tail transfer that preserves the enclosing architectural boundary.  Normal
  * subroutines stop past entry_s; an interrupt handler stops at its RTI. */
 RecompReturn interp_tier_dispatch_tail(CpuState *cpu, uint32 target_pc24,
@@ -769,6 +737,9 @@ RecompReturn interp_tier_dispatch_bank_miss(CpuState *cpu, uint32 addr_pc24,
 #define RECOMP_RETURN_LLE_UNWIND_BASE 0x40000000
 int interp_bridge_in_lle_scheduler(void);
 int interp_bridge_lle_master_deadline_reached(const CpuState *cpu);
+/* Generated code's deadline check: 1 = take the yield-unwind path. Pauses
+ * on a Blue thread instead (blue_thread.h) and returns 0 when resumed. */
+int interp_bridge_lle_deadline_pause(CpuState *cpu, uint32 resume_pc24);
 int interp_bridge_lle_unwind_pending(void);
 RecompReturn interp_bridge_lle_yield_unwind(CpuState *cpu, uint32 resume_pc24);
 uint32 interp_bridge_lle_resume_pc(void);

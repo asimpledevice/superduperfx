@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <assert.h>
 #include <time.h>
+#include "../time_cats.h"
 #include "snes.h"
 #include "cpu.h"
 #include "apu.h"
@@ -24,7 +25,6 @@
 #include "../ppu_dma_trace.h"
 
 int snes_frame_counter;
-static const double apuCyclesPerMaster = (32040 * 32) / (1364 * 262 * 60.0);
 
 bool snes_next_irq_master(const Snes *snes, uint64_t now, uint64_t *out) {
   if (!snes || !out) return false;
@@ -52,7 +52,16 @@ bool snes_next_irq_master(const Snes *snes, uint64_t now, uint64_t *out) {
 }
 
 uint8_t snes_readReg(Snes* snes, uint16_t adr);
+#ifdef N64_TIME_CATS   /* (measurement builds wrap these at the end of the file) */
+uint8_t snes_readReg_raw(Snes* snes, uint16_t adr);
+#else
+#define snes_readReg_raw snes_readReg
+#define snes_writeReg_raw snes_writeReg
+#endif
 void snes_writeReg(Snes* snes, uint16_t adr, uint8_t val);
+#ifdef N64_TIME_CATS
+void snes_writeReg_raw(Snes* snes, uint16_t adr, uint8_t val);
+#endif
 
 #if SNESRECOMP_TRACE
 static void snes_trace_direct_wram_write(uint32_t off, uint8_t old, uint8_t val) {
@@ -119,10 +128,10 @@ void snes_free(Snes* snes) {
 
 /* RTLS v5 and earlier serialized beamMasterLast between vPos and
  * apuCatchupCycles (+8 bytes). v6+ keeps it host-only (before hPos). */
-static uint32_t s_saveload_version = 10;
+static uint32_t s_saveload_version = 11;
 
 void snes_saveload_set_version(uint32_t version) {
-  s_saveload_version = version ? version : 10;
+  s_saveload_version = version ? version : 11;
 }
 
 uint32_t snes_saveload_get_version(void) { return s_saveload_version; }
@@ -196,6 +205,13 @@ void snes_saveload(Snes *snes, SaveLoadInfo *sli) {
                    "Snes savestate tail changed size -- bump RTL_SAV_VERSION");
     sli->func(sli, &snes->hPos, sizeof(*snes) - offsetof(Snes, hPos));
   }
+  if (s_saveload_version <= 10) {
+    /* Formats up to 10 stored apuCatchupCycles as a double, in SPC cycles.
+     * Only a load sees an old version (a save writes the current one). */
+    double owed;
+    memcpy(&owed, &snes->apuCatchupCycles, sizeof owed);
+    snes->apuCatchupCycles = owed > 0 ? (int64_t)(owed * SNES_APU_CATCHUP_DEN) : 0;
+  }
   sli->func(sli, snes->ram, 0x20000);
   sli->func(sli, &snes->ramAdr, 4);
   if (s_saveload_version >= 7) {
@@ -237,7 +253,7 @@ void snes_reset(Snes* snes, bool hard) {
   snes->ramAdr = 0;
   snes->hPos = 0;
   snes->vPos = 0;
-  snes->apuCatchupCycles = 0.0;
+  snes->apuCatchupCycles = 0;
   snes->hIrqEnabled = false;
   snes->vIrqEnabled = false;
   snes->nmiEnabled = false;
@@ -273,8 +289,8 @@ void snes_catchupApu(Snes* snes) {
   /* Upper cap is a guard against accumulator runaway after a long
    * stall; SPC runs at ~1 MHz so 10000 cycles is about 10 ms of real
    * SPC time per catchup, plenty to absorb any spike. */
-  if (snes->apuCatchupCycles > 10000)
-    snes->apuCatchupCycles = 10000;
+  if (snes->apuCatchupCycles > 10000 * (int64_t)SNES_APU_CATCHUP_DEN)
+    snes->apuCatchupCycles = 10000 * (int64_t)SNES_APU_CATCHUP_DEN;
 
   /* No artificial minimum. Earlier code floored to 1024 SPC cycles
    * per call, which was needed to brute-force progress while the
@@ -289,7 +305,7 @@ void snes_catchupApu(Snes* snes) {
    * cycles the SPC in bulk via RtlRenderAudio (534 samples is about 17 k
    * cycles per audio callback), so the SPC always gets enough
    * time even when the CPU is busy elsewhere. */
-  int catchupCycles = (int) snes->apuCatchupCycles;
+  int catchupCycles = (int)(snes->apuCatchupCycles / SNES_APU_CATCHUP_DEN);
   if (catchupCycles < 0) catchupCycles = 0;
 
   audio_trace_set_producer(AUDIO_TRACE_PRODUCER_CPU);
@@ -302,8 +318,8 @@ void snes_catchupApu(Snes* snes) {
   apucyc_prof_ms += 1000.0 * ((double)(clock() - _t1)) / CLOCKS_PER_SEC;
 #endif
   audio_trace_set_producer(AUDIO_TRACE_PRODUCER_UNKNOWN);
-  snes->apuCatchupCycles -= (double) catchupCycles;
-  if (snes->apuCatchupCycles < 0.0) snes->apuCatchupCycles = 0.0;
+  snes->apuCatchupCycles -= (int64_t)catchupCycles * SNES_APU_CATCHUP_DEN;
+  if (snes->apuCatchupCycles < 0) snes->apuCatchupCycles = 0;
   s_catchup_calls++;
   s_catchup_cycles_total += (uint64_t)catchupCycles;
 }
@@ -313,6 +329,25 @@ void snes_catchup_stats(uint64_t *calls, uint64_t *cycles) {
   if (cycles) *cycles = s_catchup_cycles_total;
 }
 
+#ifdef N64_PHASE0
+/* Async SPC sizing (docs/n64/RED_DESIGN.md): CPU port reads, the SPC cycles
+ * each one makes the SPC run (bucketed), reads that see the same value as
+ * the port's last read, and SPC output-port changes (apu.c). */
+uint32_t g_apu_port_reads, g_apu_port_read_same, g_apu_outport_changes;
+uint32_t g_apu_port_read_gap[5];   /* SPC cycles run: <64, <256, <1024, <4096, more */
+uint64_t g_apu_port_read_cycles;
+void snes_p0_port_read(uint32_t cycles_before, uint8_t port, uint16_t v) {
+  extern Snes *g_snes;
+  static uint16_t s_last[4];
+  const uint32_t d = g_snes->apu->cycles - cycles_before;
+  g_apu_port_reads++;
+  g_apu_port_read_cycles += d;
+  g_apu_port_read_gap[d < 64 ? 0 : d < 256 ? 1 : d < 1024 ? 2 : d < 4096 ? 3 : 4]++;
+  if (s_last[port & 3] == v) g_apu_port_read_same++;
+  s_last[port & 3] = v;
+}
+#endif
+
 uint8_t snes_readBBus(Snes* snes, uint8_t adr) {
   if(adr < 0x40) {
     return ppu_read(g_ppu, adr);
@@ -321,8 +356,14 @@ uint8_t snes_readBBus(Snes* snes, uint8_t adr) {
     // APU port read ($2140-$217F). Synchronize the SPC to this exact guest
     // timestamp before observing its output-port state.
     RtlApuLock();
+#ifdef N64_PHASE0
+    const uint32_t p0c = snes->apu->cycles;
+#endif
     rtl_sync_apu_to_cpu_locked();
     uint8_t v = snes->apu->outPorts[adr & 0x3];
+#ifdef N64_PHASE0
+    snes_p0_port_read(p0c, adr, v);
+#endif
     v = rtl_apu_port_observers_read(0x2100 + adr, v);
     audio_trace_on_cpu_port_read((uint8_t)(adr & 0x3), v);
     RtlApuUnlock();
@@ -531,8 +572,10 @@ static uint32_t snes_advance_beam(Snes *snes, uint32_t clocks, bool check_irq) {
 }
 
 void snes_advance_master_cycles(Snes *snes, uint32_t clocks) {
+  const uint32_t tcat_prev = tcat_enter(TCAT_BEAM);
   uint32_t consumed = snes_advance_beam(snes, clocks, true);
   snes->beamMasterLast += consumed;
+  tcat_leave(tcat_prev);
 }
 
 /* Master clocks from the beam's current position to the start of scanline
@@ -568,8 +611,16 @@ uint32_t snes_master_clocks_until_irq(const Snes *snes) {
   uint32_t target_h = snes->hIrqEnabled ? (uint32_t)snes->hTimer * 4u : 0u;
   if (target_h >= 1364u) return 0;                 /* unreachable H target */
 
+  /* The beam standing exactly on the match column has not latched yet: a
+   * walk that ends there has no clock left to take the match with, and the
+   * next clock walked takes it (snes_advance_master_cycles: target >= h).
+   * Reporting that position as a whole line or field away made the lazy
+   * beam skip to its next event first, so the IRQ was raised up to a line
+   * late whenever an instruction ended on the match's very clock (Pitfall,
+   * frame 290: the V=200 IRQ taken 1,028 clocks after its line began). */
   if (!snes->vIrqEnabled) {
     /* H-only: fires every line — later this line, or on the next. */
+    if (target_h == h) return 1u;
     return target_h > h ? (target_h - h) : (1364u - h + target_h);
   }
 
@@ -581,12 +632,47 @@ uint32_t snes_master_clocks_until_irq(const Snes *snes) {
     if (target_v >= 262u) return 0;
     if (target_v > v)      lines = target_v - v;
     else if (target_v < v) lines = 262u - v + target_v;
+    else if (target_h == h) return 1u;   /* on the match: see above */
     else                   lines = (target_h > h) ? 0u : 262u;
     /* lines==0 implies target_h>h, so this stays positive; every other branch
        adds at least a whole line, so the subtraction cannot underflow. */
     d = (uint64_t)lines * 1364u + (uint64_t)target_h - (uint64_t)h;
     return d > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)d;
   }
+}
+
+/* Master clocks from the beam's position to the next point where walking it
+ * can have an effect: the HDMA HBlank boundary on a visible line, the start
+ * of the next line, or the IRQ comparator. Zero means "walk now" (IRQ
+ * pending, or a comparator this helper cannot place).
+ *
+ * Lazy-beam callers (SNESRECOMP_LAZY_BEAM) may skip snes_sync_master_clock
+ * while the owed delta is below this distance, provided they also walk the
+ * beam before any access that can observe it (MMIO) and before handing
+ * control back to their scheduler. Walking in larger steps then produces the
+ * same beam state, IRQ latch points and HDMA as walking every instruction. */
+/* SNESRECOMP_BEAM_SPARSE_EVENTS=1 (CPU_REDESIGN step 2): the half-line
+ * stops above exist for HDMA the beam runs itself and for the split the walk
+ * keeps while the automatic pad read's timer runs. A host that walks HDMA in
+ * its own render pass (hdmaBeamOff) has neither outside lines 225-228, so
+ * the next thing the beam does that anything can see without first walking
+ * it (every register access walks it) is an IRQ latch -- bounded below --
+ * and the start of line 225, where the timer starts and the old stops take
+ * over until it has run out. 0 is the reference: a stop every half line. */
+#ifndef SNESRECOMP_BEAM_SPARSE_EVENTS
+#define SNESRECOMP_BEAM_SPARSE_EVENTS 0
+#endif
+uint32_t snes_master_clocks_to_next_beam_event(const Snes *snes) {
+  if (!snes || snes->inIrq) return 0;
+  const uint32_t h = snes->hPos, v = snes->vPos;
+  uint32_t d = (v < 225u && h < 1024u) ? 1024u - h : 1364u - h;
+  if (SNESRECOMP_BEAM_SPARSE_EVENTS && snes->hdmaBeamOff && !snes->autoJoyTimer && !(v == 225u && h == 0u))
+    d = (v < 225u ? 225u - v : 262u - v + 225u) * 1364u - h;
+  if (snes->hIrqEnabled || snes->vIrqEnabled) {
+    const uint32_t i = snes_master_clocks_until_irq(snes);
+    if (i < d) d = i;
+  }
+  return d;
 }
 
 /* ── beam hold ─────────────────────────────────────────────────────────────
@@ -631,7 +717,10 @@ void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
   }
 }
 
-uint8_t snes_readReg(Snes* snes, uint16_t adr) {
+#ifndef SNESRECOMP_PLANT   /* a planted error, to see the torture test catch it (n64/tools/jit816_torture.sh, PLANT=n): never in a real build */
+#define SNESRECOMP_PLANT 0
+#endif
+uint8_t snes_readReg_raw(Snes* snes, uint16_t adr) {
   switch(adr) {
     case 0x4210: {
       uint8_t val = 0x2; // CPU version (4 bit)
@@ -678,7 +767,7 @@ uint8_t snes_readReg(Snes* snes, uint16_t adr) {
       // The synthetic advance shares the live beam helper, so IRQ and
       // auto-joypad edges remain coherent with the reported counters.
       uint8_t val = (snes->autoJoyTimer > 0);
-      val |= (snes->hPos >= 1024) << 6;
+      val |= (snes->hPos >= (SNESRECOMP_PLANT == 1 ? 1040 : 1024)) << 6;   /* (plant 1: the blank flag 16 dots late) */
       val |= (snes->inVblank || snes->vPos >= 225) << 7;
       return val;
     }
@@ -731,7 +820,7 @@ static int snes_reg_trace_enabled(void) {
   return v;
 }
 
-void snes_writeReg(Snes* snes, uint16_t adr, uint8_t val) {
+void snes_writeReg_raw(Snes* snes, uint16_t adr, uint8_t val) {
   switch(adr) {
     case 0x4016:
       joypad_write_strobe(snes, val);
@@ -881,7 +970,13 @@ void snes_writeReg(Snes* snes, uint16_t adr, uint8_t val) {
          * the beam itself installs its own (see snes.h). With no hook the
          * device layer advances its own beam, so snes.c needs no CpuState. */
         if (s_master_clock_charge_hook) {
+#ifdef N64_DMA_STAT
+          uint32_t ct0; __asm__ volatile("mfc0 %0, $9" : "=r"(ct0));
+#endif
           s_master_clock_charge_hook(snes, dma_master);
+#ifdef N64_DMA_STAT
+          { extern uint32_t g_dma_stat[8]; uint32_t ct1; __asm__ volatile("mfc0 %0, $9" : "=r"(ct1)); g_dma_stat[7] += ct1 - ct0; }
+#endif
         } else {
           while (dma_master) {
             uint32_t chunk = dma_master > 0xffffffffull
@@ -891,8 +986,25 @@ void snes_writeReg(Snes* snes, uint16_t adr, uint8_t val) {
           }
         }
       }
+#ifdef N64_DMA_STAT   /* bytes by destination, transfers, and host ticks in them (the host logs [dmastat]) */
+      { extern uint32_t g_dma_stat[8];
+        for (int ch = 0; ch < 8; ch++) if (val & (1 << ch)) {
+          const DmaChannel *c = &snes->dma->channel[ch];
+          const uint32_t n = c->size ? c->size : 0x10000u;
+          const int k = c->fromB ? 4 : (c->bAdr == 0x18 || c->bAdr == 0x19) ? 0 : c->bAdr == 0x04 ? 1 : c->bAdr == 0x22 ? 2 : c->bAdr == 0x80 ? 3 : 4;
+          g_dma_stat[k] += n; g_dma_stat[5]++;
+        }
+      }
+      uint32_t dma_t0; __asm__ volatile("mfc0 %0, $9" : "=r"(dma_t0));
+#endif
       dma_startDma(snes->dma, val, false);
+#if SNESRECOMP_DMA_BULK
+      { extern void dma_bulk(Dma* dma); dma_bulk(snes->dma); }
+#endif
       while (dma_cycle(snes->dma)) {}
+#ifdef N64_DMA_STAT
+      { extern uint32_t g_dma_stat[8]; uint32_t t1; __asm__ volatile("mfc0 %0, $9" : "=r"(t1)); g_dma_stat[6] += t1 - dma_t0; }
+#endif
       break;
     }
     case 0x420c: {
@@ -993,3 +1105,24 @@ void snes_write(Snes* snes, uint32_t adr, uint8_t val) {
   // write to cart
   cart_write(snes->cart, bank, adr, val);
 }
+
+#ifndef SNESRECOMP_DMA_BULK
+#define SNESRECOMP_DMA_BULK 0
+#endif
+#ifdef N64_DMA_STAT
+uint32_t g_dma_stat[8];   /* bytes to VRAM, OAM, CGRAM, WRAM, other; transfers; ticks */
+#endif
+#ifdef N64_TIME_CATS
+/* (Time categories, time_cats.h: I/O register accesses, DMA included.) */
+uint8_t snes_readReg(Snes* snes, uint16_t adr) {
+  const uint32_t prev = tcat_enter(TCAT_IO);
+  const uint8_t v = snes_readReg_raw(snes, adr);
+  tcat_leave(prev);
+  return v;
+}
+void snes_writeReg(Snes* snes, uint16_t adr, uint8_t val) {
+  const uint32_t prev = tcat_enter(TCAT_IO);
+  snes_writeReg_raw(snes, adr, val);
+  tcat_leave(prev);
+}
+#endif

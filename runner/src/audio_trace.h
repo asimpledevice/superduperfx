@@ -275,6 +275,22 @@ void audio_trace_on_spc_port_read(uint8_t port, uint8_t val);
 void audio_trace_on_spc_port_write(uint8_t port, uint8_t val);
 void audio_trace_on_cpu_port_read(uint8_t port, uint8_t val);
 
+/* SNESRECOMP_AUDIO_TRACE_HOOKS=0 compiles the per-sample, per-register and
+ * per-port hooks above out of the emulation hot paths. Only trace statistics
+ * and history depend on them; emulation state and output do not. Default 1. */
+#ifndef SNESRECOMP_AUDIO_TRACE_HOOKS
+#define SNESRECOMP_AUDIO_TRACE_HOOKS 1
+#endif
+#if !SNESRECOMP_AUDIO_TRACE_HOOKS && !defined(AUDIO_TRACE_IMPLEMENTATION)
+#define audio_trace_on_sample(l, r, dropped, fill) ((void)(dropped), (void)(fill))
+#define audio_trace_on_reg_write(addr, val) ((void)0)
+#define audio_trace_on_cpu_port_write(port, val) ((void)0)
+#define audio_trace_on_cpu_port_apply(port, val) ((void)0)
+#define audio_trace_on_spc_port_read(port, val) ((void)0)
+#define audio_trace_on_spc_port_write(port, val) ((void)0)
+#define audio_trace_on_cpu_port_read(port, val) ((void)0)
+#endif
+
 /* Authoritative native-sample clocks (produced = samples the DSP has
  * emitted; consumed = samples the audio callback has read). Exported so
  * the port-write scheduler anchors its targets on the same clock the
@@ -308,7 +324,9 @@ uint32_t audio_trace_copy_snaps(uint64_t first_idx, uint32_t max,
  * by the engine, echoed, read back by the CPU) can be read for thousands of
  * frames after the fact. The beam position lets it be lined up against an
  * oracle's port log (tools/mesen_scene apu_log=1). */
+#ifndef AUDIO_TRACE_PORT_RING
 #define AUDIO_TRACE_PORT_RING (1u << 16)
+#endif
 typedef struct AudioTracePortEvent {
   uint64_t sample_idx;   /* native-sample clock */
   uint32_t frame;        /* snes_frame_counter */

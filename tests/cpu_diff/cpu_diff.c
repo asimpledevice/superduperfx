@@ -46,21 +46,21 @@ static uint32_t mapa(uint32_t bank, uint32_t addr) {
         return WRAM + addr;
     return (bank << 16) | addr;
 }
-uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {
+uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     (void)cpu; return RAM[mapa(bank, addr)];
 }
 /* The real cpu_read16/write16 (cpu_state.c) read PHYSICALLY-CONTIGUOUS bytes
  * (cpu->ram[off],[off+1] / RomPtr p[0],p[1]), i.e. the 24-bit address increments
  * across a bank boundary ($C0:FFFF -> $C1:0000) — it does NOT wrap within the
  * bank. Mirror that here so the harness tests the recomp's real word semantics. */
-uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
+uint16 cpu_read16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     (void)cpu; uint32_t a = ((uint32)bank << 16) | addr;
     return (uint16)RAM[mapa(a >> 16, a)] | ((uint16)RAM[mapa((a + 1) >> 16, a + 1)] << 8);
 }
-void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
+void cpu_write8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg; uint8 v = (uint8)v_arg;
     (void)cpu; RAM[mapa(bank, addr)] = v;
 }
-void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
+void cpu_write16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg; uint16 v = (uint16)v_arg;
     (void)cpu; uint32_t a = ((uint32)bank << 16) | addr;
     RAM[mapa(a >> 16, a)] = (uint8)v;
     RAM[mapa((a + 1) >> 16, a + 1)] = (uint8)(v >> 8);
@@ -78,7 +78,7 @@ const char *g_last_recomp_func;
 int snes_frame_counter = 0;
 int g_recomp_stack_top = 0;
 uint16_t g_cpu_entry_s[256];
-void RecompStackPush(const char *n) { (void)n; if (g_recomp_stack_top < 255) g_recomp_stack_top++; }
+void RecompStackPush(const char *n, uint32 hrv) { (void)n; (void)hrv; if (g_recomp_stack_top < 255) g_recomp_stack_top++; }
 void RecompStackPushInterpreter(const char *n) { RecompStackPush(n); }
 void RecompStackPop(void) { if (g_recomp_stack_top > 0) g_recomp_stack_top--; }
 void WatchdogCheck(void) {}
@@ -114,6 +114,9 @@ RecompReturn interp_bridge_lle_yield_unwind(CpuState *c, uint32 pc) {
 }
 int interp_bridge_lle_master_deadline_reached(const CpuState *c) {
     (void)c; return 0;
+}
+int interp_bridge_lle_deadline_pause(CpuState *c, uint32 pc) {
+    (void)c; (void)pc; return 0;
 }
 void snes_refresh_charge(void) {}
 void snes_refresh_exempt(void) {}
@@ -160,15 +163,13 @@ static void run_one(const OpTest *op, const St *st, Interp816 *ip) {
 
     /* recomp side */
     memset(&g_cpu, 0, sizeof g_cpu);
-    g_cpu.ram = RAM; g_cpu.A = st->a; g_cpu.X = xv; g_cpu.Y = yv;
-    g_cpu.S = st->s; g_cpu.D = st->d; g_cpu.DB = st->db; g_cpu.PB = 0;
-    g_cpu.m_flag = op->m; g_cpu.x_flag = op->x; g_cpu.emulation = 0;
-    g_cpu._flag_C = st->C; g_cpu._flag_Z = st->Z; g_cpu._flag_V = st->V;
-    g_cpu._flag_N = st->N; g_cpu._flag_D = st->D; g_cpu._flag_I = st->I;
-    g_cpu.host_return_valid = 0;
-    cpu_mirrors_to_p(&g_cpu);
-    op->fn(&g_cpu);
-    g_cpu.S = (uint16)(g_cpu.S - 2);  /* undo the RTS frame pop */
+    cpu_set_A(st->a); cpu_set_X(xv); cpu_set_Y(yv);
+    cpu_set_S(st->s); cpu_set_D(st->d); cpu_set_DB(st->db); cpu_set_PB(0);
+    cpu_set_m_flag(op->m); cpu_set_x_flag(op->x); cpu_set_emulation(0);
+    cpu_set_flag_C(st->C); cpu_set_flag_Z(st->Z); cpu_set_flag_V(st->V);
+    cpu_set_flag_N(st->N); cpu_set_flag_D(st->D); cpu_set_flag_I(st->I);
+    op->fn(&g_cpu, 0);
+    cpu_set_S((uint16)(cpu_S() - 2));  /* undo the RTS frame pop */
 
     /* interp816 side: same state, one opcode */
     ip->a = st->a; ip->x = xv; ip->y = yv; ip->sp = st->s; ip->dp = st->d;
@@ -183,12 +184,12 @@ static void run_one(const OpTest *op, const St *st, Interp816 *ip) {
     char msg[256] = {0};
 #define CK(field, rv, iv) do { if ((rv) != (iv)) { bad = 1; \
     snprintf(msg + strlen(msg), sizeof msg - strlen(msg), " " field "=%X/%X", (unsigned)(rv), (unsigned)(iv)); } } while (0)
-    CK("A", g_cpu.A, ip->a); CK("X", g_cpu.X, ip->x); CK("Y", g_cpu.Y, ip->y);
-    CK("S", g_cpu.S, ip->sp); CK("D", g_cpu.D, ip->dp); CK("DB", g_cpu.DB, ip->db);
-    CK("C", g_cpu._flag_C, ip->c); CK("Z", g_cpu._flag_Z, ip->z);
-    CK("V", g_cpu._flag_V, ip->v); CK("N", g_cpu._flag_N, ip->n);
-    CK("Df", g_cpu._flag_D, ip->d); CK("M", g_cpu.m_flag, ip->mf);
-    CK("Xf", g_cpu.x_flag, ip->xf);
+    CK("A", cpu_A(), ip->a); CK("X", cpu_X(), ip->x); CK("Y", cpu_Y(), ip->y);
+    CK("S", cpu_S(), ip->sp); CK("D", cpu_D(), ip->dp); CK("DB", cpu_DB(), ip->db);
+    CK("C", cpu_flag_C(), ip->c); CK("Z", cpu_flag_Z(), ip->z);
+    CK("V", cpu_flag_V(), ip->v); CK("N", cpu_flag_N(), ip->n);
+    CK("Df", cpu_flag_D(), ip->d); CK("M", cpu_m_flag(), ip->mf);
+    CK("Xf", cpu_x_flag(), ip->xf);
     /* diff the memory window for store/RMW ops (skip $8000-2: the opcode bytes) */
     if (op->wmem) {
         uint32_t base = op->far ? FAR : WRAM, sz = op->far ? FSZ : WSZ;

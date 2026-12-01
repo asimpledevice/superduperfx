@@ -24,7 +24,7 @@ hle_func 9000 HleTextStep
 - `<pc>` is the routine's 16-bit entry in this cfg's bank. The LoROM execution
   mirror (`$00`/`$80`) is covered automatically.
 - `<c_function>` must be a valid C identifier. The port defines it, normally
-  in `src/gen_stubs.c`, as `RecompReturn HleTextStep(CpuState *cpu)`.
+  in `src/gen_stubs.c`, as `RecompReturn HleTextStep(CpuState *cpu, uint32 hrv)`.
 - A `func` line is optional, but it gives the stubs a readable name
   (`TextStep_M1X1` rather than `bank_00_9000_M1X1`). It is also where an exit
   width other than the entry width is declared (see
@@ -44,7 +44,7 @@ For the replaced PC (and its mirror), `recompiler/v2/emit_function.py` emits
 one forwarding stub for each of the four M/X variants:
 
 ```c
-RecompReturn TextStep_M1X1(CpuState *cpu) {
+RecompReturn TextStep_M1X1(CpuState *cpu, uint32 _hrv_in) {
   ...                                       /* name/trace bookkeeping */
   RecompStackPush("TextStep_M1X1");
   cpu_take_tailcall_return_context(NULL, NULL);
@@ -72,7 +72,10 @@ available if the helper delegates to them.
 
 ## Which arrivals reach the helper
 
-| Arrival | Reaches the helper | `host_return_valid` at entry |
+A helper receives `hrv`, the return-frame size its arrival carried (the
+generated functions' second argument; see MULTI_TIER.md).
+
+| Arrival | Reaches the helper | `hrv` argument |
 |---|---|---|
 | Compiled `JSR abs` | yes | 2 |
 | Compiled `JSL long` | yes | 3 |
@@ -95,25 +98,25 @@ table, with and without a `func` line.
 ## The helper contract
 
 ```c
-RecompReturn HleTextStep(CpuState *cpu);
+RecompReturn HleTextStep(CpuState *cpu, uint32 hrv);
 ```
 
 At entry, `cpu` holds the exact guest state at the routine's first
 instruction: A/X/Y/S/D/DB/PB, P with its mirrors, `m_flag`/`x_flag`. The
 helper must leave the state that the original's final instruction leaves.
 
-### Return frame (Option-1 `cpu->S` ABI)
+### Return frame (Option-1 stack ABI)
 
-Generated callers push the real hardware return frame onto `cpu->S` before
+Generated callers push the real hardware return frame onto the stack (S) before
 entering the stub: 2 bytes for `JSR`, 3 for `JSL`, holding return address − 1
 (`codegen._emit_return_frame_push`). Generated code then pops it in the
 callee's own RTS/RTL (`codegen._emit_return`). The stub has no RTS, so:
 
 **The helper must pop exactly what the replaced routine's terminating
-instruction pops:** `cpu->S += 2` for an RTS routine, `cpu->S += 3` for an
+instruction pops:** S += 2 for an RTS routine, S += 3 for an
 RTL routine.
 
-- Pop by the original's return opcode, not by `host_return_valid`. That value
+- Pop by the original's return opcode, not by `hrv`. That value
   is 0 for dispatch entries, and for a tail arrival it describes the jumping
   function's frame. The frame on the stack is the one the original RTS/RTL
   would consume in every case.
@@ -138,7 +141,7 @@ RTL routine.
 
 A `void` host alias aborts if anything other than `NORMAL` reaches it.
 
-A dispatch entry (`host_return_valid == 0`) is reached by an RTS/RTL
+A dispatch entry (`hrv == 0`) is reached by an RTS/RTL
 trampoline. In that case generated code would not host-return after popping.
 It would dispatch on the popped PC: `cpu_dispatch_pc_from(cpu, pc24, S, site)`.
 `NORMAL` after the pop is equivalent unless the popped PC is itself a function
@@ -155,10 +158,11 @@ way must end the same way the generated RTS does.
   [`EXIT_WIDTH_CONTRACTS.md`](EXIT_WIDTH_CONTRACTS.md)). Then make the helper
   leave exactly that width. A mismatch makes the continuation decode operands
   at the wrong width.
-- **P and its mirrors.** Generated code reads the `_flag_*` mirrors and
-  `m_flag`/`x_flag`, and also `P`. Keep them in agreement: set the mirrors and
-  call `cpu_mirrors_to_p(cpu)`, or set `P` and call `cpu_p_to_mirrors(cpu)`.
-  Any flag that the caller tests after the call (for example the carry from a
+- **Flags.** Each flag has one home, reached through `cpu_regs.h`:
+  `cpu_set_nz8(v)` / `cpu_set_nz16(v)` set N and Z from a result,
+  `cpu_set_flag_C(v)`, `cpu_set_flag_V(v)` and the others set one flag, and
+  `cpu_set_P(v)` sets the whole status byte. There is nothing to sync. Any
+  flag that the caller tests after the call (for example the carry from a
   final `CMP`) is part of the contract.
 - **Register widths.** Use `cpu_write_a8/a16/a_m` and the X/Y helpers.
   Writing A in 8-bit mode preserves B. Index writes with `x_flag` set clear the
@@ -170,22 +174,21 @@ way must end the same way the generated RTS does.
 
 The caller has already charged the `JSR`/`JSL`/`JMP` instruction itself in its
 block. The stub charges nothing. To keep frame timing identical, the helper
-adds what the replaced instructions (including the final RTS/RTL, 6 cycles
-each) would have charged on the path taken:
+adds the master clocks the replaced instructions (including the final RTS/RTL,
+6 CPU cycles each) would have charged on the path taken:
 
 ```c
-cpu->cycles        += cpu_cycles;     /* bus cycles   */
-cpu->master_cycles += master_cycles;  /* master clock */
+g_master_cycles += master_cycles;  /* CPU cycles x region speed */
 ```
 
 `recompiler/snes_cycles.py` is the authority (`instr_cpu_cycles`,
-`instr_master_cycles`, `region_speed`). `master_cycles` paces the APU, the LLE
+`instr_master_cycles`, `region_speed`). `g_master_cycles` paces the APU, the LLE
 scheduler's frame deadline, and coprocessors. Charging nothing is not a crash,
 but the frame boundary moves and bit-exact comparison with the plain build is
 lost. The stub also never checks `interp_bridge_lle_master_deadline_reached`.
 A helper that runs for a long time inside the LLE scheduler should yield
 through `interp_bridge_lle_yield_unwind` as generated blocks do. Any coprocessor
-access needs `cpu->coprocessor_master_cycles` latched first.
+access needs `g_coprocessor_master_cycles` latched first.
 
 ### State
 
@@ -203,10 +206,10 @@ call. There are two ways to run original behaviour from a helper:
   frame and charges its own cycles.
 
   ```c
-  RecompReturn HleTextStep(CpuState *cpu) {
+  RecompReturn HleTextStep(CpuState *cpu, uint32 hrv) {
     prepare(cpu);                                        /* optional pre-work */
     RecompReturn r = interp_tier_run_call_frame(
-        cpu, ((uint32)cpu->PB << 16) | 0x9000, 0x009000, 2 /* RTS frame */, NULL);
+        cpu, ((uint32)cpu_PB() << 16) | 0x9000, 0x009000, 2 /* RTS frame */, NULL);
     if (r != RECOMP_RETURN_NORMAL) return r;             /* NLR / yield */
     finish(cpu);                                         /* optional post-work */
     return RECOMP_RETURN_NORMAL;
@@ -240,17 +243,15 @@ hle_func 9000 HleMaxA
 /* gen_stubs.c */
 #include "cpu_state.h"
 
-RecompReturn HleMaxA(CpuState *cpu) {
+RecompReturn HleMaxA(CpuState *cpu, uint32 hrv) {
   uint8 a = cpu_read_a8(cpu);
-  uint8 m = cpu_read8(cpu, 0x00, (uint16)(cpu->D + 0x40));
+  uint8 m = cpu_read8(cpu, 0x00, (uint16)(cpu_D() + 0x40));
   uint8 r = a > m ? a : m;
   cpu_write_a8(cpu, r);                 /* 8-bit A: B preserved */
-  cpu->_flag_Z = r == 0;
-  cpu->_flag_N = (r & 0x80) != 0;
-  cpu_mirrors_to_p(cpu);
-  cpu->cycles += 17;                    /* the replaced path, incl. RTS */
-  cpu->master_cycles += 17 * 8;         /* SlowROM bank $00 */
-  cpu->S = (uint16)(cpu->S + 2);        /* the original's RTS */
+  cpu_set_nz8(r);                       /* N and Z */
+  g_master_cycles += 17 * 8;            /* the replaced path, incl. RTS:
+                                           17 cycles in SlowROM bank $00 */
+  cpu_set_S((uint16)(cpu_S() + 2));     /* the original's RTS */
   return RECOMP_RETURN_NORMAL;
 }
 ```
@@ -273,7 +274,7 @@ the instructions on the replaced path.
 
 ## Pitfalls
 
-- **No frame pop.** This is the most common mistake. The symptom is `cpu->S`
+- **No frame pop.** This is the most common mistake. The symptom is S
   drift, then stack corruption, or a continuation that runs twice.
 - **Undeclared width change.** The original ends with `REP`/`SEP` but the cfg
   has no `exit_mx`.

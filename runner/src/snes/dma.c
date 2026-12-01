@@ -8,6 +8,9 @@
 #include <assert.h>
 
 #include "dma.h"
+#ifndef SNESRECOMP_HDMA_DIRECT
+#define SNESRECOMP_HDMA_DIRECT 1   /* 0: every HDMA byte through dma_transferByte (the reference) */
+#endif
 #include "snes.h"
 #include "ppu.h"
 #include "sdd1.h"
@@ -360,7 +363,9 @@ uint64_t dma_hdmaMasterEstimate(Dma* dma) {
   return any ? (18u + perLine) * 224u + 128u : 0;
 }
 
+extern uint32_t g_hdma_prof[4];
 static void dma_hdmaLoadDescriptor(Dma* dma, DmaChannel* ch) {
+  g_hdma_prof[2]++;
   ch->repCount = snes_read(dma->snes, (ch->aBank << 16) | ch->tableAdr++);
   ch->terminated = ch->repCount == 0;
   if (ch->indirect && !ch->terminated) {
@@ -400,6 +405,25 @@ void dma_primeHdmaFirstLine(Dma* dma) {
   }
 }
 
+/* HDMA counters for a profile: bytes moved, channel-lines with a transfer,
+ * table entries loaded, bytes that took the general path. */
+uint32_t g_hdma_prof[4];
+
+extern uint32_t g_ppu_reg_stamp[0x40];
+#if SNESRECOMP_HDMA_DIRECT
+static struct { uint8_t len, b0, mode, val[4]; uint32_t stamp[4]; } s_hdma_last[8];   /* (len 0: none yet) */
+#endif
+
+/* The host's bytes for [adr, adr + len) of a bank when that is plain work
+ * RAM with no wrap inside it; NULL otherwise (ROM, registers, a mapper). */
+static const uint8_t *hdma_ram(Snes *snes, uint8_t bank, uint16_t adr, int len) {
+  if (bank == 0x7e || bank == 0x7f)
+    return (uint32_t)adr + (uint32_t)len <= 0x10000u ? &snes->ram[((uint32_t)(bank & 1) << 16) | adr] : NULL;
+  if ((bank < 0x40 || (bank >= 0x80 && bank < 0xc0)) && (uint32_t)adr + (uint32_t)len <= 0x2000u)
+    return &snes->ram[adr];
+  return NULL;
+}
+
 void dma_doHdma(Dma* dma) {
   for (int i = 0; i < 8; i++) {
     DmaChannel* ch = &dma->channel[i];
@@ -419,6 +443,51 @@ void dma_doHdma(Dma* dma) {
 
     if (ch->doTransfer) {
       int len = transferLength[ch->mode & 7];
+      g_hdma_prof[0] += (uint32_t)len;
+      g_hdma_prof[1]++;
+#if SNESRECOMP_HDMA_DIRECT
+      /* The usual case, without the bus: a table (or its indirect data) in
+       * work RAM, written to PPU registers. dma_transferByte's other cases
+       * (S-DD1, a source that is not RAM, a B address beyond the PPU's)
+       * keep the general path below. */
+      { uint16_t *const ap = ch->indirect ? &ch->size : &ch->tableAdr;
+        const uint8_t *src = hdma_ram(dma->snes, ch->indirect ? ch->indBank : ch->aBank, *ap, len);
+        const Cart *cart = dma->snes->cart;
+        const uint8_t b0 = ch->bAdr;
+        if (src && !(cart && cart->type == CART_SDD1) && b0 < 0x40 - 3) {
+          const int *off = bAdrOffsets[ch->mode & 7];
+          /* The same bytes to the same registers as this channel's last
+           * transfer, and nothing has written those registers since: for
+           * registers whose write only stores the value (not the
+           * write-twice scrolls and matrix, not the OAM, VRAM and CGRAM
+           * ports, not MOSAIC, which restarts its line count) the PPU is
+           * already as the write would leave it. Most HDMA is this: a
+           * window or a colour held over many lines. */
+          typeof(s_hdma_last[0]) *m = &s_hdma_last[i];
+          bool again = m->len == len && m->b0 == b0 && m->mode == (ch->mode & 7);
+          for (int j = 0; again && j < len; j++) {
+            const unsigned r = (unsigned)b0 + (unsigned)off[j];
+            again = m->val[j] == src[j] && g_ppu_reg_stamp[r] == m->stamp[j] &&
+                    (r == 0x05 || (r >= 0x07 && r <= 0x0c) || (r >= 0x23 && r <= 0x33));
+          }
+          if (!again) {
+            g_ppu_wlog_src = kPpuWlogHdma;
+            for (int j = 0; j < len; j++) {
+              debug_server_on_reg_write((uint16_t)(0x2100u + b0 + off[j]), src[j]);
+              ppu_write(g_ppu, (uint8_t)(b0 + off[j]), src[j]);
+            }
+            g_ppu_wlog_src = kPpuWlogCpu;
+            m->len = (uint8_t)len; m->b0 = b0; m->mode = (uint8_t)(ch->mode & 7);
+            for (int j = 0; j < len; j++) {   /* (after all of them: a register written twice has its last stamp) */
+              m->val[j] = src[j];
+              m->stamp[j] = g_ppu_reg_stamp[(b0 + off[j]) & 0x3f];
+            }
+          } else g_hdma_prof[3] += (uint32_t)len;
+          *ap = (uint16_t)(*ap + len);
+          len = 0;
+        }
+      }
+#endif
       for (int j = 0; j < len; j++) {
         uint8_t bAdr = (uint8_t)(ch->bAdr + bAdrOffsets[ch->mode & 7][j]);
         g_ppu_wlog_src = kPpuWlogHdma;
@@ -482,6 +551,57 @@ uint8_t dma_hdma_pending_init_get(const Dma* dma) {
 void dma_hdma_pending_init_set(Dma* dma, uint8_t mask) {
   if(dma) dma->hdmaPendingInit = mask;
 }
+
+#ifndef SNESRECOMP_DMA_BULK
+#define SNESRECOMP_DMA_BULK 0
+#endif
+#if SNESRECOMP_DMA_BULK
+/* General DMA to the PPU's data ports (VRAM, OAM, CGRAM) from work RAM or a
+ * plain cartridge, a channel at a time as runs of bytes instead of four
+ * dma_cycle calls, a bus read and a register write a byte. Called after
+ * dma_startDma; channels it does not take (and every channel from the
+ * first such on, to keep their order) are left active for dma_cycle. The
+ * transfer's guest time is charged by the caller before either path. */
+uint32_t g_dma_bulk_why[8];   /* why a channel was left: B bus, cartridge, registers, wrap, source */
+uint32_t g_dma_bulk_stat[2];   /* channels taken, channels left to dma_cycle */
+static bool dma_bulkChannel(Dma* dma, DmaChannel* c) {
+  Snes *const snes = dma->snes;
+  Cart *const cart = snes->cart;
+  if (c->fromB || !cart || dma_debug_enabled()) { g_dma_bulk_why[0]++; return false; }
+  if (cart->type != CART_LOROM && cart->type != CART_HIROM) { g_dma_bulk_why[1]++; return false; }
+  if (!ppu_dmaRunOk(c->bAdr, c->mode)) { g_dma_bulk_why[2]++; return false; }
+  const uint32_t n = c->size ? c->size : 0x10000u;
+  /* The source's addresses, which must not wrap in the bank and must all
+   * be work RAM, or all the cartridge's (reads without side effects). */
+  const uint32_t first = c->aAdr;
+  const int step = c->fixed ? 0 : c->decrement ? -1 : 1;
+  const int64_t last = (int64_t)first + (int64_t)step * (int64_t)(n - 1);
+  if (last < 0 || last > 0xffff) { g_dma_bulk_why[3]++; return false; }
+  const uint32_t lo = step < 0 ? (uint32_t)last : first, hi = step < 0 ? first : (uint32_t)last;
+  const uint8_t bank = c->aBank;
+  const uint8_t *ram = NULL;
+  if (bank == 0x7e || bank == 0x7f) {
+    ram = snes->ram + ((uint32_t)(bank & 1) << 16);
+  } else if (bank < 0x40 || (bank >= 0x80 && bank < 0xc0)) {
+    if (hi < 0x2000) ram = snes->ram;
+    else if (lo < 0x8000) { g_dma_bulk_why[4]++; return false; }   /* registers, or a mix */
+  }
+  ppu_dmaRun(g_ppu, c->bAdr, c->mode, c->offIndex, ram, cart, bank, first, step, n);
+  c->aAdr = (uint16_t)(first + (uint32_t)step * n);
+  c->size = 0;
+  c->offIndex = 0;
+  c->dmaActive = false;
+  return true;
+}
+void dma_bulk(Dma* dma) {
+  for (int i = 0; i < 8; i++) {
+    DmaChannel *c = &dma->channel[i];
+    if (!c->dmaActive) continue;
+    if (!dma_bulkChannel(dma, c)) { g_dma_bulk_stat[1]++; return; }
+    g_dma_bulk_stat[0]++;
+  }
+}
+#endif
 
 bool dma_cycle(Dma* dma) {
   if(dma->dmaBusy) {

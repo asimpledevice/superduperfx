@@ -5,9 +5,17 @@ the PLAs expose an ancestor return frame, RTS pops its real PC and the runtime
 converts the hardware stack watermark into a host RecompReturn. This keeps AOT
 and LLE behavior identical without recognizing game-specific idioms.
 """
+import pytest
 from _helpers import make_lorom_bank0  # noqa: E402
 
 from v2.emit_function import emit_function  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _default_emission(monkeypatch):
+    """These tests pin the default emitted text; SNESRECOMP_EMIT_LEAN has its
+    own (test_emit_lean.py)."""
+    monkeypatch.delenv("SNESRECOMP_EMIT_LEAN", raising=False)
 
 
 def test_single_block_pla_pla_rts_uses_hardware_stack_unwind():
@@ -24,7 +32,7 @@ def test_single_block_pla_pla_rts_uses_hardware_stack_unwind():
 
     assert src.count("CPU_STACK_OP_PLA") == 2
     assert "cpu_resolve_ancestor_skip" in src
-    assert "interp_bridge_return_targets_owner(_ret_s, cpu->S)" in src
+    assert "interp_bridge_return_targets_owner(_ret_s, cpu_S())" in src
     assert "interp_bridge_lle_yield_unwind(cpu, _rpc24)" in src
     assert "return-to-interpreter-owner" in src
     assert "RTS return-to-ancestor" in src
@@ -132,7 +140,7 @@ def test_single_pla_before_rts_keeps_literal_hardware_semantics():
     assert "RECOMP_RETURN_SKIP_1" not in src, (
         f"single PLA should not use a synthetic SKIP constant; src=\n{src}"
     )
-    assert "cpu_read8(cpu, 0x00, cpu->S);" in src, (
+    assert "cpu_read8(cpu, 0x00, cpu_S());" in src, (
         f"literal PLA pop missing for non-NLR shape; src=\n{src}"
     )
 
@@ -156,7 +164,7 @@ def test_jsr_callsite_propagates_skip_n():
     assert "(int)_r - 1" in src or "(int)_r-1" in src
     # All four (m, x) variants emitted as switch cases.
     for sfx in ("_M0X0", "_M0X1", "_M1X0", "_M1X1"):
-        assert f"bank_00_8010{sfx}(cpu)" in src, (
+        assert f"bank_00_8010{sfx}(cpu, _call_hrv)" in src, (
             f"variant bank_00_8010{sfx} missing\n{src}"
         )
 

@@ -1,3 +1,8 @@
+#include "../time_cats.h"
+#ifndef N64_TIME_CATS   /* (measurement builds wrap these at the end of the file) */
+#define ppu_read_raw ppu_read
+#define ppu_write_raw ppu_write
+#endif
 #include "ppu.h"
 #include "hd_jobs_internal.h"
 #include "mode7_hd.h"
@@ -35,11 +40,7 @@ extern unsigned char g_snesrecomp_last_hdmaen;
 /* Detached pictures share the pixel algorithms, but must not publish live
  * machine diagnostics or consult callbacks owned by another picture. Keep
  * this render scope private and per thread; it is not emulated PPU state. */
-#ifdef _MSC_VER
-static __declspec(thread) unsigned s_detached_line_depth;
-#else
 static _Thread_local unsigned s_detached_line_depth;
-#endif
 
 #ifdef SNESRECOMP_INTERP_PROFILE
 static double g_ppu_sec_eval_ms = 0;
@@ -83,12 +84,20 @@ void ppu_sec_read(double *eval, double *line, double *bg, double *spr,
 
 static void PpuDrawWholeLine(Ppu *ppu, uint y);
 
-static bool ppu_evaluateSprites(Ppu* ppu, int line);
+static bool ppu_evaluateSprites(Ppu* ppu, int line, bool counts_only);
 static void SnesHdCaptureLine(SnesHdCapture *capture, Ppu *ppu, unsigned line);
 static void SnesHdCaptureDetach(SnesHdCapture *capture, Ppu *ppu);
 static uint16_t ppu_getVramRemap(Ppu* ppu);
 static void PpuUpdateWidescreenOamHistory(Ppu *ppu, int line);
 
+
+/* The register block was replaced other than by ppu_write (a state load,
+ * a reset, the raster replay's start): as if every register were written. */
+extern uint32_t g_ppu_reg_writes, g_ppu_reg_stamp[0x40];
+static void ppu_regs_replaced(void) {
+  const uint32_t w = ++g_ppu_reg_writes;
+  for (int i = 0; i < 0x40; i++) g_ppu_reg_stamp[i] = w;
+}
 
 Ppu* ppu_init(void) {
   Ppu* ppu = calloc(1, sizeof(Ppu));  /* zero padding: saveload/co-sim hash determinism */
@@ -98,12 +107,15 @@ Ppu* ppu_init(void) {
   return ppu;
 }
 
+static void ppu_spr_lines_forget(const Ppu *ppu, bool freeing);
 void ppu_free(Ppu* ppu) {
+  ppu_spr_lines_forget(ppu, true);
   if (ppu && ppu->hdCapture) SnesHdCaptureDetach(ppu->hdCapture, ppu);
   free(ppu);
 }
 
 void ppu_reset(Ppu* ppu) {
+  ppu_spr_lines_forget(ppu, false);
   {
     size_t pitch = ppu->renderPitch;
     uint8_t *renderBuffer = ppu->renderBuffer;
@@ -115,6 +127,7 @@ void ppu_reset(Ppu* ppu) {
     memcpy(overlayPitch, ppu->overlayRenderPitch, sizeof(overlayPitch));
     memcpy(overlayBuffer, ppu->overlayRenderBuffer, sizeof(overlayBuffer));
     memset(ppu, 0, sizeof(*ppu));
+    ppu_regs_replaced();
     ppu->renderBuffer = renderBuffer;
     ppu->renderPitch = (uint32_t)pitch;
     ppu->renderFlags = renderFlags;
@@ -123,6 +136,7 @@ void ppu_reset(Ppu* ppu) {
     memcpy(ppu->overlayRenderBuffer, overlayBuffer, sizeof(overlayBuffer));
   }
   ppu->vramIncrement = 1;
+  memset(ppu->vramDirty, 0xff, sizeof(ppu->vramDirty));   /* VRAM was cleared */
   ppu->wsOamMotionGraceOn = 1;
   ppu->wsOamMotionLastLine = -1;
 }
@@ -133,6 +147,7 @@ void ppu_saveload(Ppu *ppu, SaveLoadInfo *sli) {
   uint32 version[2] = {'P' | 'P' << 8 | 'U' << 16 | '0' << 24, PPU_SAVESTATE_REGS_SIZE + PPU_SAVESTATE_MEM_SIZE};
   sli->func(sli, version, 8);
   sli->func(sli, &ppu->inidisp, PPU_SAVESTATE_REGS_SIZE);
+  ppu_regs_replaced();   /* (a load replaces them; on a save this only costs the next lines their shortcuts) */
   /* The write counters must move on a load (it replaces VRAM and OAM
    * wholesale) and must NOT move on a save: rewind and run-ahead save every
    * few frames, and a host pairing "OAM was just uploaded" with what produced
@@ -144,10 +159,14 @@ void ppu_saveload(Ppu *ppu, SaveLoadInfo *sli) {
   memcpy(oam_before, ppu->oam, sizeof(oam_before));
   memcpy(high_before, ppu->highOam, sizeof(high_before));
   sli->func(sli, &ppu->cgram, PPU_SAVESTATE_MEM_SIZE);
-  if (memcmp(vram_before, ppu->vram, sizeof(vram_before)) != 0) ppu->vramWriteCount++;
+  if (memcmp(vram_before, ppu->vram, sizeof(vram_before)) != 0) {
+    ppu->vramWriteCount++;
+    memset(ppu->vramDirty, 0xff, sizeof(ppu->vramDirty));
+  }
   if (memcmp(oam_before, ppu->oam, sizeof(oam_before)) != 0 ||
       memcmp(high_before, ppu->highOam, sizeof(high_before)) != 0)
     ppu->oamWriteCount++;
+  ppu->cgramWriteCount++;   /* (CGRAM is part of the block: whatever is keyed by the counter is stale) */
 }
 
 void PpuResetWidescreenOamHistory(Ppu *ppu) {
@@ -726,7 +745,9 @@ static inline int PpuMosaicAt(Ppu *ppu, int i) {
 static int s_oam_snap_frame = -1;
 
 /* PPU register write journal -- see ppu.h. */
+#ifndef PPU_WLOG_CAP
 #define PPU_WLOG_CAP (1u << 17)
+#endif
 static PpuWlogEntry s_wlog[PPU_WLOG_CAP];
 static uint32_t s_wlog_head;          /* total entries ever written */
 static int s_wlog_line = kPpuWlogPreRaster;
@@ -828,11 +849,18 @@ static void PpuDrawVisibleLine(Ppu *ppu, int line, bool pixels, bool live) {
     memset(&ppu->brightnessMult[32], ppu->brightnessMult[31], 31);
   }
 
-  ClearBackdrop(ppu, &ppu->objBuffer);
+  /* A line evaluated without pixels (the RDP-drawn lines of a host that
+   * renders sprites itself) needs only what the evaluation leaves in guest
+   * state: the range/time-over flags and whether the line has sprites. The
+   * sprite buffer is not read before the next line clears it, so skip
+   * filling it -- unless a host overlay capture or extra objects read it. */
+  const bool counts_only = !pixels && !ppu->overlayRenderBuffer[kPpuOverlaySource_Obj] &&
+                           !ppu->extraObjectCount;
+  if (!counts_only) ClearBackdrop(ppu, &ppu->objBuffer);
   if (ppu->overlayRenderBuffer[kPpuOverlaySource_Obj])
     memset(&ppu->overlayBuffers[kPpuOverlaySource_Obj], 0,
            sizeof(ppu->overlayBuffers[kPpuOverlaySource_Obj]));
-  ppu->lineHasSprites = !PPU_forcedBlank(ppu) && ppu_evaluateSprites(ppu, line - 1);
+  ppu->lineHasSprites = !PPU_forcedBlank(ppu) && ppu_evaluateSprites(ppu, line - 1, counts_only);
 
   if (!pixels) return;
 
@@ -879,10 +907,12 @@ void PpuDrawDetachedLine(Ppu *ppu, int line) {
   ppu->timeOver = time_over;
 }
 
+static uint32_t s_line_state_frame = ~0u;   /* the frame PpuRunLineJob last ran a live line of */
 static void PpuRunLineJob(Ppu* ppu, int line, bool pixels, bool live) {
   /* Writes from here to the next ppu_runLine land on line + 1; no register
    * write happens inside a line's render. */
   if (live) {
+    s_line_state_frame = (uint32_t)snes_frame_counter;
     s_wlog_line = line + 1;
     s_wlog_line_frame = (uint32_t)snes_frame_counter;
     /* Per-line HDMA state must be captured here, not at end-of-frame: games can
@@ -934,7 +964,14 @@ void ppu_runLine(Ppu* ppu, int line) {
   PpuRunLineJob(ppu, line, true, true);
 }
 
+#ifndef SNESRECOMP_LINE_STATE_FAST
+#define SNESRECOMP_LINE_STATE_FAST 1   /* 0: every state-only line through PpuRunLineJob (the reference) */
+#endif
+static bool ppu_lineStateFast(Ppu *ppu, int line);
 void ppu_runLineState(Ppu* ppu, int line) {
+#if SNESRECOMP_LINE_STATE_FAST
+  if (ppu_lineStateFast(ppu, line)) return;
+#endif
   PpuRunLineJob(ppu, line, false, true);
 }
 
@@ -2955,7 +2992,196 @@ bool PpuComposeExtraObjects(const PpuExtraObject *objects,size_t count,
   return added;
 }
 
-static bool ppu_evaluateSprites(Ppu* ppu, int line) {
+/* Counts-only evaluation from a per-line table.
+ *
+ * With no widescreen margins, what a counts-only evaluation leaves behind
+ * (range over, time over, whether the line has sprites) depends only on OAM,
+ * the sprite size setting and interlace -- unless more than 32 sprites are in
+ * range, when the rotation start decides which 32 count. So build, once per
+ * OAM content, the number of in-range sprites and their visible 8-pixel
+ * slivers for all 256 line values, and answer each line with a lookup.
+ *
+ * By default the table is validated against a copy of OAM, so every writer
+ * (ports, save states, raster replays, debuggers, tests) is covered. A PPU
+ * named by ppu_set_oam_write_tracking is validated by oamWriteCount instead,
+ * which saves reading 544 bytes of OAM per line (on the N64 those are cache
+ * misses: the line builder evicts them between lines). Either way a changed
+ * OAM is rebuilt only once it has stayed the same for one more line, so OAM
+ * rewritten on every line costs no more than before. Returns -1 when the
+ * caller must run the full evaluation. SNESRECOMP_SPR_LINES=0 turns it off;
+ * SNESRECOMP_SPR_LINES_CHECK runs both and aborts on any difference. */
+#ifndef SNESRECOMP_SPR_LINES
+#define SNESRECOMP_SPR_LINES 1
+#endif
+enum { s_spr_lines_off = !SNESRECOMP_SPR_LINES };
+static struct {
+  const Ppu *ppu;
+  uint32_t *copy;             /* OAM then high OAM as of the table, 544 bytes */
+  uint32_t oam_count;         /* oamWriteCount as of the table (tracked PPU) */
+  uint8_t key, valid;
+  uint8_t count[256];
+  uint16_t tiles[256];
+} s_spr_lines;
+/* The copy is compared with the live OAM on every line. The VR4300's data
+ * cache is direct-mapped (8 KB), so a copy at the same cache index as the
+ * live OAM would evict it word by word. Place it half the cache away from
+ * wherever the PPU was allocated. */
+static uint32_t s_spr_copy_pool[(8192 + 1024) / 4] __attribute__((aligned(16)));
+/* A PPU whose OAM only changes through ppu_write and ppu_saveload, which
+ * bump oamWriteCount: its table is validated by the counter instead of by
+ * reading all of OAM on every line. */
+static const Ppu *s_oam_tracked_ppu;
+void ppu_set_oam_write_tracking(const Ppu *ppu) { s_oam_tracked_ppu = ppu; s_spr_lines.ppu = NULL; }
+static void ppu_spr_lines_forget(const Ppu *ppu, bool freeing) {
+  if (s_spr_lines.ppu == ppu) s_spr_lines.ppu = NULL;
+  if (freeing && s_oam_tracked_ppu == ppu) s_oam_tracked_ppu = NULL;
+}
+static uint32_t *spr_copy_for(const Ppu *ppu) {
+  const uintptr_t base = (uintptr_t)s_spr_copy_pool;
+  const uintptr_t want = ((uintptr_t)ppu->oam + 4096 - base) & 0x1ffc;
+  return (uint32_t *)(base + want);
+}
+
+static int ppu_evaluateSpritesFromLines(Ppu *ppu, int line) {
+  static const uint8 spriteSizes[8][2] = {
+    {8, 16}, {8, 32}, {8, 64}, {16, 32},
+    {16, 64}, {32, 64}, {16, 32}, {16, 32}
+  };
+  if (ppu->extraLeftCur || ppu->extraRightCur || ppu->wsHudOamHeight) return -1;
+  const uint8_t key = (uint8_t)(PPU_objSize(ppu) | (PPU_objInterlace(ppu) ? 8 : 0) | 0x80);
+  bool same = s_spr_lines.ppu == ppu && s_spr_lines.key == key;
+  if (ppu == s_oam_tracked_ppu) {
+    if (same && s_spr_lines.oam_count == ppu->oamWriteCount) goto table;
+    s_spr_lines.ppu = ppu;
+    s_spr_lines.key = key;
+    s_spr_lines.valid = 0;
+    s_spr_lines.copy = NULL;
+    s_spr_lines.oam_count = ppu->oamWriteCount;
+    return -1;
+  }
+  same = same && s_spr_lines.copy;
+  const bool aligned = (((uintptr_t)ppu->oam | (uintptr_t)ppu->highOam) & 3) == 0 &&
+                       (const uint8_t *)ppu->highOam == (const uint8_t *)ppu->oam + 512;
+  if (same) {
+    /* Word compare without early exit: newlib's memcmp is byte-wise on MIPS.
+     * OAM is only 2-aligned by type, so check before using 32-bit loads. */
+    const uint32_t *b = s_spr_lines.copy;
+    if (aligned) {
+      typedef uint32_t __attribute__((may_alias)) A32;
+      const A32 *a = (const A32 *)ppu->oam;
+      uint32_t diff = 0;
+      for (int i = 0; i < 136; i += 4)
+        diff |= (a[i] ^ b[i]) | (a[i + 1] ^ b[i + 1]) | (a[i + 2] ^ b[i + 2]) | (a[i + 3] ^ b[i + 3]);
+      same = diff == 0;
+    } else {
+      same = memcmp(b, ppu->oam, 512) == 0 && memcmp((const uint8_t *)b + 512, ppu->highOam, 32) == 0;
+    }
+  }
+  if (!same) {
+    s_spr_lines.ppu = ppu;
+    s_spr_lines.key = key;
+    s_spr_lines.valid = 0;
+    s_spr_lines.copy = spr_copy_for(ppu);
+    memcpy(s_spr_lines.copy, ppu->oam, 512);
+    memcpy((uint8_t *)s_spr_lines.copy + 512, ppu->highOam, 32);
+    return -1;
+  }
+table:
+  if (!s_spr_lines.valid) {
+    memset(s_spr_lines.count, 0, sizeof s_spr_lines.count);
+    memset(s_spr_lines.tiles, 0, sizeof s_spr_lines.tiles);
+    const bool interlace = (key & 8) != 0;
+    for (int index = 0; index < 256; index += 2) {
+      const unsigned hi = ppu->highOam[index >> 3] >> (index & 7);
+      const int size = spriteSizes[key & 7][(hi >> 1) & 1];
+      int x = (ppu->oam[index] & 0xff) | (int)(hi & 1) << 8;
+      if (x >= 256) x -= 512;
+      if (x + size <= 0) continue;            /* entirely left of the screen */
+      int slivers = 0;
+      for (int col = 0; col < size; col += 8)
+        if (col + x > -8 && col + x < 256) slivers++;
+      const unsigned y = ppu->oam[index] >> 8;
+      const int height = interlace ? size / 2 : size;
+      for (int r = 0; r < height; r++) {
+        const unsigned l = (y + (unsigned)r) & 255;
+        s_spr_lines.count[l]++;
+        s_spr_lines.tiles[l] += (uint16_t)slivers;
+      }
+    }
+    s_spr_lines.valid = 1;
+  }
+  const unsigned l = (unsigned)line & 255;
+  const unsigned count = s_spr_lines.count[l];
+  const bool limits = !(ppu->renderFlags & kPpuRenderFlags_NoSpriteLimits);
+  if (count > 32 && limits) return -1;
+  if (limits && s_spr_lines.tiles[l] > 34) ppu->timeOver = true;
+  return count != 0;
+}
+
+#if SNESRECOMP_LINE_STATE_FAST
+static bool ppu_lineStateFast(Ppu *ppu, int line) {
+  /* What PpuRunLineJob leaves behind for a line without pixels, when the
+   * sprite table of ppu_evaluateSpritesFromLines is current (the tracked
+   * PPU, by its OAM write count) and the frame's first line has been
+   * through the job (its once-a-frame duties): the write log's line, the
+   * time-over flag and whether the line has sprites. A line over the
+   * 32-sprite limit, and anything unusual, takes the job. */
+  if (line > 0 && s_line_state_frame == (uint32_t)snes_frame_counter && !s_spr_lines_off &&
+      ppu == s_oam_tracked_ppu && s_spr_lines.ppu == ppu && s_spr_lines.valid &&
+      s_spr_lines.oam_count == ppu->oamWriteCount &&
+      s_spr_lines.key == (uint8_t)(PPU_objSize(ppu) | (PPU_objInterlace(ppu) ? 8 : 0) | 0x80) &&
+      !ppu->overlayRenderBuffer[kPpuOverlaySource_Obj] && !ppu->extraObjectCount &&
+      !(ppu->extraLeftCur || ppu->extraRightCur || ppu->wsHudOamHeight) &&
+      ppu->wsOamMotionLastLine >= 0 && line >= ppu->wsOamMotionLastLine) {
+    const unsigned l = (unsigned)(line - 1) & 255;
+    const unsigned count = s_spr_lines.count[l];
+    const bool limits = !(ppu->renderFlags & kPpuRenderFlags_NoSpriteLimits);
+    if (!(count > 32 && limits)) {
+      s_wlog_line = line + 1;
+      s_wlog_line_frame = (uint32_t)snes_frame_counter;
+      ppu->wsOamMotionLastLine = (int16_t)line;
+      if (PPU_forcedBlank(ppu)) { ppu->lineHasSprites = false; return true; }
+      if (limits && s_spr_lines.tiles[l] > 34) ppu->timeOver = true;
+      ppu->lineHasSprites = count != 0;
+      return true;
+    }
+  }
+  return false;
+}
+#endif
+
+#ifdef SNESRECOMP_SPR_LINES_CHECK
+unsigned long g_ppu_spr_lines_checked;   /* lines answered by the table */
+static bool ppu_evaluateSpritesSlow(Ppu* ppu, int line, bool counts_only);
+#endif
+static bool ppu_evaluateSprites(Ppu* ppu, int line, bool counts_only) {
+  if (counts_only && !ppu->extraObjectCount && !s_spr_lines_off) {
+#ifdef SNESRECOMP_SPR_LINES_CHECK
+    const bool s_spr_chk_to = ppu->timeOver, s_spr_chk_ro = ppu->rangeOver;
+#endif
+    const int r = ppu_evaluateSpritesFromLines(ppu, line);
+#ifdef SNESRECOMP_SPR_LINES_CHECK
+    if (r >= 0) {
+      const bool to = ppu->timeOver, ro = ppu->rangeOver;
+      ppu->timeOver = s_spr_chk_to; ppu->rangeOver = s_spr_chk_ro;
+      const bool slow = ppu_evaluateSpritesSlow(ppu, line, true);
+      if (slow != (r != 0) || to != ppu->timeOver || ro != ppu->rangeOver) {
+        fprintf(stderr, "[spr-lines] MISMATCH line %d fast %d/%d/%d slow %d/%d/%d\n", line,
+                r, to, ro, slow, ppu->timeOver, ppu->rangeOver);
+        abort();
+      }
+      g_ppu_spr_lines_checked++;
+      return slow;
+    }
+#else
+    if (r >= 0) return r != 0;
+#endif
+  }
+#ifdef SNESRECOMP_SPR_LINES_CHECK
+  return ppu_evaluateSpritesSlow(ppu, line, counts_only);
+}
+static bool ppu_evaluateSpritesSlow(Ppu* ppu, int line, bool counts_only) {
+#endif
   if(ppu->extraObjectCount) {
     memset(ppu->objectColors,0,sizeof(ppu->objectColors));
     memset(ppu->objectOrder,0xff,sizeof(ppu->objectOrder));
@@ -3036,6 +3262,7 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
               ppu->timeOver = true;
               break;
             }
+            if (counts_only) continue;        /* flags only: no tile fetch */
             int usedCol = oam1 & 0x4000 ? spriteSize - 1 - col : col;
       int usedTile = ((((oam1 & 0xff) >> 4) + (row >> 3)) << 4) |
                      (((oam1 & 0xf) + (usedCol >> 3)) & 0xf);
@@ -3135,7 +3362,7 @@ static uint16_t ppu_getVramRemap(Ppu* ppu) {
   return adr;
 }
 
-uint8_t ppu_read(Ppu* ppu, uint8_t adr) {
+uint8_t ppu_read_raw(Ppu* ppu, uint8_t adr) {
   switch(adr) {
   case 0x34:
   case 0x35:
@@ -3427,6 +3654,7 @@ void ppu_rasterRenderBegin(Ppu *ppu) {
   s_raster_port.oamSecondWrite = ppu->oamSecondWrite;
   s_raster_port.oamBuffer = ppu->oamBuffer;
   memcpy(&ppu->inidisp, f->regs, PPU_SAVESTATE_REGS_SIZE);
+  ppu_regs_replaced();
   ppu->scrollPrev = f->scrollPrev;
   ppu->scrollPrev2 = f->scrollPrev2;
   ppu->m7prev = f->m7prev;
@@ -3596,7 +3824,176 @@ int ppu_rasterDebugDump(char *out, int cap) {
   return pos;
 }
 
-void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
+/* Every PPU write, counted, and when each register was last written: the
+ * register block (ppu_register_fields.inc) changes through nothing else,
+ * so a host that saw the count stand still knows the block did, and one
+ * that saw a register's stamp stand still knows nothing wrote it. */
+uint32_t g_ppu_reg_writes = 1;
+uint32_t g_ppu_reg_stamp[0x40];
+
+/* The four data ports (OAMDATA, VMDATAL/H, CGDATA): what a write does to the
+ * PPU, for ppu_write_raw and for a DMA run alike (ppu_dmaRun). */
+static inline void ppu_writeData(Ppu* ppu, uint8_t adr, uint8_t val) {
+  switch(adr) {
+    case 0x04: {
+      if(ppu->oamInHigh) {
+        int hidx = ((ppu->oamAdr & 0xf) << 1) | ppu->oamSecondWrite;
+        ppu->highOam[hidx] = val;
+        ppu->oamWriteCount++;
+        debug_server_on_oam_write(1, (uint16_t)hidx, (uint16_t)val);
+        if(ppu->oamSecondWrite) {
+          ppu->oamAdr++;
+          if(ppu->oamAdr == 0) ppu->oamInHigh = false;
+        }
+      } else {
+        if(!ppu->oamSecondWrite) {
+          ppu->oamBuffer = val;
+        } else {
+          uint16_t widx = ppu->oamAdr;
+          uint16_t word = (uint16_t)((val << 8) | ppu->oamBuffer);
+          ppu->oam[ppu->oamAdr++] = word;
+          ppu->oamWriteCount++;
+          debug_server_on_oam_write(0, widx, word);
+          if(ppu->oamAdr == 0) ppu->oamInHigh = true;
+        }
+      }
+      ppu->oamSecondWrite = !ppu->oamSecondWrite;
+      break;
+    }
+    case 0x18: {
+      // TODO: vram access during rendering (also cgram and oam)
+      uint16_t vramAdr = ppu_getVramRemap(ppu);
+      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0xff00) | val;
+      ppu->vramWriteCount++;
+      ppu_markVramDirty(ppu, vramAdr);
+      // $2118 == low byte of word; byte_addr = word << 1.
+      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1), val);
+      if (s_vram_write_log_hook)
+        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1), val);
+#if SNESRECOMP_ENABLE_MODS
+      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
+#endif
+      WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
+                               ppu->vram[vramAdr & 0x7fff]);
+      if(!ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
+      break;
+    }
+    case 0x19: {
+      uint16_t vramAdr = ppu_getVramRemap(ppu);
+      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0x00ff) | (val << 8);
+      ppu->vramWriteCount++;
+      ppu_markVramDirty(ppu, vramAdr);
+      // $2119 == high byte of word; byte_addr = (word << 1) + 1.
+      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
+      if (s_vram_write_log_hook)
+        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
+#if SNESRECOMP_ENABLE_MODS
+      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
+#endif
+      WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
+                               ppu->vram[vramAdr & 0x7fff]);
+      if(ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
+      break;
+    }
+    case 0x22:
+      if(!ppu->cgramSecondWrite) {
+        ppu->cgramBuffer = val;
+      } else {
+        ppu->cgram[ppu->cgramPointer++] = (val << 8) | ppu->cgramBuffer;
+        ppu->cgramWriteCount++;
+      }
+      ppu->cgramSecondWrite = !ppu->cgramSecondWrite;
+      break;
+  }
+}
+
+#ifndef SNESRECOMP_PLANT   /* a planted error, to see the torture test catch it (n64/tools/jit816_torture.sh, PLANT=n): never in a real build */
+#define SNESRECOMP_PLANT 0
+#endif
+#ifndef SNESRECOMP_DMA_BULK
+#define SNESRECOMP_DMA_BULK 0
+#endif
+#if SNESRECOMP_DMA_BULK
+/* A general DMA whose B-bus registers are all data ports, as one run: the
+ * same writes in the same order with the same stamps, without the bus, the
+ * register switch and the journal's filter around each byte (none of these
+ * registers is journaled or in the write log). dma.c asks ppu_dmaRunOk
+ * first; SNESRECOMP_DMA_BULK=0 is the byte-at-a-time reference. */
+bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) {
+#if SNESRECOMP_ENABLE_MODS
+  (void)bAdr; (void)mode;
+  return false;
+#else
+  static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
+  if (s_vram_write_log_hook) return false;
+  for (int k = 0; k < 4; k++) {
+    const uint8_t r = (uint8_t)(bAdr + kOff[mode & 7][k]);
+    if (r != 0x04 && r != 0x18 && r != 0x19 && r != 0x22) return false;
+  }
+  return true;
+#endif
+}
+void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
+                const uint8_t *ram, struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {
+  /* The source is read where it is (work RAM by pointer, the cartridge
+   * through cart_read): a copy on the stack in between shared data-cache
+   * lines with the PPU's own state and cost two misses a byte. The stamps
+   * are those the writes one at a time leave: a register's is the count at
+   * its last write, and only the last four bytes can be a last write. */
+  static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
+  const uint8_t *const off = kOff[mode & 7];
+  const uint32_t base = g_ppu_reg_writes;
+#define DMA_SRC(x) (ram ? ram[(x) & 0xffff] : cart_read(cart, bank, (uint16_t)(x)))
+  uint32_t k = 0;
+  /* The two shapes games use every frame, a word at a time (what the byte
+   * writes below do to the same state, pair by pair; ppu_writeData is some
+   * 70 instructions a byte). Anything else, and what is left of these, goes
+   * a byte at a time. */
+  if (bAdr == 0x18 && (mode & 7) == 1 && !(offIndex & 3) && ppu->vramRemapMode == 0 &&
+      ppu->vramIncrementOnHigh && !g_ws_shadow_any) {
+    /* VMDATAL then VMDATAH, stepping after the high byte, no remap. */
+    for (; k + 2 <= n; k += 2, a += 2u * (uint32_t)step) {
+      const uint16_t p = ppu->vramPointer;
+      ppu->vram[p & 0x7fff] = (uint16_t)(DMA_SRC(a) | DMA_SRC(a + (uint32_t)step) << 8);
+#if SNESRECOMP_PLANT == 2   /* (plant 2: one word in 128 of a DMA to VRAM wrong) */
+      if ((p & 0x7f) == 0x55) ppu->vram[p & 0x7fff] ^= 0x0100;
+#endif
+      ppu_markVramDirty(ppu, p);
+      ppu->vramPointer = (uint16_t)(p + ppu->vramIncrement);
+    }
+    ppu->vramWriteCount += k;
+  } else if (bAdr == 0x04 && !off[1] && !off[2] && !off[3]) {
+    /* OAMDATA: whole words of the low table. */
+    for (; k + 2 <= n && !ppu->oamInHigh && !ppu->oamSecondWrite; k += 2, a += 2u * (uint32_t)step) {
+      const uint8_t lo = DMA_SRC(a);
+      ppu->oamBuffer = lo;
+      ppu->oam[ppu->oamAdr++] = (uint16_t)(lo | DMA_SRC(a + (uint32_t)step) << 8);
+      ppu->oamWriteCount++;
+      if (ppu->oamAdr == 0) ppu->oamInHigh = true;
+    }
+  }
+#ifdef N64_DMA_STAT   /* bytes a word at a time, bytes one at a time, and the first shapes that went one at a time */
+  { extern uint32_t g_dma_bulk_why[8]; extern void n64_platform_log(const char *fmt, ...);
+    static int shown;
+    g_dma_bulk_why[5] += k; g_dma_bulk_why[6] += n - k; g_dma_bulk_why[7] += ram ? 0 : n;
+    if (n - k > 8 && shown < 12) { shown++;
+      n64_platform_log("[dmastat] a byte at a time: %lu of %lu bytes to $21%02x mode %u (VMAIN high %d remap %u step %u; OAM high %d second %d) from %s\n",
+                       (unsigned long)(n - k), (unsigned long)n, bAdr, mode & 7, ppu->vramIncrementOnHigh, ppu->vramRemapMode,
+                       ppu->vramIncrement, ppu->oamInHigh, ppu->oamSecondWrite, ram ? "work RAM" : "the cartridge"); } }
+#endif
+  for (; k < n; k++, a += (uint32_t)step) {
+    const uint8_t adr = (uint8_t)(bAdr + off[(offIndex + k) & 3]);
+    ppu_writeData(ppu, adr, DMA_SRC(a));
+  }
+#undef DMA_SRC
+  for (uint32_t k = n > 4 ? n - 4 : 0; k < n; k++)
+    g_ppu_reg_stamp[(uint8_t)(bAdr + off[(offIndex + k) & 3]) & 0x3f] = base + k + 1;
+  g_ppu_reg_writes = base + n;
+}
+#endif
+
+void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
+  g_ppu_reg_stamp[adr & 0x3f] = ++g_ppu_reg_writes;
   ppu_wlog_note(adr, val);
   /* Every path into the PPU -- CPU stores, DMA, beam HDMA -- is history the
    * raster journal must see; recording here rather than in one caller is
@@ -3624,33 +4021,12 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
       ppu->oamAdr = ppu->oamaddl;
       ppu->oamSecondWrite = false;
       break;
-    case 0x04: {
-      if(ppu->oamInHigh) {
-        int hidx = ((ppu->oamAdr & 0xf) << 1) | ppu->oamSecondWrite;
-        ppu->highOam[hidx] = val;
-        ppu->oamWriteCount++;
-        debug_server_on_oam_write(1, (uint16_t)hidx, (uint16_t)val);
-        if(ppu->oamSecondWrite) {
-          ppu->oamAdr++;
-          if(ppu->oamAdr == 0) ppu->oamInHigh = false;
-        }
-      } else {
-        if(!ppu->oamSecondWrite) {
-          ppu->oamBuffer = val;
-        } else {
-          uint16_t widx = ppu->oamAdr;
-          uint16_t word = (uint16_t)((val << 8) | ppu->oamBuffer);
-          ppu->oam[ppu->oamAdr++] = word;
-          ppu->oamWriteCount++;
-          debug_server_on_oam_write(0, widx, word);
-          if(ppu->oamAdr == 0) ppu->oamInHigh = true;
-        }
-      }
-      ppu->oamSecondWrite = !ppu->oamSecondWrite;
+    case 0x04:
+      ppu_writeData(ppu, adr, val);
       break;
-    }
     case BGMODE & 0xff:
-      assert((val & 0xf0) == 0);
+      /* Bits 4-7: 16x16 tiles for BG1-BG4 (PPU_bigTiles). Joe & Mac 2 sets
+       * them; this was an assert from before large tiles were supported. */
       ppu->bgmode = val;
       break;
     case MOSAIC & 0xff:
@@ -3716,39 +4092,10 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
       ppu->vramReadBuffer = ppu->vram[ppu_getVramRemap(ppu) & 0x7fff];
       break;
     }
-    case 0x18: {
-      // TODO: vram access during rendering (also cgram and oam)
-      uint16_t vramAdr = ppu_getVramRemap(ppu);
-      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0xff00) | val;
-      ppu->vramWriteCount++;
-      // $2118 == low byte of word; byte_addr = word << 1.
-      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1), val);
-      if (s_vram_write_log_hook)
-        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1), val);
-#if SNESRECOMP_ENABLE_MODS
-      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
-#endif
-      WsShadowOnVramWrite((uint16_t)(vramAdr & 0x7fff),
-                          ppu->vram[vramAdr & 0x7fff]);
-      if(!ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
+    case 0x18:
+    case 0x19:
+      ppu_writeData(ppu, adr, val);
       break;
-    }
-    case 0x19: {
-      uint16_t vramAdr = ppu_getVramRemap(ppu);
-      ppu->vram[vramAdr & 0x7fff] = (ppu->vram[vramAdr & 0x7fff] & 0x00ff) | (val << 8);
-      ppu->vramWriteCount++;
-      // $2119 == high byte of word; byte_addr = (word << 1) + 1.
-      debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
-      if (s_vram_write_log_hook)
-        s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
-#if SNESRECOMP_ENABLE_MODS
-      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
-#endif
-      WsShadowOnVramWrite((uint16_t)(vramAdr & 0x7fff),
-                          ppu->vram[vramAdr & 0x7fff]);
-      if(ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
-      break;
-    }
     case M7SEL & 0xff:
       ppu->m7sel = val;
       break;
@@ -3769,12 +4116,7 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
       ppu->cgramSecondWrite = false;
       break;
     case 0x22:
-      if(!ppu->cgramSecondWrite) {
-        ppu->cgramBuffer = val;
-      } else {
-        ppu->cgram[ppu->cgramPointer++] = (val << 8) | ppu->cgramBuffer;
-      }
-      ppu->cgramSecondWrite = !ppu->cgramSecondWrite;
+      ppu_writeData(ppu, adr, val);
       break;
     case 0x23:
       ppu->windowsel = (ppu->windowsel & ~0xff) | val;
@@ -3833,3 +4175,18 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
       break;
   }
 }
+
+#ifdef N64_TIME_CATS
+/* (Time categories, time_cats.h: PPU register accesses count as I/O.) */
+uint8_t ppu_read(Ppu* ppu, uint8_t adr) {
+  const uint32_t prev = tcat_enter(TCAT_IO);
+  const uint8_t v = ppu_read_raw(ppu, adr);
+  tcat_leave(prev);
+  return v;
+}
+void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
+  const uint32_t prev = tcat_enter(TCAT_IO);
+  ppu_write_raw(ppu, adr, val);
+  tcat_leave(prev);
+}
+#endif

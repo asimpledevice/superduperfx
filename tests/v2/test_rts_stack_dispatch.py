@@ -1,8 +1,16 @@
 """Regression tests for PHA/SEP/RTS table dispatchers."""
+import pytest
 from _helpers import make_lorom_bank0  # noqa: E402
 
 from v2 import codegen
 from v2.emit_function import emit_function  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _default_emission(monkeypatch):
+    """These tests pin the default emitted text; SNESRECOMP_EMIT_LEAN has its
+    own (test_emit_lean.py)."""
+    monkeypatch.delenv("SNESRECOMP_EMIT_LEAN", raising=False)
 
 
 def test_pha_rts_stack_dispatch_replaces_fake_return_push():
@@ -49,11 +57,11 @@ def test_pha_rts_stack_dispatch_replaces_fake_return_push():
     )
 
     assert 'RTS-stack dispatch terminator: cfg-resolved target list' in src
-    assert 'cpu->Y & 0xFFFF) / 2' in src
-    assert 'cpu->P = (uint8)(cpu->P | 0x30)' in src
-    assert 'bank_00_9000_M1X1(cpu)' in src
-    assert 'bank_00_9100_M1X1(cpu)' in src
-    assert 'bank_00_9000_M0X0(cpu)' not in src
+    assert 'cpu_Y() & 0xFFFF) / 2' in src
+    assert 'cpu_set_P_mxid(cpu_P_mxid() | 0x30u);' in src
+    assert 'bank_00_9000_M1X1(cpu, _call_hrv)' in src
+    assert 'bank_00_9100_M1X1(cpu, _call_hrv)' in src
+    assert 'bank_00_9000_M0X0(cpu, _call_hrv)' not in src
     assert 'CPU_STACK_OP_PHA' not in src
 
 
@@ -84,9 +92,9 @@ def test_pha_rts_dispatch_missing_exact_target_uses_lle():
         codegen.set_valid_variants(
             saved, authoritative=saved_authoritative)
 
-    assert 'bank_00_9000_M1X1(cpu)' in src
-    assert 'bank_00_9100_M1X1(cpu)' not in src
-    assert ('interp_tier_dispatch_tail(cpu, (((uint32)cpu->PB << 16) | 0x9100u)' in src
+    assert 'bank_00_9000_M1X1(cpu, _call_hrv)' in src
+    assert 'bank_00_9100_M1X1(cpu, _call_hrv)' not in src
+    assert ('interp_tier_dispatch_tail(cpu, (((uint32)cpu_PB() << 16) | 0x9100u)' in src
             and 'authoritative LLE M1X1' in src)
 
 
@@ -121,7 +129,7 @@ def test_pei_rts_stack_dispatch_is_same_function_goto_and_preserves_mx():
     )
 
     assert 'PEI(dp); RTS consumes target-1 as an internal goto' in src
-    assert 'cpu->D + 0x0010' in src
+    assert 'cpu_D() + 0x0010' in src
     assert 'case 0x8100: goto L_8100_M1X0;' in src
     assert 'L_8100_M1X0:' in src
     assert 'CPU_STACK_OP_PEI' not in src

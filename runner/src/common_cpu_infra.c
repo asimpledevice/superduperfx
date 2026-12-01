@@ -1,4 +1,5 @@
 #include "common_cpu_infra.h"
+#include "cpu_fast_map.h"
 #include "audio_trace.h"
 #include "framedump.h"
 #include "types.h"
@@ -62,8 +63,8 @@ const char *rtl_game_title(void) {
 }
 
 static void rtl_snes_charge_master_cycles(Snes *snes, uint64_t clocks) {
-  g_cpu.master_cycles += clocks;
-  snes_sync_master_clock(snes, g_cpu.master_cycles);
+  g_master_cycles += clocks;
+  snes_sync_master_clock(snes, g_master_cycles);
 }
 
 void RtlRegisterGame(const RtlGameInfo *info) {
@@ -79,6 +80,12 @@ void RtlRegisterGame(const RtlGameInfo *info) {
 }
 
 /* The audio trace's port ring stamps each event with the beam position. */
+/* Coprocessors catch up to the CPU's clock; it lives in a register
+ * (cpu_regs.h), so the cartridge reads it through this function. */
+static uint64_t cpu_coprocessor_clock(void) {
+  return g_coprocessor_master_cycles;
+}
+
 static void snes_beam_probe_for_audio_trace(uint16_t *vpos, uint16_t *hpos) {
   *vpos = g_snes ? g_snes->vPos : 0;
   *hpos = g_snes ? g_snes->hPos : 0;
@@ -227,7 +234,7 @@ static uint64_t g_unresolved_abandon_total;
 static uint64_t g_unresolved_abandon_overflow;
 
 RecompReturn cpu_unresolved_abandon_balanced(CpuState *cpu, uint32_t site_pc24,
-                                             uint16_t entry_s, uint8_t hrv) {
+                                             uint16_t entry_s, uint8_t hrv) { (void)cpu;
   extern int snes_frame_counter;
   /* hrv carries the paired caller's pushed frame SIZE (0/2/3) under the
    * 2026-06-09 host_return_valid encoding. A literal 1 means a setter
@@ -242,7 +249,7 @@ RecompReturn cpu_unresolved_abandon_balanced(CpuState *cpu, uint32_t site_pc24,
               "[abandon_balanced] LEGACY hrv==1 seen at $%06X (S=$%04X "
               "entry_s=$%04X) — a host_return_valid setter still writes "
               "boolean 1; frame size unknown, restoring entry baseline only\n",
-              (unsigned)site_pc24, cpu->S, entry_s);
+              (unsigned)site_pc24, cpu_S(), entry_s);
     }
     hrv = 0;
   }
@@ -272,7 +279,7 @@ RecompReturn cpu_unresolved_abandon_balanced(CpuState *cpu, uint32_t site_pc24,
     g_unresolved_abandons[i].last_frame = snes_frame_counter;
     g_unresolved_abandons[i].last_hrv = hrv;
   }
-  cpu->S = (uint16_t)(entry_s + hrv);
+  cpu_set_S((uint16_t)(entry_s + hrv));
   return RECOMP_RETURN_NORMAL;
 }
 
@@ -440,6 +447,34 @@ int cpu_resolve_post_return_skip(uint16_t post_s) {
   return -1;
 }
 
+/* cpu_resolve_post_return_skip for a routine whose own frame is no longer on
+ * the recomp stack (the code cache's interpreter fallback pops it, as the AOT
+ * deny gate does, so the interpreter owns any non-local return inside it):
+ * resolves post_s as that routine's RTS/RTL would have with its frame on top,
+ * the immediate caller included. callee_tail: the routine was tail-entered
+ * (its frame would not count toward the unwind depth). */
+int cpu_resolve_callee_post_return_skip(uint16_t post_s, int callee_tail) {
+  const int top = g_recomp_stack_top;   /* the callee's virtual slot */
+  if (top < 1 || top >= RECOMP_STACK_DEPTH) return -1;
+  for (int i = top - 1; i >= 0; i--) {
+    uint16_t expected = (uint16_t)(g_cpu_entry_s[i] + g_cpu_entry_return_frame[i]);
+    if (!g_cpu_entry_s_valid[i] || expected != post_s) continue;
+    int n = 1;   /* cpu_resolve_unwind_depth(i, top + 1) */
+    for (int m = i + 2; m <= top - 1; m++)
+      if (!g_cpu_entry_tailcall[m]) n++;
+    if (i + 2 <= top && !callee_tail) n++;
+    return n;
+  }
+  return -1;
+}
+
+/* Whether the top frame adopted a tail-call return context (its prologue's
+ * cpu_take_tailcall_return_context). */
+int cpu_top_frame_tail_entered(void) {
+  const int top = g_recomp_stack_top;
+  return top >= 1 && top <= RECOMP_STACK_DEPTH && g_cpu_entry_tailcall[top - 1];
+}
+
 // Function-boundary WRAM snapshot history (Phase B koopa-stomp).
 // When a TCP client sets g_recomp_snap_on_func to a non-NULL name,
 // every RecompStackPush whose name matches captures the LOW 8KB of
@@ -593,7 +628,7 @@ void aot_prof_frame_end(int frame) {
 
 void RecompStackPushInterpreter(const char *name) {
   const int slot = g_recomp_stack_top;
-  RecompStackPush(name);
+  RecompStackPush(name, 0);   /* no paired host caller: the slot is marked invalid below */
   /* The diagnostic scope can start below its enclosing function's entry S
    * (PHB; PEA; JMP is one example). An AOT helper's non-local RTS can land
    * exactly at this seed while still inside the interpreted continuation.
@@ -603,7 +638,7 @@ void RecompStackPushInterpreter(const char *name) {
     g_cpu_entry_s_valid[slot] = 0;
 }
 
-void RecompStackPush(const char *name) {
+void RecompStackPush(const char *name, uint32 hrv) {
 #ifdef SNESRECOMP_INTERP_PROFILE
   if (g_aotprof_on < 0) aotprof_latch_env();
   if (g_aotprof_on == 1) {
@@ -624,9 +659,7 @@ void RecompStackPush(const char *name) {
       wlog_scope_enter(name);
     }
     g_cpu_entry_return_frame[slot] =
-        (g_cpu.host_return_valid == 2 || g_cpu.host_return_valid == 3)
-            ? g_cpu.host_return_valid
-            : 0;
+        (hrv == 2 || hrv == 3) ? (uint8_t)hrv : 0;
     /* Seed the entry-S baseline HERE, not only in the generated prologue.
      *
      * The prologue's `g_cpu_entry_s[g_recomp_stack_top-1] = _entry_s` runs
@@ -642,7 +675,7 @@ void RecompStackPush(const char *name) {
      * HLE forwarding stubs explicitly invalidate this seed through
      * cpu_take_tailcall_return_context(NULL, NULL), before they can call a
      * helper that bounces into the interpreter. */
-    g_cpu_entry_s[slot] = g_cpu.S;
+    g_cpu_entry_s[slot] = cpu_S();
     g_cpu_entry_s_valid[slot] = 1;
     g_cpu_entry_tailcall[slot] = 0;  /* set only if this prologue adopts a
                                       * tailcall return context (below) */
@@ -811,7 +844,7 @@ static void recomp_stack_pop_common(int audit) {
 #if SNESRECOMP_STACK_BALANCE_DIAGNOSTICS
     int slot = g_recomp_stack_top - 1;
     if (audit) {
-      int delta = (int)(int16_t)(g_cpu.S - g_cpu_entry_s[slot]) -
+      int delta = (int)(int16_t)(cpu_S() - g_cpu_entry_s[slot]) -
                   (int)g_cpu_entry_return_frame[slot];
       StackBalEntry *e = stackbal_find(fn);
       if (e) {
@@ -892,17 +925,20 @@ void WatchdogFrameStart(void) {
  * more than 4096 lines is treated as a teleport (boot, savestate load) and
  * exempted rather than charged. */
 uint64_t g_refresh_charged_upto;
-static uint64_t s_refresh_phase;
-void snes_refresh_exempt(void) { g_refresh_charged_upto = g_cpu.master_cycles; }
+uint64_t g_refresh_phase;
+#define s_refresh_phase g_refresh_phase
+void snes_refresh_exempt(void) { g_refresh_charged_upto = g_master_cycles; }
 void snes_refresh_charge(void) {
-  uint64_t m = g_cpu.master_cycles;
+  uint64_t m = g_master_cycles;
   if (g_refresh_charged_upto == 0 || m < g_refresh_charged_upto) {
     g_refresh_charged_upto = m;
     return;
   }
   uint64_t delta = m - g_refresh_charged_upto;
   s_refresh_phase += delta;
-  uint64_t lines = s_refresh_phase / 1364u;
+  /* Almost always under one line: skip the 64-bit divide (expensive on
+   * in-order CPUs such as the N64's VR4300). Same result either way. */
+  uint64_t lines = s_refresh_phase < 1364u ? 0 : s_refresh_phase / 1364u;
   if (lines > 4096u) {            /* teleport, not execution */
     s_refresh_phase = 0;
     g_refresh_charged_upto = m;
@@ -910,9 +946,9 @@ void snes_refresh_charge(void) {
   }
   if (lines) {
     s_refresh_phase -= lines * 1364u;
-    g_cpu.master_cycles += 40u * lines;
+    g_master_cycles += 40u * lines;
   }
-  g_refresh_charged_upto = g_cpu.master_cycles;
+  g_refresh_charged_upto = g_master_cycles;
 }
 
 /*
@@ -936,6 +972,11 @@ void snes_refresh_state_set(uint64_t phase, uint64_t charged_upto) {
   g_refresh_charged_upto = charged_upto;
 }
 
+void recomp_void_alias_leak(int r, const char *name) {
+  fprintf(stderr, "[recomp] non-local-return SKIP_%d leaked past void alias %s\n", r, name);
+  abort();
+}
+
 // Called at loop headers in generated code — detect infinite loops
 void WatchdogCheck(void) {
   RtlGuestScopeCheckpoint();
@@ -943,43 +984,6 @@ void WatchdogCheck(void) {
    * would bypass scope cleanup and strand the audio lock. */
   if (RtlGuestScopeActive()) return;
   snes_refresh_charge();
-#ifdef SNES_COSIM
-  /* Co-sim WRAM watchpoint (dev, env-gated): name the recompiled function that
-   * writes a given low-WRAM address. WatchdogCheck runs per-block with
-   * g_last_recomp_func = the live current function, so a change first observed
-   * here is attributed to the function whose block just ran. Set
-   * SNESRECOMP_WRAM_WATCH=0xADDR (e.g. 0x02fa). Zero cost when unset. */
-  {
-    static int watch = -2;          /* -2 unresolved, -1 off, else addr */
-    static uint8_t last; static int primed = 0; static int hits = 0;
-    static FILE *wlog = NULL;
-    if (watch == -2) {
-      const char *e = getenv("SNESRECOMP_WRAM_WATCH");
-      watch = (e && e[0]) ? (int)strtol(e, NULL, 0) : -1;
-      if (watch >= 0) {
-        const char *lp = getenv("SNESRECOMP_WRAM_WATCH_LOG");
-        wlog = fopen(lp && lp[0] ? lp : "wramwatch.log", "w");
-        if (wlog) { fprintf(wlog, "[wramwatch] armed on $%04x\n", watch); fflush(wlog); }
-      }
-    }
-    if (watch >= 0 && wlog) {
-      uint8_t v = g_ram[watch];
-      if (!primed) {
-        last = v; primed = 1;
-        fprintf(wlog, "[wramwatch] primed f%d $%04x = %02x  (at %s)\n",
-                snes_frame_counter, watch, v, g_last_recomp_func); fflush(wlog);
-      } else if (v != last) {
-        if (hits < 300) {
-          fprintf(wlog, "[wramwatch] f%d $%04x: %02x -> %02x  by %s  (m=%d x=%d)\n",
-                  snes_frame_counter, watch, last, v, g_last_recomp_func,
-                  g_cpu.m_flag & 1, g_cpu.x_flag & 1);
-          fflush(wlog);
-        }
-        hits++; last = v;
-      }
-    }
-  }
-#endif
   /* Boot-spin observability. During boot (frame 0) the normal frame
    * watchdog is disabled below (the SPC IPL upload is legitimately slow,
    * real-time paced by the audio thread). But a genuine boot spin
@@ -1064,35 +1068,13 @@ void WatchdogCheck(void) {
 }
 
 Snes *SnesInit(const uint8 *data, int data_size) {
-#if defined(SNESRECOMP_SETUP_HOST)
-  /* A setup host carries no recompiled code (runner.cmake,
-   * snesrecomp_target_generated_code). Booting a guest here would run every
-   * instruction through the interpreter tier with nothing to hand off to --
-   * a build that "works" by never being the product. Refuse, and say what the
-   * player should do instead. Die() is the host's fatal path: the GUI
-   * launcher shows it, a console host prints it. */
-  (void)data;
-  (void)data_size;
-  Die("This is a setup build with no recompiled game code.\n"
-      "Start it with --launcher and use \"Generate & rebuild\" with your own "
-      "ROM; the rebuilt executable in build/ is the playable one.");
-  return NULL;
-#else
   g_snes = snes_init(g_ram);
   snes_set_master_clock_charge_hook(rtl_snes_charge_master_cycles);
   snes_set_wram_write_log_hook(wlog_addr_note_direct);
-  /* The CpuState's WRAM pointer is host state, not simulation state: no reset
-   * path sets it, and a CpuState that never had it dereferences NULL on the
-   * first guest stack push (interp816_pushByte -> cpu_write8 -> cpu->ram[off])
-   * or the first WRAM read. Every port used to wire this itself from its
-   * initialize hook -- Endless Duel and Metal Warriors do -- and every port
-   * that did not crashed on frame 1 (a fresh scaffold: SIGSEGV in cpu_read8
-   * with rax = 0). The machine is being built here; the pointer belongs here.
-   * A port's own cpu_state_init() in its initialize hook, below, is harmless
-   * -- same call, same moment, before snes_reset(). */
-  cpu_state_init(&g_cpu, g_ram);
-  cart_set_master_clock_source(g_snes->cart,
-                               &g_cpu.coprocessor_master_cycles);
+  /* The CPU's reset state, before snes_reset(). A port's own cpu_state_init()
+   * in its initialize hook, below, is harmless: same call, same moment. */
+  cpu_state_init(&g_cpu);
+  cart_set_master_clock_source(g_snes->cart, cpu_coprocessor_clock);
   g_snes_cpu = g_snes->cpu;
   g_dma = g_snes->dma;
   g_ppu = g_snes->ppu;
@@ -1104,6 +1086,7 @@ Snes *SnesInit(const uint8 *data, int data_size) {
       return NULL;
     }
     g_rom = g_snes->cart->rom;
+    cpu_fast_map_rebuild();
     {
       tier2_capture_set_entry_probe(cpu_dispatch_entry_reason);
       tier2_capture_set_checkpoint_hook(rtl_write_tier2_coverage_manifest);
@@ -1147,7 +1130,7 @@ Snes *SnesInit(const uint8 *data, int data_size) {
      * other way into a fresh machine and has to agree with it: two entry
      * points must not disagree about what "cold boot" means. */
     rtl_reset_host_pacing();
-    g_snes->beamMasterLast = g_cpu.master_cycles;
+    g_snes->beamMasterLast = g_master_cycles;
     SnesEnterNativeMode();
   } else {
     g_snes->cart->ramSize = 2048;
@@ -1162,5 +1145,52 @@ Snes *SnesInit(const uint8 *data, int data_size) {
   g_sram = g_snes->cart->ram;
   g_sram_size = g_snes->cart->ramSize;
   return g_snes;
-#endif /* SNESRECOMP_SETUP_HOST */
+}
+
+/* Host call-chain state of generated code (the shadow stack and what hangs
+ * off it). A Blue thread paused inside generated code keeps its own copy
+ * while the scheduler runs interrupts on the base state (blue_thread.c). */
+struct RecompNestState {
+  int top;
+  unsigned interrupt_depth;
+  uint8_t tailcall_valid, tailcall_hrv;
+  uint16_t tailcall_entry_s;
+  const char *last_func;
+  int wlog_slot;
+  const char *names[RECOMP_STACK_DEPTH];
+  uint16_t entry_s[RECOMP_STACK_DEPTH];
+  uint8_t entry_s_valid[RECOMP_STACK_DEPTH];
+  uint8_t entry_return_frame[RECOMP_STACK_DEPTH];
+  uint8_t entry_tailcall[RECOMP_STACK_DEPTH];
+};
+size_t recomp_nest_state_size(void) { return sizeof(struct RecompNestState); }
+void recomp_nest_state_save(void *out) {
+  struct RecompNestState *n = (struct RecompNestState *)out;
+  n->top = g_recomp_stack_top;
+  n->interrupt_depth = g_interrupt_context_depth;
+  n->tailcall_valid = g_tailcall_context_valid;
+  n->tailcall_hrv = g_tailcall_hrv;
+  n->tailcall_entry_s = g_tailcall_entry_s;
+  n->last_func = g_last_recomp_func;
+  n->wlog_slot = g_wlog_aot_slot;
+  memcpy(n->names, g_recomp_stack, sizeof n->names);
+  memcpy(n->entry_s, g_cpu_entry_s, sizeof n->entry_s);
+  memcpy(n->entry_s_valid, g_cpu_entry_s_valid, sizeof n->entry_s_valid);
+  memcpy(n->entry_return_frame, g_cpu_entry_return_frame, sizeof n->entry_return_frame);
+  memcpy(n->entry_tailcall, g_cpu_entry_tailcall, sizeof n->entry_tailcall);
+}
+void recomp_nest_state_load(const void *in) {
+  const struct RecompNestState *n = (const struct RecompNestState *)in;
+  g_recomp_stack_top = n->top;
+  g_interrupt_context_depth = n->interrupt_depth;
+  g_tailcall_context_valid = n->tailcall_valid;
+  g_tailcall_hrv = n->tailcall_hrv;
+  g_tailcall_entry_s = n->tailcall_entry_s;
+  g_last_recomp_func = n->last_func;
+  g_wlog_aot_slot = n->wlog_slot;
+  memcpy(g_recomp_stack, n->names, sizeof n->names);
+  memcpy(g_cpu_entry_s, n->entry_s, sizeof n->entry_s);
+  memcpy(g_cpu_entry_s_valid, n->entry_s_valid, sizeof n->entry_s_valid);
+  memcpy(g_cpu_entry_return_frame, n->entry_return_frame, sizeof n->entry_return_frame);
+  memcpy(g_cpu_entry_tailcall, n->entry_tailcall, sizeof n->entry_tailcall);
 }

@@ -1,7 +1,7 @@
 """snesrecomp.recompiler.v2.codegen
 
 Emit C code from v2 IR. Generated functions take a single
-`CpuState *cpu` parameter and mutate `cpu->A`, `cpu->X`, etc., directly
+`CpuState *cpu` parameter and mutate `cpu_A()`, `cpu_X()`, etc., directly
 — no return values, no per-function locals masquerading as registers.
 
 Replaces v1 EmitCtx C-expression-string-based codegen
@@ -33,6 +33,7 @@ for p in (str(_THIS_DIR), str(_RECOMPILER_DIR)):
         sys.path.insert(0, p)
 
 from typing import Dict, List, Optional, Tuple  # noqa: E402
+from v2.emit_options import lean_emit
 from v2.naming import variant_suffix as _variant_suffix  # noqa: E402
 
 # Resolver: 24-bit address (bank << 16 | pc) -> friendly C function name.
@@ -356,7 +357,7 @@ def variant_dispatch_case_lines(addr_24: int, base_name: str,
 
     def emit(label: str, name: str, comment: str = ""):
         pre = (" ".join(pre_call) + " ") if pre_call else ""
-        lines.append(f"{indent}{label}: {pre}_r = {name}(cpu); break;{comment}")
+        lines.append(f"{indent}{label}: {pre}_r = {name}(cpu, _call_hrv); break;{comment}")
 
     def emit_lle(label: str, m: int, x: int):
         if not lle_fallback:
@@ -516,15 +517,15 @@ def _ctype(width: int) -> str:
 # Layer-3 stripe corruption, fixed in commit 6c04c94, then removed
 # entirely in this commit).
 _REG_FIELD = {
-    Reg.A: "cpu->A", Reg.B: "((uint8)((cpu->A >> 8) & 0xFF))",
-    Reg.X: "cpu->X", Reg.Y: "cpu->Y",
-    Reg.S: "cpu->S", Reg.D: "cpu->D",
-    Reg.DB: "cpu->DB", Reg.PB: "cpu->PB",
-    Reg.P: "cpu->P",
-    Reg.M: "cpu->m_flag", Reg.XF: "cpu->x_flag", Reg.E: "cpu->emulation",
-    Reg.N: "cpu->_flag_N", Reg.V: "cpu->_flag_V",
-    Reg.ZF: "cpu->_flag_Z", Reg.C: "cpu->_flag_C",
-    Reg.I: "cpu->_flag_I", Reg.DF: "cpu->_flag_D",
+    Reg.A: "cpu_A()", Reg.B: "((uint8)((cpu_A() >> 8) & 0xFF))",
+    Reg.X: "cpu_X()", Reg.Y: "cpu_Y()",
+    Reg.S: "cpu_S()", Reg.D: "cpu_D()",
+    Reg.DB: "cpu_DB()", Reg.PB: "cpu_PB()",
+    Reg.P: "cpu_P()",
+    Reg.M: "cpu_m_flag()", Reg.XF: "cpu_x_flag()", Reg.E: "cpu_emulation()",
+    Reg.N: "cpu_flag_N()", Reg.V: "cpu_flag_V()",
+    Reg.ZF: "cpu_flag_Z()", Reg.C: "cpu_flag_C()",
+    Reg.I: "cpu_flag_I()", Reg.DF: "cpu_flag_D()",
 }
 
 
@@ -542,9 +543,9 @@ def _segref_addr_expr(seg: SegRef, pointer_expr: Optional[str] = None) -> tuple:
     """
     idx = ""
     if seg.index == Reg.X:
-        idx = " + cpu->X"
+        idx = " + cpu_X()"
     elif seg.index == Reg.Y:
-        idx = " + cpu->Y"
+        idx = " + cpu_Y()"
 
     k = seg.kind
     if k == SegKind.DIRECT:
@@ -558,10 +559,10 @@ def _segref_addr_expr(seg: SegRef, pointer_expr: Optional[str] = None) -> tuple:
         # every PPU register write into WRAM, so the PPU config never applied →
         # forced-blank stall. The (uint16) addr_expr already models the bank-0
         # 16-bit wrap; only the bank was wrong.
-        return ("0x00", f"(uint16)(cpu->D + {seg.offset:#06x}{idx})")
+        return ("0x00", f"(uint16)(cpu_D() + {seg.offset:#06x}{idx})")
     if k == SegKind.ABS_BANK:
         if seg.index is None:
-            return ("cpu->DB", f"(uint16)({seg.offset:#06x})")
+            return ("cpu_DB()", f"(uint16)({seg.offset:#06x})")
         # Indexed Absolute (ABS_X / ABS_Y): hardware computes a 24-bit
         # effective address `DB:offset + index`, with the carry from
         # `offset + index` propagating INTO THE BANK. Truncating to
@@ -572,8 +573,8 @@ def _segref_addr_expr(seg: SegRef, pointer_expr: Optional[str] = None) -> tuple:
         # holds submodule_index. Compute the 24-bit effective inline
         # and let the C compiler CSE the duplicate sub-expression
         # between bank_expr and addr_expr.
-        idx_reg = "cpu->X" if seg.index == Reg.X else "cpu->Y"
-        eff24 = (f"(((uint32)cpu->DB << 16) + (uint32){seg.offset:#06x}"
+        idx_reg = "cpu_X()" if seg.index == Reg.X else "cpu_Y()"
+        eff24 = (f"(((uint32)cpu_DB() << 16) + (uint32){seg.offset:#06x}"
                  f" + (uint32){idx_reg})")
         return (f"(uint8)(({eff24}) >> 16)", f"(uint16)({eff24})")
     if k == SegKind.LONG:
@@ -582,20 +583,20 @@ def _segref_addr_expr(seg: SegRef, pointer_expr: Optional[str] = None) -> tuple:
             return (f"{bank:#04x}", f"(uint16)({seg.offset:#06x})")
         # Indexed Absolute Long (LONG_X / LONG_Y): same bank-carry rule.
         base24 = (bank << 16) | (seg.offset & 0xFFFF)
-        idx_reg = "cpu->X" if seg.index == Reg.X else "cpu->Y"
+        idx_reg = "cpu_X()" if seg.index == Reg.X else "cpu_Y()"
         eff24 = f"((uint32){base24:#08x} + (uint32){idx_reg})"
         return (f"(uint8)(({eff24}) >> 16)", f"(uint16)({eff24})")
     if k == SegKind.STACK:
-        return ("0x00", f"(uint16)(cpu->S + {seg.offset:#06x})")
+        return ("0x00", f"(uint16)(cpu_S() + {seg.offset:#06x})")
     if k == SegKind.DP_INDIRECT:
-        ptr_addr = f"(uint16)(cpu->D + {seg.offset:#06x})"
+        ptr_addr = f"(uint16)(cpu_D() + {seg.offset:#06x})"
         pointer = pointer_expr or f"cpu_read16(cpu, 0x00, {ptr_addr})"
         if seg.index is None:
-            return ("cpu->DB", pointer)
+            return ("cpu_DB()", pointer)
         # Index the full DB:pointer address, not just its low word. The
         # access emitter supplies a cached pointer so the bank and low-word
         # expressions cannot repeat a guest bus read.
-        eff24 = f"(((uint32)cpu->DB << 16) + (uint32){pointer}{idx})"
+        eff24 = f"(((uint32)cpu_DB() << 16) + (uint32){pointer}{idx})"
         return (f"(uint8)({eff24} >> 16)", f"(uint16){eff24}")
     if k == SegKind.DP_INDIRECT_LONG:
         # ((D + dp) long) (+ Y).  The indexed form adds Y to the full
@@ -603,32 +604,32 @@ def _segref_addr_expr(seg: SegRef, pointer_expr: Optional[str] = None) -> tuple:
         # bank byte while truncating only (word + Y) misreads every exact bank
         # crossing.  DKC2's decompressor exposed this with [$34],Y where
         # $DF:D537 + $2AC9 must read $E0:0000, not $DF:0000.
-        ptr_addr = f"(uint16)(cpu->D + {seg.offset:#06x})"
+        ptr_addr = f"(uint16)(cpu_D() + {seg.offset:#06x})"
         bank_expr = f"cpu_read8(cpu, 0x00, (uint16)({ptr_addr} + 2))"
         if seg.index is None:
             return (bank_expr, f"cpu_read16(cpu, 0x00, {ptr_addr})")
-        idx_reg = "cpu->X" if seg.index == Reg.X else "cpu->Y"
+        idx_reg = "cpu_X()" if seg.index == Reg.X else "cpu_Y()"
         base24 = (f"(((uint32){bank_expr} << 16) | "
                   f"(uint32)cpu_read16(cpu, 0x00, {ptr_addr}))")
         eff24 = f"({base24} + (uint32){idx_reg})"
         return (f"(uint8)(({eff24}) >> 16)", f"(uint16)({eff24})")
     if k == SegKind.ABS_INDIRECT:
-        return ("cpu->PB",
-                f"cpu_read16(cpu, cpu->PB, (uint16){seg.offset:#06x})")
+        return ("cpu_PB()",
+                f"cpu_read16(cpu, cpu_PB(), (uint16){seg.offset:#06x})")
     if k == SegKind.ABS_INDIRECT_X:
-        return ("cpu->PB",
-                f"cpu_read16(cpu, cpu->PB, (uint16)({seg.offset:#06x} + cpu->X))")
+        return ("cpu_PB()",
+                f"cpu_read16(cpu, cpu_PB(), (uint16)({seg.offset:#06x} + cpu_X()))")
     if k == SegKind.ABS_INDIRECT_LONG:
         addr = f"(uint16){seg.offset:#06x}"
         return (f"cpu_read8(cpu, 0x00, (uint16)({addr} + 2))",
                 f"cpu_read16(cpu, 0x00, {addr})")
     if k == SegKind.DP_INDIRECT_X:
-        ptr_addr = f"(uint16)(cpu->D + {seg.offset:#06x} + cpu->X)"
-        return ("cpu->DB", f"cpu_read16(cpu, 0x00, {ptr_addr})")
+        ptr_addr = f"(uint16)(cpu_D() + {seg.offset:#06x} + cpu_X())"
+        return ("cpu_DB()", f"cpu_read16(cpu, 0x00, {ptr_addr})")
     if k == SegKind.STACK_REL_INDIRECT_Y:
-        ptr_addr = f"(uint16)(cpu->S + {seg.offset:#06x})"
+        ptr_addr = f"(uint16)(cpu_S() + {seg.offset:#06x})"
         pointer = pointer_expr or f"cpu_read16(cpu, 0x00, {ptr_addr})"
-        eff24 = f"(((uint32)cpu->DB << 16) + (uint32){pointer} + cpu->Y)"
+        eff24 = f"(((uint32)cpu_DB() << 16) + (uint32){pointer} + cpu_Y())"
         return (f"(uint8)({eff24} >> 16)", f"(uint16){eff24}")
     raise ValueError(f"unsupported SegKind {k}")
 
@@ -639,7 +640,7 @@ def _cached_segref_addr(seg: SegRef, name: str) -> tuple:
     """Materialize indexed indirect pointers once before splitting bank/word."""
     if ((seg.kind == SegKind.DP_INDIRECT and seg.index is not None)
             or seg.kind == SegKind.STACK_REL_INDIRECT_Y):
-        base = "cpu->D" if seg.kind == SegKind.DP_INDIRECT else "cpu->S"
+        base = "cpu_D()" if seg.kind == SegKind.DP_INDIRECT else "cpu_S()"
         prefix = [f"uint16 {name} = cpu_read16(cpu, 0x00, "
                   f"(uint16)({base} + {seg.offset:#06x}));"]
         return prefix, *_segref_addr_expr(seg, name)
@@ -678,7 +679,7 @@ def _emit_readreg(op: ReadReg) -> List[str]:
     """Emit a 16-bit read of A/X/Y/etc. For A, X, Y we route through
     cpu_read_{a,x,y}16 helpers — same value, but the helper name carries
     the hardware contract and the lint can spot bypass attempts. For
-    Reg.B the _REG_FIELD mapping returns the derived `(cpu->A >> 8)`
+    Reg.B the _REG_FIELD mapping returns the derived `(cpu_A() >> 8)`
     expression directly.
 
     NOTE: This always emits a 16-bit uint. Callers that want 8-bit must
@@ -722,7 +723,7 @@ def _emit_writereg(op: WriteReg) -> List[str]:
         return [f"cpu_write_x_x(cpu, (uint16)({src}));"]
     if op.reg == Reg.Y:
         return [f"cpu_write_y_x(cpu, (uint16)({src}));"]
-    return [f"{_reg(op.reg)} = {src};"]
+    return [emitter_helpers.assign(_reg(op.reg), src)]
 
 
 def _emit_consti(op: ConstI) -> List[str]:
@@ -736,71 +737,71 @@ def _emit_addsub(tname, lhs_m, rhs_m, out_v, width, is_sub) -> List[str]:
     point interp816 does (after the nibble add, before the final >9.. fixup)."""
     ct = widths.ctype(width)
     L, R = lhs_m, rhs_m
-    lines = [f"{ct} {out_v};", "if (cpu->_flag_D) {"]
+    lines = [f"{ct} {out_v};", "if (cpu_flag_D()) {"]
     if not is_sub:
         if width == 1:
             bcd = [
-                f"int _bcd = ({L} & 0xf) + ({R} & 0xf) + cpu->_flag_C;",
+                f"int _bcd = ({L} & 0xf) + ({R} & 0xf) + cpu_flag_C();",
                 "if (_bcd > 0x9) _bcd = ((_bcd + 0x6) & 0xf) + 0x10;",
                 f"_bcd = ({L} & 0xf0) + ({R} & 0xf0) + _bcd;",
-                f"cpu->_flag_V = (({L} & 0x80) == ({R} & 0x80)) && (({R} & 0x80) != (_bcd & 0x80)) ? 1 : 0;",
+                f"cpu_set_flag_V((({L} & 0x80) == ({R} & 0x80)) && (({R} & 0x80) != (_bcd & 0x80)) ? 1 : 0);",
                 "if (_bcd > 0x9f) _bcd += 0x60;",
-                "cpu->_flag_C = (_bcd > 0xff) ? 1 : 0;",
+                "cpu_set_flag_C((_bcd > 0xff) ? 1 : 0);",
                 f"{out_v} = (uint8)(_bcd & 0xff);",
             ]
         else:
             bcd = [
-                f"int _bcd = ({L} & 0xf) + ({R} & 0xf) + cpu->_flag_C;",
+                f"int _bcd = ({L} & 0xf) + ({R} & 0xf) + cpu_flag_C();",
                 "if (_bcd > 0x9) _bcd = ((_bcd + 0x6) & 0xf) + 0x10;",
                 f"_bcd = ({L} & 0xf0) + ({R} & 0xf0) + _bcd;",
                 "if (_bcd > 0x9f) _bcd = ((_bcd + 0x60) & 0xff) + 0x100;",
                 f"_bcd = ({L} & 0xf00) + ({R} & 0xf00) + _bcd;",
                 "if (_bcd > 0x9ff) _bcd = ((_bcd + 0x600) & 0xfff) + 0x1000;",
                 f"_bcd = ({L} & 0xf000) + ({R} & 0xf000) + _bcd;",
-                f"cpu->_flag_V = (({L} & 0x8000) == ({R} & 0x8000)) && (({R} & 0x8000) != (_bcd & 0x8000)) ? 1 : 0;",
+                f"cpu_set_flag_V((({L} & 0x8000) == ({R} & 0x8000)) && (({R} & 0x8000) != (_bcd & 0x8000)) ? 1 : 0);",
                 "if (_bcd > 0x9fff) _bcd += 0x6000;",
-                "cpu->_flag_C = (_bcd > 0xffff) ? 1 : 0;",
+                "cpu_set_flag_C((_bcd > 0xffff) ? 1 : 0);",
                 f"{out_v} = (uint16)_bcd;",
             ]
     else:
         if width == 1:
             bcd = [
                 f"int _bcv = ({R} ^ 0xff) & 0xff;",
-                f"int _bcd = ({L} & 0xf) + (_bcv & 0xf) + cpu->_flag_C;",
+                f"int _bcd = ({L} & 0xf) + (_bcv & 0xf) + cpu_flag_C();",
                 "if (_bcd < 0x10) _bcd = (_bcd - 0x6) & ((_bcd - 0x6 < 0) ? 0xf : 0x1f);",
                 f"_bcd = ({L} & 0xf0) + (_bcv & 0xf0) + _bcd;",
-                f"cpu->_flag_V = (({L} & 0x80) == (_bcv & 0x80)) && ((_bcv & 0x80) != (_bcd & 0x80)) ? 1 : 0;",
+                f"cpu_set_flag_V((({L} & 0x80) == (_bcv & 0x80)) && ((_bcv & 0x80) != (_bcd & 0x80)) ? 1 : 0);",
                 "if (_bcd < 0x100) _bcd -= 0x60;",
-                "cpu->_flag_C = (_bcd > 0xff) ? 1 : 0;",
+                "cpu_set_flag_C((_bcd > 0xff) ? 1 : 0);",
                 f"{out_v} = (uint8)(_bcd & 0xff);",
             ]
         else:
             bcd = [
                 f"int _bcv = ({R} ^ 0xffff) & 0xffff;",
-                f"int _bcd = ({L} & 0xf) + (_bcv & 0xf) + cpu->_flag_C;",
+                f"int _bcd = ({L} & 0xf) + (_bcv & 0xf) + cpu_flag_C();",
                 "if (_bcd < 0x10) _bcd = (_bcd - 0x6) & ((_bcd - 0x6 < 0) ? 0xf : 0x1f);",
                 f"_bcd = ({L} & 0xf0) + (_bcv & 0xf0) + _bcd;",
                 "if (_bcd < 0x100) _bcd = (_bcd - 0x60) & ((_bcd - 0x60 < 0) ? 0xff : 0x1ff);",
                 f"_bcd = ({L} & 0xf00) + (_bcv & 0xf00) + _bcd;",
                 "if (_bcd < 0x1000) _bcd = (_bcd - 0x600) & ((_bcd - 0x600 < 0) ? 0xfff : 0x1fff);",
                 f"_bcd = ({L} & 0xf000) + (_bcv & 0xf000) + _bcd;",
-                f"cpu->_flag_V = (({L} & 0x8000) == (_bcv & 0x8000)) && ((_bcv & 0x8000) != (_bcd & 0x8000)) ? 1 : 0;",
+                f"cpu_set_flag_V((({L} & 0x8000) == (_bcv & 0x8000)) && ((_bcv & 0x8000) != (_bcd & 0x8000)) ? 1 : 0);",
                 "if (_bcd < 0x10000) _bcd -= 0x6000;",
-                "cpu->_flag_C = (_bcd > 0xffff) ? 1 : 0;",
+                "cpu_set_flag_C((_bcd > 0xffff) ? 1 : 0);",
                 f"{out_v} = (uint16)_bcd;",
             ]
     lines += ["  " + s for s in bcd]
     lines.append("} else {")
     if not is_sub:
         bin_lines = [
-            f"uint32 {tname} = (uint32){L} + (uint32){R} + cpu->_flag_C;",
+            f"uint32 {tname} = (uint32){L} + (uint32){R} + cpu_flag_C();",
             f"{out_v} = ({ct}){tname};",
             widths.set_carry_from_overflow(tname, width, "add"),
             widths.set_v_adc(L, R, out_v, width),
         ]
     else:
         bin_lines = [
-            f"uint32 {tname} = (uint32){L} - (uint32){R} - (1 - cpu->_flag_C);",
+            f"uint32 {tname} = (uint32){L} - (uint32){R} - (1 - cpu_flag_C());",
             f"{out_v} = ({ct}){tname};",
             widths.set_carry_from_overflow(tname, width, "sub"),
             widths.set_v_sbc(L, R, out_v, width),
@@ -816,7 +817,7 @@ def _emit_alu(op: Alu) -> List[str]:
     same C function don't conflict on `_t`.
 
     Width contract — see `widths.py` (canonical width-literal home):
-    ReadReg always emits a uint16 read of cpu->A/X/Y, so width=1 ALU
+    ReadReg always emits a uint16 read of cpu_A()/X/Y, so width=1 ALU
     ops MUST mask both operands via `widths.masked` before computing
     carry/borrow/sign. Otherwise the high byte (B-register for A, or
     stale hw-zero for X/Y) leaks into the result.
@@ -853,18 +854,13 @@ def _emit_alu(op: Alu) -> List[str]:
         lines.append(
             f"uint32 {tname} = (uint32){lhs_m} - (uint32){rhs_m};"
         )
-        lines.append(f"cpu->_flag_C = ({lhs_m} >= {rhs_m}) ? 1 : 0;")
-        # CMP doesn't update cpu->P here either — historical
-        # behavior matched _emit_shift; both now route through helpers.
-        lines.extend(widths.set_nz_no_p(f"({widths.ctype(op.width)}){tname}", op.width))
+        lines.append(f"cpu_set_flag_C(({lhs_m} >= {rhs_m}) ? 1 : 0);")
+        lines.extend(widths.set_nz(f"({widths.ctype(op.width)}){tname}", op.width))
         return lines
 
     if op.out is not None:
-        # Result is already in width-typed _v(op.out), so set N/Z from
-        # it. Skip cpu->P update for ALU (preserves historical
-        # behavior; SEP/REP at next mode boundary will resync via
-        # cpu_mirrors_to_p as fixed in 44c96a7).
-        lines.extend(widths.set_nz_no_p(_v(op.out), op.width))
+        # Result is already in width-typed _v(op.out), so set N/Z from it.
+        lines.extend(widths.set_nz(_v(op.out), op.width))
     return lines
 
 
@@ -880,25 +876,25 @@ def _emit_shift(op: Shift) -> List[str]:
         return [
             f"{out_t} {out_v} = ({out_t})({src_m} << 1);",
             widths.set_carry_from_bit(src_m, sign),
-        ] + widths.set_nz_no_p(out_v, op.width)
+        ] + widths.set_nz(out_v, op.width)
     if op.op == ShiftOp.LSR:
         return [
             f"{out_t} {out_v} = ({out_t})({src_m} >> 1);",
             widths.set_carry_from_bit(src_m, "1"),
-        ] + widths.set_nz_no_p(out_v, op.width)
+        ] + widths.set_nz(out_v, op.width)
     if op.op == ShiftOp.ROL:
         return [
             f"{out_t} {out_v} = "
-            f"({out_t})(({src_m} << 1) | cpu->_flag_C);",
+            f"({out_t})(({src_m} << 1) | cpu_flag_C());",
             widths.set_carry_from_bit(src_m, sign),
-        ] + widths.set_nz_no_p(out_v, op.width)
+        ] + widths.set_nz(out_v, op.width)
     if op.op == ShiftOp.ROR:
         return [
             f"{out_t} {out_v} = "
             f"({out_t})(({src_m} >> 1) | "
-            f"((uint{op.width*8})cpu->_flag_C << {op.width * 8 - 1}));",
+            f"((uint{op.width*8})cpu_flag_C() << {op.width * 8 - 1}));",
             widths.set_carry_from_bit(src_m, "1"),
-        ] + widths.set_nz_no_p(out_v, op.width)
+        ] + widths.set_nz(out_v, op.width)
     raise ValueError(f"unhandled Shift op {op.op}")
 
 
@@ -918,29 +914,29 @@ def _emit_increg(op: IncReg) -> List[str]:
     # data. Fixed 2026-04-30.
     if op.reg == Reg.A:
         # m=1: 8-bit INC, preserve B (high byte). m=0: 16-bit INC.
-        lines = [f"if (cpu->m_flag) {{",
+        lines = [f"if (cpu_m_flag()) {{",
                  f"  uint8 _lo8 = ({widths.low_byte(field)}) + ({delta});",
-                 f"  {field} = {widths.preserve_high(field, '_lo8')};"]
-        lines.extend(f"  {s}" for s in widths.set_nz_no_p("_lo8", 1))
+                 "  " + emitter_helpers.assign(field, widths.preserve_high(field, '_lo8'))]
+        lines.extend(f"  {s}" for s in widths.set_nz("_lo8", 1))
         lines.append("} else {")
-        lines.append(f"  {field} = (uint16)(({field}) + ({delta}));")
-        lines.extend(f"  {s}" for s in widths.set_nz_no_p(field, 2))
+        lines.append("  " + emitter_helpers.assign(field, f"(uint16)(({field}) + ({delta}))"))
+        lines.extend(f"  {s}" for s in widths.set_nz(field, 2))
         lines.append("}")
         return lines
     if op.reg in (Reg.X, Reg.Y):
         # x=1: 8-bit INC, ZERO high (hw contract). x=0: 16-bit INC.
-        lines = [f"if (cpu->x_flag) {{",
+        lines = [f"if (cpu_x_flag()) {{",
                  f"  uint8 _lo8 = ({widths.low_byte(field)}) + ({delta});",
-                 f"  {field} = {widths.zero_extend_lo('_lo8')};"
-                 f"  /* x=1 zeros high byte (hw contract) */"]
-        lines.extend(f"  {s}" for s in widths.set_nz_no_p("_lo8", 1))
+                 "  " + emitter_helpers.assign(field, widths.zero_extend_lo('_lo8'))
+                 + "  /* x=1 zeros high byte (hw contract) */"]
+        lines.extend(f"  {s}" for s in widths.set_nz("_lo8", 1))
         lines.append("} else {")
-        lines.append(f"  {field} = (uint16)(({field}) + ({delta}));")
-        lines.extend(f"  {s}" for s in widths.set_nz_no_p(field, 2))
+        lines.append("  " + emitter_helpers.assign(field, f"(uint16)(({field}) + ({delta}))"))
+        lines.extend(f"  {s}" for s in widths.set_nz(field, 2))
         lines.append("}")
         return lines
     # Other registers (D, S) — always 16-bit native.
-    return [f"{field} = ({field}) + ({delta});"] + widths.set_nz_no_p(field, 2)
+    return [emitter_helpers.assign(field, f"({field}) + ({delta})")] + widths.set_nz(field, 2)
 
 
 def _emit_incmem(op: IncMem) -> List[str]:
@@ -956,7 +952,7 @@ def _emit_incmem(op: IncMem) -> List[str]:
         f"  _im = ({ctype})(_im {delta});",
         f"  {widths.write_fn(op.width)}(cpu, {bank}, {addr}, _im);",
     ]
-    lines.extend(f"  {s}" for s in widths.set_nz_no_p("_im", op.width))
+    lines.extend(f"  {s}" for s in widths.set_nz("_im", op.width))
     lines.append("}")
     return lines
 
@@ -968,22 +964,21 @@ def _emit_bittest(op: BitTest) -> List[str]:
     sign = widths.sign_bit(op.width)
     overflow = widths.overflow_bit(op.width)
     ctype = widths.ctype(op.width)
-    a_m = widths.masked("cpu->A", op.width)
+    a_m = widths.masked("cpu_A()", op.width)
     operand_m = widths.masked(_v(op.operand), op.width)
     if getattr(op, "imm", False):
         # BIT #imm ($89): immediate form sets ONLY Z (N/V unchanged).
         return [
             "{",
             f"  {ctype} _bt = ({ctype})({a_m} & {operand_m});",
-            f"  cpu->_flag_Z = (_bt == 0) ? 1 : 0;",
+            f"  cpu_set_flag_Z((_bt == 0) ? 1 : 0);",
             "}",
         ]
     return [
         "{",
         f"  {ctype} _bt = ({ctype})({a_m} & {operand_m});",
-        f"  cpu->_flag_Z = (_bt == 0) ? 1 : 0;",
-        f"  cpu->_flag_N = (({operand_m} & {sign}) != 0) ? 1 : 0;",
-        f"  cpu->_flag_V = (({operand_m} & {overflow}) != 0) ? 1 : 0;",
+        f"  cpu_set_flags_nz((({operand_m} & {sign}) != 0) ? 1 : 0, (_bt == 0) ? 1 : 0);",
+        f"  cpu_set_flag_V((({operand_m} & {overflow}) != 0) ? 1 : 0);",
         "}",
     ]
 
@@ -994,8 +989,8 @@ def _emit_bitsetmem(op: BitSetMem) -> List[str]:
     return [
         "{",
         f"  {ctype} _m = {widths.read_fn(op.width)}(cpu, {bank}, {addr});",
-        f"  cpu->_flag_Z = ((_m & cpu->A) == 0) ? 1 : 0;",
-        f"  {widths.write_fn(op.width)}(cpu, {bank}, {addr}, ({ctype})(_m | cpu->A));",
+        f"  cpu_set_flag_Z(((_m & cpu_A()) == 0) ? 1 : 0);",
+        f"  {widths.write_fn(op.width)}(cpu, {bank}, {addr}, _m | cpu_A());",
         "}",
     ]
 
@@ -1006,55 +1001,41 @@ def _emit_bitclearmem(op: BitClearMem) -> List[str]:
     return [
         "{",
         f"  {ctype} _m = {widths.read_fn(op.width)}(cpu, {bank}, {addr});",
-        f"  cpu->_flag_Z = ((_m & cpu->A) == 0) ? 1 : 0;",
-        f"  {widths.write_fn(op.width)}(cpu, {bank}, {addr}, ({ctype})(_m & ~cpu->A));",
+        f"  cpu_set_flag_Z(((_m & cpu_A()) == 0) ? 1 : 0);",
+        f"  {widths.write_fn(op.width)}(cpu, {bank}, {addr}, _m & ~cpu_A());",
         "}",
     ]
 
 
 def _emit_setflag(op: SetFlag) -> List[str]:
-    # Update both the per-flag mirror and the canonical cpu->P bit,
-    # so subsequent PHP / direct cpu->P reads see a consistent byte.
-    flag_to_p_mask = {
-        Reg.C: "0x01", Reg.ZF: "0x02", Reg.I: "0x04", Reg.DF: "0x08",
-        Reg.XF: "0x10", Reg.M: "0x20", Reg.V: "0x40", Reg.N: "0x80",
-    }
-    mask = flag_to_p_mask.get(op.flag)
-    lines = [f"{_reg(op.flag)} = {op.value};"]
-    if mask is not None:
-        if op.value:
-            lines.append(f"cpu->P = (uint8)(cpu->P | {mask});")
-        else:
-            lines.append(f"cpu->P = (uint8)(cpu->P & ~{mask});")
-    return lines
+    # Each flag has its own home (cpu_regs.h); P is assembled when read.
+    return [emitter_helpers.assign(_reg(op.flag), str(op.value))]
 
 
 def _emit_setnz(op) -> List[str]:
-    """Update N/Z mirrors and cpu->P bits based on op.src's bits."""
+    """N and Z from op.src (the last result)."""
     return widths.set_nz(widths.masked(_v(op.src), op.width), op.width)
 
 
 def _emit_repflags(op: RepFlags) -> List[str]:
-    # mirrors_to_p BEFORE modifying P (44c96a7) — see emitter_helpers.
     return ["{"] + [f"  {s}" for s in
-                    emitter_helpers.modify_p_via_mirrors(op.mask, "rep")] + ["}"]
+                    emitter_helpers.modify_p(op.mask, "rep")] + ["}"]
 
 
 def _emit_sepflags(op: SepFlags) -> List[str]:
     return ["{"] + [f"  {s}" for s in
-                    emitter_helpers.modify_p_via_mirrors(op.mask, "sep")] + ["}"]
+                    emitter_helpers.modify_p(op.mask, "sep")] + ["}"]
 
 
 def _emit_xce(op: XCE) -> List[str]:
     return [
         "{",
-        "  uint8 _old_p = cpu->P;",
-        "  uint8 _t = cpu->emulation;",
-        "  cpu->emulation = cpu->_flag_C;",
-        "  cpu->_flag_C = _t;",
-        "  if (cpu->emulation) { cpu->m_flag = 1; cpu->x_flag = 1; cpu->X &= 0xFFu; cpu->Y &= 0xFFu;",
-        "                        cpu_mirrors_to_p(cpu); }",
-        "  cpu_trace_px_record(cpu, 0, 7 /*XCE*/, _old_p, cpu->P);",
+        "  uint8 _old_p = cpu_P();",
+        "  uint8 _t = cpu_emulation();",
+        "  cpu_set_emulation(cpu_flag_C());",
+        "  cpu_set_flag_C(_t);",
+        "  if (cpu_emulation()) { cpu_set_m_flag(1); cpu_set_x_flag(1); cpu_set_X(cpu_X() & (0xFFu)); cpu_set_Y(cpu_Y() & (0xFFu)); }",
+        "  cpu_trace_px_record(cpu, 0, 7 /*XCE*/, _old_p, cpu_P());",
         "}",
     ]
 
@@ -1063,7 +1044,7 @@ def _emit_xba(op: XBA) -> List[str]:
     """XBA: exchange the high and low bytes of the 16-bit accumulator.
     Always 8-bit byte swap regardless of m_flag.
 
-    Operates ENTIRELY on cpu->A — there is no separate B shadow field
+    Operates ENTIRELY on cpu_A() — there is no separate B shadow field
     to keep in sync. The byte the 65816 calls "B" is just the high byte
     of A; it changes whenever any operation mutates A's high half (LDA
     in m=0, TCD/TDC pair manipulation, etc.). A separate `cpu->B` shadow
@@ -1078,10 +1059,9 @@ def _emit_xba(op: XBA) -> List[str]:
     """
     return [
         "{",
-        "  uint16 _old = cpu->A;",
-        "  cpu->A = (uint16)(((_old & 0xFF) << 8) | ((_old >> 8) & 0xFF));",
-        "  cpu->_flag_Z = ((cpu->A & 0xFF) == 0) ? 1 : 0;",
-        "  cpu->_flag_N = ((cpu->A & 0x80) != 0) ? 1 : 0;",
+        "  uint16 _old = cpu_A();",
+        "  cpu_set_A((uint16)(((_old & 0xFF) << 8) | ((_old >> 8) & 0xFF)));",
+        "  cpu_set_nz8(cpu_A());",
         "}",
     ]
 
@@ -1093,19 +1073,18 @@ def _emit_pushreg(op: PushReg) -> List[str]:
     if op.reg == Reg.P:
         # PHP also records the P-mutation ring snapshot.
         return [
-            "cpu_mirrors_to_p(cpu);",
             *emitter_helpers.stack_op_traced(
                 "CPU_STACK_OP_PHP", -1,
                 emitter_helpers.push_byte(f"(uint8)({field})")),
-            "cpu_trace_event(cpu, 0, CPU_TR_PHP, cpu->P, 0);",
-            "cpu_trace_px_record(cpu, 0, 4 /*PHP*/, cpu->P, cpu->P);",
+            "cpu_trace_event(cpu, 0, CPU_TR_PHP, cpu_P(), 0);",
+            "cpu_trace_px_record(cpu, 0, 4 /*PHP*/, cpu_P(), cpu_P());",
         ]
     if op.reg == Reg.DB:
         return emitter_helpers.stack_op_traced(
             "CPU_STACK_OP_PHB", -1,
             emitter_helpers.push_byte(f"(uint8)({field})")
         ) + [
-            "cpu_trace_event(cpu, 0, CPU_TR_PHB, cpu->DB, cpu->DB);",
+            "cpu_trace_event(cpu, 0, CPU_TR_PHB, cpu_DB(), cpu_DB());",
         ]
     if op.reg == Reg.PB:
         # PHK pushes the program-bank K. Stale PB here is the suspected
@@ -1114,7 +1093,7 @@ def _emit_pushreg(op: PushReg) -> List[str]:
             "CPU_STACK_OP_PHK", -1,
             emitter_helpers.push_byte(f"(uint8)({field})")
         ) + [
-            "cpu_trace_event(cpu, 0, CPU_TR_PHK, cpu->PB, cpu->PB);",
+            "cpu_trace_event(cpu, 0, CPU_TR_PHK, cpu_PB(), cpu_PB());",
         ]
     if op.reg == Reg.D:
         return emitter_helpers.stack_op_traced(
@@ -1132,20 +1111,20 @@ def _emit_pushreg(op: PushReg) -> List[str]:
     if op.reg == Reg.A:
         if op.static_m == 1:
             return [
-                "{ uint16 _old_s = cpu->S;",
-                *(f"  {s}" for s in emitter_helpers.push_byte(widths.low_byte(field))),
+                "{ uint16 _old_s = cpu_S();",
+                *(f"  {s}" for s in emitter_helpers.push_byte(field)),
                 "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PHA, _old_s, -1); }",
             ]
         if op.static_m == 0:
             return [
-                "{ uint16 _old_s = cpu->S;",
+                "{ uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.push_word(field)),
                 "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PHA, _old_s, -2); }",
             ]
         return [
-            "{ uint16 _old_s = cpu->S;",
-            "  if (cpu->m_flag) {",
-            *(f"    {s}" for s in emitter_helpers.push_byte(widths.low_byte(field))),
+            "{ uint16 _old_s = cpu_S();",
+            "  if (cpu_m_flag()) {",
+            *(f"    {s}" for s in emitter_helpers.push_byte(field)),
             "    cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PHA, _old_s, -1);",
             "  } else {",
             *(f"    {s}" for s in emitter_helpers.push_word(field)),
@@ -1156,20 +1135,20 @@ def _emit_pushreg(op: PushReg) -> List[str]:
         op_id = "CPU_STACK_OP_PHX" if op.reg == Reg.X else "CPU_STACK_OP_PHY"
         if op.static_x == 1:
             return [
-                "{ uint16 _old_s = cpu->S;",
-                *(f"  {s}" for s in emitter_helpers.push_byte(widths.low_byte(field))),
+                "{ uint16 _old_s = cpu_S();",
+                *(f"  {s}" for s in emitter_helpers.push_byte(field)),
                 f"  cpu_trace_stack_op(cpu, 0, {op_id}, _old_s, -1); }}",
             ]
         if op.static_x == 0:
             return [
-                "{ uint16 _old_s = cpu->S;",
+                "{ uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.push_word(field)),
                 f"  cpu_trace_stack_op(cpu, 0, {op_id}, _old_s, -2); }}",
             ]
         return [
-            "{ uint16 _old_s = cpu->S;",
-            "  if (cpu->x_flag) {",
-            *(f"    {s}" for s in emitter_helpers.push_byte(widths.low_byte(field))),
+            "{ uint16 _old_s = cpu_S();",
+            "  if (cpu_x_flag()) {",
+            *(f"    {s}" for s in emitter_helpers.push_byte(field)),
             f"    cpu_trace_stack_op(cpu, 0, {op_id}, _old_s, -1);",
             "  } else {",
             *(f"    {s}" for s in emitter_helpers.push_word(field)),
@@ -1182,36 +1161,32 @@ def _emit_pushreg(op: PushReg) -> List[str]:
 def _emit_pullreg(op: PullReg) -> List[str]:
     field = _reg(op.reg)
     if op.reg == Reg.P:
-        return ["{ uint8 _old_p = cpu->P; uint16 _old_s = cpu->S;",
+        return ["{ uint8 _old_p = cpu_P(); uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.pop_byte_assign(field)),
-                "  cpu_p_to_mirrors(cpu);",
                 "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PLP, _old_s, +1);",
-                "  cpu_trace_event(cpu, 0, CPU_TR_PLP, _old_p, cpu->P);",
-                "  cpu_trace_px_record(cpu, 0, 2 /*PLP*/, _old_p, cpu->P); }"]
+                "  cpu_trace_event(cpu, 0, CPU_TR_PLP, _old_p, cpu_P());",
+                "  cpu_trace_px_record(cpu, 0, 2 /*PLP*/, _old_p, cpu_P()); }"]
     if op.reg == Reg.DB:
         # PLB sets N/Z from popped value.
         trace_pc = _trace_pc_arg()
-        return ["{ uint8 _old_db = cpu->DB; uint16 _old_s = cpu->S;",
+        return ["{ uint8 _old_db = cpu_DB(); uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.pop_byte_assign(field)),
                 *(f"  {s}" for s in widths.set_nz(field, 1)),
                 "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PLB, _old_s, +1);",
-                f"  cpu_trace_db_change(cpu, {trace_pc}, _old_db, cpu->DB, CPU_TR_PLB); }}"]
+                f"  cpu_trace_db_change(cpu, {trace_pc}, _old_db, cpu_DB(), CPU_TR_PLB); }}"]
     if op.reg == Reg.PB:
         # PLK doesn't exist on the 65816 but IR routes any PullReg(PB) here.
         trace_pc = _trace_pc_arg()
-        return ["{ uint8 _old_pb = cpu->PB; uint16 _old_s = cpu->S;",
+        return ["{ uint8 _old_pb = cpu_PB(); uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.pop_byte_assign(field)),
                 *(f"  {s}" for s in widths.set_nz(field, 1)),
                 "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PLB, _old_s, +1);",
-                f"  cpu_trace_pb_change(cpu, {trace_pc}, _old_pb, cpu->PB, CPU_TR_PB_WRITE); }}"]
+                f"  cpu_trace_pb_change(cpu, {trace_pc}, _old_pb, cpu_PB(), CPU_TR_PB_WRITE); }}"]
     if op.reg == Reg.D:
         # PLD: 16-bit, sets N/Z from popped 16-bit value.
         return emitter_helpers.stack_op_traced(
             "CPU_STACK_OP_PLD", +2,
             emitter_helpers.pop_word_assign(field) + widths.set_nz(field, 2))
-    # Final cpu->P sync line — both A and X/Y end with the same packed-flag update.
-    p_sync = ("cpu->P = (uint8)((cpu->P & ~0x82) | "
-              "(cpu->_flag_Z ? 0x02 : 0) | (cpu->_flag_N ? 0x80 : 0));")
     if op.reg == Reg.A:
         # PLA: width follows M. Preserve B (high byte) in m=1.
         # Prefer decoder static `op.static_m` over runtime cpu->m_flag
@@ -1219,33 +1194,33 @@ def _emit_pullreg(op: PullReg) -> List[str]:
         # balanced against caller-side flag drift.
         if op.static_m == 1:
             return [
-                "{ uint16 _old_s = cpu->S;",
+                "{ uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.pop_byte_assign("uint8 _v")),
-                f"  {field} = {widths.preserve_high(field, '_v')};",
-                *(f"  {s}" for s in widths.set_nz_no_p("_v", 1)),
+                "  " + emitter_helpers.assign(field, widths.preserve_high(field, '_v')),
+                *(f"  {s}" for s in widths.set_nz("_v", 1)),
                 "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PLA, _old_s, +1);",
-                f"  {p_sync} }}",
+                "}",
             ]
         if op.static_m == 0:
             return [
-                "{ uint16 _old_s = cpu->S;",
+                "{ uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.pop_word_assign(field)),
-                *(f"  {s}" for s in widths.set_nz_no_p(field, 2)),
+                *(f"  {s}" for s in widths.set_nz(field, 2)),
                 "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PLA, _old_s, +2);",
-                f"  {p_sync} }}",
+                "}",
             ]
-        lines = ["{ uint16 _old_s = cpu->S;",
-                 "  if (cpu->m_flag) {",
+        lines = ["{ uint16 _old_s = cpu_S();",
+                 "  if (cpu_m_flag()) {",
                  *(f"    {s}" for s in emitter_helpers.pop_byte_assign("uint8 _v")),
-                 f"    {field} = {widths.preserve_high(field, '_v')};",
-                 *(f"    {s}" for s in widths.set_nz_no_p("_v", 1)),
+                 "    " + emitter_helpers.assign(field, widths.preserve_high(field, '_v')),
+                 *(f"    {s}" for s in widths.set_nz("_v", 1)),
                  "    cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PLA, _old_s, +1);",
                  "  } else {",
                  *(f"    {s}" for s in emitter_helpers.pop_word_assign(field)),
-                 *(f"    {s}" for s in widths.set_nz_no_p(field, 2)),
+                 *(f"    {s}" for s in widths.set_nz(field, 2)),
                  "    cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PLA, _old_s, +2);",
                  "  }",
-                 f"  {p_sync} }}"]
+                 "}"]
         return lines
     if op.reg in (Reg.X, Reg.Y):
         op_id = "CPU_STACK_OP_PLX" if op.reg == Reg.X else "CPU_STACK_OP_PLY"
@@ -1255,35 +1230,35 @@ def _emit_pullreg(op: PullReg) -> List[str]:
         # bracket them with internal REP/SEP idioms.
         if op.static_x == 1:
             return [
-                "{ uint16 _old_s = cpu->S;",
+                "{ uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.pop_byte_assign("uint8 _v")),
-                f"  {field} = {widths.zero_extend_lo('_v')};"
-                f"  /* x=1 zeros high byte (hw contract) */",
-                *(f"  {s}" for s in widths.set_nz_no_p("_v", 1)),
+                "  " + emitter_helpers.assign(field, widths.zero_extend_lo('_v'))
+                + "  /* x=1 zeros high byte (hw contract) */",
+                *(f"  {s}" for s in widths.set_nz("_v", 1)),
                 f"  cpu_trace_stack_op(cpu, 0, {op_id}, _old_s, +1);",
-                f"  {p_sync} }}",
+                "}",
             ]
         if op.static_x == 0:
             return [
-                "{ uint16 _old_s = cpu->S;",
+                "{ uint16 _old_s = cpu_S();",
                 *(f"  {s}" for s in emitter_helpers.pop_word_assign(field)),
-                *(f"  {s}" for s in widths.set_nz_no_p(field, 2)),
+                *(f"  {s}" for s in widths.set_nz(field, 2)),
                 f"  cpu_trace_stack_op(cpu, 0, {op_id}, _old_s, +2);",
-                f"  {p_sync} }}",
+                "}",
             ]
-        lines = ["{ uint16 _old_s = cpu->S;",
-                 "  if (cpu->x_flag) {",
+        lines = ["{ uint16 _old_s = cpu_S();",
+                 "  if (cpu_x_flag()) {",
                  *(f"    {s}" for s in emitter_helpers.pop_byte_assign("uint8 _v")),
-                 f"    {field} = {widths.zero_extend_lo('_v')};"
-                 f"  /* x=1 zeros high byte (hw contract) */",
-                 *(f"    {s}" for s in widths.set_nz_no_p("_v", 1)),
+                 "    " + emitter_helpers.assign(field, widths.zero_extend_lo('_v'))
+                 + "  /* x=1 zeros high byte (hw contract) */",
+                 *(f"    {s}" for s in widths.set_nz("_v", 1)),
                  f"    cpu_trace_stack_op(cpu, 0, {op_id}, _old_s, +1);",
                  "  } else {",
                  *(f"    {s}" for s in emitter_helpers.pop_word_assign(field)),
-                 *(f"    {s}" for s in widths.set_nz_no_p(field, 2)),
+                 *(f"    {s}" for s in widths.set_nz(field, 2)),
                  f"    cpu_trace_stack_op(cpu, 0, {op_id}, _old_s, +2);",
                  "  }",
-                 f"  {p_sync} }}"]
+                 "}"]
         return lines
     return [f"/* TODO PullReg({op.reg}) */"]
 
@@ -1300,47 +1275,44 @@ def _emit_transfer(op: Transfer) -> List[str]:
     # bits. v1 emit didn't distinguish. Trace S changes for hunt-the-bug.
     if op.dst == Reg.S:
         return [
-            "{ uint16 _old_s = cpu->S;",
-            f"  {dst} = {src};",
+            "{ uint16 _old_s = cpu_S();",
+            "  " + emitter_helpers.assign(dst, src),
             "  /* trace_event uses extra0/extra1 for old/new S high bytes */",
             "  cpu_trace_event(cpu, 0, CPU_TR_DB_WRITE,",
-            "                  (uint8)(_old_s >> 8), cpu->S); }",
+            "                  (uint8)(_old_s >> 8), cpu_S()); }",
         ]
     # TDC (D->A) / TSC (S->A): the C-register transfers are ALWAYS 16-bit,
     # independent of the M flag (unlike TXA/TYA). Both set N/Z on the 16-bit
     # value. (TCD/TCS, the A->D/S direction, already go 16-bit via dst==D/S.)
     if op.dst == Reg.A and op.src in (Reg.D, Reg.S):
-        return [f"{dst} = (uint16)({src});"] + widths.set_nz(dst, 2)
+        return [emitter_helpers.assign(dst, f"(uint16)({src})")] + widths.set_nz(dst, 2)
     # Determine destination width from controlling flag.
     if op.dst == Reg.A:
-        flag = "cpu->m_flag"
+        flag = "cpu_m_flag()"
     elif op.dst in (Reg.X, Reg.Y):
-        flag = "cpu->x_flag"
+        flag = "cpu_x_flag()"
     elif op.dst == Reg.D or op.dst == Reg.S:
         flag = None  # always 16-bit
     else:
         flag = None
     if flag is None:
         # Full-width transfer (D, etc.)
-        return [f"{dst} = {src};"] + widths.set_nz(dst, 2)
+        return [emitter_helpers.assign(dst, src)] + widths.set_nz(dst, 2)
     # X/Y dest in x=1 zero-extends (high byte hardware-zero); A dest in
     # m=1 preserves high byte (= B register). See _emit_writereg comment
     # for the LoadStripeImage failure that motivated this. 2026-04-30.
     if op.dst in (Reg.X, Reg.Y):
-        dst_8bit = f"{dst} = {widths.zero_extend_lo('_v')};  /* x=1 zeros high byte (hw contract) */"
+        dst_8bit = emitter_helpers.assign(dst, widths.zero_extend_lo('_v')) + "  /* x=1 zeros high byte (hw contract) */"
     else:
-        dst_8bit = f"{dst} = {widths.preserve_high(dst, '_v')};"
+        dst_8bit = emitter_helpers.assign(dst, widths.preserve_high(dst, '_v'))
     lines = [f"if ({flag}) {{",
              f"  uint8 _v = {widths.low_byte(src)};",
              f"  {dst_8bit}"]
-    lines.extend(f"  {s}" for s in widths.set_nz_no_p("_v", 1))
+    lines.extend(f"  {s}" for s in widths.set_nz("_v", 1))
     lines.append("} else {")
-    lines.append(f"  {dst} = (uint16)({src});")
-    lines.extend(f"  {s}" for s in widths.set_nz_no_p(dst, 2))
+    lines.append("  " + emitter_helpers.assign(dst, f"(uint16)({src})"))
+    lines.extend(f"  {s}" for s in widths.set_nz(dst, 2))
     lines.append("}")
-    # Final cpu->P sync after both branches.
-    lines.append("cpu->P = (uint8)((cpu->P & ~0x82) | "
-                 "(cpu->_flag_Z ? 0x02 : 0) | (cpu->_flag_N ? 0x80 : 0));")
     return lines
 
 
@@ -1407,23 +1379,23 @@ def _live_dispatch_target_expr(insn) -> Optional[str]:
         if is_long:
             return (f"(((uint32)cpu_read8(cpu, 0x00, (uint16)0x{(ptr + 2) & 0xFFFF:04x}) << 16) "
                     f"| (uint32)cpu_read16(cpu, 0x00, (uint16)0x{ptr:04x}))")
-        return (f"(((uint32)cpu->PB << 16) "
+        return (f"(((uint32)cpu_PB() << 16) "
                 f"| (uint32)cpu_read16(cpu, 0x00, (uint16)0x{ptr:04x}))")
     idx_reg = getattr(insn, 'dispatch_idx_reg', 'X')
     idx_field = 'Y' if idx_reg == 'Y' else 'X'
-    offset = f"(uint16)(0x{ptr:04x} + (cpu->{idx_field} & 0xFFFF))"
+    offset = f"(uint16)(0x{ptr:04x} + (cpu_{idx_field}() & 0xFFFF))"
     if is_long:
-        return (f"(((uint32)cpu_read8(cpu, cpu->PB, (uint16)({offset} + 2)) << 16) "
-                f"| (uint32)cpu_read16(cpu, cpu->PB, {offset}))")
-    return (f"(((uint32)cpu->PB << 16) "
-            f"| (uint32)cpu_read16(cpu, cpu->PB, {offset}))")
+        return (f"(((uint32)cpu_read8(cpu, cpu_PB(), (uint16)({offset} + 2)) << 16) "
+                f"| (uint32)cpu_read16(cpu, cpu_PB(), {offset}))")
+    return (f"(((uint32)cpu_PB() << 16) "
+            f"| (uint32)cpu_read16(cpu, cpu_PB(), {offset}))")
 
 
 def _transfer_target_expr(pc24: int, long: bool) -> str:
     """Short transfers keep PBR even when their C body belongs to a mirror."""
     if long:
         return f"0x{pc24 & 0xFFFFFF:06x}u"
-    return f"(((uint32)cpu->PB << 16) | 0x{pc24 & 0xFFFF:04x}u)"
+    return f"(((uint32)cpu_PB() << 16) | 0x{pc24 & 0xFFFF:04x}u)"
 
 
 def _emit_indirect_dispatch(insn) -> List[str]:
@@ -1525,9 +1497,9 @@ def _emit_indirect_dispatch(insn) -> List[str]:
     # tail transfer.
     if is_jsr:
         _iret16 = (site_pc24 + 2) & 0xFFFF  # JSR (abs,X) is 3 bytes; push return-1
-        lines.append(f"  cpu_write8(cpu, 0x00, cpu->S, 0x{(_iret16 >> 8) & 0xFF:02x}); cpu->S = (uint16)(cpu->S - 1);")
-        lines.append(f"  cpu_write8(cpu, 0x00, cpu->S, 0x{_iret16 & 0xFF:02x}); cpu->S = (uint16)(cpu->S - 1);")
-        lines.append("  cpu->host_return_valid = 2;  /* indirect JSR call, 2-byte frame */")
+        lines.append(f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{(_iret16 >> 8) & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));")
+        lines.append(f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{_iret16 & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));")
+        lines.append("  _call_hrv = 2;  /* indirect JSR call, 2-byte frame */")
     elif is_call:
         # PEA already pushed the return frame; enter the handler as a paired
         # host call so its balanced RTS host-returns here (and pops the PEA'd
@@ -1535,11 +1507,11 @@ def _emit_indirect_dispatch(insn) -> List[str]:
         # an immediately preceding PHK byte which the handler's RTL consumes
         # along with PEA's two-byte PC.
         lines.append(
-            f"  cpu->host_return_valid = {call_frame_size};  "
+            f"  _call_hrv = {call_frame_size};  "
             f"/* {'PHK+PEA+JML' if kind == 'long' else 'PEA+JMP'} indirect call, "
             f"{call_frame_size}-byte frame */")
     else:
-        lines.append("  cpu->host_return_valid = _hrv;  /* JMP/JML indirect tail dispatch */")
+        lines.append("  _call_hrv = _hrv;  /* JMP/JML indirect tail dispatch */")
     # Index source: X or Y register. For JMP/JSR (abs,X)-style dispatch
     # (table_bases empty — the dispatch consumes the operand directly as
     # `(table, X)`), the asm shifts the entry index up by the entry size
@@ -1565,11 +1537,11 @@ def _emit_indirect_dispatch(insn) -> List[str]:
         if getattr(insn, 'dispatch_stack_pointer', False):
             lines.append(
                 f"  uint16 _target = (uint16)(cpu_read16(cpu, 0x00, "
-                f"(uint16)(cpu->D + 0x{ptr:04x})) + 1u);"
+                f"(uint16)(cpu_D() + 0x{ptr:04x})) + 1u);"
                 "  /* PEI(dp); RTS consumes target-1 as an internal goto */")
         else:
             lines.append(
-                f"  uint16 _target = cpu_read16(cpu, cpu->PB, (uint16)0x{ptr:04x});"
+                f"  uint16 _target = cpu_read16(cpu, cpu_PB(), (uint16)0x{ptr:04x});"
                 "  /* absolute indirect dispatch: switch on the loaded pointer */")
         lines.append("  switch (_target) {")
         seen_cases = set()
@@ -1596,10 +1568,10 @@ def _emit_indirect_dispatch(insn) -> List[str]:
                 for em_v, ex_v in valid_variant_list(tgt_addr):
                     _UNRESOLVED_CALL_TARGETS.add((tgt_addr, em_v, ex_v))
                 lines.append(f"    case 0x{local_pc:04x}: {{  /* HLE boundary */")
-                lines.append("      cpu->host_return_valid = _hrv;")
+                lines.append("      _call_hrv = _hrv;")
                 lines.append("      RecompReturn _r;")
                 lines.append(
-                    "      switch (((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1)) {")
+                    "      switch (cpu_mx()) {")
                 lines += variant_dispatch_case_lines(
                     tgt_addr, base_name, indent="        ",
                     pre_call=["cpu_tailcall_inherit_return_context(_entry_s, _hrv);"],
@@ -1621,7 +1593,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
         # fallback, never worse than the drop). See docs/MULTI_TIER.md.
         lines.append(
             f"      return interp_tier_dispatch_tail(cpu, "
-            f"((uint32)cpu->PB << 16) | _target, "
+            f"((uint32)cpu_PB() << 16) | _target, "
             f"0x{site_pc24:06x}u, _entry_s, _hrv);")
         lines.append("  }")
         lines.append("}")
@@ -1640,7 +1612,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
         ptr = insn.operand & 0xFFFF
         if kind == 'long' and pointer_is_indexed:
             lines.append(
-                f"  uint16 _ptr = (uint16)(0x{ptr:04x} + (cpu->{idx_field} & 0xFFFF));"
+                f"  uint16 _ptr = (uint16)(0x{ptr:04x} + (cpu_{idx_field}() & 0xFFFF));"
                 "  /* long pointer descriptor selected at runtime */")
             lines.append(
                 "  uint16 _target_lo = cpu_read16(cpu, 0x00, _ptr);")
@@ -1660,19 +1632,19 @@ def _emit_indirect_dispatch(insn) -> List[str]:
             )
         elif pointer_is_indexed:
             lines.append(
-                f"  uint16 _ptr = (uint16)(0x{ptr:04x} + (cpu->{idx_field} & 0xFFFF));"
+                f"  uint16 _ptr = (uint16)(0x{ptr:04x} + (cpu_{idx_field}() & 0xFFFF));"
                 "  /* JSR (abs,X): X selects a runtime pointer descriptor */")
             lines.append(
-                "  uint16 _target = cpu_read16(cpu, cpu->PB, _ptr);"
+                "  uint16 _target = cpu_read16(cpu, cpu_PB(), _ptr);"
                 "  /* switch on the loaded pointer */")
         else:
             lines.append(
-                f"  uint16 _target = cpu_read16(cpu, cpu->PB, (uint16)0x{ptr:04x});"
+                f"  uint16 _target = cpu_read16(cpu, cpu_PB(), (uint16)0x{ptr:04x});"
                 "  /* absolute indirect dispatch: switch on the loaded pointer */"
             )
         if is_rts_stack_dispatch:
             lines.append("  {")
-            for stmt in emitter_helpers.modify_p_via_mirrors(0x30, "sep"):
+            for stmt in emitter_helpers.modify_p(0x30, "sep"):
                 lines.append(f"    {stmt}")
             lines.append("  }")
         lines.append("  switch (_target) {")
@@ -1722,7 +1694,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
                     _UNRESOLVED_CALL_TARGETS.add((tgt_addr, em_v, ex_v))
                 body = [
                     "RecompReturn _r;",
-                    "switch (((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1)) {",
+                    "switch (cpu_mx()) {",
                 ]
                 # A pointer-matched JMP/JML is still a true tail transfer.
                 # Its selected handler inherits the dispatcher's architectural
@@ -1776,7 +1748,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
                     # changes it to the selected target bank.
                     if kind == 'long':
                         lines.append(
-                            f"      cpu->PB = 0x{target_bank:02x};  "
+                            f"      cpu_set_PB(0x{target_bank:02x});  "
                             "/* long indirect tail transfer */")
                     for stmt in body:
                         lines.append(f"      {stmt}")
@@ -1796,7 +1768,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
             lines.append(
                 f"      (void)cpu_trace_dispatch_oob(cpu, 0x{site_pc24:06x}, _target);")
             lines.append(
-                f"      cpu->S = (uint16)(cpu->S + {miss_cleanup_size});  /* unpop unconsumed call frame */")
+                f"      cpu_set_S((uint16)(cpu_S() + {miss_cleanup_size}));  /* unpop unconsumed call frame */")
             lines.append("      break;")
         else:
             lines.append("    default: break;")
@@ -1816,7 +1788,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
             # dropping it; bail -> abandon-balanced fallback. docs/MULTI_TIER.md.
             fallback_target = (
                 "_target" if kind == 'long'
-                else "((uint32)cpu->PB << 16) | _target")
+                else "((uint32)cpu_PB() << 16) | _target")
             lines.append(
                 f"  return interp_tier_dispatch_tail(cpu, "
                 f"{fallback_target}, "
@@ -1825,7 +1797,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
         return lines
     if len(table_bases) >= 2:
         lines.append(
-            f"  uint16 _idx = (uint16)(cpu->{idx_field} & 0xFFFF);"
+            f"  uint16 _idx = (uint16)(cpu_{idx_field}() & 0xFFFF);"
             "  /* parallel byte tables: register already holds logical index */"
         )
     elif index_bias:
@@ -1838,7 +1810,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
         # interpreter path — which is what the hardware would have done with
         # whatever those bytes are.
         biased = widths.masked(
-            f"(uint16)(cpu->{idx_field} - {index_bias})", 2)
+            f"(uint16)(cpu_{idx_field}() - {index_bias})", 2)
         lines.append(
             f"  uint16 _idx = (uint16)({biased} / {entry_size});"
             f"  /* entry_size={entry_size} ({kind}); table starts {index_bias} "
@@ -1846,13 +1818,13 @@ def _emit_indirect_dispatch(insn) -> List[str]:
         )
     else:
         lines.append(
-            f"  uint16 _idx = (uint16)((cpu->{idx_field} & 0xFFFF) / {entry_size});"
+            f"  uint16 _idx = (uint16)((cpu_{idx_field}() & 0xFFFF) / {entry_size});"
             f"  /* entry_size={entry_size} ({kind}); ASL[*N] + TAX in asm => "
             f"{idx_field} is byte offset, divide back to logical index */"
         )
     if is_rts_stack_dispatch:
         lines.append("  {")
-        for stmt in emitter_helpers.modify_p_via_mirrors(0x30, "sep"):
+        for stmt in emitter_helpers.modify_p(0x30, "sep"):
             lines.append(f"    {stmt}")
         lines.append("  }")
     # An index outside the recovered target list is a coverage gap, not an
@@ -1871,7 +1843,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
                     f"  /* {reason}: run the live pointer on the interpreter tier */")
             else:
                 out.append(
-                    f"{indent}cpu->S = (uint16)(cpu->S + {miss_cleanup_size});"
+                    f"{indent}cpu_set_S((uint16)(cpu_S() + {miss_cleanup_size}));"
                     "  /* unpop unconsumed call frame */")
         else:
             if live_target:
@@ -1933,7 +1905,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
                     target_bank if kind == 'long' else None, name, trace_pc24=site_pc24)
                 for stmt in env:
                     if (not (is_jsr or is_call)
-                            and stmt.endswith(f"{name}(cpu);")):
+                            and stmt.endswith(f"{name}(cpu, _call_hrv);")):
                         lines.append(
                             "      cpu_tailcall_inherit_return_context(_entry_s, _hrv);")
                     lines.append(f"      {stmt}")
@@ -1952,7 +1924,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
                 _UNRESOLVED_CALL_TARGETS.add((tgt_addr, em_v, ex_v))
             body = [
                 "RecompReturn _r;",
-                "switch (((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1)) {",
+                "switch (cpu_mx()) {",
             ]
             # Tail-context inherit is for TRUE tail transfers only. A JSR
             # dispatch and a PEA+JMP ptr-call both enter the handler as a
@@ -1986,7 +1958,7 @@ def _emit_indirect_dispatch(insn) -> List[str]:
                 # architectural return frame.
                 if kind == 'long':
                     lines.append(
-                        f"      cpu->PB = 0x{target_bank:02x};  "
+                        f"      cpu_set_PB(0x{target_bank:02x});  "
                         "/* long indirect tail transfer */")
                 for stmt in body:
                     lines.append(f"      {stmt}")
@@ -2041,10 +2013,10 @@ def _emit_runtime_dispatch(insn) -> List[str]:
     return [
         f"{{ /* runtime indirect dispatch JSR (${base:04X},{idx_field}): "
         f"per-object WRAM function pointer, resolved + dispatched at run time */",
-        f"  uint16 _disp_ptr = cpu_read16(cpu, cpu->PB, "
-        f"(uint16)(0x{base:04x}u + (uint16)(cpu->{idx_field} & 0xFFFFu)));",
+        f"  uint16 _disp_ptr = cpu_read16(cpu, cpu_PB(), "
+        f"(uint16)(0x{base:04x}u + (uint16)(cpu_{idx_field}() & 0xFFFFu)));",
         f"  RecompReturn _disp_r = cpu_dispatch_call_pc(cpu, "
-        f"((uint32)cpu->PB << 16) | (uint32)_disp_ptr, 0x{site_pc24:06x}u);",
+        f"((uint32)cpu_PB() << 16) | (uint32)_disp_ptr, 0x{site_pc24:06x}u);",
         "  if (_disp_r != RECOMP_RETURN_NORMAL) {",
         "    cpu_trace_event(cpu, 0, CPU_TR_NLR_PROPAGATE, (uint8)_disp_r, 0);",
         "    cpu_trace_mark_nlr_exit(BD_EXIT_KIND_SKIP_PROPAGATION);",
@@ -2055,7 +2027,7 @@ def _emit_runtime_dispatch(insn) -> List[str]:
     ]
 
 
-def _emit_dispatch(insn) -> List[str]:
+def _emit_dispatch(insn, inline=None) -> List[str]:
     """Emit a return-address jump-table dispatch as a static function-pointer
     array indexed by A. The 65816 dispatcher pops its return PC,
     indexes the table at that PC by A (×2 for short, ×3 for long),
@@ -2098,13 +2070,29 @@ def _emit_dispatch(insn) -> List[str]:
     # SEP #$30 contract.
     em = (getattr(insn, 'm_flag', 1) & 1) if is_short_call_helper else 1
     ex = (getattr(insn, 'x_flag', 1) & 1) if is_short_call_helper else 1
+    if inline is not None:
+        return _emit_dispatch_inline(insn, inline)
+    if getattr(insn, 'mnem', '') == 'JSL':
+        # The helper could not be run inline, and the switch alone would drop
+        # its side effects: push the JSL frame and interpret from the helper.
+        site = insn.addr & 0xFFFFFF
+        ret16 = (site + 3) & 0xFFFF
+        return [
+            "{ /* JSL dispatch: helper interpreted */",
+            "  cpu_write8(cpu, 0x00, cpu_S(), cpu_PB()); cpu_set_S((uint16)(cpu_S() - 1));",
+            f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{(ret16 >> 8) & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));",
+            f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{ret16 & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));",
+            f"  return interp_tier_dispatch_tail(cpu, 0x{insn.operand & 0xFFFFFF:06x}u, "
+            f"0x{site:06x}u, _entry_s, _hrv);",
+            "}",
+        ]
     suffix = _variant_suffix(em, ex)
     site_pc24 = insn.addr & 0xFFFFFF
     lines = ["{ /* JSL dispatch — short=2B / long=3B table */"]
     if is_short_call_helper:
         lines[0] = lines[0].replace("JSL dispatch", "JSR dispatch")
     lines.append(f"  static const uint16 _disp_n = {n};")
-    lines.append(f"  uint16 _idx = (uint16){widths.masked('cpu->A', 1)};")
+    lines.append(f"  uint16 _idx = (uint16){widths.masked('cpu_A()', 1)};")
     # OOB index: account the miss (previously a SILENT bare `return
     # NORMAL`), then abandon this invocation balanced. The dispatch is a
     # terminator — the matched handler's RTS pops the containing
@@ -2121,18 +2109,14 @@ def _emit_dispatch(insn) -> List[str]:
         # Trampoline contract: dispatched handler observes (m=1, x=1).
         # Mirror the SEP #$30 the long-call helper performs.
         lines.append("  {")
-        lines.append("    uint8 _old_p = cpu->P;")
-        lines.append("    cpu_mirrors_to_p(cpu);")
-        lines.append("    cpu->P = (uint8)(cpu->P | 0x30);")
-        lines.append("    cpu_p_to_mirrors(cpu);")
-        lines.append("    cpu_trace_px_record(cpu, 0, 1 /*SEP*/, _old_p, cpu->P);")
+        lines.extend(f"    {stmt}" for stmt in emitter_helpers.modify_p(0x30, "sep"))
         lines.append("  }")
     # Option-1 cpu->S ABI: the ExecutePtr trampoline's own return frame is
     # discarded by the PLA*N IR ops preceding this dispatch (now emitted as
     # normal cpu->S pops). The dispatched handler is a dispatch-trampoline
     # target with no paired host-C caller -> enter with host_return_valid=0
     # so its RTS/RTL re-dispatches on the popped PC rather than host-return.
-    lines.append("  cpu->host_return_valid = 0;  /* dispatch-trampoline target */")
+    lines.append("  _call_hrv = 0;  /* dispatch-trampoline target */")
     lines.append("  switch (_idx) {")
     for i, e in enumerate(entries):
         if e == 0:
@@ -2196,8 +2180,56 @@ def _emit_dispatch(insn) -> List[str]:
     return lines
 
 
+def _emit_dispatch_inline(insn, inline) -> List[str]:
+    """A JSL dispatch whose helper runs inline (emit_function.
+    dispatch_helper_inline): the helper's own instructions, then a switch on
+    the table index that calls a handler only when the pointer the helper
+    computed is that table entry. Any other pointer -- an index past the
+    table, a null entry, a handler with no compiled body -- continues in the
+    interpreter at that pointer, as the hardware jump would."""
+    body, em, ex = inline
+    bank = (insn.addr >> 16) & 0xFF
+    entries = insn.dispatch_entries
+    kind = getattr(insn, 'dispatch_kind', 'short')
+    suffix = _variant_suffix(em, ex)
+    site_pc24 = insn.addr & 0xFFFFFF
+    lines = ["{ /* JSL dispatch -- helper inline, then the table */"]
+    lines.append(f"  uint16 _idx = (uint16){widths.masked('cpu_A()', 1)};")
+    lines.extend(f"  {ln}" for ln in body)
+    lines.append("  _call_hrv = 0;  /* dispatch-trampoline target */")
+    lines.append("  switch (_idx) {")
+    for i, e in enumerate(entries):
+        if e == 0:
+            continue
+        if kind == 'long':
+            target_bank, local_pc, tgt_addr = (e >> 16) & 0xFF, e & 0xFFFF, e
+        else:
+            target_bank, local_pc = bank, e & 0xFFFF
+            tgt_addr = (bank << 16) | local_pc
+        if not has_exact_variant(tgt_addr, em, ex):
+            continue
+        base_name = _NAME_RESOLVER.get(tgt_addr)
+        if base_name is None:
+            base_name = f"bank_{target_bank:02X}_{local_pc:04X}"
+        _UNRESOLVED_CALL_TARGETS.add((tgt_addr, em, ex))
+        lines.append(f"    case {i}: if (_tgt == 0x{tgt_addr:06x}u) {{")
+        for stmt in emitter_helpers.call_with_pb_save(
+                target_bank if kind == 'long' else None,
+                f"{base_name}{suffix}", trace_pc24=site_pc24):
+            lines.append(f"      {stmt}")
+        lines.append("      return RECOMP_RETURN_NORMAL; /* dispatch is a terminator */")
+        lines.append("    } break;")
+    lines.append("    default: break;")
+    lines.append("  }")
+    lines.append(
+        f"  return interp_tier_dispatch_tail_ex(cpu, _tgt, 0x{site_pc24:06x}u, "
+        f"_entry_s, _hrv, true); /* the pointer the helper computed */")
+    lines.append("}")
+    return lines
+
+
 def _emit_return_frame_push(op: 'Call') -> List[str]:
-    """Option-1 cpu->S model: push the JSR/JSL return frame onto cpu->S
+    """Option-1 cpu_S() model: push the JSR/JSL return frame onto cpu_S()
     (matching hardware) so the callee's RTS/RTL pops a real frame and
     trampoline / NLR returns resolve through cpu_dispatch_pc_from. Pushed
     value = (return_addr - 1); RTS/RTL add 1 on pop (matches the pop
@@ -2209,7 +2241,7 @@ def _emit_return_frame_push(op: 'Call') -> List[str]:
 
     MUST be paired with the always-pop _emit_return; and every OTHER
     invoke path (_emit_dispatch, indirect/tail emitters) must agree on
-    push-vs-no-push or cpu->S leaks. See docs/MULTI_TIER.md "Generated call/return contract".
+    push-vs-no-push or cpu_S() leaks. See docs/MULTI_TIER.md "Generated call/return contract".
     """
     site = (op.source_pc24 & 0xFFFFFF) if op.source_pc24 is not None else None
     # A direct generated JSR/JSL call always has a paired host-C caller +
@@ -2219,20 +2251,20 @@ def _emit_return_frame_push(op: 'Call') -> List[str]:
         ret16 = ((site + 3) & 0xFFFF) if site is not None else 0xFFFF
         # A body may execute through a ROM mirror. JSL pushes the live PBR,
         # not the bank used to name/decode that body (W65C816S table 5-7, 4c).
-        pbr = "cpu->PB" if site is not None else "0xff"
+        pbr = "cpu_PB()" if site is not None else "0xff"
         return [
-            "  /* JSL return frame -> cpu->S (Option-1) */",
-            f"  cpu_write8(cpu, 0x00, cpu->S, {pbr}); cpu->S = (uint16)(cpu->S - 1);",
-            f"  cpu_write8(cpu, 0x00, cpu->S, 0x{(ret16 >> 8) & 0xFF:02x}); cpu->S = (uint16)(cpu->S - 1);",
-            f"  cpu_write8(cpu, 0x00, cpu->S, 0x{ret16 & 0xFF:02x}); cpu->S = (uint16)(cpu->S - 1);",
-            "  cpu->host_return_valid = 3;  /* paired host caller, JSL frame */",
+            "  /* JSL return frame -> S (Option-1) */",
+            f"  cpu_write8(cpu, 0x00, cpu_S(), {pbr}); cpu_set_S((uint16)(cpu_S() - 1));",
+            f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{(ret16 >> 8) & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));",
+            f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{ret16 & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));",
+            "  _call_hrv = 3;  /* paired host caller, JSL frame */",
         ]
     ret16 = ((site + 2) & 0xFFFF) if site is not None else 0xFFFF
     return [
-        "  /* JSR return frame -> cpu->S (Option-1) */",
-        f"  cpu_write8(cpu, 0x00, cpu->S, 0x{(ret16 >> 8) & 0xFF:02x}); cpu->S = (uint16)(cpu->S - 1);",
-        f"  cpu_write8(cpu, 0x00, cpu->S, 0x{ret16 & 0xFF:02x}); cpu->S = (uint16)(cpu->S - 1);",
-        "  cpu->host_return_valid = 2;  /* paired host caller, JSR frame */",
+        "  /* JSR return frame -> S (Option-1) */",
+        f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{(ret16 >> 8) & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));",
+        f"  cpu_write8(cpu, 0x00, cpu_S(), 0x{ret16 & 0xFF:02x}); cpu_set_S((uint16)(cpu_S() - 1));",
+        "  _call_hrv = 2;  /* paired host caller, JSR frame */",
     ]
 
 
@@ -2327,9 +2359,9 @@ def _emit_call(op: Call) -> List[str]:
         lines = ["{ /* terminal JSR: callee consumes inline return frame */"]
         lines += _emit_return_frame_push(op)
         lines += [
-            "  cpu->host_return_valid = _hrv;",
+            "  _call_hrv = _hrv;",
             "  RecompReturn _r;",
-            "  switch (((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1)) {",
+            "  switch (cpu_mx()) {",
         ]
         lines += variant_dispatch_case_lines(
             addr, base_name,
@@ -2363,7 +2395,7 @@ def _emit_call(op: Call) -> List[str]:
             env = emitter_helpers.pb_save_restore_envelope(
                 target_bank,
                 [
-                    f"RecompReturn _r = {pinned_name}(cpu);  "
+                    f"RecompReturn _r = {pinned_name}(cpu, _call_hrv);  "
                     f"/* cfg force_variant_at ${op.source_pc24:06X} -> "
                     f"M{pm}X{px} */",
                 ],
@@ -2372,7 +2404,7 @@ def _emit_call(op: Call) -> List[str]:
         # JSR: same-bank short call. No PB change.
         return [
             "{",
-            f"  RecompReturn _r = {pinned_name}(cpu);  "
+            f"  RecompReturn _r = {pinned_name}(cpu, _call_hrv);  "
             f"/* cfg force_variant_at ${op.source_pc24:06X} -> "
             f"M{pm}X{px} */",
             "  if (_r != RECOMP_RETURN_NORMAL) {",
@@ -2390,7 +2422,7 @@ def _emit_call(op: Call) -> List[str]:
         lines += _emit_return_frame_push(op)
         body = [
             "RecompReturn _r;",
-            "switch (((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1)) {",
+            "switch (cpu_mx()) {",
         ]
         body += variant_dispatch_case_lines(
             addr, base_name, indent="  ",
@@ -2411,7 +2443,7 @@ def _emit_call(op: Call) -> List[str]:
     lines += _emit_return_frame_push(op)
     lines += [
         "  RecompReturn _r;",
-        "  switch (((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1)) {",
+        "  switch (cpu_mx()) {",
     ]
     lines += variant_dispatch_case_lines(
         addr, base_name,
@@ -2457,10 +2489,10 @@ def _emit_return(op: Return) -> List[str]:
 
     PEI-trampoline dispatch (2026-05-24, narrow variant). The post-
     lowering stack-delta analyser flags Return sites that are
-    reachable with non-zero cpu->S delta from function entry (e.g.,
+    reachable with non-zero cpu_S() delta from function entry (e.g.,
     the bank_04_9A02 PEI-trampoline in MMX). For those sites, codegen
     emits an extra branch: when `_pending_skip == NORMAL` AND the
-    delta is non-zero at runtime, pop `frame_size` bytes from cpu->S,
+    delta is non-zero at runtime, pop `frame_size` bytes from cpu_S(),
     construct (PB:PC+1), tail-call cpu_dispatch_pc. The runtime check
     against `_entry_s` keeps the standard `return _ps;` path on the
     balanced subset of the function's paths (a single Return op may
@@ -2485,10 +2517,10 @@ def _emit_return(op: Return) -> List[str]:
         # I_NMI/I_IRQ invocation; without that push this over-pops cpu->S.
         return [
             "cpu_trace_event(cpu, 0, CPU_TR_RTI, 0, 0);",
-            "{ cpu->S = (uint16)(cpu->S + 1); cpu->P = cpu_read8(cpu, 0x00, cpu->S); cpu_p_to_mirrors(cpu);",
-            "  cpu->S = (uint16)(cpu->S + 2);  /* pull + discard PC */",
-            "  if (!cpu->emulation) cpu->S = (uint16)(cpu->S + 1);  /* native: pull + discard PB */",
-            "  cpu_trace_px_record(cpu, 0, 3 /*RTI*/, cpu->P, cpu->P);",
+            "{ cpu_set_S((uint16)(cpu_S() + 1)); cpu_set_P(cpu_read8(cpu, 0x00, cpu_S()));",
+            "  cpu_set_S((uint16)(cpu_S() + 2));  /* pull + discard PC */",
+            "  if (!cpu_emulation()) cpu_set_S((uint16)(cpu_S() + 1));  /* native: pull + discard PB */",
+            "  cpu_trace_px_record(cpu, 0, 3 /*RTI*/, cpu_P(), cpu_P());",
             "  return RECOMP_RETURN_NORMAL; /* RTI: popped interrupt frame */ }",
         ]
     # ── Option-1 cpu->S return-frame ABI (RTS / RTL) ──────────────────
@@ -2514,17 +2546,17 @@ def _emit_return(op: Return) -> List[str]:
     label_inner = "RTL" if op.long else "RTS"
     src24 = (op.source_pc24 or 0) & 0xFFFFFF
     lines = [
-        f"{{ uint16 _ret_s = cpu->S;  /* {label_inner} pop hardware return frame */",
-        "  cpu->S = (uint16)(cpu->S + 1);",
-        "  uint16 _rpcl = (uint16)cpu_read8(cpu, 0x00, cpu->S);",
-        "  cpu->S = (uint16)(cpu->S + 1);",
-        "  uint16 _rpch = (uint16)cpu_read8(cpu, 0x00, cpu->S);",
+        f"{{ uint16 _ret_s = cpu_S();  /* {label_inner} pop hardware return frame */",
+        "  cpu_set_S((uint16)(cpu_S() + 1));",
+        "  uint16 _rpcl = (uint16)cpu_read8(cpu, 0x00, cpu_S());",
+        "  cpu_set_S((uint16)(cpu_S() + 1));",
+        "  uint16 _rpch = (uint16)cpu_read8(cpu, 0x00, cpu_S());",
     ]
     if op.long:
-        lines.append("  cpu->S = (uint16)(cpu->S + 1);")
-        lines.append("  uint8 _rpb = cpu_read8(cpu, 0x00, cpu->S);")
+        lines.append("  cpu_set_S((uint16)(cpu_S() + 1));")
+        lines.append("  uint8 _rpb = cpu_read8(cpu, 0x00, cpu_S());")
     else:
-        lines.append("  uint8 _rpb = cpu->PB;")
+        lines.append("  uint8 _rpb = cpu_PB();")
     # Frame size this RTS/RTL pops (RTS = 2 bytes, RTL = 3). The dispatch
     # miss-restore below must reflect that this function popped its OWN return
     # frame, i.e. restore S to entry_s + frame_size — NOT bare entry_s.
@@ -2539,6 +2571,23 @@ def _emit_return(op: Return) -> List[str]:
         "#if SNESRECOMP_TRACE",
         f"  dbg_rts_trace(cpu, 0x{src24:06x}u, _entry_s, _ret_s, _rpc24, (uint8)_hrv);",
         "#endif",
+    ])
+    if lean_emit():
+        # SNESRECOMP_EMIT_LEAN: the paired, balanced host return stays here;
+        # every other outcome is decided by recomp_return_slow
+        # (cpu_lean_access.h), which runs the tests below in the same order
+        # with the same recomp-stack pop before each exit. The first test
+        # below excludes this one (_rpc24 differs), so testing this first is
+        # the same. The slow call's line starts with '{' so emit_function adds
+        # no pop of its own.
+        lines.extend([
+            f"  if (_hrv == {frame_sz} && _ret_s == _entry_s && _rpc24 == _host_return_pc24) {{",
+            f"    return RECOMP_RETURN_NORMAL;  /* {label_inner} host return */ }}",
+            f"  {{ RecompReturn _rr = recomp_return_slow(cpu, _rpc24, _ret_s, _entry_s, (uint8)_hrv, "
+            f"_host_return_pc24, {frame_sz}u, 0x{src24:06x}u); return _rr; }} }}",
+        ])
+        return lines
+    lines.extend([
         f"  if (_hrv == {frame_sz} && _ret_s == _entry_s &&",
         "      _rpc24 != _host_return_pc24 && !cpu_dispatch_has_entry(cpu, _rpc24)) {",
         f"    return interp_tier_dispatch_rewritten_return(cpu, _rpc24, 0x{src24:06x}u);",
@@ -2575,7 +2624,7 @@ def _emit_return(op: Return) -> List[str]:
         # the active interpreter rather than another generated function. Hand
         # the popped continuation back to that owner through the existing
         # arbitrary-depth LLE unwind sentinel.
-        "    if (interp_bridge_return_targets_owner(_ret_s, cpu->S)) {",
+        "    if (interp_bridge_return_targets_owner(_ret_s, cpu_S())) {",
         "      cpu_trace_mark_nlr_exit(BD_EXIT_KIND_TRAMPOLINE);",
         f"      return interp_bridge_lle_yield_unwind(cpu, _rpc24);  /* {label_inner} return-to-interpreter-owner */ }}",
         # A skipped ancestor may be part of the active interpreter rather than
@@ -2616,8 +2665,8 @@ def _emit_return(op: Return) -> List[str]:
         # execute guest code that the hardware return already crossed.
         "  if (_ret_s != _entry_s &&",
         "      (uint16)(_entry_s - _ret_s) < 0x8000u &&",
-        "      cpu->S != _entry_s &&",
-        "      (uint16)(cpu->S - _entry_s) < 0x8000u) {",
+        "      cpu_S() != _entry_s &&",
+        "      (uint16)(cpu_S() - _entry_s) < 0x8000u) {",
         f"    return interp_tier_dispatch_rewritten_return(cpu, _rpc24, 0x{src24:06x}u);",
         "  }",
         # The stack grows downward. If pre-RTS S is deeper than the routine's
@@ -2685,18 +2734,16 @@ def _emit_break(op: Break) -> List[str]:
         ret = (site + 2) & 0xFFFF
         return [
             "/* BRK to a bare RTI (brk_rti): the round trip, then on */",
-            "if (cpu->emulation) {",
+            "if (cpu_emulation()) {",
             f"  return interp_tier_dispatch_tail(cpu, "
             f"{_transfer_target_expr(site, False)}, 0x{site:06x}u, _entry_s, _hrv);",
             "}",
-            "{ uint16 _s = cpu->S;",
-            "  cpu_mirrors_to_p(cpu);",
-            "  cpu_write8(cpu, 0x00, _s, cpu->PB);",
+            "{ uint16 _s = cpu_S();",
+            "  cpu_write8(cpu, 0x00, _s, cpu_PB());",
             f"  cpu_write8(cpu, 0x00, (uint16)(_s - 1), 0x{ret >> 8:02x});",
             f"  cpu_write8(cpu, 0x00, (uint16)(_s - 2), 0x{ret & 0xFF:02x});",
-            "  cpu_write8(cpu, 0x00, (uint16)(_s - 3), (uint8)cpu->P);",
-            "  cpu->cycles += 7;",
-            "  cpu->master_cycles += 7 * 8; }",
+            "  cpu_write8(cpu, 0x00, (uint16)(_s - 3), (uint8)cpu_P());",
+            "  g_master_cycles += 7 * 8; }",
         ]
     if not op.tier_to_lle:
         return ["/* COP: software interrupt */" if op.cop
@@ -2721,19 +2768,19 @@ def _emit_pea_per_pei(op: PushEffectiveAddress) -> List[str]:
     # discrimination doesn't matter for stack-delta accounting).
     if op.seg.kind == SegKind.ABS_BANK:
         return [
-            "{ uint16 _old_s = cpu->S;",
-            "  cpu->S = (uint16)(cpu->S - 1);",
-            f"  cpu_write16(cpu, 0x00, cpu->S, (uint16){op.seg.offset:#06x});",
-            "  cpu->S = (uint16)(cpu->S - 1);",
+            "{ uint16 _old_s = cpu_S();",
+            "  cpu_set_S((uint16)(cpu_S() - 1));",
+            f"  cpu_write16(cpu, 0x00, cpu_S(), (uint16){op.seg.offset:#06x});",
+            "  cpu_set_S((uint16)(cpu_S() - 1));",
             "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PEA, _old_s, -2); }",
         ]
     if op.seg.kind == SegKind.DP_INDIRECT:
         return [
-            "{ uint16 _old_s = cpu->S;",
-            f"  uint16 _peival = cpu_read16(cpu, 0x00, (uint16)(cpu->D + {op.seg.offset:#06x}));",
-            "  cpu->S = (uint16)(cpu->S - 1);",
-            "  cpu_write16(cpu, 0x00, cpu->S, _peival);",
-            "  cpu->S = (uint16)(cpu->S - 1);",
+            "{ uint16 _old_s = cpu_S();",
+            f"  uint16 _peival = cpu_read16(cpu, 0x00, (uint16)(cpu_D() + {op.seg.offset:#06x}));",
+            "  cpu_set_S((uint16)(cpu_S() - 1));",
+            "  cpu_write16(cpu, 0x00, cpu_S(), _peival);",
+            "  cpu_set_S((uint16)(cpu_S() - 1));",
             "  cpu_trace_stack_op(cpu, 0, CPU_STACK_OP_PEI, _old_s, -2); }",
         ]
     return ["/* TODO PushEffectiveAddress unsupported kind */"]
@@ -2748,29 +2795,28 @@ def _emit_blockmove(op: BlockMove) -> List[str]:
         "{",
         f"  uint8 _src_b = {op.src_bank:#04x};",
         f"  uint8 _dst_b = {op.dst_bank:#04x};",
-        "  uint8 _old_db = cpu->DB;",
+        "  uint8 _old_db = cpu_DB();",
         f"  cpu_trace_event(cpu, 0, {et}, _src_b, _dst_b);",
-        "  cpu->DB = _dst_b;",
+        "  cpu_set_DB(_dst_b);",
         f"  cpu_trace_db_change(cpu, {trace_pc}, _old_db, _dst_b, {et});",
         "  /* MVN/MVP always transfer at least one byte. A is count-minus-one,",
         "   * and an interrupt resumes at this same opcode with the updated",
         "   * A/X/Y/DB state. The block's static charge covers the first byte;",
         "   * each repeated byte costs another seven CPU cycles. */",
         "  do {",
-        "    uint8 _b = cpu_read8(cpu, _src_b, cpu->X);",
-        "    cpu_write8(cpu, _dst_b, cpu->Y, _b);",
-        f"    cpu->X = (uint16)(cpu->X {delta});",
-        f"    cpu->Y = (uint16)(cpu->Y {delta});",
-        "    if (cpu->x_flag) { cpu->X &= 0x00FFu; cpu->Y &= 0x00FFu; }",
-        "    cpu->A = (uint16)(cpu->A - 1);",
-        "    if (cpu->A != 0xFFFF) {",
-        "      if (interp_bridge_lle_master_deadline_reached(cpu)) {",
+        "    uint8 _b = cpu_read8(cpu, _src_b, cpu_X());",
+        "    cpu_write8(cpu, _dst_b, cpu_Y(), _b);",
+        f"    cpu_set_X((uint16)(cpu_X() {delta}));",
+        f"    cpu_set_Y((uint16)(cpu_Y() {delta}));",
+        "    if (cpu_x_flag()) { cpu_set_X(cpu_X() & (0x00FFu)); cpu_set_Y(cpu_Y() & (0x00FFu)); }",
+        "    cpu_set_A((uint16)(cpu_A() - 1));",
+        "    if (cpu_A() != 0xFFFF) {",
+        f"      if (interp_bridge_lle_deadline_pause(cpu, {_transfer_target_expr(_CURRENT_SOURCE_PC24, False)})) {{",
         f"        return interp_bridge_lle_yield_unwind(cpu, {_transfer_target_expr(_CURRENT_SOURCE_PC24, False)});",
         "      }",
-        "      cpu->cycles += 7;",
-        f"      cpu->master_cycles += 7 * {speed_expr};",
+        f"      g_master_cycles += 7 * {speed_expr};",
         "    }",
-        "  } while (cpu->A != 0xFFFF);",
+        "  } while (cpu_A() != 0xFFFF);",
         "}",
     ]
 

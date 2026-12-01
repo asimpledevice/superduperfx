@@ -83,13 +83,8 @@ typedef struct PpuExtraObject {
   const uint16_t *pixels;
 } PpuExtraObject;
 
-#if defined(_MSC_VER)
-#define PPU_ALIGN8_PRE __declspec(align(8))
-#define PPU_ALIGN8_POST
-#else
 #define PPU_ALIGN8_PRE
 #define PPU_ALIGN8_POST __attribute__((aligned(8)))
-#endif
 typedef PPU_ALIGN8_PRE struct PpuPixelPrioBufs {
   // This holds the prio in the upper 8 bits and the color in the lower 8 bits.
   // Sized for the widescreen border; logical screen x maps to
@@ -348,10 +343,19 @@ struct Ppu {
    * forced blank (Yoshi's Island, line 217) otherwise gets one frame's OAM
    * drawn with the next frame's tiles. Not guest state; never serialized. */
   uint32_t vramWriteCount;
+  /* Host-only, with vramWriteCount: bit (b & 31) of word b >> 5 is set when
+   * a store reached 256-byte VRAM block b (word address >> 7), so a host
+   * that mirrors VRAM can revisit only those blocks; the host clears bits
+   * it has consumed. All set on reset and on a save-state load that
+   * changed VRAM. Not guest state; never serialized. (Beside the counter:
+   * a VRAM store writes both, and at the end of the struct these words
+   * shared data-cache lines with the DMA channels that do the storing.) */
+  uint32_t vramDirty[8];
   /* Host-only, same rule, for OAM ($2104, and a save-state load). Tells a
    * host WHEN the sprite table it is drawing was uploaded, so it can pair it
    * with whatever produced it. */
   uint32_t oamWriteCount;
+  uint32_t cgramWriteCount; /* host-side change counter, like vram/oam above */
 
   // -- START OF SNAPSHOT, 0x10420 bytes
   uint16_t cgram[0x100];
@@ -361,7 +365,14 @@ struct Ppu {
   // -- END OF SNAPSHOT
 
 
+
 };
+
+/* Record a store to VRAM word address adr (Ppu.vramDirty). */
+static inline void ppu_markVramDirty(Ppu *ppu, unsigned adr) {
+  ppu->vramDirty[(adr >> 12) & 7] |= 1u << ((adr >> 7) & 31);
+}
+
 
 /* Both C and C++ consumers verify every field and the following device state.
  * The capture/serializer layout does not change with the compact interface. */
@@ -565,6 +576,13 @@ void ppu_runLine(Ppu* ppu, int line);
 /* Native image producers still need the live PPU's line/status work. Omit
  * color rasterization only when the caller owns that line's final pixels. */
 void ppu_runLineState(Ppu* ppu, int line);
+/* Opt-in for a host whose PPU's OAM changes only through ppu_write ($2104
+ * and DMA to it) and ppu_saveload, which bump oamWriteCount: per-line sprite
+ * evaluation without pixels then validates its cached line table by that
+ * counter instead of comparing all of OAM on every line. Do not call it for a
+ * PPU whose OAM is written directly (tests, debuggers, raster replays). One
+ * PPU at a time; NULL turns it off. */
+void ppu_set_oam_write_tracking(const Ppu *ppu);
 /* Render an immutable caller-owned PPU copy, without recording another live
  * hardware line. Used for explicit reference-image/readback requests. */
 void ppu_drawCapturedLine(Ppu* ppu, int line, bool pixels);
@@ -584,6 +602,15 @@ void ppu_sec_read(double *eval, double *line, double *bg, double *spr,
                   double *compose, double *hdma);
 uint8_t ppu_read(Ppu* ppu, uint8_t adr);
 void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val);
+/* SNESRECOMP_DMA_BULK: a DMA to the data ports as one run (ppu.c). */
+bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode);
+struct Cart;
+void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
+                const uint8_t *ram, struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n);
+#ifdef N64_TIME_CATS
+uint8_t ppu_read_raw(Ppu* ppu, uint8_t adr);
+void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val);
+#endif
 /* Notified on every CPU write to VRAM through $2118/$2119, with the BYTE
  * address written and the value. Mirrors snes_set_wram_write_log_hook():
  * a host can name the instruction responsible, which the AOT-side

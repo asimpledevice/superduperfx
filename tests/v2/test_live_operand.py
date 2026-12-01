@@ -50,8 +50,8 @@ def test_wide_immediate_becomes_a_rom_word_read():
     assert '= 0x40;' not in live
     assert 'cpu_read16(cpu, 0x00, (uint16)(0x8001))' in live
     # The cycle charge comes from the opcode and does not move.
-    charge = [l for l in folded.splitlines() if 'cpu->cycles +=' in l]
-    assert charge == [l for l in live.splitlines() if 'cpu->cycles +=' in l]
+    charge = [l for l in folded.splitlines() if 'g_master_cycles +=' in l]
+    assert charge == [l for l in live.splitlines() if 'g_master_cycles +=' in l]
 
 
 def test_narrow_immediate_becomes_a_rom_byte_read():
@@ -142,16 +142,15 @@ static int fails;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d FAILED: %s\n", \
     __FILE__, __LINE__, #c); fails++; } } while (0)
 
-static void call(RecompReturn (*fn)(CpuState *)) {
-  CpuState cpu;
-  memset(&cpu, 0, sizeof cpu);
+static void call(RecompEntryFn fn) {
+  
+  memset(&g_cpu, 0, sizeof g_cpu);
   memset(g_ram, 0, sizeof g_ram);
-  cpu.ram = g_ram;
-  cpu.S = 0x01FF; cpu.m_flag = 1; cpu.x_flag = 1; cpu.P = 0x30;
+  cpu_set_S(0x01FF); cpu_set_m_flag(1); cpu_set_x_flag(1); cpu_set_P(0x30);
   g_tc_valid = 0; g_recomp_stack_top = 0;
-  cpu_push_jsr_return_frame(&cpu);
-  fn(&cpu);
-  CHECK(cpu.S == 0x01FF);
+  cpu_push_jsr_return_frame(&g_cpu);
+  fn(&g_cpu, 2);
+  CHECK(cpu_S() == 0x01FF);
 }
 
 int main(void) {
@@ -188,12 +187,12 @@ def test_compiled_routine_follows_the_edited_operand_both_ways(tmp_path):
                         end=0x810F, func_name='LiveCmp',
                         live_operand_sites={0x008102}))
     harness = seam._HARNESS.split('/* The C helpers.')[0]
-    read8 = ('uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {\n'
+    read8 = ('uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;\n'
              '  (void)cpu; (void)bank; return g_ram[addr];\n}')
     assert read8 in harness
     harness = harness.replace(read8, (
         'uint8 g_rom[0x8000];\n'
-        'uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {\n'
+        'uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;\n'
         '  (void)cpu; (void)bank;\n'
         '  return addr >= 0x8000 ? g_rom[addr - 0x8000] : g_ram[addr];\n}'))
     def table(name, data):
@@ -249,13 +248,13 @@ def test_compiled_live_operand_and_observer_use_program_bank_and_register_width(
     finally:
         set_rom_mapping(old_mapping)
     harness = seam._HARNESS.split('/* The C helpers.')[0]
-    read8 = ('uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {\n'
+    read8 = ('uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;\n'
              '  (void)cpu; (void)bank; return g_ram[addr];\n}')
     assert read8 in harness
     harness = harness.replace(read8, f'''
 static unsigned reads, hooks, bad_bank;
 static uint16 patched;
-uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {{
+uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) {{ uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
   (void)cpu;
   if (addr >= 0x8000) {{
     reads++;
@@ -265,7 +264,7 @@ uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {{
   return g_ram[addr];
 }}
 void BeforeOperand(const CpuState *cpu, uint32 pc24) {{
-  if (pc24 != 0x{bank:02X}8002 || cpu->{reg} != 0x35 ||
+  if (pc24 != 0x{bank:02X}8002 || cpu_{reg}() != 0x35 ||
       g_ram[0x40] != 1 || reads != 0) abort();
   hooks++;
 }}
@@ -274,20 +273,19 @@ void BeforeOperand(const CpuState *cpu, uint32 pc24) {{
 int main(void) {{
   /* Both runs execute the same compiled function against different ROM data. */
   for (unsigned pass = 0; pass < 2; pass++) {{
-    CpuState cpu;
-    memset(&cpu, 0, sizeof cpu);
+    
+    memset(&g_cpu, 0, sizeof g_cpu);
     memset(g_ram, 0, sizeof g_ram);
-    cpu.ram = g_ram;
-    cpu.S = 0x01FF; cpu.m_flag = {m}; cpu.x_flag = {x};
-    cpu.P = {(m << 5) | (x << 4)}; cpu.DB = 0x7E;
-    cpu.{reg} = 0x35;
+    cpu_set_S(0x01FF); cpu_set_m_flag({m}); cpu_set_x_flag({x});
+    cpu_set_P({(m << 5) | (x << 4)}); cpu_set_DB(0x7E);
+    cpu_set_{reg}(0x35);
     reads = hooks = bad_bank = 0;
     patched = pass == 0 ? 0x1242 : 0x2363;
-    cpu_push_jsr_return_frame(&cpu);
-    Patched_M{m}X{x}(&cpu);
+    cpu_push_jsr_return_frame(&g_cpu);
+    Patched_M{m}X{x}(&g_cpu, 2);
     unsigned want = {'(patched & 0xFF)' if narrow else 'patched'};
-    if (cpu.{reg} != want || reads != {1 if narrow else 2} || bad_bank ||
-        hooks != 1 || cpu.S != 0x01FF || g_other_exits) return 1;
+    if (cpu_{reg}() != want || reads != {1 if narrow else 2} || bad_bank ||
+        hooks != 1 || cpu_S() != 0x01FF || g_other_exits) return 1;
   }}
   puts("ok");
   return 0;

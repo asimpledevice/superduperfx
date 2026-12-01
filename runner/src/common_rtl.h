@@ -54,12 +54,11 @@ extern uint64_t g_apu_last_sync_master;
  * same elapsed master cycles. */
 bool rtl_apu_frame_timeline_active(void);
 /* Opt in before the first RtlRunFrame when the host can pace extended guest
- * iterations. It MUST advance its simulation deadline by RtlLastFramePeriods
- * nominal frame periods after each call, including non-interactive loading.
+ * iterations. It MUST advance its simulation deadline by the guest frame
+ * periods each call took, including non-interactive loading.
  * Audio stays on one carried guest clock across multi-frame work. Existing
  * hosts retain their timing until they adopt this contract. */
 void RtlEnableExtendedFrameTiming(void);
-double RtlLastFramePeriods(void);
 bool rtl_apu_extended_frame_timing(void);
 void rtl_apu_snapshot_pacing(uint64_t *frame_start_master, uint8_t *frame_time_valid);
 void rtl_apu_restore_pacing(uint64_t frame_start_master, uint8_t frame_time_valid);
@@ -68,21 +67,11 @@ void rtl_accumulate_apu_catchup(void);
  * pacing; afterward synchronize reads to the authoritative guest timestamp. */
 void rtl_sync_apu_to_cpu_locked(void);
 
-#ifdef SNES_COSIM
-// Co-sim shared APU clock (SNES_COSIM_APU_SHARED=1, dev-only): pace the SPC
-// purely from the HW-touch synthetic estimate on BOTH sides of a same-binary
-// A/B pair. The touch sequence is the only clock the compiled and interpreted
-// execution models advance identically (same guest instructions => same HW
-// touches until a true divergence), so under it the whole APU/DSP/SPC state
-// becomes a pure function of shared history and stops false-diverging.
-// Disables: the interp tier's per-opcode SPC advance, and the wall-clock
-// baseline in rtl_accumulate_apu_catchup (both are per-side clocks —
-// master_cycles accumulates differently per execution model).
-int cosim_apu_shared_clock(void);
-#endif
 
 // Axis-7 determinism per-frame WRAM fingerprint ring (common_rtl.c).
+#ifndef FP_RING
 #define FP_RING 8192
+#endif
 extern uint64_t g_fp_ring[FP_RING];
 extern uint64_t g_fp_max_frame;
 
@@ -103,15 +92,18 @@ uint8 *RomPtr(uint32_t addr);
 
 #if defined(_DEBUG)
 // Gives better warning messages but non inlined on tcc
-static inline uint16 GET_WORD(const uint8 *p) { return *(uint16 *)(p); }
+static inline uint16 GET_WORD(const uint8 *p) { return (uint16)(p[0] | (p[1] << 8)); }
 static inline const uint8 *RomFixedPtr(uint32_t addr) { return RomPtr(addr); }
 #else
-#define GET_WORD(p) (*(uint16*)(p))
+/* Guest memory is little-endian; read and write it byte by byte so these
+ * also work on big-endian hosts (the N64). */
+#define GET_WORD(p) ((uint16)(((const uint8 *)(p))[0] | (((const uint8 *)(p))[1] << 8)))
 #define RomFixedPtr(addr) RomPtr(addr)
 #endif
 
 #define GET_BYTE(p) (*(uint8*)(p))
-#define SET_WORD(p, v) (*(uint16*)(p) = (uint16)(v))
+#define SET_WORD(p, v) do { uint8 *_sw_p = (uint8 *)(p); uint16 _sw_v = (uint16)(v); \
+    _sw_p[0] = (uint8)_sw_v; _sw_p[1] = (uint8)(_sw_v >> 8); } while (0)
 
 // Construct a LongPtr from a 16-bit lo word and 8-bit bank byte.
 // Used by the DP aliasing fix: local pointer variables replace g_ram reads.
@@ -199,7 +191,7 @@ uint8_t *IndirPtr_Slow(LongPtr ptr, uint16 offs);
 // data-table loads).
 uint8_t *IndirPtrDB(uint8 dp_addr, uint16 offs);
 static inline uint8_t *IndirPtr(LongPtr ptr, uint16 offs) {
-  uint32 a = (*(uint32 *)&ptr & 0xffffff) + offs;
+  uint32 a = ((uint32)ptr.bank << 16 | (uint16)ptr.addr) + offs;
   uint8 bank = (uint8)(a >> 16);
   if (bank >= 0x7e && bank <= 0x7f)
     return &g_ram[a & 0x1ffff];

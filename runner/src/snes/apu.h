@@ -12,6 +12,9 @@ typedef struct Apu Apu;
 #include "snes.h"
 #include "spc.h"
 #include "dsp.h"
+#if SNESRECOMP_DSP_FRONTEND
+#include "dsp_frontend.h"
+#endif
 
 typedef struct Timer {
   uint8_t cycles;
@@ -29,6 +32,39 @@ typedef struct Timer {
  * force-applied before its guest timestamp. */
 #define APU_PORT_QUEUE_LEN 1024u
 
+/* SNESRECOMP_APU_DEFER_DSP (native APU runner only, default 0): the S-DSP
+ * runs in batches behind the SPC instead of at every sample edge. SPC writes
+ * to ARAM and DSP registers during a batch are logged with the number of
+ * samples then owed; apu_dspSync() unwinds the ARAM writes and replays the
+ * owed samples with the log reapplied in order, so the DSP sees exactly the
+ * memory and registers it would have. A sync is forced wherever the SPC or
+ * the host could observe the difference: SPC reads of DSP registers or of
+ * the echo window, writes to FLG/ESA/EDL, a full log or batch, save/load,
+ * and the host's audio and frame boundaries. */
+#ifndef SNESRECOMP_APU_DEFER_DSP
+#define SNESRECOMP_APU_DEFER_DSP 0
+#endif
+#if SNESRECOMP_APU_DEFER_DSP && !SNESRECOMP_APU_NATIVE
+#error SNESRECOMP_APU_DEFER_DSP requires SNESRECOMP_APU_NATIVE
+#endif
+#define APU_DSP_LOG_LEN 2048u
+/* SNESRECOMP_APU_DEFER_DSP_VERIFY (debug): log every SPC write, replay each
+ * batch both from the full log and the way page-watch tracking would, and
+ * report any difference (g_apu_dsp_verify_mismatches). */
+#ifndef SNESRECOMP_APU_DEFER_DSP_VERIFY
+#define SNESRECOMP_APU_DEFER_DSP_VERIFY 0
+#endif
+#define APU_DSP_WATCH_LOG 1u
+#define APU_DSP_WATCH_SYNC 2u
+/* APU_DSP_SYNC_ECHO_REG is no longer used (FLG/ESA/EDL/DIR writes are
+ * logged); it keeps the other reasons' numbers. */
+enum { APU_DSP_SYNC_HOST, APU_DSP_SYNC_REG_READ, APU_DSP_SYNC_ECHO_READ,
+       APU_DSP_SYNC_ECHO_REG, APU_DSP_SYNC_LOG_FULL, APU_DSP_SYNC_FULL_BATCH,
+       APU_DSP_SYNC_FRAME, APU_DSP_SYNC_REASONS };
+#define APU_DSP_MAX_PENDING 256u
+
+#include "apu_dsp_batch.h"
+
 typedef struct ApuPortWrite {
   uint64_t target_cycle; /* apply when portClock reaches this APU cycle */
   uint8_t port;          /* 0-3 */
@@ -39,6 +75,20 @@ struct Apu {
   Spc* spc;
   Dsp* dsp;
   uint8_t ram[0x10000];
+  /* Host-only, never serialized. The RAM is eight data caches long (8 KB,
+   * direct-mapped), and so are the port queue and the DSP log below: without
+   * this, every hot field after the RAM -- the cycle counter, ports and
+   * timers, the DSP registers, the front end -- sat on the cache lines of
+   * SPC addresses $0000-$02AF, the zero page and the stack page, and the two
+   * evicted each other on every instruction (900 to 1,600 misses a frame in
+   * three games). With it they share lines with $1D20-$1FCF (and every 8 KB
+   * from there), which the profiles show cold. On the N64 the struct starts
+   * at cache position 0x1998 (N64_HEAP_COLOR), which puts these fields at
+   * 0x16c0-0x196f: above the two stacks' hot frames (up to 0x1690), below
+   * the SPC's zero page, and off the pinned statics (data_order.ld, 0 to
+   * 0x1000). A pad of 0x800 put them on those statics: Pitfall's loading
+   * scene, where the CPU waits on the APU, took 20,000 more misses a frame. */
+  uint8_t cachePad[0x1d20];
   bool romReadable;
   uint8_t dspAdr;
   uint32_t cycles;
@@ -49,8 +99,10 @@ struct Apu {
   uint8_t pad[6];
   /* Port event state must stay after pad: apu_saveload snapshots [ram,pad+6),
    * and that savestate layout is frozen. Callback lead is host state, so the
-   * queue and its mapping are deliberately reset rather than serialized. */
-  ApuPortWrite portQueue[APU_PORT_QUEUE_LEN];
+   * queue and its mapping are deliberately reset rather than serialized.
+   * The scalars precede the 16 KB queue so they share cache lines with the
+   * fields above; after it they would sit exactly 16 KB from those fields and
+   * evict them on every SPC instruction in an 8 KB direct-mapped cache. */
   uint32_t portQHead;
   uint32_t portQTail;
   uint64_t portClock;        /* APU cycles executed since reset */
@@ -59,7 +111,107 @@ struct Apu {
   uint64_t portLastGuest;
   uint64_t portLastTarget;
   bool portTimeValid;
+  /* Native APU builds advance the timers lazily: they are current through
+   * cycle timerSyncCycle - 1. Host state, re-derived on load and reset. */
+  uint32_t timerSyncCycle;
+  ApuPortWrite portQueue[APU_PORT_QUEUE_LEN];
+#if SNESRECOMP_APU_DEFER_DSP
+  /* Deferred DSP (host state; empty after every sync, save and reset). */
+  uint32_t dspPending;
+  uint32_t dspLogN;
+  ApuDspLogEntry dspLog[APU_DSP_LOG_LEN] __attribute__((aligned(8)));   /* RSP DMA (n64/rspdsp) */
+  /* The last value written to each DSP register. Registers other than
+   * ENVX, OUTX and ENDX change only by writes, so reads of them are answered
+   * here without catching up a deferred (or in-flight) DSP. */
+  uint8_t dspRegs[0x80];
+  /* A batch running elsewhere (SNESRECOMP_DSP_LAUNCH_HOOK), and the pages
+   * it may write (its echo windows, a bit per page), which the SPC must not
+   * touch unjoined. */
+  bool dspInFlight;
+  uint8_t dspFlightWrite[32];
+#endif
+#if SNESRECOMP_DSP_FRONTEND
+  /* The S-DSP front end (dsp_frontend.h), inline with the SPC: host state,
+   * rebuilt from the Dsp after a reset or a load (feValid). dspEdges counts
+   * the S-DSP samples run (sample edges), the front end's clock. */
+  uint32_t dspEdges;
+  bool feValid;
+  DspFrontEnd fe;
+#endif
+#if SNESRECOMP_ECHO_IN_PLACE
+  /* Echo in place (the S-DSP owns the echo ring inside this ARAM; see
+   * docs/n64/RED_DESIGN.md): the window is the samples [dspAt, dspEdges)
+   * the S-DSP has still to run. Per 16-byte line of ARAM, the end of the
+   * last front-end catch-up in which the S-DSP touches the line (reads or
+   * writes an echo slot there) and the last in which it writes it (echo
+   * writes, or a diverted SPC write it has still to apply). A line is in
+   * the window while its stamp is past dspAt. */
+  uint32_t dspAt;            /* the sample the Dsp's state is at */
+  uint32_t dspFlightEnd;     /* the in-flight batch's end sample */
+  uint32_t echoTouch[0x10000 / 16];
+  uint32_t echoDirty[0x10000 / 16];
+  uint32_t echoDirtyMax;   /* the latest stamp in echoDirty: while it is not late, no line is */
+  /* Lines the pending batch touches, as runs (handed over at launch, so
+   * the host can write them back and drop them from its cache). */
+  uint16_t echoRunLine[16], echoRunCount[16];
+  uint32_t echoRuns;         /* > 16: too many, take the whole ring */
+#endif
+#if SNESRECOMP_DSP_STREAM
+  /* The audio split: per ARAM page, the latest line stamps (the SPC's fast
+   * path checks pages); the pages of the echo ring in use (a bit per page:
+   * the S-DSP will touch them whatever the stamps say yet); and, per DSP
+   * register, the sample edge count + 1 of the SPC's last write (a read in
+   * the same sample returns the written value). */
+  uint32_t echoPageTouch[256];
+  uint32_t echoPageDirty[256];
+  uint8_t echoRegion[32];
+  /* (Spc.dspWatchLog and dspWatchSync hold a bit per page here: set
+   * wherever the SPC's store, or read, there may have to leave the fast
+   * path -- the page is in echoRegion, one of its stamps was set, or a
+   * voice is untracked -- and cleared when the exact test finds it need
+   * not (apu_streamWriteSlowNow / apu_streamReadSlowNow). The same tables
+   * the batches' marks use, so the SPC translator's checks serve both.) */
+  uint32_t dspRegAt[0x80];
+  uint8_t dspUntracked;      /* the front end's untracked voices at dspAt (the Dsp's time) */
+  uint8_t dspConflict;       /* those of them untracked by an echo conflict */
+#endif
+  /* (host-only) the rest of 8 KB with cachePad, so the struct is as long
+   * modulo the data cache as it was and what is allocated after it keeps
+   * its cache lines: the pad moves the fields above, nothing else. */
+  uint8_t cachePadEnd[0x2000 - 0x1d20];
 };
+#if SNESRECOMP_DSP_STREAM && !(SNESRECOMP_ECHO_IN_PLACE && SNESRECOMP_DSP_RECORDS)
+#error "SNESRECOMP_DSP_STREAM needs SNESRECOMP_ECHO_IN_PLACE and SNESRECOMP_DSP_RECORDS"
+#endif
+#if SNESRECOMP_DSP_STREAM && (defined(SNESRECOMP_DSP_LAUNCH_HOOK) || defined(SNESRECOMP_DSP_BATCH_HOOK))
+#error "SNESRECOMP_DSP_STREAM replaces the launch and batch hooks"
+#endif
+
+#if SNESRECOMP_DSP_FRONTEND
+/* An S-DSP sample edge (after the sample): the front end's clock. */
+#define APU_FE_EDGE(apu) ((apu)->dspEdges++)
+/* Before an SPC write to ARAM: the front end reads blocks at their sample,
+ * so it must have processed every sample before this write. */
+#ifndef SNESRECOMP_FE_LAG
+#define SNESRECOMP_FE_LAG 0
+#endif
+#define APU_FE_DUE(apu) \
+  ((apu)->fe.next < (apu)->dspEdges && (apu)->dspEdges - (apu)->fe.next > (uint32_t)SNESRECOMP_FE_LAG)
+#define APU_FE_BEFORE_ARAM_WRITE(apu) \
+  do { if ((apu)->feValid && APU_FE_DUE(apu)) dsp_fe_run(&(apu)->fe, (apu)->dspEdges); } while (0)
+#if SNESRECOMP_ECHO_LOG
+/* Host diagnostic: SPC accesses to bytes the echo has written or the ring
+ * region in use (apu.c). */
+void apu_feEchoLog(Apu* apu, uint16_t adr, int isWrite);
+#define APU_FE_ECHO_LOG(apu, adr, w) apu_feEchoLog(apu, adr, w)
+#else
+#define APU_FE_ECHO_LOG(apu, adr, w) ((void)0)
+#endif
+#else
+#define APU_FE_ECHO_LOG(apu, adr, w) ((void)0)
+#define APU_FE_EDGE(apu) ((void)0)
+#define APU_FE_BEFORE_ARAM_WRITE(apu) ((void)0)
+#endif
 
 /*
  * CPU->APU port-write scheduler state, for rollback snapshots.
@@ -89,6 +241,37 @@ typedef struct ApuPortSched {
 void apu_port_sched_save(const Apu *apu, ApuPortSched *out);
 void apu_port_sched_restore(Apu *apu, const ApuPortSched *in);
 
+/* Bring a deferred DSP up to date (no-op without SNESRECOMP_APU_DEFER_DSP).
+ * Call before host code reads DSP output or writes ARAM directly. */
+void apu_dspSync(Apu* apu);
+/* Frame boundaries. Normally apu_dspSync. With SNESRECOMP_DSP_HOST_ASYNC
+ * (a host whose frame-boundary code reads no DSP state, e.g. the N64) the
+ * owed samples are started on the batch hook without waiting (or, while a
+ * batch is still running, left owed for the next one); the output reaches
+ * the ring when the batch is joined. Emulation is unaffected: the
+ * SPC only sees DSP results through syncs and joins. */
+#ifndef SNESRECOMP_DSP_HOST_ASYNC
+#define SNESRECOMP_DSP_HOST_ASYNC 0
+#endif
+void apu_dspFrameSync(Apu* apu);
+#if SNESRECOMP_DSP_STREAM
+/* The audio split: before reading output samples, the consumer moves the
+ * Dsp's sampleWrite to the S-DSP back end's progress. */
+void apu_dspOutput(Apu* apu);
+#endif
+/* ARAM changed outside the SPC's writes: no page of the batch view is
+ * current (no-op without an asynchronous batch host). */
+void apu_dspViewStale(Apu* apu);
+#if SNESRECOMP_APU_DEFER_DSP
+void apu_dspLogRam(Apu* apu, uint16_t adr, uint8_t val);
+/* The slow path of an SPC ARAM write (apu_dsp_watch.h). */
+void apu_dspWriteSlow(Apu* apu, uint16_t adr, uint8_t val);
+void apu_dspEchoRead(Apu* apu);
+extern uint32_t g_apu_dsp_verify_mismatches;
+extern uint32_t g_apu_dsp_sync_count[APU_DSP_SYNC_REASONS];
+extern uint32_t g_apu_dsp_sync_samples[APU_DSP_SYNC_REASONS];
+#endif
+
 Apu* apu_init();
 void apu_free(Apu* apu);
 void apu_reset(Apu* apu);
@@ -99,6 +282,50 @@ void apu_runCycles(Apu* apu, uint32_t clocks);
 const char *apu_time_implementation(void);
 uint8_t apu_cpuRead(Apu* apu, uint16_t adr);
 void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val);
+
+/* SPC700 dynamic translation (SNESRECOMP_SPC_DBT, the N64 host's
+ * n64/src/spc_dbt.c): the runtime's side. The translator runs blocks of SPC
+ * code compiled to MIPS from apu_runCycles_native, and they call back here
+ * for what only the runtime may do, with apu->cycles set as the interpreter
+ * would have it: a sample edge (returns nonzero when it started or synced a
+ * deferred S-DSP batch, so the page marks may have changed), the S-DSP front
+ * end's catch-up before an ARAM write, and I/O-page accesses. */
+#ifndef SNESRECOMP_SPC_DBT
+#define SNESRECOMP_SPC_DBT 0
+#endif
+#if SNESRECOMP_SPC_DBT
+int spc_dbt_edge(Apu* apu, uint32_t cycle);
+void spc_dbt_fe(Apu* apu);
+void spc_dbt_slow_write(Apu* apu, uint32_t adr, uint32_t val, uint32_t cycle);
+uint32_t spc_dbt_io_read(Apu* apu, uint32_t adr, uint32_t cycle);
+uint32_t spc_dbt_read_any(Apu* apu, uint32_t adr, uint32_t cycle);
+void spc_dbt_io_write(Apu* apu, uint32_t adr, uint32_t val, uint32_t cycle);
+/* The translator's side: run a block at the SPC's pc if one fits in
+ * `limit` cycles (returns the cycles it ran, 0: none ran); forget every
+ * block; an SPC store hit translated code. */
+uint32_t spc_dbt_run(Apu* apu, uint32_t limit);
+/* The offset (cycles into its block) of the instruction the last run
+ * stopped before: 0 when it left at a block boundary. */
+extern uint32_t g_spc_dbt_exit_o;
+/* Bits by pc: a wait loop the run loop's wait skip handles starts there. */
+extern uint8_t g_spc_dbt_wait[8192];
+extern bool g_spc_dbt_enabled;   /* run-time switch (spc_dbt_test.c) */
+/* Page bits (as Spc.dspWatchSync): some translated block reads the page. */
+extern uint8_t g_spc_dbt_rpages[32];
+void spc_dbt_flush(void);
+void spc_dbt_code_written(uint16_t adr);
+void spc_dbt_code_page_written(uint16_t adr);
+void spc_dbt_reset_volatile(void);
+/* Bit (adr >> 5) & 7 of byte adr >> 8: a 32-byte line holds translated
+ * code. g_spc_dbt_map[page][offset]: NULL not tried yet, (void *)1 not
+ * translatable, else a block. */
+extern uint8_t g_spc_dbt_code[256];
+/* Translated blocks' validity epoch: += 2 when page marks, code lines or
+ * wait loops change; bit 0 flips with the direct page (P), so a block
+ * validated under one P is current again when P flips back. */
+extern uint32_t g_spc_dbt_epoch;
+extern void **g_spc_dbt_map[256];
+#endif
 void apu_saveload(Apu *apu, SaveLoadInfo *sli);
 
 /* Immediate visibility is reserved for boot and synchronous protocol code
@@ -114,6 +341,9 @@ bool apu_runUntilPortQueueEmpty(Apu* apu, uint32_t max_cycles);
 /* Advance the live SPC to a guest timestamp using the same mapping as queued
  * CPU writes. This is the fast-forward coupling point: game frames and SPC
  * state advance together even when the host audio device cannot play them. */
+/* The SPC cycle (portClock time) that guest cycle `guest_cycle` maps to;
+ * false if guest time is not anchored yet. */
+bool apu_guestTarget(const Apu* apu, uint64_t guest_cycle, uint64_t *target);
 bool apu_runToGuestCycle(Apu* apu, uint64_t guest_cycle,
                          uint32_t max_cycles);
 /* HLE for a declared live transfer protocol: wait for the driver-ready AA/BB

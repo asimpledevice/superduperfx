@@ -1,0 +1,695 @@
+# The 65816 core, translator first: a plan
+
+2026-12-01. Owner direction: the execution core came from a project that
+interpreted; we now translate. Redesign it for that, in steps. Companion:
+[PRETRANSLATE.md](PRETRANSLATE.md) (translating on the host during
+recompilation). Background: [HARDWARE_MAP.md](HARDWARE_MAP.md), and "The
+loop between blocks" in [TODO.md](TODO.md).
+
+Nothing here is built. Each step states how it is proved and what would
+make us stop.
+
+## 1. Why
+
+Measured 2026-12-01 (ares; Joe & Mac 2 unless said):
+
+- The 65816's own work is small: about 4,000 instructions a frame in play.
+- Around it: the lean loop 3.7 ms a frame for 789 block trips (4.7 us a
+  trip), translated blocks 7 ms, the big loop 0.8 ms (4.2 ms in Super
+  Mario World).
+- About a third of the CPU phase is instruction-cache misses (13,759 a
+  frame, 7.6 ms; Super Mario World 24,210, 13.4 ms). `bridge_lean_run` and
+  the blocks evict each other 1,700 times a frame.
+- A translated instruction is about 21 words, 4 of them a time test after
+  every instruction; Pitfall's translated set is 254 KB against a 16 KB
+  cache.
+
+The structure that produces this: the interpreter's loop is the host and a
+block is called like one large instruction. Every block end returns to C;
+time, events and waits are found out by that loop at run time.
+
+## 2. Starting point: keep the translator, replace what is around it
+
+Not from scratch. What exists and is proved stays:
+
+- `jit816.inc`'s instruction selection: 239 of 256 opcodes, every address
+  mode, checked by the torture test (random programs, interpreter against
+  translator, WRAM hash every second frame, cycle-exact by the frame
+  deadline).
+- The interpreter (`interp816`), as the reference and as the fallback for
+  what is not translated.
+- The devices (PPU, DMA, APU) and their register handlers.
+- The exactness harness: state hashes, `[ppumem]`, S-DSP marks, the
+  torture test.
+
+What is replaced, piece by piece: who owns the loop, how time and events
+are kept, how a register access is emitted, how a wait is recognised, where
+the 65816's state lives, and how code is laid out.
+
+The reference path (interpreter in its present loop, `JIT816=0`) stays
+selectable at build time through every step, as the HLE/LLE policy asks.
+
+## 3. The contract
+
+What must stay the same as the reference, exactly:
+
+1. Every value a timed read returns (blank and interrupt flags, beam
+   counters, sound ports, pad data), which means the clock at each such
+   read.
+2. The order and the clock of every register write and DMA.
+3. The instruction boundary at which each interrupt is taken.
+4. WRAM, save RAM, video memory and sound output, at every frame end.
+
+What may differ: everything between those points. How often C is entered,
+when the beam's internal position is walked, where state is kept, how a
+wait is passed.
+
+## 4. Target structure
+
+| Part | Today | Target |
+|---|---|---|
+| Who runs | `_interp_run_core` and `bridge_lean_run` call a block and get it back | A dispatcher in generated code; blocks jump to blocks; C is entered for an event, an untranslated instruction, a missing block |
+| Time | Master clock in an FPU register; a time-left register tested after every instruction; the event time "dropped" by any register access | One clock, one deadline. A block subtracts its cost and tests once where it can prove the bound; the deadline is recomputed only by accesses that can move it |
+| Events | Found by a settle step: refresh, beam walk, SPC flush, then the minimum of four things | A small timeline of next times (beam event, interrupt, HDMA line, pad timer, SPC threshold, frame end); the deadline is its minimum |
+| Devices | Beam walked before any access outside RAM and ROM | Lazy: a timed read computes its value from the clock; the beam is walked only when one of its events is due |
+| Register access | A shared read or store routine finds the page is not plain memory and calls the generic bus | Decided when the block is made: the register's own handler for a constant address, a run-time test only for computed addresses |
+| Waits | Learned at run time: state ring, epochs, lap replay, port-poll replay | Recognised from the block's shape where possible and emitted as "advance to the deadline"; the learned machinery stays behind it |
+| State | A, X, Y in integer registers; S, D, DB, PB, P, N/Z, C, V, clock in FPU registers | The same set, re-measured: which of them a chain keeps in integer registers is decided by counting moves, not assumed |
+| Code layout | Blocks in arrival order; exits beside the work; dispatcher and loop at whatever address the engine's layout gives | Hot paths contiguous, rare exits out of line, fixed cache positions for the dispatcher and helpers |
+| SPC700 | Its own translator with its own block cache, linking and time-keeping | The same core, second front end, once the 65816's has settled |
+
+## 5. The duties that must not be lost
+
+From a read of the present loop (2026-12-01). Each is a line a step below
+must account for.
+
+- **Time:** clocks per bus transfer by region speed, 6 per internal cycle;
+  the coprocessor clock is the instruction-start clock; 40 clocks of
+  refresh per line crossed, shared with compiled code's count; the beam
+  walk stops one clock past an interrupt latch.
+- **Interrupts:** the beam latches an IRQ at the comparator; it is sampled
+  between instructions with I clear; delivery is by the frame driver, which
+  pushes the frame and runs the handler until RTI (never on the stack
+  mark: handlers switch stacks). NMI at frame start when enabled; the
+  blank flag set at line 225 and cleared at 0. WAI yields.
+- **Pad and HDMA:** auto-read at line 225 with a 4224-clock busy timer;
+  HDMA at column 1024 of visible lines, initialised at line 0.
+- **Waits:** the quiescent detector (64 states, three epochs), the wait
+  replay (refused for coprocessors and HDMA to the WRAM port), the
+  port-poll replay, declared idle polls, the stable-poll and pad-wait
+  detectors.
+- **SPC:** pending clocks flushed at a threshold, before every sound-port
+  access, on every exit, before a quiescent yield; advanced again after a
+  port write; 16-bit port accesses as one word, high byte first.
+- **Entries:** run to a return above a stack mark; run an interrupt
+  handler to RTI; run until quiescent; resume a task; scheduler runs with
+  no stack mark; calls into compiled C bodies and back ("bounces"),
+  including non-local returns and deadline unwinds.
+- **Frame:** NMI, slices to the frame end measured from the beam's next
+  line 225, IRQs, park, walk the beam to the boundary, flush the SPC
+  before the frame counter moves.
+- **Rules learned the hard way:** DMA's time is charged before the
+  transfer; a beam exactly on the match column has not latched; rollback
+  saves and restores bridge state including the deadline.
+
+## 6. Steps
+
+Each step: a build option with the previous behaviour as its reference;
+the torture test and state hashes on the three games; frame times on plain
+builds; no game slower.
+
+### Step 0. Make the tests cover what the steps touch
+
+The torture test does not cover register accesses from translated code,
+interrupts inside a run of blocks, or waits. Add:
+
+- a register case generator: every row of HARDWARE_MAP sections 3 to 5,
+  read and written from translated code at random clocks, compared with
+  the interpreter (values, clocks, order);
+- interrupt cases: IRQ at a random column and line with the handler
+  writing WRAM, so a boundary off by one instruction changes the hash;
+- wait cases: loops on the blank flag, on a WRAM byte an interrupt
+  changes, on a sound port.
+
+*Proved by:* each new case failing when a deliberate error is planted
+(late event test, swapped write order).
+
+*Done so far (2026-12-01):* `jit816_torture.py --io` and
+`TORTURE_IO=1 jit816_torture.sh`: the multiplier and divider, the WRAM
+port, VRAM, CGRAM and OAM through their ports, sound ports, timed reads
+(blank and interrupt flags, the latched counters, pad data), general DMA
+of random shapes, NMI and a line IRQ with handlers that hash the address
+they interrupted, and waits on the blank flag and on the NMI's counter.
+`[ppumem]` is compared as well as WRAM; `REF_FLAGS` compares two
+translator builds. Seed 3: interpreter against translator with DMABULK=1,
+1,312 lines the same. Planted errors (`PLANT=n`, `-DSNESRECOMP_PLANT=n`, never in a real
+build): 1 the blank flag 16 dots late, caught (997 of 1,312 lines differ);
+2 one word in 128 of a DMA to VRAM wrong, caught (638); 5 a latched IRQ
+taken a block late half the time, caught (683). Plants 3 and 4 (the lean
+loop's entry check for `inIrq`, and `inIrq` cutting the settle's next
+event short) pass: with `N64_TORTURE_COUNTS` the ROM's handlers are seen
+to take one NMI and one IRQ a frame with changing hashes, so those two
+checks are redundant beside the one before each block, which is the one
+chaining has to keep. Not done: more seeds, and the write-only latches
+(window, colour math, mode registers), which have nothing to read back.
+
+### Step 1. Blocks chain; C is the exception
+
+**Status (2026-12-01).** This step has two parts, and only the first is
+built:
+
+- **1a. Chaining.** Blocks jump to the next block without going through
+  C. Forward exits: built, `JITCHAIN`, **on by default by owner decision
+  of 2026-12-01**. Backward exits under the lean loop's progress rule:
+  built, `JITBACK`, off until the game state hashes pass (torture `--io`
+  seeds 3 and 7 pass). Indirect calls and jumps (`JSR (a,X)`, `JMP (a)`,
+  `JMP (a,X)`, `JML [a]`): queued next, as their own option.
+- **1b. The block-level time test.** Time checked once a block when
+  enough is left, instead of three words on every instruction. Not
+  started. It is where the code-size gain of this step is.
+  **Parked by the owner, 2026-12-01.** Design notes for when it is
+  taken up: (1) it needs refresh not to be an event first, because a
+  block's bound is of the order of a scanline and a refresh falls every
+  line; refresh is a function of the clock and can be applied wherever
+  the clock is observed. (2) With that, the events needing an exact
+  instruction are a handful a frame (NMI, IRQ, frame end, pad window), so
+  a failed entry test can hand those instructions to the interpreter; no
+  second copy of each block. (3) The count and the cost can move to the
+  exits before the test is removed, which is exact by construction. (4) A
+  register access that moves the next event must re-test. (5) Plant a
+  too-small bound and see the torture test's interrupt cases fail first.
+
+**Later the same day:** `JITBACK=1` and `JITIOKEEP=1` (step 2's register
+accesses that cannot move an event) are defaults too, by owner decision,
+with a layout trained on chaining builds (`n64/icache_order.ld`). Exact
+with all of them: torture `--io` seeds 3 and 7 on the ROM whose programs
+move the IRQ (the planted error, every register taken as quiet, fails);
+Joe & Mac 2, Super Mario World and Pitfall states, S-DSP marks and video
+memory against the earlier defaults. Plain builds, ms a frame, the earlier
+defaults and layout against chaining, backward chaining and the refresh
+call with the new layout (JITIOKEEP not in these timings):
+
+| | before | now |
+|---|---|---|
+| Joe & Mac 2 | 34.02 | 31.99 |
+| Super Mario World | 45.90 | 45.88 |
+| Pitfall play (840-1680) | 33.04 | 32.36 |
+| Pitfall later play (2160-4000) | 43.50 | 42.52 |
+| Pitfall loading (660, 720) | 217, 225 | 221, 221 |
+| Pitfall loading (1860, 1920) | 211, 249 | 215, 251 |
+
+The loading scenes are 0.7% slower summed, from the layout (the same
+with chaining off); accepted by the owner as immaterial at 200 ms a
+frame, which later work is aimed at. `JITSOFT` stays off: its torture run
+predates the stronger ROM.
+
+The census (`n64/tools/jit816_census.py`) on the torture ROM showed it
+chains 23 times a frame against 439 in Joe & Mac 2: its programs reach a
+register so often that most blocks end there. For chaining the games'
+hashes are the stronger evidence until the generator has longer
+register-free stretches with loops and calls.
+
+Known when the default changed: chaining is exact on Joe & Mac 2 and the
+torture ROM; Pitfall and Super Mario World state hashes with it were
+still running. With the layout of that day, Pitfall was level to slightly
+slower with chaining (table below); a layout trained on chaining builds
+was being confirmed.
+
+- A block's end jumps to the next block's code when it is known (direct
+  branch, fall through), through a patched link as the SPC translator
+  does; unknown targets (returns, computed jumps) go through a small
+  lookup in generated code.
+- The time test moves from every instruction to the points where it is
+  needed for exactness. A block carries an upper bound on its clocks
+  (fixed costs are known when it is made; an access is at most 12). A link
+  is taken only when the time left exceeds the next block's bound;
+  otherwise the present per-instruction form of the block runs, so the
+  event is still taken at the exact instruction.
+- The interrupt sample between instructions becomes part of the deadline:
+  an IRQ latch is a timeline entry, so a block that could not see `inIrq`
+  change is cut by time, not by a flag.
+- `bridge_lean_run` remains as the slow path and the reference
+  (`JITCHAIN=0`).
+
+*Built, first form (2026-12-01, `JITCHAIN=1`, off by default):* the
+shared exit code, after it has set the pc, the last-instruction record and
+the bus latch as it always did, looks the next block up in a small
+direct-mapped table (`s_jit_chain`, filled by `jit816_run` as it enters
+blocks) and jumps to it when: the exit is a branch out or the block's end
+(not the event), the target is forward of the instruction left, time is
+left, the step cap is not near, the key (widths, direct page's low byte,
+pc) matches, the page is mapped where the block was made from, and not
+decimal mode with ADC/SBC. Backward exits and events go to
+`bridge_lean_run` as before. Not yet the block-level time test of the
+plan: the per-instruction test is still there.
+
+Joe & Mac 2: exact against the reference (42 states, 19 S-DSP marks, 42
+`[ppumem]`); the `--io` torture ROM, seed 3, passes. A second of play:
+about 26,000 exits chained; not chained: the event 7,600, a backward
+branch 6,400, time due 500, no table entry 700-2,600 (6,900-18,400 with 64
+slots), cap/page/decimal 0. Frame, plain builds: 35.35 ms without, 35.00
+with 64 slots, 34.31 with 256 (the default), 34.52 with 512; one function
+(`jit816_flush`, which emits the shared routines) is 188 bytes over its
+layout slot in these builds, so the comparison is not clean. Lean loop,
+instrumented: 3.7 -> 2.2-3.0 ms a frame; what is left is about 420 trips a
+frame at 5-7 us, mostly event exits (step 2's subject). Other games, same day (256 slots, plain builds, one run each):
+
+| | without | chaining |
+|---|---|---|
+| Joe & Mac 2 | 35.35 ms | 34.31 |
+| Pitfall play (840-1680) | 34.20 | 34.38 |
+| Pitfall later play (2160-4000) | 45.28 | 46.09 |
+| Pitfall loading (660, 720) | 222, 227 | 226, 238 |
+| Super Mario World, seed build, 768 KB | 47.72 | 49.14 |
+
+Torture: `--io` seeds 3 and 7 and plain seed 11 pass with chaining.
+
+So it is exact wherever it has been checked, a gain in one game and
+level-to-worse in two, with every chaining build carrying five functions
+off their layout positions. It stays off by default: by the rule, the
+Pitfall and seed-build numbers have to be explained (layout, the table's
+data-cache lines, or the extra instructions on exits that do not chain)
+before it can be on. Next: a layout made for the chaining build so the
+comparison is clean; then backward exits under the lean loop's own rule
+(`bridge_lean_back_ok`).
+
+*Expected:* the 789 trips a frame and their 1,700 misses in Joe & Mac 2;
+4 words fewer per instruction in the common form. *Stop if:* the bound
+makes most links fail (measure the share of block entries that take the
+slow form; above a quarter means the bound needs to be per path, not per
+block).
+
+### Step 2. One timeline: master clocks, slices, events
+
+**The stopwatch is the console's master clock** (owner question,
+2026-12-01), not the CPU's. It is the 21.48 MHz crystal everything divides
+down from, and it never pauses. What pauses is the CPU: during a refresh
+(40 clocks a line), a DMA (8 clocks a byte) or an HDMA transfer the master
+clock runs on and the CPU executes nothing. `g_master_cycles` (an FPU
+register in translated code) is that clock: an instruction adds its bus
+and internal cycles to it, a refresh adds 40, a DMA its length. So "the
+CPU was paused" is already a number of master clocks added with no
+instruction run, and the beam, the interrupt comparators and the frame
+are all read off the same count. A count of CPU cycles would be the wrong
+stopwatch for exactly the reason raised: it stops when the CPU does.
+(Gap, in HARDWARE_MAP: HDMA's pause is not added today. The sound CPU has
+its own crystal and is tied to this clock by a fixed ratio.)
+
+**A slice is the unit of work:** the stretch of CPU execution from now to
+the next event, in master clocks. Translated code is given one number, the
+slice's length, counts it down, and comes back to C only when it runs out.
+
+**An event** is only something that can interrupt the CPU or that it would
+otherwise have to be told about. The list is short:
+
+| Event | When |
+|---|---|
+| NMI | the start of line 225 (delivered by the frame driver at the frame's end today) |
+| IRQ latch | the line and column the game programmed |
+| the frame's end | the driver's deadline |
+| the SPC's catch-up | when its pending time reaches the threshold |
+| the pad read's window | lines 225-228, while its timer and an IRQ can interact |
+| HDMA | each visible line, only when the beam runs it (not on the N64 host) |
+
+Everything else the CPU learns by reading a register, and a register
+access brings the device up to date first. Those are not events.
+
+**The timeline** is the one place that holds "now" and each source's next
+time, and the slice ends at the earliest. What is built around it:
+
+- Who may change an event's time: the handlers of class X registers
+  (interrupt enable, the timer targets, DMA and HDMA enable) and the
+  devices themselves when they fire. An access that cannot move an event
+  leaves the slice alone. Today any access outside RAM and ROM drops the
+  event time and it is rebuilt (`BRIDGE_LEAN_EVENT_RESET`,
+  `bridge_beam_catchup`); PORTKEEP below is the first case of not doing so.
+- Stolen time inside a slice: refresh is regular (40 clocks for every 1,364
+  clocks of CPU work, on a counter of its own, not the beam's), so a
+  slice's length can be given in clocks of CPU work with the refresh
+  charges folded in, and refresh stops being a stop. DMA is charged in one
+  step at its start, as now.
+- Timed reads as functions of the clock: the blank and interrupt flags
+  with their clear-on-read, the beam counters and their latch. The beam's
+  position is walked when one of its events is due, at a register access
+  and at the frame's end.
+
+*Proved by:* Step 0's register cases; the lazy values compared with the
+walked beam on every timed read in a check build
+(`SNESRECOMP_LAZY_DEVICE_CHECK`). *Risk:* the beam walk has side effects
+at fixed positions (HDMA, pad read, blank flag); each must be a timeline
+entry before the walk can be skipped.
+
+*Built, first piece (2026-12-01, `BEAMSPARSE=1`, off by default):* what
+the stops are, from `[lean-settle]` in Joe & Mac 2: of about 175 a frame,
+105 are the beam's "next event" and 65 a refresh charge for a new line.
+The beam's next event was the next half line (column 1024 of a visible
+line, then the line's end) whether or not anything happens there: the
+column for HDMA the beam runs itself, the split for the pad read's timer.
+With `hdmaBeamOff` and the timer idle, `SNESRECOMP_BEAM_SPARSE_EVENTS=1`
+gives the start of line 225, or the IRQ latch if sooner; lines 225-228 keep
+the old stops. The walk itself is unchanged.
+
+Exact: `--io` torture seed 7; Joe & Mac 2 (22 states, 10 marks, 22
+`[ppumem]`) and Super Mario World (28, 13, 28) against the reference.
+Plain builds, every function at its layout position, ms a frame, against
+the build with the new lookup hash:
+
+| | without | BEAMSPARSE=1 |
+|---|---|---|
+| Joe & Mac 2 | 35.35 | 33.99 |
+| Super Mario World | 46.20 | 45.90 |
+| Pitfall play (840-1680) | 34.11 | 33.07 |
+| Pitfall later play (2160-4000) | 45.28 (old hash) | 43.52 |
+| Pitfall loading (660, 720) | 222, 229 | 227, 235 |
+
+Play gains 0.3 to 1.8 ms; Pitfall's first loading scene is 2-3% slower,
+outside the +-2 ms those two samples have shown across five other builds.
+Not explained yet (the replay of port polls uses the beam's next event as
+a bound; that is the first place to look), so it stays off by default.
+(Pitfall's second loading scene, frames 1860 and 1920, went 259/308 ->
+221/260 with the lookup hash alone: its gain, not this change's.)
+
+*The loading scene, explained and fixed (same day, `PORTKEEP=1`, off by
+default).* Profiled, frames 600-780, both builds: the same port reads,
+writes and SPC catch-ups to the unit; beam stops 5,900 a second -> 47; wait
+replay 41.8 -> 43.2 ms, lean loop 16.5 -> 17.3. A replayed step that reads
+a sound port walks the beam (`bridge_beam_catchup`), which drops the cached
+next event, and the step's `bridge_beam_after_step` works it out again,
+about 9,300 times a frame; the sparse form is a few tests and a multiply
+dearer than the old. A port read does nothing to the event and the walk to
+now has not passed it: `SNESRECOMP_PORT_REPLAY_KEEP_EVENT=1` keeps it.
+
+With `DMABULK=1 BEAMSPARSE=1 PORTKEEP=1`, ms a frame, plain builds, every
+function at its layout position:
+
+| | before | both |
+|---|---|---|
+| Joe & Mac 2 | 35.35 | 34.02 |
+| Super Mario World | 46.20 | 45.90 |
+| Pitfall play (840-1680) | 34.11 | 33.04 |
+| Pitfall later play (2160-4000) | 45.28 (old hash) | 43.50 |
+| Pitfall loading (660, 720) | 222, 229 | 217, 225 |
+| Pitfall loading (1860, 1920) | 217, - | 211, 249 |
+
+Exact with all three on: `--io` torture seeds 3 and 7; Joe & Mac 2 (42
+states, 19 marks, 42 `[ppumem]`), Super Mario World (19, 9, 19), Pitfall
+(121 states, 58 marks; no `[ppumem]` reference for it). No scene slower.
+
+**Defaults, owner decision 2026-12-01:** `DMABULK=1`, `BEAMSPARSE=1` and
+`PORTKEEP=1` are the Makefile's defaults; 0 selects each reference. (The
+torture test's reference build is `JIT816=0 DMABULK=0`; without the JIT
+the other two are off anyway.) Not yet on the owner's hardware.
+
+Next in this step: the refresh charge, the other stop a line, applied
+where translated code tests the clock; then chaining again on top, since
+fewer event exits leave more exits chainable.
+
+### Step 3. Register accesses decided when the block is made
+
+- For a constant address the translator emits by class: L a call to that
+  register's handler (or the store itself for plain latches), no bus
+  decode, no beam; C the arithmetic; T the lazy read of step 2; X the
+  handler and a deadline recompute; B (DMA start) as today.
+- Computed addresses keep the run-time page test, then the same table.
+- The table is HARDWARE_MAP's class column as data, one row a register,
+  shared with the pre-translator.
+
+*Expected:* small in the three games (registers and DMA are 1.1 to 1.6 ms
+after bulk DMA), larger where a game writes registers per line. Do it
+after step 2 because it falls out of it, not for its own gain.
+
+### Step 4. Where the state lives
+
+- Count, per chained path, the moves between FPU and integer registers
+  for S, D, DB, flags and the clock. Move to integer registers only what
+  the count justifies; the VR4300 has the registers but every one kept
+  must be saved around C calls.
+- Lazy flags: a chain knows which flags its successor reads before it
+  writes them (within the chain), so dead flag work can be left out. This
+  is the translator's version of the dead-flag item deferred for compiled
+  C.
+
+*Expected:* words per instruction, measured by the existing class
+counters (`g_jit816_words`).
+
+### Step 5. Waits by shape
+
+- When a block is made, recognise: a backward branch to itself whose body
+  only reads (RAM, a timed register, a sound port) and tests. Emit: if the
+  condition cannot change before the deadline, advance the clock by whole
+  laps to the deadline (the lap's cost is known); else run the lap.
+- "Cannot change before the deadline" comes from step 2: a WRAM byte
+  changes only by an interrupt (a timeline entry); a timed register's next
+  change is a timeline time; a sound port needs the SPC caught up, as the
+  port-poll replay does today.
+- The detector, the replay and the port-poll replay stay for loops the
+  shapes do not match, and as the reference (`JITWAIT=0`).
+
+*Proved by:* Step 0's wait cases and the three games' hashes; the count of
+laps passed must equal the replay's.
+
+### Step 6. Layout for a 16 KB cache
+
+- Blocks are built into traces along taken links; exits that were never
+  taken at trace time go to an out-of-line area.
+- The dispatcher, the lookup, the read and store helpers and the event
+  entry get fixed cache positions that blocks avoid (the avoidance exists
+  today for the shared routines only).
+- Density: the per-instruction bookkeeping (pc table entry, bus latch,
+  open bus) once per straight run. Target stated after step 1's numbers;
+  today 21 words.
+
+*Measured by:* misses a frame in run-time code (5,981 in Joe & Mac 2) and
+evictions between run-time code and the engine (the icprof report).
+
+### Step 7. The loop shrinks to what is left
+
+With chaining, the timeline and waits by shape in, `bridge_lean_run` and
+the hot half of `_interp_run_core` serve only the slow path. Remove what
+no build option reaches; keep the reference build whole.
+
+### Step 8. The SPC700: its own timeline first
+
+Order unchanged: this follows the 65816 chaining work (steps 1 and 2),
+because it uses the same measurement tools and the same layout retraining.
+The notes below are from the owner discussion of 2026-12-01 and replace the
+earlier one-paragraph version of this step.
+
+**Where the sound side stands.** The SPC700 runs through its own
+translator (`n64/src/spc_dbt.c`); the DSP runs behind it on the RSP. The
+translator already chains blocks and keeps time per block. It stops for a
+sample edge every 32 SPC cycles, 533 times a frame, and each stop calls
+into C. The front end (`dsp_frontend.c`) tracks which sample blocks each
+voice reads and is entered about 180 times a frame. In Joe & Mac 2 the
+sound side is 9 to 10 ms a frame: about 3.6 ms in translated code (roughly
+half of it instruction-cache misses), 2.2 ms in the front end, the rest in
+the C calls around them.
+
+**8a. Sample edges are not events.** Same finding as the beam's half-line
+stop in step 2. Nothing the SPC can observe changes at an edge: the DSP is
+deferred, and the SPC meets it only through register reads and writes and
+a few watched memory pages. The edge count is the cycle count divided by
+32 and can be computed when something asks. A slice for the SPC ends at
+the earliest of:
+
+| Event | Why it needs a stop |
+|---|---|
+| End of the stretch it was asked to run | the 65816 needs it caught up to a point |
+| Next queued port write from the 65816 | must arrive at the right cycle |
+| The front end's next sample-block read | only if the SPC writes sound RAM before it |
+| End of a DSP batch | the RSP is handed whole batches |
+
+Timer reads, DSP register accesses and writes to watched pages settle the
+timeline at the access, as register accesses do on the 65816 side.
+
+Evidence so far: letting the front end lag (`SNESRECOMP_FE_LAG`) saved
+0.8 ms; removing the per-edge question alone (`SNESRECOMP_FE_EDGE_FLAG`)
+saved nothing. The gain is in not stopping, not in a cheaper stop, which
+is what the refresh soft call showed on the 65816 side.
+
+**8b. Layout.** About 2,000 of the 3,300 instruction-cache misses a frame
+in translated SPC code are evictions by engine code. The SPC's shared
+routines and the C helpers it calls need cache positions that do not
+collide with its blocks (found the same way as the `bridge_bus_read_slow`
+collision: icprof by colour). Fewer calls into C means fewer evictions.
+The SPC runs in one long stretch a frame, so it and the 65816 code mostly
+take turns; keep that.
+
+**8c. Density.** The SPC700 is 8-bit with no width modes, so the
+narrow-operation notes in section 8 apply without the split accumulator.
+The translator is at about 18 words an instruction with nearly half on
+time-keeping; 8a shrinks the code as well as the stop count.
+
+**What does not transfer.**
+
+- Pre-translation and translating ahead: the driver is uploaded to sound
+  RAM at run time and can be overwritten, so blocks are invalidated on
+  writes. The translator does this already; it limits how far ahead
+  anything can work.
+- Idle skipping: Super Mario World's driver idles about a third of the
+  time and that is skipped today. Joe & Mac 2's never idles.
+
+**Expectation.** Roughly 2 to 3 ms of the 10, mostly from 8a, with 8b on
+top. Held loosely: the front-end lag was estimated at more than it gave.
+
+**Rules.** The per-edge path stays as the reference behind a build option.
+Check with the SPC state hashes (`dbpair.sh`) on all three games, and
+listen in ares, before any default changes. Porting the SPC onto the
+65816's block cache and linker is a later question, and only if 8a to 8c
+leave duplicated mechanism worth sharing.
+
+## 7. Order and size
+
+Steps 0, 1 and 2 are the redesign; 3 to 6 are what it then allows. Step 1
+is the first measurable gain and the smallest change that inverts who owns
+the loop. I have not sized the steps in days; step 2 is the one with the
+most unknowns, because the beam's side effects have to be found and moved
+one by one.
+
+Target for the 65816 side of the CPU phase in play: 7 ms a frame (today
+about 12 in Joe & Mac 2 and 16 in Pitfall, loop and blocks together, by
+instrumented builds). Whether step 6 reaches it depends on code size, which
+is the part no step here can promise from measurements we have.
+
+## 8. Notes from the owner discussions (2026-12-01)
+
+Ideas and facts agreed while the steps above were being built. None of
+this section is built unless a step above says so.
+
+**The aim, in one line (owner):** long uninterrupted stretches of compact
+code, however produced. On this machine the cost is how much code is in
+play against a 16 KB cache and how often execution leaves it, not how good
+each instruction's code is: GCC's compiled C is 19.6 words a 65816
+instruction, the translator's 21, and Super Mario World runs level either
+way.
+
+**Guessing is safe here.** A block is filed under its address and the
+widths and direct-page state it was made for, and is entered only when the
+CPU's state matches. Translating data as code, or code for the wrong
+width, costs time and memory and can never run wrongly. So "guess what is
+code" and "translate at run time" are not alternatives: guesses go into
+the keyed cache.
+
+**Translating ahead.**
+- When a block is made its successors are mostly known: both arms of a
+  branch, the fall-through, a direct call's or jump's target, the address
+  after a call. Widths are known along straight code, through REP and SEP;
+  unknown after PLP and RTI, at indirect jumps, and across a call that
+  changes them. So a region can be made at once, not a block on its second
+  visit. Making a block costs about 1.9 ms today; what that is made of has
+  not been measured and should be before this is designed.
+- On the console only with spare CPU (owner). There is some already: the
+  present phase waits on the RSP and RDP for part of its 2.6-7.9 ms. The
+  region maker should be able to run from an idle hook.
+- On the host there is unlimited time. Pre-translation (PRETRANSLATE.md,
+  deferred) need not rely on cfg files or a recorded session: start at the
+  vectors, follow every edge, guess where none is visible.
+
+**Calls and returns.** A return's target is on the stack, but at a call
+the normal return address is known. Two forms: translate through the call
+(the routine inline, a compare of the popped address at its return, on in
+the caller if it matches, out as today if not), or chain a call and a
+predicted return like any other exit. Each is a block of its own through C
+today. "Block end" is about half of all exits in Joe & Mac 2; how many of
+those are calls and returns is the next count to take.
+
+**Block length.** The 32-instruction limit is not what ends blocks: the
+average entry runs 4.5 (Joe & Mac 2) to 4.8 (Pitfall) instructions, under
+1% to 4% of instructions in runs of 16 or more. Blocks end at calls,
+returns, jumps, branches out, width and direct-page changes, untranslated
+instructions and page ends. After `REP #` or `SEP #` the new widths are
+known when the block is made, so a block could go on; only PLP has to end
+it. Count how many block ends that is.
+
+**Layout is ours to choose.** Blocks are position-independent and already
+moved by collections. A run of code up to 16 KB contiguous in memory
+cannot evict itself (the cache is direct-mapped), so: blocks in the order
+they execute, a loop's blocks together, the engine's hot routines at
+positions translated code avoids. A frame does not fit (97 KB of code a
+second in Joe & Mac 2, 340 KB in Super Mario World, at 32 bytes a line),
+but its phases are much smaller; the floor is about one miss a line the
+first time a phase touches it. A guess, not measured: 1,000-1,500 misses a
+frame in translated code for Joe & Mac 2 against 6,000 today.
+The same lesson from the other side: the chaining code lengthened the
+translator's shared routines onto the cache positions of
+`bridge_bus_read_slow` and cost Pitfall's loading scenes 25,000 misses a
+frame. Anything added to the shared routines needs the engine layout made
+again, or positions reserved for it.
+
+**Registers.** The 65816's registers, flags and the master clock are each
+pinned to an FPU register so that compiled C, the interpreter and
+translated code agree with nothing saved between them. Integer work
+cannot be done there: each use is a move out and a move back. A block
+already holds A, X and Y in integer registers, written back before a C
+call and on the way out; the rest it fetches each time. With chaining
+keeping execution in translated code, more belongs in integer registers
+(flags and the stack pointer first), decided by counting the moves
+(step 4).
+
+**Where the 21 words go** (`[jit816-words]`, all translations of a run):
+
+| words a 65816 instruction | Joe & Mac 2 | Pitfall |
+|---|---|---|
+| the instruction's work | 9.8 | 10.3 |
+| clock, count, event test at each instruction's end | 3.1 | 3.2 |
+| branches | 2.6 | 2.3 |
+| calls, returns, jumps | 2.9 | 3.3 |
+| exit stubs and block tails | 2.1 | 2.0 |
+| total | 20.6 | 21.0 |
+
+Not counted: the shared read and store routines a memory access calls (a
+dozen instructions or so each). Rough savings, to be measured one by one:
+the time test once a straight run (about 3); calls and returns chained
+(1-2); direct loads and stores where the address is known to be work RAM,
+which the dense forms already prototype (2-3, and most of the shared
+routine); flags and S in integer registers and dead flag work left out
+(1-2); the bus latch only where something can observe it (about 1). That
+is 11-13 words. Density and layout multiply: half the code is half the
+lines in play.
+
+**Narrow operations on a wide machine.** The VR4300 is MIPS III: byte and
+halfword loads and stores, but no sign-extend-byte, no bit-field insert or
+extract (those came with MIPS32 release 2), so "replace the low byte of a
+16-bit register" is an and, an and and an or. What other translators do,
+and what fits here:
+- *Do not keep the register joined.* A block's widths are fixed (they are
+  in its key). In a block with an 8-bit accumulator hold A's low byte in
+  one host register and leave the hidden high byte where it is; join them
+  only at XBA, TCD and the like, or when the width changes. No merge per
+  operation. The x86 translators' answer to AL/AH/AX is the opposite (one
+  full host register, extra instructions at each partial access to keep
+  the other bits), which is the cost to avoid.
+- *Index registers need no merge at all:* with 8-bit X and Y the high byte
+  is zero by the CPU's own rule.
+- *Leave the result wide and read flags off it.* An 8-bit add done as a
+  32-bit add has its carry in bit 8 and its sign in bit 7: keep the
+  unmasked result, mask only when the value is next used as a value.
+- *Flags unevaluated until read* (the lazy N/Z this core already has; the
+  x86-to-Alpha translators patented "condition codes in an unevaluated
+  state", and a PowerPC-to-Alpha paper reports half the flag stores removed
+  by liveness analysis). Within a chain the next writer is often visible,
+  so the work can be left out, not just deferred.
+- A 6502-to-AArch64 translator maps the guest's flags onto the host's own
+  flag register; MIPS has none, which is why every flag here is a value in
+  a register.
+Sources found 2026-12-01 (no paper on 8- or 16-bit guests on MIPS as such
+turned up; these are the nearest): the x86-to-Alpha translator patents
+(US 5,930,509 partial registers and condition codes; US 6,000,028
+condition codes unevaluated), "Register liveness analysis for optimizing
+dynamic binary translation" (IEEE, PowerPC to Alpha), D. Sharp's Tarmac
+report (an ARM dynamic recompiler), the apple-one-jit project (6502 to
+AArch64), and A. Kelley's account of statically recompiling NES games
+through LLVM, which concludes for a dynamic approach.
+
+## 9. Open questions
+
+- Compiled C bodies (Super Mario World) are entered by a "bounce" from the
+  loop. A chain cannot jump into a C function without a call frame. Until
+  pre-translation replaces them, a bounce stays an exit to C; see
+  PRETRANSLATE.md.
+- Emulation mode and code in RAM are interpreted today. Leave them so
+  unless a game lives there; count it in step 0.
+- Rollback and speculative frames save bridge state. The timeline is new
+  state and must be in that set.
+- Hardware: every number here is from ares. The miss cost is measured on
+  hardware (52 cycles); the miss counts are not.

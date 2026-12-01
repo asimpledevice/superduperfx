@@ -18,27 +18,28 @@ _RUNTIME = r'''
 #include "cpu_trace.h"
 #include "common_cpu_infra.h"
 
-uint8 g_ram[0x20000], g_memsel;
+uint8 g_ram[0x20000], g_open_bus, g_memsel;
+CpuState g_cpu;
 const char *g_last_recomp_func;
 int g_recomp_stack_top;
 uint16_t g_cpu_entry_s[64];
 static int other_exits, ancestor_skip;
 static uint32 other_target;
-uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {
+uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
   (void)cpu; (void)bank; return g_ram[addr];
 }
-uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
+uint16 cpu_read16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
   return cpu_read8(cpu, bank, addr) |
          ((uint16)cpu_read8(cpu, bank, (uint16)(addr + 1)) << 8);
 }
-void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
+void cpu_write8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg; uint8 v = (uint8)v_arg;
   (void)cpu; (void)bank; g_ram[addr] = v;
 }
-void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
+void cpu_write16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg; uint16 v = (uint16)v_arg;
   cpu_write8(cpu, bank, addr, (uint8)v);
   cpu_write8(cpu, bank, (uint16)(addr + 1), (uint8)(v >> 8));
 }
-void RecompStackPush(const char *s) { (void)s; g_recomp_stack_top++; }
+void RecompStackPush(const char *s, uint32 hrv) { (void)s; (void)hrv; g_recomp_stack_top++; }
 void RecompStackPop(void) { g_recomp_stack_top--; }
 void RecompStackPopYield(void) { g_recomp_stack_top--; }
 void WatchdogCheck(void) {}
@@ -49,6 +50,17 @@ int cpu_take_tailcall_return_context(uint16_t *s, uint8_t *h) {
 int cpu_resolve_ancestor_skip(uint16_t s) { (void)s; return ancestor_skip; }
 int interp_bridge_lle_master_deadline_reached(const CpuState *c) {
   (void)c; return 0;
+}
+int interp_bridge_lle_deadline_pause(CpuState *c, uint32 pc) {
+  (void)pc; return interp_bridge_lle_master_deadline_reached(c);
+}
+/* Lean emission (SNESRECOMP_EMIT_LEAN), as in the runtime. */
+#define CPU_LEAN_ACCESS_DEFINE
+#include "cpu_lean_access.h"
+uint8 g_code_speed[2] = {8, 8};
+void recomp_void_alias_leak(int r, const char *name) {
+  fprintf(stderr, "[recomp] SKIP_%d leaked past void alias %s\n", r, name);
+  abort();
 }
 int interp_bridge_return_targets_owner(uint16 a, uint16 b) {
   (void)a; (void)b; return 0;
@@ -66,32 +78,32 @@ RecompReturn interp_tier_dispatch_rewritten_return(CpuState *cpu,
 }
 RecompReturn interp_tier_dispatch_popped_return(CpuState *cpu,
     uint32 pc, uint32 site, uint16 restore) {
-  (void)site; other_exits++; other_target = pc; cpu->S = restore; return 0;
+  (void)site; other_exits++; other_target = pc; cpu_set_S(restore); return 0;
 }
 RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc,
     uint16 restore, uint32 site) {
-  (void)site; other_exits++; other_target = pc; cpu->S = restore; return 0;
+  (void)site; other_exits++; other_target = pc; cpu_set_S(restore); return 0;
 }
 
 GENERATED
 
-static int check(RecompReturn (*fn)(CpuState *), unsigned frame,
+static int check(RecompEntryFn fn, unsigned frame,
                  unsigned cleanup, uint16 entry, int skip, int rewrite) {
-  CpuState cpu = {0};
+  memset(&g_cpu, 0, sizeof g_cpu);
   memset(g_ram, 0, sizeof g_ram);
-  cpu.ram = g_ram; cpu.S = entry; cpu.host_return_valid = frame;
-  cpu_write16(&cpu, 0, (uint16)(entry + 1), 0x1234);
-  cpu_write16(&cpu, 0, (uint16)(entry + frame + 1), 0xabcd);
+  cpu_set_S(entry);
+  cpu_write16(&g_cpu, 0, (uint16)(entry + 1), 0x1234);
+  cpu_write16(&g_cpu, 0, (uint16)(entry + frame + 1), 0xabcd);
   other_exits = 0; ancestor_skip = skip;
-  RecompReturn result = fn(&cpu);
+  RecompReturn result = fn(&g_cpu, frame);
   if (skip >= 0) {
     if (result != skip || other_exits) return 1;
   } else if (rewrite) {
     if (other_exits != 1 || other_target != 0x001236) return 2;
   } else {
-    if (result || other_exits || cpu.S != (uint16)(entry + frame + cleanup)) {
+    if (result || other_exits || cpu_S() != (uint16)(entry + frame + cleanup)) {
       fprintf(stderr, "frame=%u S=%04X expected=%04X exits=%d\n", frame,
-              cpu.S, (uint16)(entry + frame + cleanup), other_exits);
+              cpu_S(), (uint16)(entry + frame + cleanup), other_exits);
       return 3;
     }
   }

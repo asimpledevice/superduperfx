@@ -8,6 +8,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/* apuCatchupCycles counts owed SPC cycles in units of 1/SNES_APU_CATCHUP_DEN,
+ * so every ratio that feeds it is exact: 2/7 SPC cycle per touch-estimate
+ * master cycle, and 2136/44671 per guest master cycle (32040 * 32 SPC cycles
+ * in 1364 * 262 * 60 master cycles). 312697 = 7 * 44671. */
+#define SNES_APU_CATCHUP_DEN 312697
+#define SNES_APU_CATCHUP_PER_TOUCH_MASTER (2 * 44671)   /* 2/7 */
+#define SNES_APU_CATCHUP_PER_GUEST_MASTER (2136 * 7)    /* 2136/44671 */
+
 typedef struct Snes Snes;
 typedef void (*SnesMasterClockChargeHook)(Snes *snes, uint64_t clocks);
 typedef void (*SnesWramWriteLogHook)(uint32_t ram_off, uint8_t value,
@@ -53,7 +61,7 @@ struct Snes {
   // --- saveload blob starts here (hPos .. divideResult) ---
   uint16_t hPos;
   uint16_t vPos;
-  double apuCatchupCycles;
+  int64_t apuCatchupCycles;   /* SPC cycles owed, in 1/SNES_APU_CATCHUP_DEN units */
   // nmi / irq
   bool hIrqEnabled;
   bool vIrqEnabled;
@@ -150,7 +158,7 @@ static inline bool snes_set_cpu_read_clocked(Snes *snes, bool clocked) {
 }
 /* A host that drives the beam itself (its own per-opcode hPos/vPos walk)
  * must install this: a $420B DMA's guest time is charged through it, and the
- * default (SnesInit installs one) advances g_cpu.master_cycles and syncs the
+ * default (SnesInit installs one) advances g_master_cycles and syncs the
  * beam, which on such a host moves hPos/vPos behind its back -- the lines
  * crossed never get their HDMA step, the frame-end crossing is never counted
  * and the APU never gets the time. Such a host must also set
@@ -188,6 +196,7 @@ bool snes_next_irq_master(const Snes *snes, uint64_t now, uint64_t *out);
  * than a late one — and a split scheduled two scanlines after the one that
  * scheduled it, as Gundam Wing does at $00:888E, is lost outright. */
 uint32_t snes_master_clocks_until_irq(const Snes *snes);
+uint32_t snes_master_clocks_to_next_beam_event(const Snes *snes);
 
 /* Clocks to the start of scanline `line`, for a host that needs to place its
  * frame boundary on the PPU's field boundary. See the implementation. */

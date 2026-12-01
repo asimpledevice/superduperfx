@@ -55,7 +55,7 @@ void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
     (void)snes;
     (void)master_clock;
 }
-uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {
+uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     (void)cpu;
     (void)bank;
     return g_ram[addr];
@@ -65,7 +65,7 @@ void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 value) {
     (void)bank;
     g_ram[addr] = value;
 }
-uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
+uint16 cpu_read16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     uint16 lo = cpu_read8(cpu, bank, addr);
     uint16 hi = cpu_read8(cpu, bank, (uint16)(addr + 1));
     return (uint16)(lo | (uint16)(hi << 8));
@@ -111,7 +111,7 @@ int cpu_dispatch_has_entry(CpuState *cpu, uint32 pc24) {
 RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24,
                                     uint8 frame_size) {
     (void)pc24;
-    cpu->S = (uint16)(cpu->S + frame_size);
+    cpu_set_S((uint16)(cpu_S() + frame_size));
     return RECOMP_RETURN_NORMAL;
 }
 uint8 cpu_dispatch_inline_arg_bytes(uint32 pc24) {
@@ -127,10 +127,14 @@ int cpu_resolve_post_return_skip(uint16_t post_s) {
     (void)post_s;
     return 0;
 }
+int cpu_resolve_callee_post_return_skip(uint16_t post_s, int callee_tail) {
+    (void)post_s; (void)callee_tail;
+    return 0;
+}
 RecompReturn cpu_unresolved_abandon_balanced(CpuState *cpu, uint32 site_pc24,
                                              uint16 entry_s, uint8 hrv) {
     (void)site_pc24;
-    cpu->S = (uint16)(entry_s + hrv);
+    cpu_set_S((uint16)(entry_s + hrv));
     return RECOMP_RETURN_NORMAL;
 }
 int tier2_capture_enabled(void) { return 0; }
@@ -191,7 +195,7 @@ int main(int argc, char **argv) {
     memset(&g_cpu, 0, sizeof(g_cpu));
     memset(&g_test_snes, 0, sizeof(g_test_snes));
     memset(g_ram, 0, sizeof(g_ram));
-    g_cpu.master_cycles = 12345;
+    g_master_cycles = 12345;
 
     const int is_apu_port = mode_is_apu_port(g_mode);
     interp_bridge_test_apu_port_diag_probe(&g_cpu, is_apu_port);

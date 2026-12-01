@@ -41,7 +41,15 @@
 
 extern Snes *g_snes;
 
-CpuState g_cpu;
+/* SNESRECOMP_HOT_BSS (default empty) lets a host place the hottest
+ * zero-initialised state, e.g. in the small-data section next to the other
+ * hot runtime counters, so it does not alias them in a small direct-mapped
+ * data cache (the N64 build sets it; see n64/Makefile). */
+#ifndef SNESRECOMP_HOT_BSS
+#define SNESRECOMP_HOT_BSS
+#endif
+SNESRECOMP_HOT_BSS CpuState g_cpu;
+uint8 g_open_bus;   /* the CPU data bus latch (cpu_state.h) */
 static CpuStageWindowStoreHook g_stage_window_store_hook;
 
 void cpu_set_stage_window_store_hook(CpuStageWindowStoreHook hook) {
@@ -97,9 +105,9 @@ void wlog_scope_enter(const char *tag) {
     if (!g_wlog_fp) return;
     if (g_wlog_calls >= g_wlog_max_calls) { g_wlog_active = 0; return; }
     /* snapshot entry register state from the single global CpuState */
-    g_wlog_eA = g_cpu.A; g_wlog_eX = g_cpu.X; g_wlog_eY = g_cpu.Y;
-    g_wlog_eM = (uint8)(g_cpu.m_flag & 1); g_wlog_eXf = (uint8)(g_cpu.x_flag & 1);
-    g_wlog_eDB = g_cpu.DB; g_wlog_ePB = g_cpu.PB;
+    g_wlog_eA = cpu_A(); g_wlog_eX = cpu_X(); g_wlog_eY = cpu_Y();
+    g_wlog_eM = (uint8)(cpu_m_flag() & 1); g_wlog_eXf = (uint8)(cpu_x_flag() & 1);
+    g_wlog_eDB = cpu_DB(); g_wlog_ePB = cpu_PB();
     size_t n = 0; if (tag) { while (tag[n] && n < sizeof(g_wlog_tag) - 1) { g_wlog_tag[n] = tag[n]; n++; } }
     g_wlog_tag[n] = 0;
     g_wlog_scope_open = 1; g_wlog_scope_wrote = 0; g_wlog_active = 1;
@@ -111,8 +119,8 @@ void wlog_scope_exit(void) {
     if (g_wlog_scope_wrote) {
         if (g_wlog_fp)
             fprintf(g_wlog_fp, "# EXIT %d A=%04X X=%04X Y=%04X M=%d Xf=%d DB=%02X\n",
-                    g_wlog_calls, g_cpu.A, g_cpu.X, g_cpu.Y,
-                    (int)(g_cpu.m_flag & 1), (int)(g_cpu.x_flag & 1), g_cpu.DB);
+                    g_wlog_calls, cpu_A(), cpu_X(), cpu_Y(),
+                    (int)(cpu_m_flag() & 1), (int)(cpu_x_flag() & 1), cpu_DB());
         g_wlog_calls++;
         if (g_wlog_fp) fflush(g_wlog_fp);
     }
@@ -194,23 +202,23 @@ static void wlog_addr_note_via(uint8 bank, uint16 addr, uint16 v, int width,
                 " p34=%02X%04X p38=%04X p3C=%04X p3E=%04X"
                 " p42=%02X p46=%02X p4A=%02X p4E=%02X"
                 " p52=%02X p53=%02X p54=%04X p56=%02X p57=%02X",
-                g_cpu.A, g_cpu.X, g_cpu.Y, g_cpu.S, g_cpu.D, g_cpu.DB,
-                (unsigned)(g_cpu.m_flag & 1), (unsigned)(g_cpu.x_flag & 1),
+                cpu_A(), cpu_X(), cpu_Y(), cpu_S(), cpu_D(), cpu_DB(),
+                (unsigned)(cpu_m_flag() & 1), (unsigned)(cpu_x_flag() & 1),
                 (unsigned)(g_interp_wlog_pc24 & 0xFFFFFFu),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x36)),
-                cpu_read16(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x34)),
-                cpu_read16(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x38)),
-                cpu_read16(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x3C)),
-                cpu_read16(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x3E)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x42)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x46)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x4A)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x4E)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x52)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x53)),
-                cpu_read16(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x54)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x56)),
-                cpu_read8(&g_cpu, 0x00, (uint16)(g_cpu.D + 0x57)));
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x36)),
+                cpu_read16(&g_cpu, 0x00, (uint16)(cpu_D() + 0x34)),
+                cpu_read16(&g_cpu, 0x00, (uint16)(cpu_D() + 0x38)),
+                cpu_read16(&g_cpu, 0x00, (uint16)(cpu_D() + 0x3C)),
+                cpu_read16(&g_cpu, 0x00, (uint16)(cpu_D() + 0x3E)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x42)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x46)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x4A)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x4E)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x52)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x53)),
+                cpu_read16(&g_cpu, 0x00, (uint16)(cpu_D() + 0x54)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x56)),
+                cpu_read8(&g_cpu, 0x00, (uint16)(cpu_D() + 0x57)));
         }
     fputc('\n', g_wlog_addr_fp);
     if (g_wlog_halt_off >= 0) {
@@ -352,21 +360,7 @@ static inline void cpu_pace_cycles_word(uint16 addr) {
  * (interp_bridge.c bridge_region_speed) and the AOT paced accessors below
  * share this single C implementation so both tiers price transfers
  * identically. */
-uint32_t cpu_region_speed(uint32_t adr) {
-    uint8_t bank = (uint8_t)(adr >> 16);
-    uint16_t a = (uint16_t)adr;
-    if (bank >= 0x40 && bank <= 0x7f) return 8;
-    if (bank >= 0xc0) return g_memsel ? 6 : 8;
-    if (a >= 0x8000) {
-        if (bank <= 0x3f) return 8;
-        return g_memsel ? 6 : 8;
-    }
-    if (a < 0x2000) return 8;
-    if (a < 0x4000) return 6;
-    if (a < 0x4200) return 12;
-    if (a < 0x6000) return 6;
-    return 8;
-}
+uint32_t cpu_region_speed(uint32_t adr) { return cpu_region_speed_inline(adr); }
 
 /* Optional debug — disabled in release. Set BUILD_CPU_HW_LOG=1 in the
  * build to enable verbose per-touch logging. */
@@ -413,12 +407,12 @@ static void cpu_hw_log(uint16 addr, int is_read, uint16 val) {
 #endif
 
 static uint8 cpu_latch_read8(CpuState *cpu, uint8 value) {
-    cpu->open_bus = value;
+    g_open_bus = value;
     return value;
 }
 
 static uint16 cpu_latch_read16(CpuState *cpu, uint16 value) {
-    cpu->open_bus = (uint8)(value >> 8);
+    g_open_bus = (uint8)(value >> 8);
     return value;
 }
 
@@ -436,15 +430,29 @@ bool cpu_read8_plain_rom(CpuState *cpu, uint8 bank, uint16 addr, uint8 *out) {
     return true;
 }
 
-uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {
+/* Lean generated code's addressing-mode helpers (cpu_lean_access.h). */
+#define CPU_LEAN_ACCESS_DEFINE
+#include "cpu_lean_access.h"
+#include "time_cats.h"
+#ifdef N64_TIME_CATS   /* (the wrappers at the end of the file time compiled bodies) */
+#define cpu_dispatch_pc_from cpu_dispatch_pc_from_raw
+#define cpu_dispatch_pc cpu_dispatch_pc_raw
+#define cpu_dispatch_pc_paired cpu_dispatch_pc_paired_raw
+RecompReturn cpu_dispatch_pc_from_raw(CpuState *cpu, uint32 pc24, uint16 entry_s_for_miss_restore,
+                                      uint32 source_pc24);
+RecompReturn cpu_dispatch_pc_raw(CpuState *cpu, uint32 pc24, uint16 entry_s_for_miss_restore);
+RecompReturn cpu_dispatch_pc_paired_raw(CpuState *cpu, uint32 pc24, uint8 frame_size);
+#endif
+
+uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     if (g_snes && g_snes->cart)
         cart_note_cpu_bus(g_snes->cart, bank, addr);
     int off = cpu_wram_offset(bank, addr);
-    if (off >= 0) return cpu_latch_read8(cpu, cpu->ram[off]);
+    if (off >= 0) return cpu_latch_read8(cpu, g_ram[off]);
     if (is_hw_reg(bank, addr)) {
         cpu_pace_cycles(addr);
         cpu_hw_log(addr, 1, 0);
-        return cpu_latch_read8(cpu, ReadRegOpenBus(addr, cpu->open_bus));
+        return cpu_latch_read8(cpu, ReadRegOpenBus(addr, g_open_bus));
     }
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SUPERFX)
         return cpu_latch_read8(cpu, cart_read(g_snes->cart, bank, addr));
@@ -465,12 +473,12 @@ uint8 cpu_read8(CpuState *cpu, uint8 bank, uint16 addr) {
      * fetching unused vehicle graphics. Keep RomPtr's pointer guard intact. */
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_LOROM &&
         (bank & 0x7f) < 0x40 && addr >= 0x6000 && addr < 0x8000)
-        return cpu->open_bus;
+        return g_open_bus;
     /* ROM read. RomPtr requires the global g_rom pointer to be live. */
     return cpu_latch_read8(cpu, *RomPtr(((uint32)bank << 16) | addr));
 }
 
-uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
+uint16 cpu_read16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     if (g_snes && g_snes->cart)
         cart_note_cpu_bus(g_snes->cart, bank, addr);
     int off = cpu_wram_offset(bank, addr);
@@ -481,10 +489,10 @@ uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
          * $00:1FFF -> $00:2000 crosses from WRAM into an I/O register. */
         uint16 hi_addr = (uint16)(addr + 1);
         int hi_off = cpu_wram_offset(bank, hi_addr);
-        uint8 lo = cpu->ram[off];
-        cpu->open_bus = lo;
+        uint8 lo = g_ram[off];
+        g_open_bus = lo;
         uint8 hi = (hi_off >= 0)
-            ? cpu->ram[hi_off]
+            ? g_ram[hi_off]
             : cpu_read8(cpu, bank, hi_addr);
         return cpu_latch_read16(cpu, (uint16)lo | ((uint16)hi << 8));
     }
@@ -495,20 +503,20 @@ uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
         cpu_hw_log(addr, 1, 0);
         if (addr >= 0x2140 && addr <= 0x217F)
             return cpu_latch_read16(cpu, ReadRegWord(addr));
-        lo = ReadRegOpenBus(addr, cpu->open_bus);
-        cpu->open_bus = lo;
-        hi = ReadRegOpenBus((uint16)(addr + 1), cpu->open_bus);
+        lo = ReadRegOpenBus(addr, g_open_bus);
+        g_open_bus = lo;
+        hi = ReadRegOpenBus((uint16)(addr + 1), g_open_bus);
         return cpu_latch_read16(cpu, (uint16)lo | ((uint16)hi << 8));
     }
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SUPERFX) {
         uint8 lo = cart_read(g_snes->cart, bank, addr);
-        cpu->open_bus = lo;
+        g_open_bus = lo;
         uint8 hi = cart_read(g_snes->cart, bank, (uint16)(addr + 1));
         return cpu_latch_read16(cpu, (uint16)lo | ((uint16)hi << 8));
     }
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SA1) {
         uint8 lo = cart_read(g_snes->cart, bank, addr);
-        cpu->open_bus = lo;
+        g_open_bus = lo;
         uint8 hi = cart_read(g_snes->cart, bank, (uint16)(addr + 1));
         return cpu_latch_read16(cpu, (uint16)lo | ((uint16)hi << 8));
     }
@@ -518,7 +526,7 @@ uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
     if (g_snes && cart_is_cx4_window(g_snes->cart, bank, addr)) {
         uint16 hi_addr = (uint16)(addr + 1);
         uint8 lo = cart_read(g_snes->cart, bank, addr);
-        cpu->open_bus = lo;
+        g_open_bus = lo;
         uint8 hi = cart_is_cx4_window(g_snes->cart, bank, hi_addr)
             ? cart_read(g_snes->cart, bank, hi_addr)
             : cpu_read8(cpu, bank, hi_addr);
@@ -527,7 +535,7 @@ uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
     if (g_snes && cart_is_dsp1_window(g_snes->cart, bank, addr)) {
         uint16 hi_addr = (uint16)(addr + 1);
         uint8 lo = cart_read(g_snes->cart, bank, addr);
-        cpu->open_bus = lo;
+        g_open_bus = lo;
         uint8 hi = cart_is_dsp1_window(g_snes->cart, bank, hi_addr)
             ? cart_read(g_snes->cart, bank, hi_addr)
             : cpu_read8(cpu, bank, hi_addr);
@@ -541,7 +549,7 @@ uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
          * same routing logic. */
         int sram_hi = cpu_sram_offset(bank, (uint16)(addr + 1));
         uint8 lo = g_sram[sram_lo];
-        cpu->open_bus = lo;
+        g_open_bus = lo;
         uint8 hi = (sram_hi >= 0)
             ? g_sram[sram_hi]
             : cpu_read8(cpu, bank, (uint16)(addr + 1));
@@ -560,10 +568,10 @@ uint16 cpu_read16(CpuState *cpu, uint8 bank, uint16 addr) {
     return cpu_latch_read16(cpu, (uint16)p[0] | ((uint16)p[1] << 8));
 }
 
-void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
+void cpu_write8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg; uint8 v = (uint8)v_arg;
     if (g_snes && g_snes->cart)
         cart_note_cpu_bus(g_snes->cart, bank, addr);
-    cpu->open_bus = v;
+    g_open_bus = v;
     if (g_wlog_active) wlog_note(bank, addr, v, 1);
     if (g_wlog_addr_enabled) {
         if (g_wlog_addr_enabled < 0) wlog_addr_lazy();
@@ -571,38 +579,13 @@ void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
     }
     int off = cpu_wram_offset(bank, addr);
     if (off >= 0) {
-        uint8 old = cpu->ram[off];
-        cpu->ram[off] = v;
+        uint8 old = g_ram[off];
+        g_ram[off] = v;
         /* Optional title hook for game-specific stage-window tracking. */
         if (g_stage_window_store_hook) {
             if (off >= 0x1E72 && off <= 0x1E79)
                 g_stage_window_store_hook((uint32_t)off, g_interp816_cur_pc);
         }
-#ifdef SNES_COSIM
-        /* Exact per-write WRAM watchpoint (dev, env-gated): names the recompiled
-         * function performing the store (not block-poll approximate). Set
-         * SNESRECOMP_WRITE_WATCH=0xADDR. Zero cost when unset. */
-        {
-            extern const char *g_last_recomp_func;
-            static long wa = -2; static FILE *wf = NULL; static int hits = 0;
-            static long wmax = 400;
-            if (wa == -2) {
-                const char *e = getenv("SNESRECOMP_WRITE_WATCH");
-                wa = (e && e[0]) ? strtol(e, NULL, 0) : -1;
-                if (wa >= 0) { const char *lp = getenv("SNESRECOMP_WRITE_WATCH_LOG");
-                               wf = fopen(lp && lp[0] ? lp : "writewatch.log", "w");
-                               const char *mx = getenv("SNESRECOMP_WRITE_WATCH_MAX");
-                               if (mx && mx[0]) wmax = strtol(mx, NULL, 0); }
-            }
-            if (wa >= 0 && wf && off == (int)wa && hits < wmax) {
-                extern int snes_frame_counter;                fprintf(wf, "[writewatch] f=%d $%04x = %02x (was %02x) bank=%02x addr=%04x "
-                        "by %s (m=%d x=%d) S=%04x pc=%06x\n",
-                        snes_frame_counter, off, v, old, bank, addr, g_last_recomp_func,
-                        cpu->m_flag & 1, cpu->x_flag & 1, cpu->S, g_interp816_cur_pc);
-                fflush(wf); hits++;
-            }
-        }
-#endif
         cpu_trace_wram_write_check(cpu, bank, addr, off,
                                    (uint16)old, (uint16)v, 1);
         /* Also route through the dedicated 1M-entry WRAM-only ring so
@@ -638,10 +621,22 @@ void cpu_write8(CpuState *cpu, uint8 bank, uint16 addr, uint8 v) {
     /* ROM / unmapped write: drop. */
 }
 
-void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
+/* Whether a byte store to WRAM is, in cpu_write8, nothing but the store
+ * (and the open-bus and bus-address notes): no write log, no title hook, no
+ * trace or reverse-debug build. For code that makes such stores itself (the
+ * 65816 JIT's fast store path). */
+int cpu_wram_store_plain(void) {
+#if SNESRECOMP_TRACE || SNESRECOMP_REVERSE_DEBUG
+    return 0;
+#else
+    return !g_wlog_active && g_wlog_addr_enabled == 0 && !g_stage_window_store_hook;
+#endif
+}
+
+void cpu_write16(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg; uint16 v = (uint16)v_arg;
     if (g_snes && g_snes->cart)
         cart_note_cpu_bus(g_snes->cart, bank, addr);
-    cpu->open_bus = (uint8)v;
+    g_open_bus = (uint8)v;
     if (g_wlog_active) wlog_note(bank, addr, v, 2);
     if (g_wlog_addr_enabled) {
         if (g_wlog_addr_enabled < 0) wlog_addr_lazy();
@@ -661,11 +656,11 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
         }
     }
     if (off >= 0 && off + 1 < 0x20000) {
-        uint16 old = (uint16)cpu->ram[off]
-                   | ((uint16)cpu->ram[off + 1] << 8);
-        cpu->ram[off]     = (uint8)(v & 0xFF);
-        cpu->ram[off + 1] = (uint8)(v >> 8);
-        cpu->open_bus = (uint8)(v >> 8);
+        uint16 old = (uint16)g_ram[off]
+                   | ((uint16)g_ram[off + 1] << 8);
+        g_ram[off]     = (uint8)(v & 0xFF);
+        g_ram[off + 1] = (uint8)(v >> 8);
+        g_open_bus = (uint8)(v >> 8);
         if (g_stage_window_store_hook) {
             if ((off >= 0x1E72 && off <= 0x1E79) ||
                 (off + 1 >= 0x1E72 && off + 1 <= 0x1E79)) {
@@ -676,25 +671,6 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
                 g_stage_window_store_hook(tip, g_interp816_cur_pc);
             }
         }
-#ifdef SNES_COSIM
-        {
-            extern const char *g_last_recomp_func;
-            static long wa = -2; static FILE *wf = NULL; static int hits = 0;
-            if (wa == -2) {
-                const char *e = getenv("SNESRECOMP_WRITE_WATCH");
-                wa = (e && e[0]) ? strtol(e, NULL, 0) : -1;
-                if (wa >= 0) { const char *lp = getenv("SNESRECOMP_WRITE_WATCH_LOG16");
-                               wf = fopen(lp && lp[0] ? lp : "writewatch16.log", "w"); }
-            }
-            if (wa >= 0 && wf && (off == (int)wa || off + 1 == (int)wa) && hits < 400) {
-                fprintf(wf, "[writewatch16] $%04x=%04x @off%04x (byte $%04lx now %02x, was %02x) "
-                            "bank=%02x addr=%04x by %s (m=%d x=%d)\n",
-                        off, v, off, wa, cpu->ram[wa], (uint8)(old >> ((wa-off)*8)),
-                        bank, addr, g_last_recomp_func, cpu->m_flag & 1, cpu->x_flag & 1);
-                fflush(wf); hits++;
-            }
-        }
-#endif
         cpu_trace_wram_write_check(cpu, bank, addr, off, old, v, 2);
 #if SNESRECOMP_REVERSE_DEBUG
         extern void debug_on_wram_write_word(uint32_t, uint16_t, uint16_t);
@@ -706,19 +682,19 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
         cpu_pace_cycles_word(addr);
         cpu_hw_log(addr, 0, v);
         WriteRegWord(addr, v);
-        cpu->open_bus = (uint8)(v >> 8);
+        g_open_bus = (uint8)(v >> 8);
         return;
     }
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SUPERFX) {
         cart_write(g_snes->cart, bank, addr, (uint8)v);
         cart_write(g_snes->cart, bank, (uint16)(addr + 1), (uint8)(v >> 8));
-        cpu->open_bus = (uint8)(v >> 8);
+        g_open_bus = (uint8)(v >> 8);
         return;
     }
     if (g_snes && g_snes->cart && g_snes->cart->type == CART_SA1) {
         cart_write(g_snes->cart, bank, addr, (uint8)v);
         cart_write(g_snes->cart, bank, (uint16)(addr + 1), (uint8)(v >> 8));
-        cpu->open_bus = (uint8)(v >> 8);
+        g_open_bus = (uint8)(v >> 8);
         return;
     }
     /* Cx4 window. Low byte then high byte, matching the guest's bus order —
@@ -731,7 +707,7 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
             cart_write(g_snes->cart, bank, hi_addr, (uint8)(v >> 8));
         else
             cpu_write8(cpu, bank, hi_addr, (uint8)(v >> 8));
-        cpu->open_bus = (uint8)(v >> 8);
+        g_open_bus = (uint8)(v >> 8);
         return;
     }
     if (g_snes && cart_is_dsp1_window(g_snes->cart, bank, addr)) {
@@ -741,7 +717,7 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
             cart_write(g_snes->cart, bank, hi_addr, (uint8)(v >> 8));
         else
             cpu_write8(cpu, bank, hi_addr, (uint8)(v >> 8));
-        cpu->open_bus = (uint8)(v >> 8);
+        g_open_bus = (uint8)(v >> 8);
         return;
     }
     int sram_lo = cpu_sram_offset(bank, addr);
@@ -750,11 +726,11 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
         int sram_hi = cpu_sram_offset(bank, (uint16)(addr + 1));
         if (sram_hi >= 0) g_sram[sram_hi] = (uint8)(v >> 8);
         else cpu_write8(cpu, bank, (uint16)(addr + 1), (uint8)(v >> 8));
-        cpu->open_bus = (uint8)(v >> 8);
+        g_open_bus = (uint8)(v >> 8);
         return;
     }
     /* ROM / unmapped write: drop. */
-    cpu->open_bus = (uint8)(v >> 8);
+    g_open_bus = (uint8)(v >> 8);
 }
 
 /* ── Region-paced AOT bus (2026-08-31) ────────────────────────────────────
@@ -769,7 +745,7 @@ void cpu_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16 v) {
  * a region boundary, e.g. $00:1FFF->$00:2000). */
 uint8_t cpu_read8_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr);
-    cpu->master_cycles += _sp;
+    g_master_cycles += _sp;
     {
         static int _pl = -1;
         if (_pl < 0) _pl = getenv("SNESRECOMP_PACELOG") ? 1 : 0;
@@ -791,7 +767,7 @@ uint8_t cpu_read8_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
 uint16_t cpu_read16_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr) +
         cpu_region_speed(((uint32_t)bank << 16) | (uint16_t)(addr + 1));
-    cpu->master_cycles += _sp;
+    g_master_cycles += _sp;
     {
         static int _pl = -1;
         if (_pl < 0) _pl = getenv("SNESRECOMP_PACELOG") ? 1 : 0;
@@ -812,7 +788,7 @@ uint16_t cpu_read16_paced(CpuState *cpu, uint8_t bank, uint16_t addr) {
 
 void cpu_write8_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint8_t v) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr);
-    cpu->master_cycles += _sp;
+    g_master_cycles += _sp;
     {
         static int _pl = -1;
         if (_pl < 0) _pl = getenv("SNESRECOMP_PACELOG") ? 1 : 0;
@@ -828,7 +804,7 @@ void cpu_write8_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint8_t v) {
 void cpu_write16_paced(CpuState *cpu, uint8_t bank, uint16_t addr, uint16_t v) {
     uint32_t _sp = cpu_region_speed(((uint32_t)bank << 16) | addr) +
         cpu_region_speed(((uint32_t)bank << 16) | (uint16_t)(addr + 1));
-    cpu->master_cycles += _sp;
+    g_master_cycles += _sp;
     {
         static int _pl = -1;
         if (_pl < 0) _pl = getenv("SNESRECOMP_PACELOG") ? 1 : 0;
@@ -1154,11 +1130,11 @@ const char *cpu_dispatch_entry_reason(uint32_t pc24, uint8_t mx) {
     return "compiled_entry_available_check_policy";
 }
 
-static RecompReturn (*_cpu_dispatch_lookup(CpuState *cpu, uint32 pc24))(CpuState *) {
+static RecompEntryFn _cpu_dispatch_lookup(CpuState *cpu, uint32 pc24) {
     const DispatchEntry *row = _cpu_dispatch_find(pc24);
     if (row != NULL) {
-        unsigned idx = (unsigned)(((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1));
-        RecompReturn (*fp)(CpuState *) = row->variant[idx];
+        unsigned idx = (unsigned)(cpu_mx());
+        RecompEntryFn fp = row->variant[idx];
         /* A WRAM body may only run while its live bytes match the snapshot. */
         if (fp != NULL && _ram_guard_blocks(cpu, pc24)) return NULL;
         return fp;
@@ -1171,11 +1147,11 @@ RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
                                   uint32 source_pc24) {
     pc24 &= 0xFFFFFFu;
     source_pc24 &= 0xFFFFFFu;
-    unsigned mx_idx = (unsigned)(((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1));
+    unsigned mx_idx = (unsigned)(cpu_mx());
     int via_mirror = 0;
     int known_entry = 0;
     const DispatchEntry *row = _cpu_dispatch_find(pc24);
-    RecompReturn (*fp)(CpuState *) = NULL;
+    RecompEntryFn fp = NULL;
     if (row != NULL) {
         known_entry = 1;
         fp = row->variant[mx_idx];
@@ -1205,8 +1181,7 @@ RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
              * emitted no body for the live M/X state.  That is not a return
              * continuation miss: execute the exact ROM bytes.  cpu->S already
              * reflects the RTS/RTL pop that reached this tail target. */
-            cpu->host_return_valid = 0;
-            cpu->PB = (uint8)(pc24 >> 16);
+            cpu_set_PB((uint8)(pc24 >> 16));
             return interp_tier_dispatch_popped_return(
                 cpu, pc24, source_pc24, entry_s_for_miss_restore);
         }
@@ -1220,17 +1195,16 @@ RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24,
          * bare entry_s here would under-pop by frame_size and leak the caller's
          * frame on every miss (the heavy-load DMA-queue-corruption softlock;
          * cf. MMX Dr Light "sprite vanish" 2026-05-24). */
-        cpu->S = entry_s_for_miss_restore;
-        cpu->PB = (uint8)(pc24 >> 16);
+        cpu_set_S(entry_s_for_miss_restore);
+        cpu_set_PB((uint8)(pc24 >> 16));
         return RECOMP_RETURN_NORMAL;
     }
     /* Option-1: a dispatched entry has no paired host-C caller. The target
      * runs with host_return_valid=0 so its RTS/RTL re-dispatches on the
      * popped PC rather than host-returning into this dispatch frame. The
      * chain unwinds when a dispatch misses (S restored above) -> NORMAL. */
-    cpu->host_return_valid = 0;
-    cpu->PB = (uint8)(pc24 >> 16);
-    return fp(cpu);
+    cpu_set_PB((uint8)(pc24 >> 16));
+    return fp(cpu, 0);
 }
 
 RecompReturn cpu_dispatch_pc(CpuState *cpu, uint32 pc24,
@@ -1264,14 +1238,14 @@ RecompReturn cpu_dispatch_call_pc(CpuState *cpu, uint32 pc24,
      * = return_addr - 1 = source_pc24 + 2 (JSR (abs,X) is 3 bytes; RTS adds
      * 1 on pop -> source_pc24 + 3, the post-JSR instruction). */
     uint16 iret16 = (uint16)((source_pc24 + 2) & 0xFFFFu);
-    cpu_write8(cpu, 0x00, cpu->S, (uint8)((iret16 >> 8) & 0xFF));
-    cpu->S = (uint16)(cpu->S - 1);
-    cpu_write8(cpu, 0x00, cpu->S, (uint8)(iret16 & 0xFF));
-    cpu->S = (uint16)(cpu->S - 1);
+    cpu_write8(cpu, 0x00, cpu_S(), (uint8)((iret16 >> 8) & 0xFF));
+    cpu_set_S((uint16)(cpu_S() - 1));
+    cpu_write8(cpu, 0x00, cpu_S(), (uint8)(iret16 & 0xFF));
+    cpu_set_S((uint16)(cpu_S() - 1));
 
-    unsigned mx_idx = (unsigned)(((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1));
+    unsigned mx_idx = (unsigned)(cpu_mx());
     int via_mirror = 0;
-    RecompReturn (*fp)(CpuState *) = _cpu_dispatch_lookup(cpu, pc24);
+    RecompEntryFn fp = _cpu_dispatch_lookup(cpu, pc24);
     if (fp == NULL) {
         if (dispatch_has_rom_mirror(pc24)) {
             fp = _cpu_dispatch_lookup(cpu, pc24 ^ 0x800000u);
@@ -1281,8 +1255,7 @@ RecompReturn cpu_dispatch_call_pc(CpuState *cpu, uint32 pc24,
     _dispatch_log_record(pc24, source_pc24, mx_idx, fp != NULL, via_mirror);
     if (fp != NULL) {
         /* Paired host-call: handler host-returns through the pushed frame. */
-        cpu->host_return_valid = 2;
-        return fp(cpu);
+        return fp(cpu, 2);
     }
     /* No AOT body for the live pointer -> interpreter tier. */
     return interp_tier_run_call(cpu, pc24, source_pc24);
@@ -1294,9 +1267,9 @@ RecompReturn cpu_dispatch_call_pc_pushed(CpuState *cpu, uint32 pc24,
                                          uint32 *return_pc24) {
     pc24 &= 0xFFFFFFu;
     source_pc24 &= 0xFFFFFFu;
-    unsigned mx_idx = (unsigned)(((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1));
+    unsigned mx_idx = (unsigned)(cpu_mx());
     int via_mirror = 0;
-    RecompReturn (*fp)(CpuState *) = _cpu_dispatch_lookup(cpu, pc24);
+    RecompEntryFn fp = _cpu_dispatch_lookup(cpu, pc24);
     if (fp == NULL) {
         if (dispatch_has_rom_mirror(pc24)) {
             fp = _cpu_dispatch_lookup(cpu, pc24 ^ 0x800000u);
@@ -1311,11 +1284,10 @@ RecompReturn cpu_dispatch_call_pc_pushed(CpuState *cpu, uint32 pc24,
          * indexed indirect jumps and LLE continuations use architectural PB.
          * The unwind carries its own resume PC; the host caller still needs
          * its bank restored while propagating that unwind. */
-        uint8 saved_pb = cpu->PB;
-        if (frame_size == 3) cpu->PB = (uint8)(pc24 >> 16);
-        cpu->host_return_valid = frame_size;
-        RecompReturn r = fp(cpu);
-        cpu->PB = saved_pb;
+        uint8 saved_pb = cpu_PB();
+        if (frame_size == 3) cpu_set_PB((uint8)(pc24 >> 16));
+        RecompReturn r = fp(cpu, frame_size);
+        cpu_set_PB(saved_pb);
         return r;
     }
     return interp_tier_run_call_frame(cpu, pc24, source_pc24, frame_size,
@@ -1340,9 +1312,9 @@ RecompReturn cpu_dispatch_call_pc_pushed(CpuState *cpu, uint32 pc24,
  * makes the bounce stack-exact regardless of what sits at the return address. */
 RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24, uint8 frame_size) {
     pc24 &= 0xFFFFFFu;
-    unsigned mx_idx = (unsigned)(((cpu->m_flag & 1) << 1) | (cpu->x_flag & 1));
+    unsigned mx_idx = (unsigned)(cpu_mx());
     int via_mirror = 0;
-    RecompReturn (*fp)(CpuState *) = _cpu_dispatch_lookup(cpu, pc24);
+    RecompEntryFn fp = _cpu_dispatch_lookup(cpu, pc24);
     if (fp == NULL) {
         if (dispatch_has_rom_mirror(pc24)) {
             fp = _cpu_dispatch_lookup(cpu, pc24 ^ 0x800000u);
@@ -1351,8 +1323,7 @@ RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24, uint8 frame_size
     }
     _dispatch_log_record(pc24, 0xFFFFFFu, mx_idx, fp != NULL, via_mirror);
     if (fp == NULL) return RECOMP_RETURN_NORMAL;  /* caller already checked has_entry */
-    cpu->host_return_valid = frame_size;
-    return fp(cpu);
+    return fp(cpu, frame_size);
 }
 
 /* Read-only probe: would a dispatch to pc24 find an exact AOT body?
@@ -1384,32 +1355,21 @@ uint8 cpu_dispatch_inline_arg_bytes(uint32 pc24) {
     return 0;
 }
 
-void cpu_state_init(CpuState *cpu, uint8 *ram) {
-    cpu->A = 0;
+void cpu_state_init(CpuState *cpu) {
+    cpu_set_A(0);
     /* No cpu->B init — B is derived from (A >> 8) and has no separate state. */
-    cpu->X = 0;
-    cpu->Y = 0;
-    cpu->S = 0x01FF;
-    cpu->D = 0;
-    cpu->DB = 0;
-    cpu->PB = 0;
+    cpu_set_X(0);
+    cpu_set_Y(0);
+    cpu_set_S(0x01FF);
+    cpu_set_D(0);
+    cpu_set_DB(0);
+    cpu_set_PB(0);
     /* Reset state per 65816 spec: emulation=1, M=X=I=1 (P=0x34). */
-    cpu->P = CPU_P_M | CPU_P_X | CPU_P_I;
-    cpu->m_flag = 1;
-    cpu->x_flag = 1;
-    cpu->emulation = 1;
-    cpu->host_return_valid = 0;
-    cpu->_flag_N = 0;
-    cpu->_flag_V = 0;
-    cpu->_flag_Z = 0;
-    cpu->_flag_C = 0;
-    cpu->_flag_I = 1;
-    cpu->_flag_D = 0;
-    cpu->open_bus = 0;
-    cpu->cycles = 0;
-    cpu->master_cycles = 0;
-    cpu->coprocessor_master_cycles = 0;
-    cpu->ram = ram;
+    cpu_set_P(CPU_P_M | CPU_P_X | CPU_P_I);
+    cpu_set_emulation(1);
+    g_open_bus = 0;
+    g_master_cycles = 0;
+    g_coprocessor_master_cycles = 0;
     /* NLR pending-skip is NOT on CpuState — it's a function-local in
      * each emitted v2 function. See cpu_state.h for design rationale. */
 }
@@ -1418,3 +1378,34 @@ void cpu_state_init(CpuState *cpu, uint8 *ram) {
  * The generated dispatch_v2.c always defines it (sentinel row when the game
  * declares no ram_routine), and any weak-symbol fallback in the engine is
  * actively harmful on PE/COFF — see the contract note in cpu_state.h. */
+
+#ifdef N64_TIME_CATS
+#undef cpu_dispatch_pc_from
+#undef cpu_dispatch_pc
+#undef cpu_dispatch_pc_paired
+uint32_t g_tcat_cur, g_tcat_t;
+uint64_t g_tcat_acc[TCAT_N];
+#ifdef N64_TIME_SWITCHES
+uint32_t g_tcat_sw[TCAT_N][TCAT_N];
+#endif
+uint32_t g_tcat_iters, g_tcat_ops;
+RecompReturn cpu_dispatch_pc_from(CpuState *cpu, uint32 pc24, uint16 entry_s_for_miss_restore,
+                                  uint32 source_pc24) {
+    const uint32_t prev = tcat_enter(TCAT_COMPILED);
+    const RecompReturn r = cpu_dispatch_pc_from_raw(cpu, pc24, entry_s_for_miss_restore, source_pc24);
+    tcat_leave(prev);
+    return r;
+}
+RecompReturn cpu_dispatch_pc(CpuState *cpu, uint32 pc24, uint16 entry_s_for_miss_restore) {
+    const uint32_t prev = tcat_enter(TCAT_COMPILED);
+    const RecompReturn r = cpu_dispatch_pc_raw(cpu, pc24, entry_s_for_miss_restore);
+    tcat_leave(prev);
+    return r;
+}
+RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24, uint8 frame_size) {
+    const uint32_t prev = tcat_enter(TCAT_COMPILED);
+    const RecompReturn r = cpu_dispatch_pc_paired_raw(cpu, pc24, frame_size);
+    tcat_leave(prev);
+    return r;
+}
+#endif

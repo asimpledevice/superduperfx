@@ -1,16 +1,26 @@
+
 """Phase 6a: emit_function end-to-end smoke. Drives the v2 pipeline
 on synthetic ROM fixtures and asserts the emitted C function source
 has the expected structural shape."""
+import pytest
 from _helpers import make_lorom_bank0  # noqa: E402
 
+
 from v2.emit_function import emit_function  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _default_emission(monkeypatch):
+    """These tests pin the default emitted text; SNESRECOMP_EMIT_LEAN has its
+    own (test_emit_lean.py)."""
+    monkeypatch.delenv("SNESRECOMP_EMIT_LEAN", raising=False)
 
 
 def test_linear_function_signature_and_return():
     """A trivial LDA #$05; STA $00; RTS function.
 
     Expected shape (LLE-first hardware-stack emit):
-        RecompReturn bank_00_8000_M1X1(CpuState *cpu) {
+        RecompReturn bank_00_8000_M1X1(CpuState *cpu, uint32 _hrv_in) {
           L_8000_M1X1:
             cpu_trace_block(cpu, 0x008000);
             uint8 _v1 = 0x5;
@@ -28,7 +38,7 @@ def test_linear_function_signature_and_return():
     })
     src = emit_function(rom, bank=0, start=0x8000, entry_m=1, entry_x=1)
 
-    assert "RecompReturn bank_00_8000_M1X1(CpuState *cpu)" in src
+    assert "RecompReturn bank_00_8000_M1X1(CpuState *cpu, uint32 _hrv_in)" in src
     assert "L_8000_M1X1:" in src
     # A-register touched (via width-aware helper, not a literal cpu->A=).
     assert "cpu_write_a_m" in src
@@ -59,7 +69,7 @@ def test_cond_branch_emits_label_targets():
     assert "L_8004_M1X1:" in src
 
     # Conditional goto on the carry flag.
-    assert "cpu->_flag_C" in src
+    assert "flag_C(" in src
     assert "goto L_8004_M1X1" in src
 
 
@@ -105,12 +115,12 @@ def test_generic_hle_consumes_inherited_tail_context():
 
     assert "cpu_take_tailcall_return_context(NULL, NULL);" in src, src
     assert src.index("cpu_take_tailcall_return_context") < src.index(
-        "HleSchedulerReturn(cpu)"), src
+        "HleSchedulerReturn(cpu, _hrv_in)"), src
 
 
 def test_jsr_emits_function_call():
     """JSR $8010 -> emits a runtime (m, x) dispatch switch that calls
-    one of bank_00_8010_M{m}X{x}(cpu) per cpu->m_flag/x_flag, with the
+    one of bank_00_8010_M{m}X{x}(cpu, _call_hrv) per cpu_m_flag()/x_flag, with the
     skip-propagation block after the switch (RecompReturn ABI
     2026-05-02; runtime dispatch 2026-05-23)."""
     rom = make_lorom_bank0({
@@ -123,32 +133,31 @@ def test_jsr_emits_function_call():
     src = emit_function(rom, bank=0, start=0x8000, entry_m=1, entry_x=1)
     # All four variants emitted as switch cases.
     for sfx in ("_M0X0", "_M0X1", "_M1X0", "_M1X1"):
-        assert f"bank_00_8010{sfx}(cpu)" in src, (
+        assert f"bank_00_8010{sfx}(cpu, _call_hrv)" in src, (
             f"variant bank_00_8010{sfx} missing from emit\n{src}"
         )
     assert "RecompReturn _r;" in src
-    assert "cpu->m_flag" in src and "cpu->x_flag" in src
+    assert "cpu_mx()" in src   # the live (m, x) variant index, P bits 5:4
     assert "RECOMP_RETURN_NORMAL" in src
 
 
 def test_alu_emits_carry_chain_for_adc():
-    """ADC #$10 -> emits cpu->_flag_C in carry chain."""
+    """ADC #$10 -> emits a carry chain (C read and set)."""
     rom = make_lorom_bank0({
         0x8000: bytes([0x69, 0x10, 0x60]),  # ADC #$10; RTS
     })
     src = emit_function(rom, bank=0, start=0x8000, entry_m=1, entry_x=1)
-    assert "cpu->_flag_C" in src
+    assert "flag_C(" in src
 
 
-def test_rep_sep_emits_p_updates_with_mirrors():
-    """REP #$30 / SEP #$30 emit P-byte updates + cpu_p_to_mirrors call."""
+def test_rep_sep_emit_p_updates():
+    """REP #$30 / SEP #$30 update P's M and X bits."""
     rom = make_lorom_bank0({
         0x8000: bytes([0xC2, 0x30, 0xE2, 0x30, 0x60]),  # REP, SEP, RTS
     })
     src = emit_function(rom, bank=0, start=0x8000, entry_m=1, entry_x=1)
-    assert "cpu->P" in src
-    assert "cpu_p_to_mirrors" in src
-    assert "0x30" in src
+    assert "cpu_set_P_mxid(cpu_P_mxid() & ~0x30u);" in src
+    assert "cpu_set_P_mxid(cpu_P_mxid() | 0x30u);" in src
 
 
 def test_wai_bounce_unwind_pops_generated_diagnostic_frame():
@@ -156,7 +165,7 @@ def test_wai_bounce_unwind_pops_generated_diagnostic_frame():
     rom = make_lorom_bank0({0x8000: bytes([0xCB])})
     src = emit_function(rom, bank=0, start=0x8000,
                         entry_m=1, entry_x=1)
-    needle = "return interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu->PB << 16) | 0x8001u));"
+    needle = "return interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu_PB() << 16) | 0x8001u));"
     assert needle in src, src
     before = src[:src.index(needle)]
     assert before.rstrip().endswith("RecompStackPopYield();"), src
@@ -167,8 +176,8 @@ def test_function_entry_yields_when_lle_frame_deadline_is_reached():
     rom = make_lorom_bank0({0x8000: bytes([0x60])})
     src = emit_function(rom, bank=0, start=0x8000,
                         entry_m=1, entry_x=1)
-    check = "if (interp_bridge_lle_master_deadline_reached(cpu)) {"
-    unwind = "return interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu->PB << 16) | 0x8000u));"
+    check = "if (interp_bridge_lle_deadline_pause(cpu, (((uint32)cpu_PB() << 16) | 0x8000u))) {"
+    unwind = "return interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu_PB() << 16) | 0x8000u));"
     assert check in src, src
     assert unwind in src, src
     before = src[:src.index(unwind)]
@@ -188,7 +197,7 @@ def test_cfg_block_yields_at_an_architectural_resume_pc():
     })
     src = emit_function(rom, bank=0, start=0x8000,
                         entry_m=1, entry_x=1)
-    unwind = "return interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu->PB << 16) | 0x8004u));"
+    unwind = "return interp_bridge_lle_yield_unwind(cpu, (((uint32)cpu_PB() << 16) | 0x8004u));"
     assert unwind in src, src
     before = src[:src.index(unwind)]
     assert before.rstrip().endswith("RecompStackPopYield();"), src

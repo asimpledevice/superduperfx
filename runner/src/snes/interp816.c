@@ -21,12 +21,41 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
-#ifndef _WIN32
 #include <time.h>
-#endif
 #include "interp816.h"
 
-static const int cyclesPerOpcode[256] = {
+/* Register access. Every read and write of the 65816 registers and flags in
+ * this file goes through I816_R / I816_W, so the same source builds two
+ * cores: this one, on the Interp816 struct (coprocessors such as the SA-1),
+ * and the main CPU's (interp816_main.c), whose registers are the reserved
+ * FPU registers compiled code already uses (cpu_regs.h). pc, the interrupt
+ * lines and the power state are always in the struct. */
+#ifndef I816_R
+#define I816_R(f) (cpu->f)
+#define I816_W(f, v) (cpu->f = (v))
+#endif
+
+/* SNESRECOMP_COMPACT_INTERP=1 (the N64 build): the whole core is compiled for
+ * size, so the interpreter's working set fits the VR4300's 16 KB I-cache
+ * (docs/n64/BRINGUP_NOTES.md, "Interpreter kernel"). */
+#ifndef SNESRECOMP_COMPACT_INTERP
+#define SNESRECOMP_COMPACT_INTERP 0
+#endif
+#if SNESRECOMP_COMPACT_INTERP && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("Os")
+#endif
+#if defined(__GNUC__)
+#define I816_UNREACHABLE() __builtin_unreachable()
+#else
+#define I816_UNREACHABLE() ((void)0)
+#endif
+
+/* The tables and tallies below are defined once, in the struct build, and
+ * shared by the main CPU's build (I816_MAIN). */
+#ifdef I816_MAIN
+extern const uint8_t cyclesPerOpcode[256];
+#else
+const uint8_t cyclesPerOpcode[256] = {   /* (bytes: as ints the table was 1 KB of the 8 KB data cache) */
   7, 6, 7, 4, 5, 3, 5, 6, 3, 2, 2, 4, 6, 4, 6, 5,
   2, 5, 5, 7, 5, 4, 6, 6, 2, 4, 2, 2, 6, 4, 7, 5,
   6, 6, 8, 4, 3, 3, 5, 6, 4, 2, 2, 5, 4, 4, 6, 5,
@@ -44,6 +73,7 @@ static const int cyclesPerOpcode[256] = {
   2, 6, 3, 4, 3, 3, 5, 6, 2, 2, 2, 3, 4, 4, 6, 5,
   2, 5, 5, 7, 5, 4, 6, 6, 2, 4, 4, 2, 8, 4, 7, 5
 };
+#endif
 
 static uint8_t interp816_read(Interp816* cpu, uint32_t adr);
 static void interp816_write(Interp816* cpu, uint32_t adr, uint8_t val);
@@ -71,6 +101,7 @@ static void interp816_write(Interp816* cpu, uint32_t adr, uint8_t val) {
   cpu->write(cpu->mem, adr, val);
 }
 
+#ifndef I816_MAIN
 Interp816* interp816_init(void* mem, Interp816ReadHandler read, Interp816WriteHandler write) {
   Interp816* cpu = malloc(sizeof(Interp816));
   memset(cpu, 0, sizeof(Interp816));
@@ -84,25 +115,26 @@ Interp816* interp816_init(void* mem, Interp816ReadHandler read, Interp816WriteHa
 void interp816_free(Interp816* cpu) {
   free(cpu);
 }
+#endif
 
 void interp816_reset(Interp816* cpu) {
-  cpu->a = 0;
-  cpu->x = 0;
-  cpu->y = 0;
-  cpu->sp = 0x100;
+  I816_W(a, 0);
+  I816_W(x, 0);
+  I816_W(y, 0);
+  I816_W(sp, 0x100);
   cpu->pc = interp816_read(cpu, 0xfffc) | (interp816_read(cpu, 0xfffd) << 8);
-  cpu->dp = 0;
-  cpu->k = 0;
-  cpu->db = 0;
-  cpu->c = false;
-  cpu->z = false;
-  cpu->v = false;
-  cpu->n = false;
-  cpu->i = true;
-  cpu->d = false;
-  cpu->xf = true;
-  cpu->mf = true;
-  cpu->e = true;
+  I816_W(dp, 0);
+  I816_W(k, 0);
+  I816_W(db, 0);
+  I816_W(c, false);
+  I816_W(z, false);
+  I816_W(v, false);
+  I816_W(n, false);
+  I816_W(i, true);
+  I816_W(d, false);
+  I816_W(xf, true);
+  I816_W(mf, true);
+  I816_W(e, true);
   cpu->irqWanted = false;
   cpu->nmiWanted = false;
   cpu->waiting = false;
@@ -110,6 +142,7 @@ void interp816_reset(Interp816* cpu) {
   cpu->cyclesUsed = 0;
 }
 
+#ifndef I816_MAIN
 void interp816_set_brk_hook_enabled(Interp816 *cpu, bool enabled) {
   if (cpu) cpu->brkHookEnabled = enabled;
 }
@@ -122,68 +155,19 @@ void interp816_saveload(Interp816 *cpu, SaveLoadInfo *sli) {
  * instruction so WRAM write-watches can name the store site under LLE. */
 uint32_t g_interp816_cur_pc = 0;
 
-#ifdef SNES_COSIM
-/* Always-on per-instruction ring (dev-only, cosim builds). Captures the exact
- * (pc, opcode, A-in/A-out, M-flag) trajectory so a codegen-vs-interp A-register
- * divergence can be localized to a single instruction by querying the window of
- * interest (ring-buffer discipline; never arm-then-step). Dumped via the cosim
- * server `itrace` command. */
-typedef struct { uint32_t pc; uint8_t op; uint8_t mf; uint8_t xf;
-                 uint16_t a_in, a_out, x, y; } I816RingEnt;
-#define I816_RING_N (1u << 19)
-static I816RingEnt g_i816_ring[I816_RING_N];
-static uint64_t    g_i816_ring_head = 0;
-void interp816_dump_ring(const char* path, long n) {
-  FILE* f = fopen(path, "w");
-  if (!f) return;
-  uint64_t head = g_i816_ring_head;
-  long avail = head < (uint64_t)I816_RING_N ? (long)head : (long)I816_RING_N;
-  if (n <= 0 || n > avail) n = avail;
-  for (long i = n; i > 0; i--) {
-    I816RingEnt* e = &g_i816_ring[(head - (uint64_t)i) & (I816_RING_N - 1)];
-    fprintf(f, "%06X op=%02X mf=%d xf=%d a_in=%04X a_out=%04X x=%04X y=%04X\n",
-            e->pc, e->op, e->mf, e->xf, e->a_in, e->a_out, e->x, e->y);
-  }
-  fclose(f);
-}
-#endif
 
 /* Always-on interpreter execution tally: instructions and guest cycles
- * actually run by the 65816 interpreter tier. Divided by g_cpu.master_cycles
+ * actually run by the 65816 interpreter tier. Divided by g_master_cycles
  * (total guest cycles, AOT+interp) this gives the mode-independent fraction
  * of execution that is NOT statically recompiled. Read via interp816_*_total. */
 uint64_t snesrecomp_host_now_ns(void) {
-#ifdef _WIN32
-    /* QPC without pulling windows.h into this file. kernel32.lib is linked by
-     * default, so declaring the imports directly is safe. */
-    typedef union { long long QuadPart; } T_LARGE_INT;
-    int (__cdecl *qpc_fn)(T_LARGE_INT *) = (void *)0;
-    int (__cdecl *qpf_fn)(T_LARGE_INT *) = (void *)0;
-    {
-        /* Link-time import: kernel32.lib exports these by name. */
-        extern int __cdecl QueryPerformanceCounter(T_LARGE_INT *);
-        extern int __cdecl QueryPerformanceFrequency(T_LARGE_INT *);
-        static double s_scale = -1.0;
-        if (s_scale < 0.0) {
-            T_LARGE_INT f; f.QuadPart = 0;
-            s_scale = (QueryPerformanceFrequency(&f) && f.QuadPart > 0)
-                          ? 1e9 / (double)f.QuadPart : 0.0;
-        }
-        T_LARGE_INT c; c.QuadPart = 0;
-        if (s_scale > 0.0 && QueryPerformanceCounter(&c))
-            return (uint64_t)((double)c.QuadPart * s_scale);
-    }
-    (void)qpc_fn; (void)qpf_fn;
-    return 0;
-#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-#endif
 }
 
-static uint64_t s_interp816_insns;
-static uint64_t s_interp816_cycles;
+uint64_t s_interp816_insns;
+uint64_t s_interp816_cycles;
 uint64_t s_interp816_opcodes_run = 0; /* dev perf: per-bridge-call opcode count */
 uint64_t interp816_insns_total(void)  { return s_interp816_insns; }
 uint64_t interp816_cycles_total(void) { return s_interp816_cycles; }
@@ -205,14 +189,22 @@ uint64_t interp816_cycles_total(void) { return s_interp816_cycles; }
  * routine against the cfg symbol map while being immune to the aliasing a
  * hashed-PC sampler suffers from.
  *
- * Cycles, not instructions, is the headline: it is the same unit
- * interp_stats divides by (g_cpu.cycles), so a page's share here is directly
- * comparable to the whole-run interpreted share. Instructions are kept beside
+ * Cycles, not instructions, is the headline: interp_stats reports the same
+ * unit, so a page's share here compares directly with the whole-run total. Instructions are kept beside
  * it because a page that is all long-cycle opcodes and a page that is a tight
  * two-cycle loop want different fixes. */
+/* SNESRECOMP_INTERP_PAGE_MAP=0 drops the map (1 MiB of counters) for
+ * memory-constrained hosts; the accessors then report zero. */
+#ifndef SNESRECOMP_INTERP_PAGE_MAP
+#define SNESRECOMP_INTERP_PAGE_MAP 1
+#endif
+#if SNESRECOMP_INTERP_PAGE_MAP
 #define INTERP816_PAGE_COUNT 0x10000u
-static uint64_t s_interp_page_cycles[INTERP816_PAGE_COUNT];
-static uint64_t s_interp_page_insns[INTERP816_PAGE_COUNT];
+#else
+#define INTERP816_PAGE_COUNT 1u
+#endif
+uint64_t s_interp_page_cycles[INTERP816_PAGE_COUNT];
+uint64_t s_interp_page_insns[INTERP816_PAGE_COUNT];
 
 uint64_t interp816_page_cycles(unsigned page) {
     return page < INTERP816_PAGE_COUNT ? s_interp_page_cycles[page] : 0;
@@ -226,13 +218,13 @@ unsigned interp816_page_count(void) { return INTERP816_PAGE_COUNT; }
  * interpreter, dumped via interp816_perf_dump(). Keyed by a 12-bit hash of
  * the full pc24 so the dump shows the precise hot instruction, not a page. */
 #define INTERP_PC_BUCKETS 4096
-static uint32_t s_pc_buckets[INTERP_PC_BUCKETS];
-static uint32_t s_pc24[INTERP_PC_BUCKETS];
-static uint32_t s_pc_bucket_total = 0;
-static uint32_t s_pc_sample_skip = 0;
-static uint32_t s_oh_count[256], s_oh_tot[256]; /* per-opcode: samples, host-ns */
-static uint32_t s_oh_sample; /* 1-in-64 probe counter */
-static int s_oh_on = -1;
+uint32_t s_pc_buckets[INTERP_PC_BUCKETS];
+uint32_t s_pc24[INTERP_PC_BUCKETS];
+uint32_t s_pc_bucket_total = 0;
+uint32_t s_pc_sample_skip = 0;
+uint32_t s_oh_count[256], s_oh_tot[256]; /* per-opcode: samples, host-ns */
+uint32_t s_oh_sample; /* 1-in-64 probe counter */
+int s_oh_on = -1;
 #define OPCODE_HIST_BEGIN() do { uint64_t _oh_t0 = 0; if (s_oh_on < 0) { const char *_e = getenv("SNESRECOMP_INTERP_OPCODE_HIST"); s_oh_on = (_e && _e[0] && _e[0] != '0') ? 1 : 0; } int _oh_s = (s_oh_on == 1 && (s_oh_sample++ & 63u) == 0); if (_oh_s) _oh_t0 = snesrecomp_host_now_ns();
 #define OPCODE_HIST_END(_op) if (_oh_s) { uint64_t _dt = snesrecomp_host_now_ns() - _oh_t0; s_oh_count[(_op)]++; s_oh_tot[(_op)] += (uint32_t)(_dt < 0xFFFFFFFFu ? _dt : 0xFFFFFFFFu); } } while(0)
 void interp816_perf_dump(void) {
@@ -286,9 +278,40 @@ void interp816_opcode_hist_dump(void) {
     memset(s_oh_tot, 0, sizeof(s_oh_tot));
 }
 
+#else
+extern uint32_t g_interp816_cur_pc;
+extern uint64_t s_interp816_insns, s_interp816_cycles, s_interp816_opcodes_run;
+extern uint64_t s_interp_page_cycles[], s_interp_page_insns[];
+extern uint32_t s_pc_buckets[], s_pc24[], s_pc_bucket_total, s_pc_sample_skip;
+extern uint32_t s_oh_count[256], s_oh_tot[256], s_oh_sample;
+extern int s_oh_on;
+uint64_t snesrecomp_host_now_ns(void);
+#ifndef SNESRECOMP_INTERP_PAGE_MAP
+#define SNESRECOMP_INTERP_PAGE_MAP 1
+#endif
+#define INTERP_PC_BUCKETS 4096
+#define OPCODE_HIST_BEGIN() do { uint64_t _oh_t0 = 0; if (s_oh_on < 0) { const char *_e = getenv("SNESRECOMP_INTERP_OPCODE_HIST"); s_oh_on = (_e && _e[0] && _e[0] != '0') ? 1 : 0; } int _oh_s = (s_oh_on == 1 && (s_oh_sample++ & 63u) == 0); if (_oh_s) _oh_t0 = snesrecomp_host_now_ns();
+#define OPCODE_HIST_END(_op) if (_oh_s) { uint64_t _dt = snesrecomp_host_now_ns() - _oh_t0; s_oh_count[(_op)]++; s_oh_tot[(_op)] += (uint32_t)(_dt < 0xFFFFFFFFu ? _dt : 0xFFFFFFFFu); } } while(0)
+#endif
+
+/* The dev hotspot sampler and the per-opcode host-time histogram each read
+ * a static on every instruction to see whether an environment variable
+ * turned them on. Nothing sets one on the N64, and that load was the hottest
+ * instruction of the core in a PC-sample profile (a data-cache miss), so
+ * they are compiled in only on request. */
+#ifndef SNESRECOMP_INTERP_DEV_PROBES
+#define SNESRECOMP_INTERP_DEV_PROBES 0
+#endif
+#if !SNESRECOMP_INTERP_DEV_PROBES
+#undef OPCODE_HIST_BEGIN
+#undef OPCODE_HIST_END
+#define OPCODE_HIST_BEGIN() do {
+#define OPCODE_HIST_END(_op) } while (0)
+#endif
 int interp816_runOpcode(Interp816* cpu) {
   cpu->cyclesUsed = 0;
   s_interp816_opcodes_run++;
+#if SNESRECOMP_INTERP_DEV_PROBES
   /* getenv() walks the whole environment block on MSVC (~us) - cache it so
    * the hot path pays a branch, not a CRT call, per interpreted instruction.
    * Same value as getenv, so behaviour is bit-identical. */
@@ -298,7 +321,7 @@ int interp816_runOpcode(Interp816* cpu) {
     if (s_phase_ms) {
       if (++s_pc_sample_skip >= 8) {
           s_pc_sample_skip = 0;
-          uint32_t pc = ((uint32_t)cpu->k << 16) | cpu->pc;
+          uint32_t pc = ((uint32_t)I816_R(k) << 16) | cpu->pc;
           uint32_t h = (pc * 2654435761u) >> (32 - 12);
           s_pc_buckets[h]++;
           s_pc24[h] = pc;
@@ -306,6 +329,7 @@ int interp816_runOpcode(Interp816* cpu) {
       }
     }
   }
+#endif
   if(cpu->stopped) return 1;
 
   bool interruptPending = cpu->nmiWanted || cpu->irqWanted;
@@ -320,7 +344,7 @@ int interp816_runOpcode(Interp816* cpu) {
     interp816_doInterrupt(cpu, false);
     return cpu->cyclesUsed;
   }
-  if(!cpu->i && cpu->irqWanted) {
+  if(!I816_R(i) && cpu->irqWanted) {
     cpu->irqWanted = false;
     cpu->cyclesUsed = 7;
     interp816_doInterrupt(cpu, true);
@@ -328,11 +352,8 @@ int interp816_runOpcode(Interp816* cpu) {
   }
 
   uint8_t opcode = interp816_readOpcode(cpu);
-  uint32_t _pcb = ((uint32_t)cpu->k << 16) | (uint16_t)(cpu->pc - 1);
+  uint32_t _pcb = ((uint32_t)I816_R(k) << 16) | (uint16_t)(cpu->pc - 1);
   g_interp816_cur_pc = _pcb;
-#ifdef SNES_COSIM
-  uint16_t _ain = cpu->a; uint8_t _mf = cpu->mf ? 1 : 0, _xf = cpu->xf ? 1 : 0;
-#endif
   cpu->cyclesUsed = cyclesPerOpcode[opcode];
   /* Dev opcode-cost histogram (SNESRECOMP_INTERP_OPCODE_HIST). Measures host
    * ns spent INSIDE doOpcode per opcode, sampled every 64 instructions so the
@@ -343,6 +364,7 @@ int interp816_runOpcode(Interp816* cpu) {
   OPCODE_HIST_END(opcode);
   s_interp816_insns++;
   s_interp816_cycles += (uint64_t)cpu->cyclesUsed;
+#if SNESRECOMP_INTERP_PAGE_MAP
   {
     /* Charge the page the OPCODE stood on (_pcb), not the post-execute PC,
      * so a branch or a jump is attributed to the routine that issued it. */
@@ -350,17 +372,12 @@ int interp816_runOpcode(Interp816* cpu) {
     s_interp_page_cycles[_pg] += (uint64_t)cpu->cyclesUsed;
     s_interp_page_insns[_pg]++;
   }
-#ifdef SNES_COSIM
-  { I816RingEnt* e = &g_i816_ring[g_i816_ring_head & (I816_RING_N - 1)];
-    e->pc = _pcb; e->op = opcode; e->mf = _mf; e->xf = _xf;
-    e->a_in = _ain; e->a_out = cpu->a; e->x = cpu->x; e->y = cpu->y;
-    g_i816_ring_head++; }
 #endif
   return cpu->cyclesUsed;
 }
 
 static uint8_t interp816_readOpcode(Interp816* cpu) {
-  return interp816_read(cpu, (cpu->k << 16) | cpu->pc++);
+  return interp816_read(cpu, (I816_R(k) << 16) | cpu->pc++);
 }
 
 static uint16_t interp816_readOpcodeWord(Interp816* cpu) {
@@ -369,44 +386,49 @@ static uint16_t interp816_readOpcodeWord(Interp816* cpu) {
 }
 
 uint8_t interp816_getFlags(Interp816* cpu) {
-  uint8_t val = cpu->n << 7;
-  val |= cpu->v << 6;
-  val |= cpu->mf << 5;
-  val |= cpu->xf << 4;
-  val |= cpu->d << 3;
-  val |= cpu->i << 2;
-  val |= cpu->z << 1;
-  val |= cpu->c;
+  uint8_t val = I816_R(n) << 7;
+  val |= I816_R(v) << 6;
+  val |= I816_R(mf) << 5;
+  val |= I816_R(xf) << 4;
+  val |= I816_R(d) << 3;
+  val |= I816_R(i) << 2;
+  val |= I816_R(z) << 1;
+  val |= I816_R(c);
   return val;
 }
 
 void interp816_setFlags(Interp816* cpu, uint8_t val) {
-  cpu->n = val & 0x80;
-  cpu->v = val & 0x40;
-  cpu->mf = val & 0x20;
-  cpu->xf = val & 0x10;
-  cpu->d = val & 8;
-  cpu->i = val & 4;
-  cpu->z = val & 2;
-  cpu->c = val & 1;
-  if(cpu->e) {
-    cpu->mf = true;
-    cpu->xf = true;
-    cpu->sp = (cpu->sp & 0xff) | 0x100;
+  I816_W(n, val & 0x80);
+  I816_W(v, val & 0x40);
+  I816_W(mf, val & 0x20);
+  I816_W(xf, val & 0x10);
+  I816_W(d, val & 8);
+  I816_W(i, val & 4);
+  I816_W(z, val & 2);
+  I816_W(c, val & 1);
+  if(I816_R(e)) {
+    I816_W(mf, true);
+    I816_W(xf, true);
+    I816_W(sp, (I816_R(sp) & 0xff) | 0x100);
   }
-  if(cpu->xf) {
-    cpu->x &= 0xff;
-    cpu->y &= 0xff;
+  if(I816_R(xf)) {
+    I816_W(x, I816_R(x) & (0xff));
+    I816_W(y, I816_R(y) & (0xff));
   }
 }
 
 static void interp816_setZN(Interp816* cpu, uint16_t value, bool byte) {
+#ifdef I816_MAIN
+  (void)cpu;
+  if (byte) cpu_set_nz8(value); else cpu_set_nz16(value);
+  return;
+#endif
   if(byte) {
-    cpu->z = (value & 0xff) == 0;
-    cpu->n = value & 0x80;
+    I816_W(z, (value & 0xff) == 0);
+    I816_W(n, value & 0x80);
   } else {
-    cpu->z = value == 0;
-    cpu->n = value & 0x8000;
+    I816_W(z, value == 0);
+    I816_W(n, value & 0x8000);
   }
 }
 
@@ -418,15 +440,15 @@ static void interp816_doBranch(Interp816* cpu, uint8_t value, bool check) {
 }
 
 static uint8_t interp816_pullByte(Interp816* cpu) {
-  cpu->sp++;
-  if(cpu->e) cpu->sp = (cpu->sp & 0xff) | 0x100;
-  return interp816_read(cpu, cpu->sp);
+  I816_W(sp, I816_R(sp) + 1);
+  if(I816_R(e)) I816_W(sp, (I816_R(sp) & 0xff) | 0x100);
+  return interp816_read(cpu, I816_R(sp));
 }
 
 static void interp816_pushByte(Interp816* cpu, uint8_t value) {
-  interp816_write(cpu, cpu->sp, value);
-  cpu->sp--;
-  if(cpu->e) cpu->sp = (cpu->sp & 0xff) | 0x100;
+  interp816_write(cpu, I816_R(sp), value);
+  I816_W(sp, I816_R(sp) - 1);
+  if(I816_R(e)) I816_W(sp, (I816_R(sp) & 0xff) | 0x100);
 }
 
 static uint16_t interp816_pullWord(Interp816* cpu) {
@@ -461,13 +483,13 @@ static void interp816_writeWord(Interp816* cpu, uint32_t adrl, uint32_t adrh, ui
 }
 
 static void interp816_doInterrupt(Interp816* cpu, bool irq) {
-  interp816_pushByte(cpu, cpu->k);
+  interp816_pushByte(cpu, I816_R(k));
   interp816_pushWord(cpu, cpu->pc);
   interp816_pushByte(cpu, interp816_getFlags(cpu));
   cpu->cyclesUsed++; // native mode: 1 extra cycle
-  cpu->i = true;
-  cpu->d = false;
-  cpu->k = 0;
+  I816_W(i, true);
+  I816_W(d, false);
+  I816_W(k, 0);
   if(irq) {
     cpu->pc = interp816_readWord(cpu, 0xffee, 0xffef);
   } else {
@@ -479,115 +501,115 @@ static void interp816_doInterrupt(Interp816* cpu, bool irq) {
 // addressing modes
 
 static uint32_t interp816_adrImm(Interp816* cpu, uint32_t* low, bool xFlag) {
-  if((xFlag && cpu->xf) || (!xFlag && cpu->mf)) {
-    *low = (cpu->k << 16) | cpu->pc++;
+  if((xFlag && I816_R(xf)) || (!xFlag && I816_R(mf))) {
+    *low = (I816_R(k) << 16) | cpu->pc++;
     return 0;
   } else {
-    *low = (cpu->k << 16) | cpu->pc++;
-    return (cpu->k << 16) | cpu->pc++;
+    *low = (I816_R(k) << 16) | cpu->pc++;
+    return (I816_R(k) << 16) | cpu->pc++;
   }
 }
 
 static uint32_t interp816_adrDp(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  *low = (cpu->dp + adr) & 0xffff;
-  return (cpu->dp + adr + 1) & 0xffff;
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  *low = (I816_R(dp) + adr) & 0xffff;
+  return (I816_R(dp) + adr + 1) & 0xffff;
 }
 
 static uint32_t interp816_adrDpx(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  *low = (cpu->dp + adr + cpu->x) & 0xffff;
-  return (cpu->dp + adr + cpu->x + 1) & 0xffff;
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  *low = (I816_R(dp) + adr + I816_R(x)) & 0xffff;
+  return (I816_R(dp) + adr + I816_R(x) + 1) & 0xffff;
 }
 
 static uint32_t interp816_adrDpy(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  *low = (cpu->dp + adr + cpu->y) & 0xffff;
-  return (cpu->dp + adr + cpu->y + 1) & 0xffff;
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  *low = (I816_R(dp) + adr + I816_R(y)) & 0xffff;
+  return (I816_R(dp) + adr + I816_R(y) + 1) & 0xffff;
 }
 
 static uint32_t interp816_adrIdp(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  uint16_t pointer = interp816_readWord(cpu, (cpu->dp + adr) & 0xffff, (cpu->dp + adr + 1) & 0xffff);
-  *low = (cpu->db << 16) + pointer;
-  return ((cpu->db << 16) + pointer + 1) & 0xffffff;
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  uint16_t pointer = interp816_readWord(cpu, (I816_R(dp) + adr) & 0xffff, (I816_R(dp) + adr + 1) & 0xffff);
+  *low = (I816_R(db) << 16) + pointer;
+  return ((I816_R(db) << 16) + pointer + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrIdx(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  uint16_t pointer = interp816_readWord(cpu, (cpu->dp + adr + cpu->x) & 0xffff, (cpu->dp + adr + cpu->x + 1) & 0xffff);
-  *low = (cpu->db << 16) + pointer;
-  return ((cpu->db << 16) + pointer + 1) & 0xffffff;
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  uint16_t pointer = interp816_readWord(cpu, (I816_R(dp) + adr + I816_R(x)) & 0xffff, (I816_R(dp) + adr + I816_R(x) + 1) & 0xffff);
+  *low = (I816_R(db) << 16) + pointer;
+  return ((I816_R(db) << 16) + pointer + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrIdy(Interp816* cpu, uint32_t* low, bool write) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  uint16_t pointer = interp816_readWord(cpu, (cpu->dp + adr) & 0xffff, (cpu->dp + adr + 1) & 0xffff);
-  bool crossed = (pointer >> 8) != ((pointer + cpu->y) >> 8);
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  uint16_t pointer = interp816_readWord(cpu, (I816_R(dp) + adr) & 0xffff, (I816_R(dp) + adr + 1) & 0xffff);
+  bool crossed = (pointer >> 8) != ((pointer + I816_R(y)) >> 8);
   // W65C816S cycle-table note 4: read penalty for X=0 OR crossing.
   // Store/RMW base cycles already include the unconditional indexing cycle.
-  if(!write && (!cpu->xf || crossed)) cpu->cyclesUsed++;
-  *low = ((cpu->db << 16) + pointer + cpu->y) & 0xffffff;
-  return ((cpu->db << 16) + pointer + cpu->y + 1) & 0xffffff;
+  if(!write && (!I816_R(xf) || crossed)) cpu->cyclesUsed++;
+  *low = ((I816_R(db) << 16) + pointer + I816_R(y)) & 0xffffff;
+  return ((I816_R(db) << 16) + pointer + I816_R(y) + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrIdl(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  uint32_t pointer = interp816_readWord(cpu, (cpu->dp + adr) & 0xffff, (cpu->dp + adr + 1) & 0xffff);
-  pointer |= interp816_read(cpu, (cpu->dp + adr + 2) & 0xffff) << 16;
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  uint32_t pointer = interp816_readWord(cpu, (I816_R(dp) + adr) & 0xffff, (I816_R(dp) + adr + 1) & 0xffff);
+  pointer |= interp816_read(cpu, (I816_R(dp) + adr + 2) & 0xffff) << 16;
   *low = pointer;
   return (pointer + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrIly(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  if(cpu->dp & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
-  uint32_t pointer = interp816_readWord(cpu, (cpu->dp + adr) & 0xffff, (cpu->dp + adr + 1) & 0xffff);
-  pointer |= interp816_read(cpu, (cpu->dp + adr + 2) & 0xffff) << 16;
-  *low = (pointer + cpu->y) & 0xffffff;
-  return (pointer + cpu->y + 1) & 0xffffff;
+  if(I816_R(dp) & 0xff) cpu->cyclesUsed++; // dpr not 0: 1 extra cycle
+  uint32_t pointer = interp816_readWord(cpu, (I816_R(dp) + adr) & 0xffff, (I816_R(dp) + adr + 1) & 0xffff);
+  pointer |= interp816_read(cpu, (I816_R(dp) + adr + 2) & 0xffff) << 16;
+  *low = (pointer + I816_R(y)) & 0xffffff;
+  return (pointer + I816_R(y) + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrSr(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  *low = (cpu->sp + adr) & 0xffff;
-  return (cpu->sp + adr + 1) & 0xffff;
+  *low = (I816_R(sp) + adr) & 0xffff;
+  return (I816_R(sp) + adr + 1) & 0xffff;
 }
 
 static uint32_t interp816_adrIsy(Interp816* cpu, uint32_t* low) {
   uint8_t adr = interp816_readOpcode(cpu);
-  uint16_t pointer = interp816_readWord(cpu, (cpu->sp + adr) & 0xffff, (cpu->sp + adr + 1) & 0xffff);
-  *low = ((cpu->db << 16) + pointer + cpu->y) & 0xffffff;
-  return ((cpu->db << 16) + pointer + cpu->y + 1) & 0xffffff;
+  uint16_t pointer = interp816_readWord(cpu, (I816_R(sp) + adr) & 0xffff, (I816_R(sp) + adr + 1) & 0xffff);
+  *low = ((I816_R(db) << 16) + pointer + I816_R(y)) & 0xffffff;
+  return ((I816_R(db) << 16) + pointer + I816_R(y) + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrAbs(Interp816* cpu, uint32_t* low) {
   uint16_t adr = interp816_readOpcodeWord(cpu);
-  *low = (cpu->db << 16) + adr;
-  return ((cpu->db << 16) + adr + 1) & 0xffffff;
+  *low = (I816_R(db) << 16) + adr;
+  return ((I816_R(db) << 16) + adr + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrAbx(Interp816* cpu, uint32_t* low, bool write) {
   uint16_t adr = interp816_readOpcodeWord(cpu);
-  bool crossed = (adr >> 8) != ((adr + cpu->x) >> 8);
-  if(!write && (!cpu->xf || crossed)) cpu->cyclesUsed++;
-  *low = ((cpu->db << 16) + adr + cpu->x) & 0xffffff;
-  return ((cpu->db << 16) + adr + cpu->x + 1) & 0xffffff;
+  bool crossed = (adr >> 8) != ((adr + I816_R(x)) >> 8);
+  if(!write && (!I816_R(xf) || crossed)) cpu->cyclesUsed++;
+  *low = ((I816_R(db) << 16) + adr + I816_R(x)) & 0xffffff;
+  return ((I816_R(db) << 16) + adr + I816_R(x) + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrAby(Interp816* cpu, uint32_t* low, bool write) {
   uint16_t adr = interp816_readOpcodeWord(cpu);
-  bool crossed = (adr >> 8) != ((adr + cpu->y) >> 8);
-  if(!write && (!cpu->xf || crossed)) cpu->cyclesUsed++;
-  *low = ((cpu->db << 16) + adr + cpu->y) & 0xffffff;
-  return ((cpu->db << 16) + adr + cpu->y + 1) & 0xffffff;
+  bool crossed = (adr >> 8) != ((adr + I816_R(y)) >> 8);
+  if(!write && (!I816_R(xf) || crossed)) cpu->cyclesUsed++;
+  *low = ((I816_R(db) << 16) + adr + I816_R(y)) & 0xffffff;
+  return ((I816_R(db) << 16) + adr + I816_R(y) + 1) & 0xffffff;
 }
 
 static uint32_t interp816_adrAbl(Interp816* cpu, uint32_t* low) {
@@ -600,375 +622,169 @@ static uint32_t interp816_adrAbl(Interp816* cpu, uint32_t* low) {
 static uint32_t interp816_adrAlx(Interp816* cpu, uint32_t* low) {
   uint32_t adr = interp816_readOpcodeWord(cpu);
   adr |= interp816_readOpcode(cpu) << 16;
-  *low = (adr + cpu->x) & 0xffffff;
-  return (adr + cpu->x + 1) & 0xffffff;
+  *low = (adr + I816_R(x)) & 0xffffff;
+  return (adr + I816_R(x) + 1) & 0xffffff;
 }
 
 static uint16_t interp816_adrIax(Interp816* cpu) {
   uint16_t adr = interp816_readOpcodeWord(cpu);
-  return interp816_readWord(cpu, (cpu->k << 16) | ((adr + cpu->x) & 0xffff), (cpu->k << 16) | ((adr + cpu->x + 1) & 0xffff));
+  return interp816_readWord(cpu, (I816_R(k) << 16) | ((adr + I816_R(x)) & 0xffff), (I816_R(k) << 16) | ((adr + I816_R(x) + 1) & 0xffff));
 }
 
 // opcode functions
 
-static void interp816_and(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    cpu->a = (cpu->a & 0xff00) | ((cpu->a & value) & 0xff);
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    uint16_t value = interp816_readWord(cpu, low, high);
-    cpu->a &= value;
-  }
-  interp816_setZN(cpu, cpu->a, cpu->mf);
-}
 
-static void interp816_ora(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    cpu->a = (cpu->a & 0xff00) | ((cpu->a | value) & 0xff);
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    uint16_t value = interp816_readWord(cpu, low, high);
-    cpu->a |= value;
-  }
-  interp816_setZN(cpu, cpu->a, cpu->mf);
-}
 
-static void interp816_eor(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    cpu->a = (cpu->a & 0xff00) | ((cpu->a ^ value) & 0xff);
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    uint16_t value = interp816_readWord(cpu, low, high);
-    cpu->a ^= value;
-  }
-  interp816_setZN(cpu, cpu->a, cpu->mf);
-}
 
 static void interp816_adc(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
+  if(I816_R(mf)) {
     uint8_t value = interp816_read(cpu, low);
     int result = 0;
-    if(cpu->d) {
-      result = (cpu->a & 0xf) + (value & 0xf) + cpu->c;
+    if(I816_R(d)) {
+      result = (I816_R(a) & 0xf) + (value & 0xf) + I816_R(c);
       if(result > 0x9) result = ((result + 0x6) & 0xf) + 0x10;
-      result = (cpu->a & 0xf0) + (value & 0xf0) + result;
+      result = (I816_R(a) & 0xf0) + (value & 0xf0) + result;
     } else {
-      result = (cpu->a & 0xff) + value + cpu->c;
+      result = (I816_R(a) & 0xff) + value + I816_R(c);
     }
-    cpu->v = (cpu->a & 0x80) == (value & 0x80) && (value & 0x80) != (result & 0x80);
-    if(cpu->d && result > 0x9f) result += 0x60;
-    cpu->c = result > 0xff;
-    cpu->a = (cpu->a & 0xff00) | (result & 0xff);
+    I816_W(v, (I816_R(a) & 0x80) == (value & 0x80) && (value & 0x80) != (result & 0x80));
+    if(I816_R(d) && result > 0x9f) result += 0x60;
+    I816_W(c, result > 0xff);
+    I816_W(a, (I816_R(a) & 0xff00) | (result & 0xff));
   } else {
     cpu->cyclesUsed++; // m = 0: 1 extra cycle
     uint16_t value = interp816_readWord(cpu, low, high);
     int result = 0;
-    if(cpu->d) {
-      result = (cpu->a & 0xf) + (value & 0xf) + cpu->c;
+    if(I816_R(d)) {
+      result = (I816_R(a) & 0xf) + (value & 0xf) + I816_R(c);
       if(result > 0x9) result = ((result + 0x6) & 0xf) + 0x10;
-      result = (cpu->a & 0xf0) + (value & 0xf0) + result;
+      result = (I816_R(a) & 0xf0) + (value & 0xf0) + result;
       if(result > 0x9f) result = ((result + 0x60) & 0xff) + 0x100;
-      result = (cpu->a & 0xf00) + (value & 0xf00) + result;
+      result = (I816_R(a) & 0xf00) + (value & 0xf00) + result;
       if(result > 0x9ff) result = ((result + 0x600) & 0xfff) + 0x1000;
-      result = (cpu->a & 0xf000) + (value & 0xf000) + result;
+      result = (I816_R(a) & 0xf000) + (value & 0xf000) + result;
     } else {
-      result = cpu->a + value + cpu->c;
+      result = I816_R(a) + value + I816_R(c);
     }
-    cpu->v = (cpu->a & 0x8000) == (value & 0x8000) && (value & 0x8000) != (result & 0x8000);
-    if(cpu->d && result > 0x9fff) result += 0x6000;
-    cpu->c = result > 0xffff;
-    cpu->a = result;
+    I816_W(v, (I816_R(a) & 0x8000) == (value & 0x8000) && (value & 0x8000) != (result & 0x8000));
+    if(I816_R(d) && result > 0x9fff) result += 0x6000;
+    I816_W(c, result > 0xffff);
+    I816_W(a, result);
   }
-  interp816_setZN(cpu, cpu->a, cpu->mf);
+  interp816_setZN(cpu, I816_R(a), I816_R(mf));
 }
 
 static void interp816_sbc(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
+  if(I816_R(mf)) {
     uint8_t value = interp816_read(cpu, low) ^ 0xff;
     int result = 0;
-    if(cpu->d) {
-      result = (cpu->a & 0xf) + (value & 0xf) + cpu->c;
+    if(I816_R(d)) {
+      result = (I816_R(a) & 0xf) + (value & 0xf) + I816_R(c);
       if(result < 0x10) result = (result - 0x6) & ((result - 0x6 < 0) ? 0xf : 0x1f);
-      result = (cpu->a & 0xf0) + (value & 0xf0) + result;
+      result = (I816_R(a) & 0xf0) + (value & 0xf0) + result;
     } else {
-      result = (cpu->a & 0xff) + value + cpu->c;
+      result = (I816_R(a) & 0xff) + value + I816_R(c);
     }
-    cpu->v = (cpu->a & 0x80) == (value & 0x80) && (value & 0x80) != (result & 0x80);
-    if(cpu->d && result < 0x100) result -= 0x60;
-    cpu->c = result > 0xff;
-    cpu->a = (cpu->a & 0xff00) | (result & 0xff);
+    I816_W(v, (I816_R(a) & 0x80) == (value & 0x80) && (value & 0x80) != (result & 0x80));
+    if(I816_R(d) && result < 0x100) result -= 0x60;
+    I816_W(c, result > 0xff);
+    I816_W(a, (I816_R(a) & 0xff00) | (result & 0xff));
   } else {
     cpu->cyclesUsed++; // m = 0: 1 extra cycle
     uint16_t value = interp816_readWord(cpu, low, high) ^ 0xffff;
     int result = 0;
-    if(cpu->d) {
-      result = (cpu->a & 0xf) + (value & 0xf) + cpu->c;
+    if(I816_R(d)) {
+      result = (I816_R(a) & 0xf) + (value & 0xf) + I816_R(c);
       if(result < 0x10) result = (result - 0x6) & ((result - 0x6 < 0) ? 0xf : 0x1f);
-      result = (cpu->a & 0xf0) + (value & 0xf0) + result;
+      result = (I816_R(a) & 0xf0) + (value & 0xf0) + result;
       if(result < 0x100) result = (result - 0x60) & ((result - 0x60 < 0) ? 0xff : 0x1ff);
-      result = (cpu->a & 0xf00) + (value & 0xf00) + result;
+      result = (I816_R(a) & 0xf00) + (value & 0xf00) + result;
       if(result < 0x1000) result = (result - 0x600) & ((result - 0x600 < 0) ? 0xfff : 0x1fff);
-      result = (cpu->a & 0xf000) + (value & 0xf000) + result;
+      result = (I816_R(a) & 0xf000) + (value & 0xf000) + result;
     } else {
-      result = cpu->a + value + cpu->c;
+      result = I816_R(a) + value + I816_R(c);
     }
-    cpu->v = (cpu->a & 0x8000) == (value & 0x8000) && (value & 0x8000) != (result & 0x8000);
-    if(cpu->d && result < 0x10000) result -= 0x6000;
-    cpu->c = result > 0xffff;
-    cpu->a = result;
+    I816_W(v, (I816_R(a) & 0x8000) == (value & 0x8000) && (value & 0x8000) != (result & 0x8000));
+    if(I816_R(d) && result < 0x10000) result -= 0x6000;
+    I816_W(c, result > 0xffff);
+    I816_W(a, result);
   }
-  interp816_setZN(cpu, cpu->a, cpu->mf);
+  interp816_setZN(cpu, I816_R(a), I816_R(mf));
 }
 
-static void interp816_cmp(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low) ^ 0xff;
-    result = (cpu->a & 0xff) + value + 1;
-    cpu->c = result > 0xff;
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    uint16_t value = interp816_readWord(cpu, low, high) ^ 0xffff;
-    result = cpu->a + value + 1;
-    cpu->c = result > 0xffff;
-  }
-  interp816_setZN(cpu, result, cpu->mf);
-}
 
-static void interp816_cpx(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->xf) {
-    uint8_t value = interp816_read(cpu, low) ^ 0xff;
-    result = (cpu->x & 0xff) + value + 1;
-    cpu->c = result > 0xff;
-  } else {
-    cpu->cyclesUsed++; // x = 0: 1 extra cycle
-    uint16_t value = interp816_readWord(cpu, low, high) ^ 0xffff;
-    result = cpu->x + value + 1;
-    cpu->c = result > 0xffff;
-  }
-  interp816_setZN(cpu, result, cpu->xf);
-}
 
-static void interp816_cpy(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->xf) {
-    uint8_t value = interp816_read(cpu, low) ^ 0xff;
-    result = (cpu->y & 0xff) + value + 1;
-    cpu->c = result > 0xff;
-  } else {
-    cpu->cyclesUsed++; // x = 0: 1 extra cycle
-    uint16_t value = interp816_readWord(cpu, low, high) ^ 0xffff;
-    result = cpu->y + value + 1;
-    cpu->c = result > 0xffff;
-  }
-  interp816_setZN(cpu, result, cpu->xf);
-}
 
-static void interp816_bit(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    uint8_t result = (cpu->a & 0xff) & value;
-    cpu->z = result == 0;
-    cpu->n = value & 0x80;
-    cpu->v = value & 0x40;
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    uint16_t value = interp816_readWord(cpu, low, high);
-    uint16_t result = cpu->a & value;
-    cpu->z = result == 0;
-    cpu->n = value & 0x8000;
-    cpu->v = value & 0x4000;
-  }
-}
 
-static void interp816_lda(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    cpu->a = (cpu->a & 0xff00) | interp816_read(cpu, low);
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    cpu->a = interp816_readWord(cpu, low, high);
-  }
-  interp816_setZN(cpu, cpu->a, cpu->mf);
-}
 
-static void interp816_ldx(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->xf) {
-    cpu->x = interp816_read(cpu, low);
-  } else {
-    cpu->cyclesUsed++; // x = 0: 1 extra cycle
-    cpu->x = interp816_readWord(cpu, low, high);
-  }
-  interp816_setZN(cpu, cpu->x, cpu->xf);
-}
 
-static void interp816_ldy(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->xf) {
-    cpu->y = interp816_read(cpu, low);
-  } else {
-    cpu->cyclesUsed++; // x = 0: 1 extra cycle
-    cpu->y = interp816_readWord(cpu, low, high);
-  }
-  interp816_setZN(cpu, cpu->y, cpu->xf);
-}
 
-static void interp816_sta(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    interp816_write(cpu, low, (uint8_t)cpu->a);
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    interp816_writeWord(cpu, low, high, cpu->a, false);
-  }
-}
 
-static void interp816_stx(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->xf) {
-    interp816_write(cpu, low, (uint8_t)cpu->x);
-  } else {
-    cpu->cyclesUsed++; // x = 0: 1 extra cycle
-    interp816_writeWord(cpu, low, high, cpu->x, false);
-  }
-}
 
-static void interp816_sty(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->xf) {
-    interp816_write(cpu, low, (uint8_t)cpu->y);
-  } else {
-    cpu->cyclesUsed++; // x = 0: 1 extra cycle
-    interp816_writeWord(cpu, low, high, cpu->y, false);
-  }
-}
 
-static void interp816_stz(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    interp816_write(cpu, low, 0);
-  } else {
-    cpu->cyclesUsed++; // m = 0: 1 extra cycle
-    interp816_writeWord(cpu, low, high, 0, false);
-  }
-}
 
-static void interp816_ror(Interp816* cpu, uint32_t low, uint32_t high) {
-  bool carry = false;
-  int result = 0;
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    carry = value & 1;
-    result = (value >> 1) | (cpu->c << 7);
-    interp816_write(cpu, low, result);
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    uint16_t value = interp816_readWord(cpu, low, high);
-    carry = value & 1;
-    result = (value >> 1) | (cpu->c << 15);
-    interp816_writeWord(cpu, low, high, result, true);
-  }
-  interp816_setZN(cpu, result, cpu->mf);
-  cpu->c = carry;
-}
 
-static void interp816_rol(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->mf) {
-    result = (interp816_read(cpu, low) << 1) | cpu->c;
-    cpu->c = result & 0x100;
-    interp816_write(cpu, low, result);
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    result = (interp816_readWord(cpu, low, high) << 1) | cpu->c;
-    cpu->c = result & 0x10000;
-    interp816_writeWord(cpu, low, high, result, true);
-  }
-  interp816_setZN(cpu, result, cpu->mf);
-}
 
-static void interp816_lsr(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    cpu->c = value & 1;
-    result = value >> 1;
-    interp816_write(cpu, low, result);
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    uint16_t value = interp816_readWord(cpu, low, high);
-    cpu->c = value & 1;
-    result = value >> 1;
-    interp816_writeWord(cpu, low, high, result, true);
-  }
-  interp816_setZN(cpu, result, cpu->mf);
-}
 
-static void interp816_asl(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->mf) {
-    result = interp816_read(cpu, low) << 1;
-    cpu->c = result & 0x100;
-    interp816_write(cpu, low, result);
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    result = interp816_readWord(cpu, low, high) << 1;
-    cpu->c = result & 0x10000;
-    interp816_writeWord(cpu, low, high, result, true);
-  }
-  interp816_setZN(cpu, result, cpu->mf);
-}
 
-static void interp816_inc(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->mf) {
-    result = interp816_read(cpu, low) + 1;
-    interp816_write(cpu, low, result);
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    result = interp816_readWord(cpu, low, high) + 1;
-    interp816_writeWord(cpu, low, high, result, true);
-  }
-  interp816_setZN(cpu, result, cpu->mf);
-}
 
-static void interp816_dec(Interp816* cpu, uint32_t low, uint32_t high) {
-  int result = 0;
-  if(cpu->mf) {
-    result = interp816_read(cpu, low) - 1;
-    interp816_write(cpu, low, result);
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    result = interp816_readWord(cpu, low, high) - 1;
-    interp816_writeWord(cpu, low, high, result, true);
-  }
-  interp816_setZN(cpu, result, cpu->mf);
-}
 
-static void interp816_tsb(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    cpu->z = ((cpu->a & 0xff) & value) == 0;
-    interp816_write(cpu, low, value | (cpu->a & 0xff));
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    uint16_t value = interp816_readWord(cpu, low, high);
-    cpu->z = (cpu->a & value) == 0;
-    interp816_writeWord(cpu, low, high, value | cpu->a, true);
-  }
-}
 
-static void interp816_trb(Interp816* cpu, uint32_t low, uint32_t high) {
-  if(cpu->mf) {
-    uint8_t value = interp816_read(cpu, low);
-    cpu->z = ((cpu->a & 0xff) & value) == 0;
-    interp816_write(cpu, low, value & ~(cpu->a & 0xff));
-  } else {
-    cpu->cyclesUsed += 2; // m = 0: 2 extra cycles
-    uint16_t value = interp816_readWord(cpu, low, high);
-    cpu->z = (cpu->a & value) == 0;
-    interp816_writeWord(cpu, low, high, value & ~cpu->a, true);
-  }
-}
 
+
+/* Opcodes that are an addressing mode followed by an operation: their
+ * mode and operation, so interp816_doOpcode dispatches them through two
+ * small switches instead of one switch case each (176 cases whose call
+ * sequences and epilogues the compiler duplicated: 7 KB of code, a
+ * different few lines per opcode in the I-cache). 0: a case of its own.
+ * Generated from the per-opcode cases they replace; the helpers called,
+ * and their order, are unchanged. */
+enum { I816_M_NONE, I816_M_IDX, I816_M_SR, I816_M_DP, I816_M_IDL, I816_M_IMM_FALSE, I816_M_ABS, I816_M_ABL, I816_M_IDY_FALSE, I816_M_IDP, I816_M_ISY, I816_M_DPX, I816_M_ILY, I816_M_ABY_FALSE, I816_M_ABX_FALSE, I816_M_ABX_TRUE, I816_M_ALX, I816_M_IDY_TRUE, I816_M_DPY, I816_M_ABY_TRUE, I816_M_IMM_TRUE };
+enum { I816_O_NONE, I816_O_ORA, I816_O_TSB, I816_O_ASL, I816_O_TRB, I816_O_AND, I816_O_BIT, I816_O_ROL, I816_O_EOR, I816_O_LSR, I816_O_ADC, I816_O_STZ, I816_O_ROR, I816_O_STA, I816_O_STY, I816_O_STX, I816_O_LDY, I816_O_LDA, I816_O_LDX, I816_O_CPY, I816_O_CMP, I816_O_DEC, I816_O_CPX, I816_O_SBC, I816_O_INC };
+#ifdef I816_MAIN
+extern const uint8_t k_i816_mode[256];
+#else
+const uint8_t k_i816_mode[256] = {
+   0,  1,  0,  2,  3,  3,  3,  4,  0,  5,  0,  0,  6,  6,  6,  7,  /* 00 */
+   0,  8,  9, 10,  3, 11, 11, 12,  0, 13,  0,  0,  6, 14, 15, 16,  /* 10 */
+   0,  1,  0,  2,  3,  3,  3,  4,  0,  5,  0,  0,  6,  6,  6,  7,  /* 20 */
+   0,  8,  9, 10, 11, 11, 11, 12,  0, 13,  0,  0, 14, 14, 15, 16,  /* 30 */
+   0,  1,  0,  2,  0,  3,  3,  4,  0,  5,  0,  0,  0,  6,  6,  7,  /* 40 */
+   0,  8,  9, 10,  0, 11, 11, 12,  0, 13,  0,  0,  0, 14, 15, 16,  /* 50 */
+   0,  1,  0,  2,  3,  3,  3,  4,  0,  5,  0,  0,  0,  6,  6,  7,  /* 60 */
+   0,  8,  9, 10, 11, 11, 11, 12,  0, 13,  0,  0,  0, 14, 15, 16,  /* 70 */
+   0,  1,  0,  2,  3,  3,  3,  4,  0,  0,  0,  0,  6,  6,  6,  7,  /* 80 */
+   0, 17,  9, 10, 11, 11, 18, 12,  0, 19,  0,  0,  6, 15, 15, 16,  /* 90 */
+  20,  1, 20,  2,  3,  3,  3,  4,  0,  5,  0,  0,  6,  6,  6,  7,  /* A0 */
+   0,  8,  9, 10, 11, 11, 18, 12,  0, 13,  0,  0, 14, 14, 13, 16,  /* B0 */
+  20,  1,  0,  2,  3,  3,  3,  4,  0,  5,  0,  0,  6,  6,  6,  7,  /* C0 */
+   0,  8,  9, 10,  0, 11, 11, 12,  0, 13,  0,  0,  0, 14, 15, 16,  /* D0 */
+  20,  1,  0,  2,  3,  3,  3,  4,  0,  5,  0,  0,  6,  6,  6,  7,  /* E0 */
+   0,  8,  9, 10,  0, 11, 11, 12,  0, 13,  0,  0,  0, 14, 15, 16,  /* F0 */
+};
+#endif
+#ifdef I816_MAIN
+extern const uint8_t k_i816_op[256];
+#else
+const uint8_t k_i816_op[256] = {
+   0,  1,  0,  1,  2,  1,  3,  1,  0,  1,  0,  0,  2,  1,  3,  1,  /* 00 */
+   0,  1,  1,  1,  4,  1,  3,  1,  0,  1,  0,  0,  4,  1,  3,  1,  /* 10 */
+   0,  5,  0,  5,  6,  5,  7,  5,  0,  5,  0,  0,  6,  5,  7,  5,  /* 20 */
+   0,  5,  5,  5,  6,  5,  7,  5,  0,  5,  0,  0,  6,  5,  7,  5,  /* 30 */
+   0,  8,  0,  8,  0,  8,  9,  8,  0,  8,  0,  0,  0,  8,  9,  8,  /* 40 */
+   0,  8,  8,  8,  0,  8,  9,  8,  0,  8,  0,  0,  0,  8,  9,  8,  /* 50 */
+   0, 10,  0, 10, 11, 10, 12, 10,  0, 10,  0,  0,  0, 10, 12, 10,  /* 60 */
+   0, 10, 10, 10, 11, 10, 12, 10,  0, 10,  0,  0,  0, 10, 12, 10,  /* 70 */
+   0, 13,  0, 13, 14, 13, 15, 13,  0,  0,  0,  0, 14, 13, 15, 13,  /* 80 */
+   0, 13, 13, 13, 14, 13, 15, 13,  0, 13,  0,  0, 11, 13, 11, 13,  /* 90 */
+  16, 17, 18, 17, 16, 17, 18, 17,  0, 17,  0,  0, 16, 17, 18, 17,  /* A0 */
+   0, 17, 17, 17, 16, 17, 18, 17,  0, 17,  0,  0, 16, 17, 18, 17,  /* B0 */
+  19, 20,  0, 20, 19, 20, 21, 20,  0, 20,  0,  0, 19, 20, 21, 20,  /* C0 */
+   0, 20, 20, 20,  0, 20, 21, 20,  0, 20,  0,  0,  0, 20, 21, 20,  /* D0 */
+  22, 23,  0, 23, 22, 23, 24, 23,  0, 23,  0,  0, 22, 23, 24, 23,  /* E0 */
+   0, 23, 23, 23,  0, 23, 24, 23,  0, 23,  0,  0,  0, 23, 24, 23,  /* F0 */
+};
+#endif
 
 static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
   switch(opcode) {
@@ -1001,215 +817,56 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
                   "[brk] architectural BRK at $%02X:%04X (m=%d x=%d e=%d "
                   "sp=$%04X) -- vectoring; a guest that reaches BRK is "
                   "off the rails\n",
-                  cpu->k, (unsigned)(cpu->pc - 1), (int)cpu->mf, (int)cpu->xf,
-                  (int)cpu->e, (unsigned)cpu->sp);
+                  I816_R(k), (unsigned)(cpu->pc - 1), (int)I816_R(mf), (int)I816_R(xf),
+                  (int)I816_R(e), (unsigned)I816_R(sp));
         }
       }
       {
         /* BRK is a two-byte instruction. The signature byte is fetched before
          * the return address is stacked. */
         interp816_readOpcode(cpu);
-        if(!cpu->e) interp816_pushByte(cpu, cpu->k);
+        if(!I816_R(e)) interp816_pushByte(cpu, I816_R(k));
         interp816_pushWord(cpu, cpu->pc);
-        interp816_pushByte(cpu, interp816_getFlags(cpu) | (cpu->e ? 0x10 : 0));
-        if(!cpu->e) cpu->cyclesUsed++; // native mode: 1 extra cycle (as COP)
-        cpu->i = true;
-        cpu->d = false;
-        cpu->k = 0;
-        cpu->pc = cpu->e
+        interp816_pushByte(cpu, interp816_getFlags(cpu) | (I816_R(e) ? 0x10 : 0));
+        if(!I816_R(e)) cpu->cyclesUsed++; // native mode: 1 extra cycle (as COP)
+        I816_W(i, true);
+        I816_W(d, false);
+        I816_W(k, 0);
+        cpu->pc = I816_R(e)
             ? interp816_readWord(cpu, 0xfffe, 0xffff)
             : interp816_readWord(cpu, 0xffe6, 0xffe7);
       }
       break;
     }
-    case 0x01: { // ora idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
     case 0x02: { // cop imm(s)
       interp816_readOpcode(cpu);
-      interp816_pushByte(cpu, cpu->k);
+      interp816_pushByte(cpu, I816_R(k));
       interp816_pushWord(cpu, cpu->pc);
       interp816_pushByte(cpu, interp816_getFlags(cpu));
       cpu->cyclesUsed++; // native mode: 1 extra cycle
-      cpu->i = true;
-      cpu->d = false;
-      cpu->k = 0;
+      I816_W(i, true);
+      I816_W(d, false);
+      I816_W(k, 0);
       cpu->pc = interp816_readWord(cpu, 0xffe4, 0xffe5);
       break;
     }
-    case 0x03: { // ora sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x04: { // tsb dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_tsb(cpu, low, high);
-      break;
-    }
-    case 0x05: { // ora dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x06: { // asl dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_asl(cpu, low, high);
-      break;
-    }
-    case 0x07: { // ora idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x08: { // php imp
-      interp816_pushByte(cpu, interp816_getFlags(cpu));
-      break;
-    }
-    case 0x09: { // ora imm(m)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, false);
-      interp816_ora(cpu, low, high);
-      break;
-    }
     case 0x0a: { // asla imp
-      if(cpu->mf) {
-        cpu->c = cpu->a & 0x80;
-        cpu->a = (cpu->a & 0xff00) | ((cpu->a << 1) & 0xff);
+      if(I816_R(mf)) {
+        I816_W(c, I816_R(a) & 0x80);
+        I816_W(a, (I816_R(a) & 0xff00) | ((I816_R(a) << 1) & 0xff));
       } else {
-        cpu->c = cpu->a & 0x8000;
-        cpu->a <<= 1;
+        I816_W(c, I816_R(a) & 0x8000);
+        I816_W(a, I816_R(a) << (1));
       }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
+      interp816_setZN(cpu, I816_R(a), I816_R(mf));
       break;
     }
     case 0x0b: { // phd imp
-      interp816_pushWord(cpu, cpu->dp);
-      break;
-    }
-    case 0x0c: { // tsb abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_tsb(cpu, low, high);
-      break;
-    }
-    case 0x0d: { // ora abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x0e: { // asl abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_asl(cpu, low, high);
-      break;
-    }
-    case 0x0f: { // ora abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x10: { // bpl rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), !cpu->n);
-      break;
-    }
-    case 0x11: { // ora idy(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, false);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x12: { // ora idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x13: { // ora isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x14: { // trb dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_trb(cpu, low, high);
-      break;
-    }
-    case 0x15: { // ora dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x16: { // asl dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_asl(cpu, low, high);
-      break;
-    }
-    case 0x17: { // ora ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x18: { // clc imp
-      cpu->c = false;
-      break;
-    }
-    case 0x19: { // ora aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x1a: { // inca imp
-      if(cpu->mf) {
-        cpu->a = (cpu->a & 0xff00) | ((cpu->a + 1) & 0xff);
-      } else {
-        cpu->a++;
-      }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
+      interp816_pushWord(cpu, I816_R(dp));
       break;
     }
     case 0x1b: { // tcs imp
-      cpu->sp = cpu->a;
-      break;
-    }
-    case 0x1c: { // trb abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_trb(cpu, low, high);
-      break;
-    }
-    case 0x1d: { // ora abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_ora(cpu, low, high);
-      break;
-    }
-    case 0x1e: { // asl abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_asl(cpu, low, high);
-      break;
-    }
-    case 0x1f: { // ora alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_ora(cpu, low, high);
+      I816_W(sp, I816_R(a));
       break;
     }
     case 0x20: { // jsr abs
@@ -1218,421 +875,116 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
       cpu->pc = value;
       break;
     }
-    case 0x21: { // and idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
     case 0x22: { // jsl abl
       uint16_t value = interp816_readOpcodeWord(cpu);
       uint8_t newK = interp816_readOpcode(cpu);
-      interp816_pushByte(cpu, cpu->k);
+      interp816_pushByte(cpu, I816_R(k));
       interp816_pushWord(cpu, cpu->pc - 1);
       cpu->pc = value;
       /* Do not mask PB to 7 bits. JSL $9E:xxxx must keep K=$9E so PHK/PLB
        * sets DB into the $80-$BF register window (Metal Warriors Konami). */
-      cpu->k = newK;
-      break;
-    }
-    case 0x23: { // and sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x24: { // bit dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_bit(cpu, low, high);
-      break;
-    }
-    case 0x25: { // and dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x26: { // rol dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_rol(cpu, low, high);
-      break;
-    }
-    case 0x27: { // and idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_and(cpu, low, high);
+      I816_W(k, newK);
       break;
     }
     case 0x28: { // plp imp
       interp816_setFlags(cpu, interp816_pullByte(cpu));
       break;
     }
-    case 0x29: { // and imm(m)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, false);
-      interp816_and(cpu, low, high);
-      break;
-    }
     case 0x2a: { // rola imp
-      int result = (cpu->a << 1) | cpu->c;
-      if(cpu->mf) {
-        cpu->c = result & 0x100;
-        cpu->a = (cpu->a & 0xff00) | (result & 0xff);
+      int result = (I816_R(a) << 1) | I816_R(c);
+      if(I816_R(mf)) {
+        I816_W(c, result & 0x100);
+        I816_W(a, (I816_R(a) & 0xff00) | (result & 0xff));
       } else {
-        cpu->c = result & 0x10000;
-        cpu->a = result;
+        I816_W(c, result & 0x10000);
+        I816_W(a, result);
       }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
+      interp816_setZN(cpu, I816_R(a), I816_R(mf));
       break;
     }
     case 0x2b: { // pld imp
-      cpu->dp = interp816_pullWord(cpu);
-      interp816_setZN(cpu, cpu->dp, false);
-      break;
-    }
-    case 0x2c: { // bit abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_bit(cpu, low, high);
-      break;
-    }
-    case 0x2d: { // and abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x2e: { // rol abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_rol(cpu, low, high);
-      break;
-    }
-    case 0x2f: { // and abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x30: { // bmi rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), cpu->n);
-      break;
-    }
-    case 0x31: { // and idy(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, false);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x32: { // and idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x33: { // and isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x34: { // bit dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_bit(cpu, low, high);
-      break;
-    }
-    case 0x35: { // and dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x36: { // rol dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_rol(cpu, low, high);
-      break;
-    }
-    case 0x37: { // and ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x38: { // sec imp
-      cpu->c = true;
-      break;
-    }
-    case 0x39: { // and aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x3a: { // deca imp
-      if(cpu->mf) {
-        cpu->a = (cpu->a & 0xff00) | ((cpu->a - 1) & 0xff);
-      } else {
-        cpu->a--;
-      }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
+      I816_W(dp, interp816_pullWord(cpu));
+      interp816_setZN(cpu, I816_R(dp), false);
       break;
     }
     case 0x3b: { // tsc imp
-      cpu->a = cpu->sp;
-      interp816_setZN(cpu, cpu->a, false);
-      break;
-    }
-    case 0x3c: { // bit abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_bit(cpu, low, high);
-      break;
-    }
-    case 0x3d: { // and abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_and(cpu, low, high);
-      break;
-    }
-    case 0x3e: { // rol abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_rol(cpu, low, high);
-      break;
-    }
-    case 0x3f: { // and alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_and(cpu, low, high);
+      I816_W(a, I816_R(sp));
+      interp816_setZN(cpu, I816_R(a), false);
       break;
     }
     case 0x40: { // rti imp
       interp816_setFlags(cpu, interp816_pullByte(cpu));
       cpu->cyclesUsed++; // native mode: 1 extra cycle
       cpu->pc = interp816_pullWord(cpu);
-      cpu->k = interp816_pullByte(cpu);
-      break;
-    }
-    case 0x41: { // eor idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_eor(cpu, low, high);
+      I816_W(k, interp816_pullByte(cpu));
       break;
     }
     case 0x42: { // wdm imm(s)
       interp816_readOpcode(cpu);
       break;
     }
-    case 0x43: { // eor sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
     case 0x44: { // mvp bm
       uint8_t dest = interp816_readOpcode(cpu);
       uint8_t src = interp816_readOpcode(cpu);
-      cpu->db = dest;
-      interp816_write(cpu, (dest << 16) | cpu->y, interp816_read(cpu, (src << 16) | cpu->x));
-      cpu->a--;
-      cpu->x--;
-      cpu->y--;
-      if(cpu->a != 0xffff) {
+      I816_W(db, dest);
+      interp816_write(cpu, (dest << 16) | I816_R(y), interp816_read(cpu, (src << 16) | I816_R(x)));
+      I816_W(a, I816_R(a) - 1);
+      I816_W(x, I816_R(x) - 1);
+      I816_W(y, I816_R(y) - 1);
+      if(I816_R(a) != 0xffff) {
         cpu->pc -= 3;
       }
-      if(cpu->xf) {
-        cpu->x &= 0xff;
-        cpu->y &= 0xff;
+      if(I816_R(xf)) {
+        I816_W(x, I816_R(x) & (0xff));
+        I816_W(y, I816_R(y) & (0xff));
       }
-      break;
-    }
-    case 0x45: { // eor dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x46: { // lsr dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_lsr(cpu, low, high);
-      break;
-    }
-    case 0x47: { // eor idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x48: { // pha imp
-      if(cpu->mf) {
-        interp816_pushByte(cpu, (uint8_t)cpu->a);
-      } else {
-        cpu->cyclesUsed++; // m = 0: 1 extra cycle
-        interp816_pushWord(cpu, cpu->a);
-      }
-      break;
-    }
-    case 0x49: { // eor imm(m)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, false);
-      interp816_eor(cpu, low, high);
       break;
     }
     case 0x4a: { // lsra imp
-      cpu->c = cpu->a & 1;
-      if(cpu->mf) {
-        cpu->a = (cpu->a & 0xff00) | ((cpu->a >> 1) & 0x7f);
+      I816_W(c, I816_R(a) & 1);
+      if(I816_R(mf)) {
+        I816_W(a, (I816_R(a) & 0xff00) | ((I816_R(a) >> 1) & 0x7f));
       } else {
-        cpu->a >>= 1;
+        I816_W(a, I816_R(a) >> (1));
       }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
-      break;
-    }
-    case 0x4b: { // phk imp
-      interp816_pushByte(cpu, cpu->k);
+      interp816_setZN(cpu, I816_R(a), I816_R(mf));
       break;
     }
     case 0x4c: { // jmp abs
       cpu->pc = interp816_readOpcodeWord(cpu);
       break;
     }
-    case 0x4d: { // eor abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x4e: { // lsr abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_lsr(cpu, low, high);
-      break;
-    }
-    case 0x4f: { // eor abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x50: { // bvc rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), !cpu->v);
-      break;
-    }
-    case 0x51: { // eor idy(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, false);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x52: { // eor idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x53: { // eor isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
     case 0x54: { // mvn bm
       uint8_t dest = interp816_readOpcode(cpu);
       uint8_t src = interp816_readOpcode(cpu);
-      cpu->db = dest;
-      interp816_write(cpu, (dest << 16) | cpu->y, interp816_read(cpu, (src << 16) | cpu->x));
-      cpu->a--;
-      cpu->x++;
-      cpu->y++;
-      if(cpu->a != 0xffff) {
+      I816_W(db, dest);
+      interp816_write(cpu, (dest << 16) | I816_R(y), interp816_read(cpu, (src << 16) | I816_R(x)));
+      I816_W(a, I816_R(a) - 1);
+      I816_W(x, I816_R(x) + 1);
+      I816_W(y, I816_R(y) + 1);
+      if(I816_R(a) != 0xffff) {
         cpu->pc -= 3;
       }
-      if(cpu->xf) {
-        cpu->x &= 0xff;
-        cpu->y &= 0xff;
-      }
-      break;
-    }
-    case 0x55: { // eor dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x56: { // lsr dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_lsr(cpu, low, high);
-      break;
-    }
-    case 0x57: { // eor ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x58: { // cli imp
-      cpu->i = false;
-      break;
-    }
-    case 0x59: { // eor aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x5a: { // phy imp
-      if(cpu->xf) {
-        interp816_pushByte(cpu, (uint8_t)cpu->y);
-      } else {
-        cpu->cyclesUsed++; // m = 0: 1 extra cycle
-        interp816_pushWord(cpu, cpu->y);
+      if(I816_R(xf)) {
+        I816_W(x, I816_R(x) & (0xff));
+        I816_W(y, I816_R(y) & (0xff));
       }
       break;
     }
     case 0x5b: { // tcd imp
-      cpu->dp = cpu->a;
-      interp816_setZN(cpu, cpu->dp, false);
+      I816_W(dp, I816_R(a));
+      interp816_setZN(cpu, I816_R(dp), false);
       break;
     }
     case 0x5c: { // jml abl
       uint16_t value = interp816_readOpcodeWord(cpu);
       uint8_t new_k = interp816_readOpcode(cpu);
-      cpu->k = new_k;
+      I816_W(k, new_k);
       cpu->pc = value;
-      break;
-    }
-    case 0x5d: { // eor abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_eor(cpu, low, high);
-      break;
-    }
-    case 0x5e: { // lsr abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_lsr(cpu, low, high);
-      break;
-    }
-    case 0x5f: { // eor alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_eor(cpu, low, high);
       break;
     }
     case 0x60: { // rts imp
       cpu->pc = interp816_pullWord(cpu) + 1;
-      break;
-    }
-    case 0x61: { // adc idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_adc(cpu, low, high);
       break;
     }
     case 0x62: { // per rll
@@ -1640,66 +992,20 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
       interp816_pushWord(cpu, cpu->pc + (int16_t) value);
       break;
     }
-    case 0x63: { // adc sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x64: { // stz dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_stz(cpu, low, high);
-      break;
-    }
-    case 0x65: { // adc dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x66: { // ror dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_ror(cpu, low, high);
-      break;
-    }
-    case 0x67: { // adc idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x68: { // pla imp
-      if(cpu->mf) {
-        cpu->a = (cpu->a & 0xff00) | interp816_pullByte(cpu);
-      } else {
-        cpu->cyclesUsed++; // 16-bit m: 1 extra cycle
-        cpu->a = interp816_pullWord(cpu);
-      }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
-      break;
-    }
-    case 0x69: { // adc imm(m)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, false);
-      interp816_adc(cpu, low, high);
-      break;
-    }
     case 0x6a: { // rora imp
-      bool carry = cpu->a & 1;
-      if(cpu->mf) {
-        cpu->a = (cpu->a & 0xff00) | ((cpu->a >> 1) & 0x7f) | (cpu->c << 7);
+      bool carry = I816_R(a) & 1;
+      if(I816_R(mf)) {
+        I816_W(a, (I816_R(a) & 0xff00) | ((I816_R(a) >> 1) & 0x7f) | (I816_R(c) << 7));
       } else {
-        cpu->a = (cpu->a >> 1) | (cpu->c << 15);
+        I816_W(a, (I816_R(a) >> 1) | (I816_R(c) << 15));
       }
-      cpu->c = carry;
-      interp816_setZN(cpu, cpu->a, cpu->mf);
+      I816_W(c, carry);
+      interp816_setZN(cpu, I816_R(a), I816_R(mf));
       break;
     }
     case 0x6b: { // rtl imp
       cpu->pc = interp816_pullWord(cpu) + 1;
-      cpu->k = interp816_pullByte(cpu);
+      I816_W(k, interp816_pullByte(cpu));
       break;
     }
     case 0x6c: { // jmp ind
@@ -1707,115 +1013,13 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
       cpu->pc = interp816_readWord(cpu, adr, (adr + 1) & 0xffff);
       break;
     }
-    case 0x6d: { // adc abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x6e: { // ror abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_ror(cpu, low, high);
-      break;
-    }
-    case 0x6f: { // adc abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x70: { // bvs rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), cpu->v);
-      break;
-    }
-    case 0x71: { // adc idy(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, false);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x72: { // adc idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x73: { // adc isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x74: { // stz dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_stz(cpu, low, high);
-      break;
-    }
-    case 0x75: { // adc dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x76: { // ror dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_ror(cpu, low, high);
-      break;
-    }
-    case 0x77: { // adc ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x78: { // sei imp
-      cpu->i = true;
-      break;
-    }
-    case 0x79: { // adc aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x7a: { // ply imp
-      if(cpu->xf) {
-        cpu->y = interp816_pullByte(cpu);
-      } else {
-        cpu->cyclesUsed++; // 16-bit x: 1 extra cycle
-        cpu->y = interp816_pullWord(cpu);
-      }
-      interp816_setZN(cpu, cpu->y, cpu->xf);
-      break;
-    }
     case 0x7b: { // tdc imp
-      cpu->a = cpu->dp;
-      interp816_setZN(cpu, cpu->a, false);
+      I816_W(a, I816_R(dp));
+      interp816_setZN(cpu, I816_R(a), false);
       break;
     }
     case 0x7c: { // jmp iax
       cpu->pc = interp816_adrIax(cpu);
-      break;
-    }
-    case 0x7d: { // adc abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_adc(cpu, low, high);
-      break;
-    }
-    case 0x7e: { // ror abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_ror(cpu, low, high);
-      break;
-    }
-    case 0x7f: { // adc alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_adc(cpu, low, high);
       break;
     }
     case 0x80: { // bra rel
@@ -1823,562 +1027,43 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
       cpu->pc += (int8_t) offset;
       break;
     }
-    case 0x81: { // sta idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
     case 0x82: { // brl rll
       uint16_t offset = interp816_readOpcodeWord(cpu);
       cpu->pc += (int16_t) offset;
       break;
     }
-    case 0x83: { // sta sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x84: { // sty dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_sty(cpu, low, high);
-      break;
-    }
-    case 0x85: { // sta dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x86: { // stx dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_stx(cpu, low, high);
-      break;
-    }
-    case 0x87: { // sta idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x88: { // dey imp
-      if(cpu->xf) {
-        cpu->y = (cpu->y - 1) & 0xff;
-      } else {
-        cpu->y--;
-      }
-      interp816_setZN(cpu, cpu->y, cpu->xf);
-      break;
-    }
     case 0x89: { // biti imm(m)
-      if(cpu->mf) {
-        uint8_t result = (cpu->a & 0xff) & interp816_readOpcode(cpu);
-        cpu->z = result == 0;
+      if(I816_R(mf)) {
+        uint8_t result = (I816_R(a) & 0xff) & interp816_readOpcode(cpu);
+        I816_W(z, result == 0);
       } else {
         cpu->cyclesUsed++; // m = 0: 1 extra cycle
-        uint16_t result = cpu->a & interp816_readOpcodeWord(cpu);
-        cpu->z = result == 0;
+        uint16_t result = I816_R(a) & interp816_readOpcodeWord(cpu);
+        I816_W(z, result == 0);
       }
-      break;
-    }
-    case 0x8a: { // txa imp
-      if(cpu->mf) {
-        cpu->a = (cpu->a & 0xff00) | (cpu->x & 0xff);
-      } else {
-        cpu->a = cpu->x;
-      }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
-      break;
-    }
-    case 0x8b: { // phb imp
-      interp816_pushByte(cpu, cpu->db);
-      break;
-    }
-    case 0x8c: { // sty abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_sty(cpu, low, high);
-      break;
-    }
-    case 0x8d: { // sta abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x8e: { // stx abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_stx(cpu, low, high);
-      break;
-    }
-    case 0x8f: { // sta abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x90: { // bcc rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), !cpu->c);
-      break;
-    }
-    case 0x91: { // sta idy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, true);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x92: { // sta idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x93: { // sta isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x94: { // sty dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_sty(cpu, low, high);
-      break;
-    }
-    case 0x95: { // sta dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x96: { // stx dpy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpy(cpu, &low);
-      interp816_stx(cpu, low, high);
-      break;
-    }
-    case 0x97: { // sta ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x98: { // tya imp
-      if(cpu->mf) {
-        cpu->a = (cpu->a & 0xff00) | (cpu->y & 0xff);
-      } else {
-        cpu->a = cpu->y;
-      }
-      interp816_setZN(cpu, cpu->a, cpu->mf);
-      break;
-    }
-    case 0x99: { // sta aby
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, true);
-      interp816_sta(cpu, low, high);
       break;
     }
     case 0x9a: { // txs imp
-      cpu->sp = cpu->x;
-      break;
-    }
-    case 0x9b: { // txy imp
-      if(cpu->xf) {
-        cpu->y = cpu->x & 0xff;
-      } else {
-        cpu->y = cpu->x;
-      }
-      interp816_setZN(cpu, cpu->y, cpu->xf);
-      break;
-    }
-    case 0x9c: { // stz abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_stz(cpu, low, high);
-      break;
-    }
-    case 0x9d: { // sta abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0x9e: { // stz abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_stz(cpu, low, high);
-      break;
-    }
-    case 0x9f: { // sta alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_sta(cpu, low, high);
-      break;
-    }
-    case 0xa0: { // ldy imm(x)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, true);
-      interp816_ldy(cpu, low, high);
-      break;
-    }
-    case 0xa1: { // lda idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xa2: { // ldx imm(x)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, true);
-      interp816_ldx(cpu, low, high);
-      break;
-    }
-    case 0xa3: { // lda sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xa4: { // ldy dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_ldy(cpu, low, high);
-      break;
-    }
-    case 0xa5: { // lda dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xa6: { // ldx dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_ldx(cpu, low, high);
-      break;
-    }
-    case 0xa7: { // lda idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xa8: { // tay imp
-      if(cpu->xf) {
-        cpu->y = cpu->a & 0xff;
-      } else {
-        cpu->y = cpu->a;
-      }
-      interp816_setZN(cpu, cpu->y, cpu->xf);
-      break;
-    }
-    case 0xa9: { // lda imm(m)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, false);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xaa: { // tax imp
-      if(cpu->xf) {
-        cpu->x = cpu->a & 0xff;
-      } else {
-        cpu->x = cpu->a;
-      }
-      interp816_setZN(cpu, cpu->x, cpu->xf);
+      I816_W(sp, I816_R(x));
       break;
     }
     case 0xab: { // plb imp
-      cpu->db = interp816_pullByte(cpu);
-      interp816_setZN(cpu, cpu->db, true);
-      break;
-    }
-    case 0xac: { // ldy abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_ldy(cpu, low, high);
-      break;
-    }
-    case 0xad: { // lda abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xae: { // ldx abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_ldx(cpu, low, high);
-      break;
-    }
-    case 0xaf: { // lda abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xb0: { // bcs rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), cpu->c);
-      break;
-    }
-    case 0xb1: { // lda idy(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, false);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xb2: { // lda idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xb3: { // lda isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xb4: { // ldy dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_ldy(cpu, low, high);
-      break;
-    }
-    case 0xb5: { // lda dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xb6: { // ldx dpy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpy(cpu, &low);
-      interp816_ldx(cpu, low, high);
-      break;
-    }
-    case 0xb7: { // lda ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xb8: { // clv imp
-      cpu->v = false;
-      break;
-    }
-    case 0xb9: { // lda aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xba: { // tsx imp
-      if(cpu->xf) {
-        cpu->x = cpu->sp & 0xff;
-      } else {
-        cpu->x = cpu->sp;
-      }
-      interp816_setZN(cpu, cpu->x, cpu->xf);
-      break;
-    }
-    case 0xbb: { // tyx imp
-      if(cpu->xf) {
-        cpu->x = cpu->y & 0xff;
-      } else {
-        cpu->x = cpu->y;
-      }
-      interp816_setZN(cpu, cpu->x, cpu->xf);
-      break;
-    }
-    case 0xbc: { // ldy abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_ldy(cpu, low, high);
-      break;
-    }
-    case 0xbd: { // lda abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xbe: { // ldx aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_ldx(cpu, low, high);
-      break;
-    }
-    case 0xbf: { // lda alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_lda(cpu, low, high);
-      break;
-    }
-    case 0xc0: { // cpy imm(x)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, true);
-      interp816_cpy(cpu, low, high);
-      break;
-    }
-    case 0xc1: { // cmp idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_cmp(cpu, low, high);
+      I816_W(db, interp816_pullByte(cpu));
+      interp816_setZN(cpu, I816_R(db), true);
       break;
     }
     case 0xc2: { // rep imm(s)
       interp816_setFlags(cpu, interp816_getFlags(cpu) & ~interp816_readOpcode(cpu));
       break;
     }
-    case 0xc3: { // cmp sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xc4: { // cpy dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_cpy(cpu, low, high);
-      break;
-    }
-    case 0xc5: { // cmp dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xc6: { // dec dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_dec(cpu, low, high);
-      break;
-    }
-    case 0xc7: { // cmp idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xc8: { // iny imp
-      if(cpu->xf) {
-        cpu->y = (cpu->y + 1) & 0xff;
-      } else {
-        cpu->y++;
-      }
-      interp816_setZN(cpu, cpu->y, cpu->xf);
-      break;
-    }
-    case 0xc9: { // cmp imm(m)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, false);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xca: { // dex imp
-      if(cpu->xf) {
-        cpu->x = (cpu->x - 1) & 0xff;
-      } else {
-        cpu->x--;
-      }
-      interp816_setZN(cpu, cpu->x, cpu->xf);
-      break;
-    }
     case 0xcb: { // wai imp
       cpu->waiting = true;
-      break;
-    }
-    case 0xcc: { // cpy abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_cpy(cpu, low, high);
-      break;
-    }
-    case 0xcd: { // cmp abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xce: { // dec abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_dec(cpu, low, high);
-      break;
-    }
-    case 0xcf: { // cmp abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xd0: { // bne rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), !cpu->z);
-      break;
-    }
-    case 0xd1: { // cmp idy(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, false);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xd2: { // cmp idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xd3: { // cmp isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_cmp(cpu, low, high);
       break;
     }
     case 0xd4: { // pei dp
       uint32_t low = 0;
       uint32_t high = interp816_adrDp(cpu, &low);
       interp816_pushWord(cpu, interp816_readWord(cpu, low, high));
-      break;
-    }
-    case 0xd5: { // cmp dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xd6: { // dec dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_dec(cpu, low, high);
-      break;
-    }
-    case 0xd7: { // cmp ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xd8: { // cld imp
-      cpu->d = false;
-      break;
-    }
-    case 0xd9: { // cmp aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xda: { // phx imp
-      if(cpu->xf) {
-        interp816_pushByte(cpu, (uint8_t)cpu->x);
-      } else {
-        cpu->cyclesUsed++; // m = 0: 1 extra cycle
-        interp816_pushWord(cpu, cpu->x);
-      }
       break;
     }
     case 0xdb: { // stp imp
@@ -2388,86 +1073,11 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
     case 0xdc: { // jml ial
       uint16_t adr = interp816_readOpcodeWord(cpu);
       cpu->pc = interp816_readWord(cpu, adr, (adr + 1) & 0xffff);
-      cpu->k = interp816_read(cpu, (adr + 2) & 0xffff);
-      break;
-    }
-    case 0xdd: { // cmp abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xde: { // dec abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_dec(cpu, low, high);
-      break;
-    }
-    case 0xdf: { // cmp alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_cmp(cpu, low, high);
-      break;
-    }
-    case 0xe0: { // cpx imm(x)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, true);
-      interp816_cpx(cpu, low, high);
-      break;
-    }
-    case 0xe1: { // sbc idx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdx(cpu, &low);
-      interp816_sbc(cpu, low, high);
+      I816_W(k, interp816_read(cpu, (adr + 2) & 0xffff));
       break;
     }
     case 0xe2: { // sep imm(s)
       interp816_setFlags(cpu, interp816_getFlags(cpu) | interp816_readOpcode(cpu));
-      break;
-    }
-    case 0xe3: { // sbc sr
-      uint32_t low = 0;
-      uint32_t high = interp816_adrSr(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xe4: { // cpx dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_cpx(cpu, low, high);
-      break;
-    }
-    case 0xe5: { // sbc dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xe6: { // inc dp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDp(cpu, &low);
-      interp816_inc(cpu, low, high);
-      break;
-    }
-    case 0xe7: { // sbc idl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdl(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xe8: { // inx imp
-      if(cpu->xf) {
-        cpu->x = (cpu->x + 1) & 0xff;
-      } else {
-        cpu->x++;
-      }
-      interp816_setZN(cpu, cpu->x, cpu->xf);
-      break;
-    }
-    case 0xe9: { // sbc imm(m)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrImm(cpu, &low, false);
-      interp816_sbc(cpu, low, high);
       break;
     }
     case 0xea: { // nop imp
@@ -2475,108 +1085,24 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
       break;
     }
     case 0xeb: { // xba imp
-      uint8_t low = cpu->a & 0xff;
-      uint8_t high = cpu->a >> 8;
-      cpu->a = (low << 8) | high;
+      uint8_t low = I816_R(a) & 0xff;
+      uint8_t high = I816_R(a) >> 8;
+      I816_W(a, (low << 8) | high);
       interp816_setZN(cpu, high, true);
-      break;
-    }
-    case 0xec: { // cpx abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_cpx(cpu, low, high);
-      break;
-    }
-    case 0xed: { // sbc abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xee: { // inc abs
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbs(cpu, &low);
-      interp816_inc(cpu, low, high);
-      break;
-    }
-    case 0xef: { // sbc abl
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbl(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xf0: { // beq rel
-      interp816_doBranch(cpu, interp816_readOpcode(cpu), cpu->z);
-      break;
-    }
-    case 0xf1: { // sbc idy(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdy(cpu, &low, false);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xf2: { // sbc idp
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIdp(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xf3: { // sbc isy
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIsy(cpu, &low);
-      interp816_sbc(cpu, low, high);
       break;
     }
     case 0xf4: { // pea imm(l)
       uint16_t w = interp816_readOpcodeWord(cpu);
       if (w == 0xC2AE)
-        cpu->y = 0;
+        I816_W(y, 0);
       interp816_pushWord(cpu, w);
   
       break;
     }
-    case 0xf5: { // sbc dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xf6: { // inc dpx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrDpx(cpu, &low);
-      interp816_inc(cpu, low, high);
-      break;
-    }
-    case 0xf7: { // sbc ily
-      uint32_t low = 0;
-      uint32_t high = interp816_adrIly(cpu, &low);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xf8: { // sed imp
-      cpu->d = true;
-      break;
-    }
-    case 0xf9: { // sbc aby(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAby(cpu, &low, false);
-      interp816_sbc(cpu, low, high);
-      break;
-    }
-    case 0xfa: { // plx imp
-      if(cpu->xf) {
-        cpu->x = interp816_pullByte(cpu);
-      } else {
-        cpu->cyclesUsed++; // 16-bit x: 1 extra cycle
-        cpu->x = interp816_pullWord(cpu);
-      }
-      interp816_setZN(cpu, cpu->x, cpu->xf);
-      break;
-    }
     case 0xfb: { // xce imp
-      bool temp = cpu->c;
-      cpu->c = cpu->e;
-      cpu->e = temp;
+      bool temp = I816_R(c);
+      I816_W(c, I816_R(e));
+      I816_W(e, temp);
       interp816_setFlags(cpu, interp816_getFlags(cpu)); // updates x and m flags, clears upper half of x and y if needed
       break;
     }
@@ -2586,22 +1112,196 @@ static void interp816_doOpcode(Interp816* cpu, uint8_t opcode) {
       cpu->pc = value;
       break;
     }
-    case 0xfd: { // sbc abx(r)
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, false);
-      interp816_sbc(cpu, low, high);
+
+    /* Families of opcodes that differ only in the register or flag they use
+     * (selected from the opcode): one case each, same helpers in the same
+     * order as the per-opcode cases they replace. */
+    case 0x10: case 0x30: case 0x50: case 0x70:
+    case 0x90: case 0xb0: case 0xd0: case 0xf0: { // bpl bmi bvc bvs bcc bcs bne beq
+      const uint8_t sel = opcode >> 6;   /* N, V, C, Z; taken when it equals bit 5 */
+      const bool flag = sel == 0 ? I816_R(n) : sel == 1 ? I816_R(v) : sel == 2 ? I816_R(c) : I816_R(z);
+      interp816_doBranch(cpu, interp816_readOpcode(cpu), flag == ((opcode >> 5) & 1));
       break;
     }
-    case 0xfe: { // inc abx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAbx(cpu, &low, true);
-      interp816_inc(cpu, low, high);
+    case 0x18: case 0x38: case 0x58: case 0x78:
+    case 0xb8: case 0xd8: case 0xf8: { // clc sec cli sei clv cld sed
+      const bool f = (opcode & 0x20) && opcode != 0xb8;
+      if (opcode < 0x40) I816_W(c, f); else if (opcode < 0x80) I816_W(i, f);
+      else if (opcode < 0xc0) I816_W(v, f); else I816_W(d, f);
       break;
     }
-    case 0xff: { // sbc alx
-      uint32_t low = 0;
-      uint32_t high = interp816_adrAlx(cpu, &low);
-      interp816_sbc(cpu, low, high);
+    case 0xa8: case 0xaa: case 0x9b: case 0xbb: case 0xba: { // tay tax txy tyx tsx
+      const uint16_t src = opcode == 0xba ? I816_R(sp) : opcode == 0x9b ? I816_R(x) :
+                           opcode == 0xbb ? I816_R(y) : I816_R(a);
+      const uint16_t dst = I816_R(xf) ? (src & 0xff) : src;
+      if (opcode == 0xa8 || opcode == 0x9b) I816_W(y, dst); else I816_W(x, dst);
+      interp816_setZN(cpu, dst, I816_R(xf));
+      break;
+    }
+    case 0xe8: case 0xc8: case 0xca: case 0x88: { // inx iny dex dey
+      const bool isx = opcode == 0xe8 || opcode == 0xca;
+      const uint16_t r0 = isx ? I816_R(x) : I816_R(y);
+      const uint16_t v = (opcode == 0xe8 || opcode == 0xc8) ? (uint16_t)(r0 + 1) : (uint16_t)(r0 - 1);
+      const uint16_t r = I816_R(xf) ? (v & 0xff) : v;
+      if (isx) I816_W(x, r); else I816_W(y, r);
+      interp816_setZN(cpu, r, I816_R(xf));
+      break;
+    }
+    case 0x8a: case 0x98: case 0x1a: case 0x3a: { // txa tya inca deca
+      const uint16_t v = opcode == 0x8a ? I816_R(x) : opcode == 0x98 ? I816_R(y) :
+                         opcode == 0x1a ? (uint16_t)(I816_R(a) + 1) : (uint16_t)(I816_R(a) - 1);
+      I816_W(a, I816_R(mf) ? (uint16_t)((I816_R(a) & 0xff00) | (v & 0xff)) : v);
+      interp816_setZN(cpu, I816_R(a), I816_R(mf));
+      break;
+    }
+    case 0x48: case 0xda: case 0x5a: { // pha phx phy
+      const uint16_t v = opcode == 0x48 ? I816_R(a) : opcode == 0xda ? I816_R(x) : I816_R(y);
+      if(opcode == 0x48 ? I816_R(mf) : I816_R(xf)) {
+        interp816_pushByte(cpu, (uint8_t)v);
+      } else {
+        cpu->cyclesUsed++; // 16-bit: 1 extra cycle
+        interp816_pushWord(cpu, v);
+      }
+      break;
+    }
+    case 0x68: case 0xfa: case 0x7a: { // pla plx ply
+      const bool byte = opcode == 0x68 ? I816_R(mf) : I816_R(xf);
+      uint16_t r;
+      if(byte) {
+        /* 8-bit A keeps its high byte; 8-bit X and Y have none */
+        r = (opcode == 0x68 ? (I816_R(a) & 0xff00) : 0) | interp816_pullByte(cpu);
+      } else {
+        cpu->cyclesUsed++; // 16-bit: 1 extra cycle
+        r = interp816_pullWord(cpu);
+      }
+      if (opcode == 0x68) I816_W(a, r); else if (opcode == 0xfa) I816_W(x, r); else I816_W(y, r);
+      interp816_setZN(cpu, r, byte);
+      break;
+    }
+    case 0x08: case 0x4b: case 0x8b: { // php phk phb
+      interp816_pushByte(cpu, opcode == 0x08 ? interp816_getFlags(cpu) : opcode == 0x4b ? I816_R(k) : I816_R(db));
+      break;
+    }    default: {  /* addressing mode + operation (k_i816_mode, k_i816_op) */
+      uint32_t low = 0, high = 0;
+      switch (k_i816_mode[opcode]) {
+        case I816_M_IDX: high = interp816_adrIdx(cpu, &low); break;
+        case I816_M_SR: high = interp816_adrSr(cpu, &low); break;
+        case I816_M_DP: high = interp816_adrDp(cpu, &low); break;
+        case I816_M_IDL: high = interp816_adrIdl(cpu, &low); break;
+        case I816_M_IMM_FALSE: high = interp816_adrImm(cpu, &low, false); break;
+        case I816_M_ABS: high = interp816_adrAbs(cpu, &low); break;
+        case I816_M_ABL: high = interp816_adrAbl(cpu, &low); break;
+        case I816_M_IDY_FALSE: high = interp816_adrIdy(cpu, &low, false); break;
+        case I816_M_IDP: high = interp816_adrIdp(cpu, &low); break;
+        case I816_M_ISY: high = interp816_adrIsy(cpu, &low); break;
+        case I816_M_DPX: high = interp816_adrDpx(cpu, &low); break;
+        case I816_M_ILY: high = interp816_adrIly(cpu, &low); break;
+        case I816_M_ABY_FALSE: high = interp816_adrAby(cpu, &low, false); break;
+        case I816_M_ABX_FALSE: high = interp816_adrAbx(cpu, &low, false); break;
+        case I816_M_ABX_TRUE: high = interp816_adrAbx(cpu, &low, true); break;
+        case I816_M_ALX: high = interp816_adrAlx(cpu, &low); break;
+        case I816_M_IDY_TRUE: high = interp816_adrIdy(cpu, &low, true); break;
+        case I816_M_DPY: high = interp816_adrDpy(cpu, &low); break;
+        case I816_M_ABY_TRUE: high = interp816_adrAby(cpu, &low, true); break;
+        case I816_M_IMM_TRUE: high = interp816_adrImm(cpu, &low, true); break;
+        default: I816_UNREACHABLE();
+      }
+      /* Operations of one shape share their code across widths: M (or X for
+       * the index registers) selects 8 or 16 bits, m is its mask. ADC and SBC
+       * keep their functions (decimal mode). Expressions, bus accesses and
+       * cycle charges are those of the per-operation functions they replace. */
+      const uint8_t op = k_i816_op[opcode];
+      switch (op) {
+        case I816_O_ADC: interp816_adc(cpu, low, high); break;
+        case I816_O_SBC: interp816_sbc(cpu, low, high); break;
+        case I816_O_STA: case I816_O_STX: case I816_O_STY: case I816_O_STZ: {
+          const bool byte = (op == I816_O_STX || op == I816_O_STY) ? I816_R(xf) : I816_R(mf);
+          const uint16_t v = op == I816_O_STA ? I816_R(a) : op == I816_O_STX ? I816_R(x) :
+                             op == I816_O_STY ? I816_R(y) : 0;
+          if(byte) {
+            interp816_write(cpu, low, (uint8_t)v);
+          } else {
+            cpu->cyclesUsed++; // 16-bit: 1 extra cycle
+            interp816_writeWord(cpu, low, high, v, false);
+          }
+          break;
+        }
+        case I816_O_ASL: case I816_O_LSR: case I816_O_ROL: case I816_O_ROR:
+        case I816_O_INC: case I816_O_DEC: case I816_O_TSB: case I816_O_TRB: {
+          const bool byte = I816_R(mf);
+          const int m = byte ? 0xff : 0xffff;
+          uint16_t value;
+          if(byte) {
+            value = interp816_read(cpu, low);
+          } else {
+            cpu->cyclesUsed += 2; // 16-bit: 2 extra cycles
+            value = interp816_readWord(cpu, low, high);
+          }
+          int result;
+          bool flags = true;   /* N and Z from the result (not TSB/TRB) */
+          switch (op) {
+            case I816_O_ASL: result = value << 1; I816_W(c, result & (m + 1)); break;
+            case I816_O_ROL: result = (value << 1) | I816_R(c); I816_W(c, result & (m + 1)); break;
+            case I816_O_LSR: I816_W(c, value & 1); result = value >> 1; break;
+            case I816_O_ROR: {
+              const bool carry = value & 1;
+              result = (value >> 1) | (I816_R(c) << (byte ? 7 : 15));
+              if(byte) interp816_write(cpu, low, result);
+              else interp816_writeWord(cpu, low, high, result, true);
+              interp816_setZN(cpu, result, byte);
+              I816_W(c, carry);
+              flags = false;
+              goto rmw_done;
+            }
+            case I816_O_INC: result = value + 1; break;
+            case I816_O_DEC: result = value - 1; break;
+            case I816_O_TSB:
+              I816_W(z, ((I816_R(a) & m) & value) == 0);
+              result = value | (I816_R(a) & m); flags = false; break;
+            default: /* TRB */
+              I816_W(z, ((I816_R(a) & m) & value) == 0);
+              result = value & ~(I816_R(a) & m); flags = false; break;
+          }
+          if(byte) interp816_write(cpu, low, result);
+          else interp816_writeWord(cpu, low, high, result, true);
+          if(flags) interp816_setZN(cpu, result, byte);
+        rmw_done:
+          break;
+        }
+        default: {  /* read an operand: AND ORA EOR CMP CPX CPY BIT LDA LDX LDY */
+          const bool xop = op == I816_O_CPX || op == I816_O_CPY || op == I816_O_LDX || op == I816_O_LDY;
+          const bool byte = xop ? I816_R(xf) : I816_R(mf);
+          const uint16_t m = byte ? 0xff : 0xffff;
+          uint16_t value;
+          if(byte) {
+            value = interp816_read(cpu, low);
+          } else {
+            cpu->cyclesUsed++; // 16-bit: 1 extra cycle
+            value = interp816_readWord(cpu, low, high);
+          }
+          switch (op) {
+            case I816_O_AND: I816_W(a, (I816_R(a) & ~m) | ((I816_R(a) & value) & m)); interp816_setZN(cpu, I816_R(a), byte); break;
+            case I816_O_ORA: I816_W(a, (I816_R(a) & ~m) | ((I816_R(a) | value) & m)); interp816_setZN(cpu, I816_R(a), byte); break;
+            case I816_O_EOR: I816_W(a, (I816_R(a) & ~m) | ((I816_R(a) ^ value) & m)); interp816_setZN(cpu, I816_R(a), byte); break;
+            case I816_O_LDA: I816_W(a, (I816_R(a) & ~m) | value); interp816_setZN(cpu, I816_R(a), byte); break;
+            case I816_O_LDX: I816_W(x, value); interp816_setZN(cpu, I816_R(x), byte); break;
+            case I816_O_LDY: I816_W(y, value); interp816_setZN(cpu, I816_R(y), byte); break;
+            case I816_O_BIT:
+              I816_W(z, ((I816_R(a) & m) & value) == 0);
+              I816_W(n, value & (byte ? 0x80 : 0x8000));
+              I816_W(v, value & (byte ? 0x40 : 0x4000));
+              break;
+            default: {  /* CMP CPX CPY */
+              const uint16_t reg = op == I816_O_CPX ? I816_R(x) : op == I816_O_CPY ? I816_R(y) : I816_R(a);
+              const int result = (reg & m) + (value ^ m) + 1;
+              I816_W(c, result > m);
+              interp816_setZN(cpu, result, byte);
+              break;
+            }
+          }
+          break;
+        }
+      }
       break;
     }
   }

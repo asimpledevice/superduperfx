@@ -3,11 +3,6 @@
 #include "types.h"
 #include <stdio.h>
 
-#ifdef _MSC_VER
-#ifdef _MSC_VER
-#pragma warning(disable: 4013 4028 4033 4090 4133 4305 4715 4716)
-#endif
-#endif
 
 typedef struct Snes Snes;
 typedef struct Cpu Cpu;
@@ -48,6 +43,31 @@ typedef RtlEnhancedRenderResult RtlEnhancedRenderFrameFunc(
 
 void WatchdogCheck(void);
 void snes_refresh_charge(void);   /* DRAM refresh tax; see common_cpu_infra.c */
+/* Inline form of snes_refresh_charge for per-instruction callers: the
+ * common case (no line boundary crossed since the last charge) only updates
+ * the watermark and phase; anything else takes the full function. Same
+ * result as snes_refresh_charge in every case. */
+extern uint64_t g_refresh_charged_upto, g_refresh_phase;
+/* (forced inline in INTERPREGS builds: there GCC otherwise leaves the
+ * per-instruction helpers out of line; forcing it in the default build made
+ * the interpreter loop 296 bytes larger and Pitfall slower) */
+#ifndef SDFX_HOT_INLINE
+#if defined(SNESRECOMP_INTERP_REGS) && SNESRECOMP_INTERP_REGS
+#define SDFX_HOT_INLINE static inline __attribute__((always_inline))
+#else
+#define SDFX_HOT_INLINE static inline
+#endif
+#endif
+SDFX_HOT_INLINE void snes_refresh_charge_inline(uint64_t master_cycles) {
+  const uint64_t upto = g_refresh_charged_upto;
+  if (upto != 0 && master_cycles >= upto &&
+      g_refresh_phase + (master_cycles - upto) < 1364u) {
+    g_refresh_phase += master_cycles - upto;
+    g_refresh_charged_upto = master_cycles;
+    return;
+  }
+  snes_refresh_charge();
+}
 void snes_refresh_exempt(void);   /* mark a master-clock teleport (park, load) */
 /* Rollback: the refresh tax carries a sub-scanline remainder and a high-water
  * mark across frames, and both decide how many cycles the NEXT block is
@@ -56,7 +76,7 @@ void snes_refresh_exempt(void);   /* mark a master-clock teleport (park, load) *
 void snes_refresh_state_get(uint64_t *phase, uint64_t *charged_upto);
 void snes_refresh_state_set(uint64_t phase, uint64_t charged_upto);
 void WatchdogFrameStart(void);
-void RecompStackPush(const char *name);
+void RecompStackPush(const char *name, uint32 hrv);   /* hrv: the function's frame size argument */
 /* Attribution only: an interpreter run is not a compiled guest caller and
  * cannot be selected as a SKIP_N return target. */
 void RecompStackPushInterpreter(const char *name);
@@ -89,6 +109,8 @@ int cpu_resolve_ancestor_skip(uint16_t ret_s);
  * to `out`, highlighting any slot whose entry S equals `mark` (0 = none). */
 void recomp_dump_frame_array(FILE *out, uint16_t mark);
 int cpu_resolve_post_return_skip(uint16_t post_s);
+int cpu_resolve_callee_post_return_skip(uint16_t post_s, int callee_tail);
+int cpu_top_frame_tail_entered(void);
 typedef struct CpuTailcallContextSave {
   uint8_t valid;
   uint16_t entry_s;
@@ -97,6 +119,10 @@ typedef struct CpuTailcallContextSave {
 void cpu_tailcall_inherit_return_context(uint16_t entry_s, uint8_t hrv);
 int cpu_take_tailcall_return_context(uint16_t *entry_s, uint8_t *hrv);
 void cpu_tailcall_context_save(CpuTailcallContextSave *out);
+/* Save/load the generated-code call-chain state (the Blue thread). */
+size_t recomp_nest_state_size(void);
+void recomp_nest_state_save(void *out);
+void recomp_nest_state_load(const void *in);
 void cpu_tailcall_context_restore(const CpuTailcallContextSave *in);
 /* Architectural interrupt handlers may cross AOT/LLE boundaries before their
  * terminal RTI.  Keep that host-boundary context independent of any one

@@ -18,6 +18,7 @@
 #include "snes/cx4.h"
 #include "snes/dma.h"
 #include "snes/interp_bridge.h"
+#include "blue_thread.h"
 #include "snes/ppu.h"
 #include "snes/sa1.h"
 #include "snes/snes.h"
@@ -80,23 +81,32 @@ static bool irq_line_asserted(void) {
 }
 
 static bool irq_wanted(void) {
-  return !g_cpu._flag_I && irq_line_asserted();
+  return !cpu_flag_I() && irq_line_asserted();
 }
 
 /* Master clocks the CPU has spent that the beam has not walked yet: the walk
  * stops one clock past an IRQ latch and owes the rest. */
 static uint64_t beam_debt(void) {
-  return g_cpu.master_cycles > g_snes->beamMasterLast
-             ? g_cpu.master_cycles - g_snes->beamMasterLast
+  return g_master_cycles > g_snes->beamMasterLast
+             ? g_master_cycles - g_snes->beamMasterLast
              : 0;
 }
 
 /* Parked time: the beam, APU and coprocessors advance; the CPU does not. */
+/* SNESRECOMP_PARK_TO_VBLANK=1: see the parked step in run_frame. */
+#ifndef SNESRECOMP_PARK_TO_VBLANK
+#define SNESRECOMP_PARK_TO_VBLANK 0
+#endif
+/* SNESRECOMP_PARK_TO_IRQ=1: the same with a comparator armed (see there). */
+#ifndef SNESRECOMP_PARK_TO_IRQ
+#define SNESRECOMP_PARK_TO_IRQ 0
+#endif
+
 static void advance_parked(uint64_t until) {
-  g_cpu.master_cycles = until;
+  g_master_cycles = until;
   snes_refresh_exempt();
-  snes_sync_master_clock(g_snes, g_cpu.master_cycles);
-  cart_sync_coprocessors(g_snes->cart, g_cpu.master_cycles);
+  snes_sync_master_clock(g_snes, g_master_cycles);
+  cart_sync_coprocessors(g_snes->cart, g_master_cycles);
 }
 
 static void run_interrupt(uint32_t vector, uint64_t deadline) {
@@ -157,7 +167,7 @@ void snes_beam_frame_driver_run_frame(void) {
   /* Run out the field, taking each interrupt at the beam position it latches
    * at -- not from the render walk afterwards, where the beam is parked at
    * V=225 and a handler that reads OPVCT sees the wrong line. */
-  while (g_cpu.master_cycles < frame_end && slices++ < BFD_MAX_SLICES_PER_FIELD) {
+  while (g_master_cycles < frame_end && slices++ < BFD_MAX_SLICES_PER_FIELD) {
     uint64_t next;
     uint32_t to_irq;
 
@@ -171,7 +181,9 @@ void snes_beam_frame_driver_run_frame(void) {
       s_wai_halted = false;
     if (!s_wai_halted && !irq_wanted()) {
       interp_bridge_set_master_deadline(frame_end);
-      (void)interp_bridge_run_until_quiescent(&g_cpu, s_resume_pc);
+      /* On a Blue thread (SNESRECOMP_BLUE_THREAD) a deadline pauses the
+       * guest instead of unwinding it; the next run here resumes it. */
+      (void)blue_run_until_quiescent(&g_cpu, s_resume_pc);
       interp_bridge_set_master_deadline(0);
       update_resume_pc();
       if (interp_bridge_lle_took_wai())
@@ -182,7 +194,7 @@ void snes_beam_frame_driver_run_frame(void) {
      * instruction, and the next delivery stacked a second interrupt frame on
      * top: Doom's bottom split DMAs from line 199 across V=225 (the forced-
      * blank borders exist to give it that time), so this was every field. */
-    if (g_cpu.master_cycles >= frame_end)
+    if (g_master_cycles >= frame_end)
       break;
     if (irq_wanted()) {
       s_wai_halted = false;
@@ -192,8 +204,8 @@ void snes_beam_frame_driver_run_frame(void) {
     /* Pay the beam what it owes first: those clocks can latch the next
      * split. */
     if (beam_debt()) {
-      snes_sync_master_clock(g_snes, g_cpu.master_cycles);
-      cart_sync_coprocessors(g_snes->cart, g_cpu.master_cycles);
+      snes_sync_master_clock(g_snes, g_master_cycles);
+      cart_sync_coprocessors(g_snes->cart, g_master_cycles);
       continue;
     }
     /* Parked on a poll or halted on WAI with field time left: hardware time
@@ -203,12 +215,41 @@ void snes_beam_frame_driver_run_frame(void) {
      * match when it is nearer than a line (+1: the comparator window excludes
      * its end), a line otherwise, so a raster IRQ or a GSU STOP is seen
      * within a line of hardware raising it. */
+#if SNESRECOMP_PARK_TO_VBLANK
+    /* Nothing can end this wait before the field boundary: no H/V
+     * comparator is armed and the cart has no coprocessor that raises IRQ.
+     * The NMI at frame_end is the only way out, so park straight there
+     * instead of a line at a time (each line otherwise re-enters the
+     * interpreter, re-detects the same wait and parks again). */
+    if (!g_snes->hIrqEnabled && !g_snes->vIrqEnabled && g_snes->cart &&
+        !g_snes->cart->superfx && !g_snes->cart->sa1 && !g_snes->cart->cx4 &&
+        !g_snes->cart->dsp1 && !g_snes->cart->sdd1) {
+      advance_parked(frame_end);
+      continue;
+    }
+#endif
+#if SNESRECOMP_PARK_TO_IRQ
+    /* The same carts with an H/V comparator armed: the wait ends at that
+     * match or at the field boundary, whichever is first, and the beam walk
+     * latches the match wherever it is stepped from. Park straight there
+     * instead of a line at a time. No match ahead (already pending with I
+     * set, or a comparator that cannot be reached) leaves only the NMI. */
+    if (g_snes->cart && !g_snes->cart->superfx && !g_snes->cart->sa1 &&
+        !g_snes->cart->cx4 && !g_snes->cart->dsp1 && !g_snes->cart->sdd1) {
+      to_irq = snes_master_clocks_until_irq(g_snes);
+      next = to_irq ? g_master_cycles + to_irq + 1 : frame_end;
+      if (next > frame_end)
+        next = frame_end;
+      advance_parked(next);
+      continue;
+    }
+#endif
     to_irq = snes_master_clocks_until_irq(g_snes);
     if (to_irq)
       to_irq += 1;
     if (to_irq == 0 || to_irq > BFD_MASTER_CYCLES_PER_LINE)
       to_irq = BFD_MASTER_CYCLES_PER_LINE;
-    next = g_cpu.master_cycles + to_irq;
+    next = g_master_cycles + to_irq;
     if (next > frame_end)
       next = frame_end;
     advance_parked(next);
@@ -219,7 +260,7 @@ void snes_beam_frame_driver_run_frame(void) {
    * raster journal (ppu_rasterFieldBoundary). */
   {
     int walk = 0;
-    if (g_cpu.master_cycles < frame_end) /* slices exhausted */
+    if (g_master_cycles < frame_end) /* slices exhausted */
       advance_parked(frame_end);
     while (g_snes->beamMasterLast < frame_end && walk++ < 1200) {
       uint64_t before = g_snes->beamMasterLast;
@@ -228,7 +269,7 @@ void snes_beam_frame_driver_run_frame(void) {
       if (g_snes->beamMasterLast == before)
         break;
     }
-    cart_sync_coprocessors(g_snes->cart, g_cpu.master_cycles);
+    cart_sync_coprocessors(g_snes->cart, g_master_cycles);
   }
 }
 
