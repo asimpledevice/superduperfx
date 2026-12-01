@@ -309,6 +309,32 @@ a bound; that is the first place to look), so it stays off by default.
 (Pitfall's second loading scene, frames 1860 and 1920, went 259/308 ->
 221/260 with the lookup hash alone: its gain, not this change's.)
 
+*The loading scene, explained and fixed (same day, `PORTKEEP=1`, off by
+default).* Profiled, frames 600-780, both builds: the same port reads,
+writes and SPC catch-ups to the unit; beam stops 5,900 a second -> 47; wait
+replay 41.8 -> 43.2 ms, lean loop 16.5 -> 17.3. A replayed step that reads
+a sound port walks the beam (`bridge_beam_catchup`), which drops the cached
+next event, and the step's `bridge_beam_after_step` works it out again,
+about 9,300 times a frame; the sparse form is a few tests and a multiply
+dearer than the old. A port read does nothing to the event and the walk to
+now has not passed it: `SNESRECOMP_PORT_REPLAY_KEEP_EVENT=1` keeps it.
+
+With `DMABULK=1 BEAMSPARSE=1 PORTKEEP=1`, ms a frame, plain builds, every
+function at its layout position:
+
+| | before | both |
+|---|---|---|
+| Joe & Mac 2 | 35.35 | 34.02 |
+| Super Mario World | 46.20 | 45.90 |
+| Pitfall play (840-1680) | 34.11 | 33.04 |
+| Pitfall later play (2160-4000) | 45.28 (old hash) | 43.50 |
+| Pitfall loading (660, 720) | 222, 229 | 217, 225 |
+| Pitfall loading (1860, 1920) | 217, - | 211, 249 |
+
+Exact with all three on: `--io` torture seeds 3 and 7; Joe & Mac 2 (42
+states, 19 marks, 42 `[ppumem]`), Super Mario World (19, 9, 19), Pitfall
+(121 states, 58 marks; no `[ppumem]` reference for it). No scene slower.
+
 Next in this step: the refresh charge, the other stop a line, applied
 where translated code tests the clock; then chaining again on top, since
 fewer event exits leave more exits chainable.
