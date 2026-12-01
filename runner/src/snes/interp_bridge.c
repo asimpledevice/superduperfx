@@ -3256,7 +3256,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
 #ifdef N64_JIT_EXITS
             if ((!BINP_R(i) && g_snes->inIrq) || (s_lle_master_deadline && g_master_cycles >= s_lle_master_deadline)) g_lean_break[5]++;
 #endif
-            if (!BINP_R(i) && g_snes->inIrq) break;
+            if (!BINP_R(i) && g_snes->inIrq && !(SNESRECOMP_PLANT == 5 && (steps & 1))) break;   /* (plant 5: a latched IRQ taken a block late, half the time) */
             if (s_lle_master_deadline && g_master_cycles >= s_lle_master_deadline) break;
         }
         uint32_t last = bpc;

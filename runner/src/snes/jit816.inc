@@ -64,15 +64,17 @@ extern const uint8_t cyclesPerOpcode[256];   /* interp816.c */
 #define SNESRECOMP_JIT_CODE_KB (SNESRECOMP_JIT_EVICT ? 192 : 384)
 #endif
 /* The entry table (one entry a translated instruction; a power of two).
- * SNESRECOMP_JIT_HASH_MUL=1: a multiplicative hash. The default one maps
- * consecutive instructions to consecutive slots, and with linear probing a
- * lookup that misses walks the whole run: 58% of the CPU phase's samples
- * were in jit_find in a seed build of Super Mario World (2026-12-01). */
+ * SNESRECOMP_JIT_HASH_MUL=1 (the default): a multiplicative hash. The old
+ * one (0, the reference) maps consecutive instructions to consecutive
+ * slots, and with linear probing a lookup that misses walks the whole run:
+ * 58% of the CPU phase's samples were in jit_find in a seed build of Super
+ * Mario World (112.8 -> 84.4 ms a frame with the hash alone; Joe & Mac 2
+ * 35.35 -> 35.45 and Pitfall play 34.20 -> 34.11, level; 2026-12-01). */
 #ifndef SNESRECOMP_JIT_ENTRIES
 #define SNESRECOMP_JIT_ENTRIES (SNESRECOMP_JIT_CODE_KB > 192 ? 8192 : SNESRECOMP_JIT_CODE_KB > 96 ? 4096 : 2048)
 #endif
 #ifndef SNESRECOMP_JIT_HASH_MUL
-#define SNESRECOMP_JIT_HASH_MUL 0
+#define SNESRECOMP_JIT_HASH_MUL 1
 #endif
 enum { kJitCodeWords = SNESRECOMP_JIT_CODE_KB * 256,
        kJitEntries = SNESRECOMP_JIT_ENTRIES, kJitMaxInsns = 32, kJitSeen = 2048,
