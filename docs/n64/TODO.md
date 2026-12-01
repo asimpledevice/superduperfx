@@ -431,6 +431,52 @@ rather than time. Not started: an emitter change (host tool) with the
 whole recompiled corpus to re-validate; SMW is the consumer (the other
 two games spend 1.4-2.4 ms a frame in compiled code).
 
+## The loop between blocks, and what it really is (2026-12-01)
+
+Category profile with DMABULK=1 (`gx.sh ... T`, instrumented: shares),
+CPU phase, ms a frame:
+
+| | SPC | loop | translated blocks | compiled C | registers + DMA | beam |
+|---|---|---|---|---|---|---|
+| Super Mario World | 10.4 | 6.3 | 3.0 | 17.8 | 1.6 | 0.6 |
+| Joe & Mac 2 | 9.7 | 5.3 | 7.1 | 1.3 | 1.1 | 0.4 |
+| Pitfall play | 10.1 | 7.4 | 8.5 | 1.5 | 1.4 | 0.6 |
+
+The loop, split (`[tcat2]`: TCAT_REPLAY and TCAT_LEAN out of TCAT_INTERP):
+SMW big loop 4.2, wait replay 0.1, lean loop 1.2; Joe & Mac 2 big loop
+0.8, wait replay 0.1, lean loop 3.7 for 789 block trips a frame (4.7 us a
+trip). The wait replay is not the cost (a guess that was wrong).
+
+PC samples (`PROFILE=1`, 200 us, CPU phase): Joe & Mac 2 `bridge_lean_run`
+13.4% of samples by itself, 65816 blocks 16.5%, SPC blocks 11.6%. Inside
+`bridge_lean_run` the busiest instructions are the ones after a call
+returns (after `jit816_run`, after the block) and the first loads of the
+trip: misses, not work.
+
+Instruction-cache misses in the CPU phase (ares icprof, plain builds):
+
+| | misses a frame | at 52 cycles | of them in run-time code | distinct run-time lines in 60 frames |
+|---|---|---|---|---|
+| Super Mario World | 24,210 | 13.4 ms | 10,366 | 10,678 (170 KB) |
+| Joe & Mac 2 | 13,759 | 7.6 ms | 5,981 | 3,044 (48 KB) |
+
+So about a third of the CPU phase is instruction-cache misses in both
+games, and the working set of generated and compiled code is 3 to 10 times
+the 16 KB cache. Evictions a frame: run-time code by run-time code 2,145
+(JM2) and 3,937 (SMW); `bridge_lean_run` and run-time code evicting each
+other 857 + 830 (JM2); `_interp_run_core` and run-time code 620 + 626
+(SMW).
+
+What follows from it:
+1. **Chain 65816 blocks to each other** (as the SPC translator's link stubs
+   do), with the event test inline, so a block's end does not come back to
+   `bridge_lean_run`: 789 trips a frame at 4.7 us in Joe & Mac 2, and the
+   1,700 misses of the ping-pong.
+2. Denser generated code (both translators) is the lever on the rest; the
+   SPC's is 18 words an instruction.
+3. Cache colours for run-time code against the engine's hot loop: only if
+   1 leaves a ping-pong worth it.
+
 ## DMA as one run (2026-11-30)
 
 `DMABULK=1` (`SNESRECOMP_DMA_BULK`; 0, the byte-at-a-time path, is still
