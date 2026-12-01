@@ -167,6 +167,17 @@ built:
 - **1b. The block-level time test.** Time checked once a block when
   enough is left, instead of three words on every instruction. Not
   started. It is where the code-size gain of this step is.
+  **Parked by the owner, 2026-12-01.** Design notes for when it is
+  taken up: (1) it needs refresh not to be an event first, because a
+  block's bound is of the order of a scanline and a refresh falls every
+  line; refresh is a function of the clock and can be applied wherever
+  the clock is observed. (2) With that, the events needing an exact
+  instruction are a handful a frame (NMI, IRQ, frame end, pad window), so
+  a failed entry test can hand those instructions to the interpreter; no
+  second copy of each block. (3) The count and the cost can move to the
+  exits before the test is removed, which is exact by construction. (4) A
+  register access that moves the next event must re-test. (5) Plant a
+  too-small bound and see the torture test's interrupt cases fail first.
 
 Known when the default changed: chaining is exact on Joe & Mac 2 and the
 torture ROM; Pitfall and Super Mario World state hashes with it were
