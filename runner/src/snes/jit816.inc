@@ -1368,6 +1368,77 @@ static int jit_scan(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool cou
 /* dl: the direct page register's low byte is not 0 (a direct-page access
  * then costs a cycle more). Part of a block's key: nothing a block runs
  * changes D. */
+/* A push's and a pull's stores and reads through the bus routines (the
+ * general form; the dense form's way round when S is not in WRAM). Push:
+ * the value in s3, S in s2; leaves s2 = S less the bytes pushed (not
+ * masked). Pull: S in s2; leaves the value in s3 and s2 = the new S. */
+static void jit_push_general(bool byte, uint32_t last_adr, uint8_t last_byte, int len) {
+    if (byte) {
+        J_MOVE(JA1, JS3); jli(JV1, (last_adr & 0xFFFFFFu) << 8 | last_byte); J_ORI(JT5, JZERO, len); jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
+        J_ADDIU(JS2, JS2, -1);
+    } else {                                         /* high byte, then low */
+        J_SRL(JA1, JS3, 8); jli(JV1, (last_adr & 0xFFFFFFu) << 8 | last_byte); J_ORI(JT5, JZERO, len); jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
+        J_ADDIU(JS2, JS2, -1); J_ANDI(JS2, JS2, 0xffff);
+        J_MOVE(JA1, JS3); J_MOVE(JV1, JZERO); J_MOVE(JT5, JZERO); jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
+        J_ADDIU(JS2, JS2, -1);
+    }
+}
+static void jit_pull_general(bool byte, uint32_t last_adr, uint8_t last_byte) {
+    J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);
+    jit_read(true, JS2, 0, last_adr, last_byte);
+    J_MOVE(JS3, JV0);
+    if (!byte) {                                     /* low byte, then high (two byte reads, as pullWord) */
+        J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);
+        /* (through the C function: the bus latch is the first read's now, not the operand's) */
+        { const int lo = jaddr(&s_interp_bus_master); J_SD(JZERO, lo, JB); }
+        jjal_code(s_jit_c[JC_RD8]); J_MOVE(JA0, JS2);
+        { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
+        J_SLL(JV0, JV0, 8); J_OR(JS3, JS3, JV0);
+    }
+}
+/* The dense form of the two (SNESRECOMP_JIT_DENSE; the context gives plain
+ * WRAM stores): bank 0 below $2000 is WRAM whatever the data bank, so when S
+ * and the bytes' addresses are there -- tested as the instruction runs, S is
+ * not part of a block's key -- they are stored or loaded at the host
+ * address, leaving what the bus routines leave (the latch, the write count,
+ * the accesses' clocks; the bus address by the exit's stub, from the new S).
+ * Otherwise the branch to lgen, where the general form is, out of line.
+ * False (nothing emitted): WRAM's host address does not let the bytes be
+ * reached from one base. */
+static bool jit_stack_dense(bool is_push, bool byte, int lgen) {
+    const uint32_t ram = (uint32_t)(uintptr_t)g_snes->ram;
+    const int hi = (int)(((ram + 0x8000u) >> 16) & 0xffffu), lo = (int)(int16_t)(ram & 0xffffu);
+    const int nb = byte ? 1 : 2, speed = (int)cpu_region_speed_inline(0x000100u);
+    if (lo - 1 < -32768 || lo + 2 > 32767) return false;
+    if (is_push) {
+        if (byte) J_SLTIU(JT1, JS2, 0x2000);
+        else { J_ADDIU(JT1, JS2, -1); J_SLTIU(JT1, JT1, 0x1fff); }   /* S and S-1 below $2000, and S not 0 */
+        jbr(4, JT1, JZERO, lgen);
+        J_LUI(JAT, hi);
+        J_ADDU(JAT, JAT, JS2);
+        if (byte) J_SB(JS3, lo, JAT);
+        else { J_SRL(JT0, JS3, 8); J_SB(JT0, lo, JAT); J_SB(JS3, lo - 1, JAT); }   /* high byte at S, low at S-1 */
+        { const int l = jaddr(&g_open_bus); J_SB(JS3, l, JB); }
+        { const int l = jaddr(&g_interp_bridge_write_epoch); J_LD(JT2, l, JB); jI(25, JT2, JT2, nb); J_SD(JT2, l, JB); }
+        J_ADDIU(JS4, JS4, speed * nb);
+        J_ADDIU(JS2, JS2, -nb);
+    } else {
+        J_SLTIU(JT1, JS2, 0x2000 - nb);                              /* S+1 (and S+2) below $2000 */
+        jbr(4, JT1, JZERO, lgen);
+        J_LUI(JAT, hi);
+        J_ADDU(JAT, JAT, JS2);
+        J_LBU(JS3, lo + 1, JAT);
+        if (byte) { const int l = jaddr(&g_open_bus); J_SB(JS3, l, JB); }
+        else {
+            J_LBU(JT0, lo + 2, JAT);
+            { const int l = jaddr(&g_open_bus); J_SB(JT0, l, JB); }
+            J_SLL(JT0, JT0, 8); J_OR(JS3, JS3, JT0);
+        }
+        J_ADDIU(JS4, JS4, speed * nb);
+        J_ADDIU(JS2, JS2, nb);
+    }
+    return true;
+}
 /* A dense operand's bytes are reached from one lui (and, indexed, one add):
  * true when the last byte's host address has the same upper half as the
  * first's. (Not so for one address in 65,536; the general form serves it.) */
@@ -1455,7 +1526,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         if (iop[i].op == JO_TCD || iop[i].op == JO_PLD || iop[i].op == JO_PLB) dense = false;
     int ldense[kJitMaxInsns];             /* a dense instruction's way out at the event: the bus address first */
     uint32_t dbus[kJitMaxInsns];          /* its last access's address (0xFFFFFFFF: not dense); bit 24: in the data bank */
-    for (int i = 0; i < n; i++) { ldense[i] = -1; dbus[i] = 0xFFFFFFFFu; }
+    bool sbyte[kJitMaxInsns];
+    int sgen[kJitMaxInsns], sjoin[kJitMaxInsns];   /* a dense push's or pull's general form, out of line (-1: none), and where it comes back */
+    for (int i = 0; i < n; i++) { ldense[i] = -1; dbus[i] = 0xFFFFFFFFu; sgen[i] = -1; }
     int label[kJitMaxInsns + 1], lexit[kJitMaxInsns];
     for (int i = 0; i <= n; i++) label[i] = jlabel();
     const int lthunk_next = jlabel(), lthunk_to = jlabel(), lsoft = jlabel();
@@ -1806,32 +1879,24 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     J_MFC1(JT0, FC); J_OR(JS3, JS3, JT0);
                 } else
                 J_MFC1(JS3, f);
-                if (byte) {
-                    J_MOVE(JA1, JS3); jli(JV1, (last_adr & 0xFFFFFFu) << 8 | last_byte); J_ORI(JT5, JZERO, ilen[i]); jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
-                    J_ADDIU(JS2, JS2, -1);
-                } else {                                         /* high byte, then low */
-                    J_SRL(JA1, JS3, 8); jli(JV1, (last_adr & 0xFFFFFFu) << 8 | last_byte); J_ORI(JT5, JZERO, ilen[i]); jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
-                    J_ADDIU(JS2, JS2, -1); J_ANDI(JS2, JS2, 0xffff);
-                    J_MOVE(JA1, JS3); J_MOVE(JV1, JZERO); J_MOVE(JT5, JZERO); jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
-                    J_ADDIU(JS2, JS2, -1);
-                }
+                { const int lgen = jlabel();
+                  if (dense && jit_stack_dense(true, byte, lgen)) {
+                      sgen[i] = lgen; sbyte[i] = byte; sjoin[i] = jlabel(); jbind(sjoin[i]);
+                      dbus[i] = 0x8000001u;                      /* (the last byte pushed: the new S and 1) */
+                      ldense[i] = jlabel();
+                  } else jit_push_general(byte, last_adr, last_byte, ilen[i]); }
                 J_ANDI(JS2, JS2, 0xffff);
                 J_MTC1(JS2, FS);
                 break; }
             case JO_PLA: case JO_PLX: case JO_PLY: case JO_PLB: case JO_PLD: case JO_PLP: {
                 const int f = o.op == JO_PLA ? FA : o.op == JO_PLX ? FX : o.op == JO_PLY ? FY : o.op == JO_PLB ? FDB : FD;
                 J_MFC1(JS2, FS);
-                J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);
-                jit_read(true, JS2, 0, last_adr, last_byte);
-                J_MOVE(JS3, JV0);
-                if (!byte) {                                     /* low byte, then high (two byte reads, as pullWord) */
-                    J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);
-                    /* (through the C function: the bus latch is the first read's now, not the operand's) */
-                    { const int lo = jaddr(&s_interp_bus_master); J_SD(JZERO, lo, JB); }
-                    jjal_code(s_jit_c[JC_RD8]); J_MOVE(JA0, JS2);
-                    { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
-                    J_SLL(JV0, JV0, 8); J_OR(JS3, JS3, JV0);
-                }
+                { const int lgen = jlabel();
+                  if (dense && jit_stack_dense(false, byte, lgen)) {
+                      sgen[i] = lgen; sbyte[i] = byte; sjoin[i] = jlabel(); jbind(sjoin[i]);
+                      dbus[i] = 0x8000000u;                      /* (the last byte pulled: the new S) */
+                      ldense[i] = jlabel();
+                  } else jit_pull_general(byte, last_adr, last_byte); }
                 J_MTC1(JS2, FS);
                 if (byte && o.op == JO_PLA) {                    /* 8-bit A keeps its high byte */
                     if (s_jit_cache) {
@@ -2251,7 +2316,8 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
      * the cartridge's bus address as their last access's; and the same for
      * a dense last instruction, on the way past it) */
     #define JIT_DBUS(k) do { \
-        if (dbus[k] & 0x1000000u) { J_MFC1(JT6, FDB); J_SLL(JT6, JT6, 16); J_ORI(JT6, JT6, (int)(dbus[k] & 0xffffu)); } \
+        if (dbus[k] & 0x8000000u) { J_MFC1(JT6, FS); J_ADDIU(JT6, JT6, (int)(dbus[k] & 1u)); J_ANDI(JT6, JT6, 0xffff); } \
+        else if (dbus[k] & 0x1000000u) { J_MFC1(JT6, FDB); J_SLL(JT6, JT6, 16); J_ORI(JT6, JT6, (int)(dbus[k] & 0xffffu)); } \
         else jli(JT6, dbus[k] & 0xFFFFFFu); \
         if (dbus[k] & 0x2000000u) J_ADDU(JT6, JT6, JCX); \
         if (dbus[k] & 0x4000000u) J_ADDU(JT6, JT6, JCY); } while (0)
@@ -2266,6 +2332,17 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             JIT_DBUS(i);
             jjal_code(s_jit_setbus); J_NOP();
             jbr(4, JZERO, JZERO, lthunk_next); J_NOP();
+        }
+        for (int i = 0; i < n; i++) {         /* the general form of the dense pushes and pulls */
+            if (sgen[i] < 0) continue;
+            const uint32_t la = bank | ((ipc[i] + ilen[i] - 1u) & 0xFFFFu);
+            const uint8_t lb = pg[(ipc[i] + ilen[i] - 1u) & 0x1FFFu];
+            const int op = iop[i].op;
+            jbind(sgen[i]);
+            if (op == JO_PHA || op == JO_PHX || op == JO_PHY || op == JO_PHB || op == JO_PHK || op == JO_PHD || op == JO_PHP)
+                jit_push_general(sbyte[i], la, lb, ilen[i]);
+            else jit_pull_general(sbyte[i], la, lb);
+            jbr(4, JZERO, JZERO, sjoin[i]); J_NOP();
         }
         jbind(lover);
       } }
