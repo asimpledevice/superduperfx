@@ -171,6 +171,7 @@ enum { kJitChain = 64 };
 typedef struct { uint32_t key, code; const uint8_t *pg; uint32_t arith; } JitChain;   /* arith: 8 (the D flag's bit) when the block holds ADC/SBC */
 static JitChain s_jit_chain[kJitChain] __attribute__((aligned(16)));
 static int32_t s_jit_chain_room;          /* a block may be chained to while fewer instructions than this have run */
+uint32_t g_jit816_nochain[7];              /* (N64_JIT_REPORT) not chained: the event, not forward, time due, the cap, no entry, the page, decimal */
 uint32_t g_jit816_chained;                /* (statistics: N64_JIT_REPORT counts them) */
 static inline void jit_chain_clear(void) { memset(s_jit_chain, 0, sizeof s_jit_chain); }
 uint32_t g_jit816_make[2];                /* (N64_JIT_REPORT) ticks making blocks, blocks made or refused with a translation */
@@ -649,17 +650,23 @@ static void jit816_flush(void) {
 #if SNESRECOMP_JIT_CHAIN
         {   /* t5: -1 the event, -2 the block's end, else the target; t8 = the next pc, t4 = this instruction's, t2 = the bank */
             const int lno = jlabel();
+#ifdef N64_JIT_REPORT   /* why a block was not chained to: a label a reason, counted in g_jit816_nochain */
+            int lr[7]; for (int q = 0; q < 7; q++) lr[q] = jlabel();
+#define CH_NO(q) lr[q]
+#else
+#define CH_NO(q) lno
+#endif
             J_ADDIU(JT0, JT5, 1);
-            jbr(4, JT0, JZERO, lno);                    /* the event: the lean loop's */
+            jbr(4, JT0, JZERO, CH_NO(0));                    /* the event: the lean loop's */
             J_ANDI(JT8, JT8, 0xffff);
             J_SLTU(JT0, JT4, JT8);
-            jbr(4, JT0, JZERO, lno);                    /* not forward: a loop head is the lean loop's to judge */
+            jbr(4, JT0, JZERO, CH_NO(1));                    /* not forward: a loop head is the lean loop's to judge */
             J_NOP();
-            jbr(6, JR, JZERO, lno);                     /* blez: the event is due */
+            jbr(6, JR, JZERO, CH_NO(2));                     /* blez: the event is due */
             J_NOP();
             { const int lo = jaddr_at(&s_jit_chain_room); J_LW(JT0, lo, JAT); }
             J_SLT(JT0, JS1, JT0);
-            jbr(4, JT0, JZERO, lno);                    /* the step cap is near */
+            jbr(4, JT0, JZERO, CH_NO(3));                    /* the step cap is near */
             J_MFC1_RAW(JT1, FPMX);
             J_SRL(JT3, JT1, 4); J_ANDI(JT3, JT3, 3); J_SLL(JT3, JT3, 24);
             J_MFC1_RAW(JT6, FD); J_ANDI(JT6, JT6, 0xff); J_SLTU(JT6, JZERO, JT6); J_SLL(JT6, JT6, 26);
@@ -668,14 +675,14 @@ static void jit816_flush(void) {
             J_ANDI(JT6, JT8, kJitChain - 1); J_SLL(JT6, JT6, 4);
             { const int lo = jaddr_at(s_jit_chain); J_ADDU(JAT, JAT, JT6);
               J_LW(JT6, lo, JAT); J_LW(JT9, lo + 4, JAT); J_LW(JT7, lo + 8, JAT); J_LW(JT0, lo + 12, JAT); }
-            jbr(5, JT6, JT3, lno);                      /* no block the lean loop has entered at this key */
+            jbr(5, JT6, JT3, CH_NO(4));                      /* no block the lean loop has entered at this key */
             J_OR(JT6, JT2, JT8);
             J_SRL(JT6, JT6, kCpuFastMapPageShift); J_SLL(JT6, JT6, 2);
             { const int lo = jaddr_at(g_cpu_fast_read_page); J_ADDU(JAT, JAT, JT6); J_LW(JT6, lo, JAT); }
-            jbr(5, JT6, JT7, lno);                      /* the page is not where the block was made from */
+            jbr(5, JT6, JT7, CH_NO(5));                      /* the page is not where the block was made from */
             J_ANDI(JT1, JT1, 8);
             J_AND(JT0, JT0, JT1);
-            jbr(5, JT0, JZERO, lno);                    /* decimal mode and ADC/SBC: the interpreter's */
+            jbr(5, JT0, JZERO, CH_NO(6));                    /* decimal mode and ADC/SBC: the interpreter's */
             J_ORI(JT0, JZERO, kJitLaps);
             J_SD(JT0, F_LAPS, JSP);
 #ifdef N64_JIT_REPORT
@@ -683,6 +690,14 @@ static void jit816_flush(void) {
 #endif
             J_JR(JT9);
             J_NOP();
+#ifdef N64_JIT_REPORT
+            for (int q = 0; q < 7; q++) {
+                jbind(lr[q]);
+                { const int lo = jaddr_at(&g_jit816_nochain[q]); J_LW(JT0, lo, JAT); J_ADDIU(JT0, JT0, 1); J_SW(JT0, lo, JAT); }
+                if (q < 6) { jbr(4, JZERO, JZERO, lno); J_NOP(); }
+            }
+#endif
+#undef CH_NO
             jbind(lno);
         }
 #endif

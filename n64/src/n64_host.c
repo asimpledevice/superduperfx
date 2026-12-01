@@ -926,6 +926,11 @@ static int host_main(void) {
                              (unsigned long)g_jit816_stats[4], (unsigned long)g_jit816_stats[5]);
             { extern uint32_t g_jit816_chained;
               n64_platform_log("[jit816-chain] blocks entered from a block since the last report: %lu\n", (unsigned long)g_jit816_chained);
+              { extern uint32_t g_jit816_nochain[7];
+                n64_platform_log("[jit816-chain] not chained: the event %lu, not forward %lu, time due %lu, the cap %lu, no entry in the table %lu, the page %lu, decimal %lu\n",
+                                 (unsigned long)g_jit816_nochain[0], (unsigned long)g_jit816_nochain[1], (unsigned long)g_jit816_nochain[2], (unsigned long)g_jit816_nochain[3],
+                                 (unsigned long)g_jit816_nochain[4], (unsigned long)g_jit816_nochain[5], (unsigned long)g_jit816_nochain[6]);
+                memset(g_jit816_nochain, 0, sizeof g_jit816_nochain); }
               g_jit816_chained = 0; }
             { extern uint32_t g_jit816_make[2];
               n64_platform_log("[jit816-make] since the last report: %lu blocks made or refused, %lu us in all, %lu us each\n",
