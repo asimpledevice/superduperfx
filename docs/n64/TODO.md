@@ -457,15 +457,17 @@ Instruction-cache misses in the CPU phase (ares icprof, plain builds):
 
 | | misses a frame | at 52 cycles | of them in run-time code | distinct run-time lines in 60 frames |
 |---|---|---|---|---|
-| Super Mario World | 24,210 | 13.4 ms | 10,366 | 10,678 (170 KB) |
-| Joe & Mac 2 | 13,759 | 7.6 ms | 5,981 | 3,044 (48 KB) |
+| Super Mario World | 24,210 | 13.4 ms | 10,366 | 10,678 (340 KB) |
+| Joe & Mac 2 | 13,759 | 7.6 ms | 5,981 | 3,044 (97 KB) |
 
 So about a third of the CPU phase is instruction-cache misses in both
-games, and the working set of generated and compiled code is 3 to 10 times
+games, and the working set of generated and compiled code is 6 to 20 times
 the 16 KB cache. Evictions a frame: run-time code by run-time code 2,145
 (JM2) and 3,937 (SMW); `bridge_lean_run` and run-time code evicting each
 other 857 + 830 (JM2); `_interp_run_core` and run-time code 620 + 626
 (SMW).
+(Corrected 2026-12-01: an instruction-cache line is 32 bytes; the sizes
+first written here, 170 and 48 KB and "3 to 10 times", took 16.)
 
 What follows from it:
 1. **Chain 65816 blocks to each other** (as the SPC translator's link stubs

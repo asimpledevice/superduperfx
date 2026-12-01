@@ -429,7 +429,137 @@ about 12 in Joe & Mac 2 and 16 in Pitfall, loop and blocks together, by
 instrumented builds). Whether step 6 reaches it depends on code size, which
 is the part no step here can promise from measurements we have.
 
-## 8. Open questions
+## 8. Notes from the owner discussions (2026-12-01)
+
+Ideas and facts agreed while the steps above were being built. None of
+this section is built unless a step above says so.
+
+**The aim, in one line (owner):** long uninterrupted stretches of compact
+code, however produced. On this machine the cost is how much code is in
+play against a 16 KB cache and how often execution leaves it, not how good
+each instruction's code is: GCC's compiled C is 19.6 words a 65816
+instruction, the translator's 21, and Super Mario World runs level either
+way.
+
+**Guessing is safe here.** A block is filed under its address and the
+widths and direct-page state it was made for, and is entered only when the
+CPU's state matches. Translating data as code, or code for the wrong
+width, costs time and memory and can never run wrongly. So "guess what is
+code" and "translate at run time" are not alternatives: guesses go into
+the keyed cache.
+
+**Translating ahead.**
+- When a block is made its successors are mostly known: both arms of a
+  branch, the fall-through, a direct call's or jump's target, the address
+  after a call. Widths are known along straight code, through REP and SEP;
+  unknown after PLP and RTI, at indirect jumps, and across a call that
+  changes them. So a region can be made at once, not a block on its second
+  visit. Making a block costs about 1.9 ms today; what that is made of has
+  not been measured and should be before this is designed.
+- On the console only with spare CPU (owner). There is some already: the
+  present phase waits on the RSP and RDP for part of its 2.6-7.9 ms. The
+  region maker should be able to run from an idle hook.
+- On the host there is unlimited time. Pre-translation (PRETRANSLATE.md,
+  deferred) need not rely on cfg files or a recorded session: start at the
+  vectors, follow every edge, guess where none is visible.
+
+**Calls and returns.** A return's target is on the stack, but at a call
+the normal return address is known. Two forms: translate through the call
+(the routine inline, a compare of the popped address at its return, on in
+the caller if it matches, out as today if not), or chain a call and a
+predicted return like any other exit. Each is a block of its own through C
+today. "Block end" is about half of all exits in Joe & Mac 2; how many of
+those are calls and returns is the next count to take.
+
+**Block length.** The 32-instruction limit is not what ends blocks: the
+average entry runs 4.5 (Joe & Mac 2) to 4.8 (Pitfall) instructions, under
+1% to 4% of instructions in runs of 16 or more. Blocks end at calls,
+returns, jumps, branches out, width and direct-page changes, untranslated
+instructions and page ends. After `REP #` or `SEP #` the new widths are
+known when the block is made, so a block could go on; only PLP has to end
+it. Count how many block ends that is.
+
+**Layout is ours to choose.** Blocks are position-independent and already
+moved by collections. A run of code up to 16 KB contiguous in memory
+cannot evict itself (the cache is direct-mapped), so: blocks in the order
+they execute, a loop's blocks together, the engine's hot routines at
+positions translated code avoids. A frame does not fit (97 KB of code a
+second in Joe & Mac 2, 340 KB in Super Mario World, at 32 bytes a line),
+but its phases are much smaller; the floor is about one miss a line the
+first time a phase touches it. A guess, not measured: 1,000-1,500 misses a
+frame in translated code for Joe & Mac 2 against 6,000 today.
+The same lesson from the other side: the chaining code lengthened the
+translator's shared routines onto the cache positions of
+`bridge_bus_read_slow` and cost Pitfall's loading scenes 25,000 misses a
+frame. Anything added to the shared routines needs the engine layout made
+again, or positions reserved for it.
+
+**Registers.** The 65816's registers, flags and the master clock are each
+pinned to an FPU register so that compiled C, the interpreter and
+translated code agree with nothing saved between them. Integer work
+cannot be done there: each use is a move out and a move back. A block
+already holds A, X and Y in integer registers, written back before a C
+call and on the way out; the rest it fetches each time. With chaining
+keeping execution in translated code, more belongs in integer registers
+(flags and the stack pointer first), decided by counting the moves
+(step 4).
+
+**Where the 21 words go** (`[jit816-words]`, all translations of a run):
+
+| words a 65816 instruction | Joe & Mac 2 | Pitfall |
+|---|---|---|
+| the instruction's work | 9.8 | 10.3 |
+| clock, count, event test at each instruction's end | 3.1 | 3.2 |
+| branches | 2.6 | 2.3 |
+| calls, returns, jumps | 2.9 | 3.3 |
+| exit stubs and block tails | 2.1 | 2.0 |
+| total | 20.6 | 21.0 |
+
+Not counted: the shared read and store routines a memory access calls (a
+dozen instructions or so each). Rough savings, to be measured one by one:
+the time test once a straight run (about 3); calls and returns chained
+(1-2); direct loads and stores where the address is known to be work RAM,
+which the dense forms already prototype (2-3, and most of the shared
+routine); flags and S in integer registers and dead flag work left out
+(1-2); the bus latch only where something can observe it (about 1). That
+is 11-13 words. Density and layout multiply: half the code is half the
+lines in play.
+
+**Narrow operations on a wide machine.** The VR4300 is MIPS III: byte and
+halfword loads and stores, but no sign-extend-byte, no bit-field insert or
+extract (those came with MIPS32 release 2), so "replace the low byte of a
+16-bit register" is an and, an and and an or. What other translators do,
+and what fits here:
+- *Do not keep the register joined.* A block's widths are fixed (they are
+  in its key). In a block with an 8-bit accumulator hold A's low byte in
+  one host register and leave the hidden high byte where it is; join them
+  only at XBA, TCD and the like, or when the width changes. No merge per
+  operation. The x86 translators' answer to AL/AH/AX is the opposite (one
+  full host register, extra instructions at each partial access to keep
+  the other bits), which is the cost to avoid.
+- *Index registers need no merge at all:* with 8-bit X and Y the high byte
+  is zero by the CPU's own rule.
+- *Leave the result wide and read flags off it.* An 8-bit add done as a
+  32-bit add has its carry in bit 8 and its sign in bit 7: keep the
+  unmasked result, mask only when the value is next used as a value.
+- *Flags unevaluated until read* (the lazy N/Z this core already has; the
+  x86-to-Alpha translators patented "condition codes in an unevaluated
+  state", and a PowerPC-to-Alpha paper reports half the flag stores removed
+  by liveness analysis). Within a chain the next writer is often visible,
+  so the work can be left out, not just deferred.
+- A 6502-to-AArch64 translator maps the guest's flags onto the host's own
+  flag register; MIPS has none, which is why every flag here is a value in
+  a register.
+Sources found 2026-12-01 (no paper on 8- or 16-bit guests on MIPS as such
+turned up; these are the nearest): the x86-to-Alpha translator patents
+(US 5,930,509 partial registers and condition codes; US 6,000,028
+condition codes unevaluated), "Register liveness analysis for optimizing
+dynamic binary translation" (IEEE, PowerPC to Alpha), D. Sharp's Tarmac
+report (an ARM dynamic recompiler), the apple-one-jit project (6502 to
+AArch64), and A. Kelley's account of statically recompiling NES games
+through LLVM, which concludes for a dynamic approach.
+
+## 9. Open questions
 
 - Compiled C bodies (Super Mario World) are entered by a "bounce" from the
   loop. A chain cannot jump into a C function without a call frame. Until
