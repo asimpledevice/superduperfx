@@ -3380,7 +3380,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
              * which the SPC's pending time cannot reach its
              * threshold (it grows no faster than the clock). */
             uint64_t ev = s_beam_next_event;
-            if (g_snes->inIrq || !g_refresh_charged_upto || g_refresh_phase >= 1364u) {
+            if ((SNESRECOMP_PLANT != 4 && g_snes->inIrq) || !g_refresh_charged_upto || g_refresh_phase >= 1364u) {   /* (plant 4: a latched IRQ does not cut the next event short) */
                 ev = 0;
 #ifdef N64_JIT_EXITS
                 settle_kind = g_snes->inIrq ? 1 : 2;
