@@ -389,23 +389,94 @@ static void jfix_all(void) {
 }
 
 /* Bus calls from a block: the functions interp816 reaches the bus through. */
-static uint32_t jit_rd8(uint32_t adr) { return bridge_bus_read(s_jit_cpu, adr); }
+/* SNESRECOMP_JIT_IO_KEEP_EVENT=1: an access outside RAM and ROM walks the
+ * beam to now and drops the cached event times (bridge_beam_catchup), so
+ * the block leaves after the instruction and the lean loop settles and
+ * works them out again. For a register that cannot move an event the times
+ * are still right after the access: they are kept, and the block goes on.
+ * Kept only when all of this holds:
+ *   - both times were known before the access and are unknown after it;
+ *   - the register is on the list below (jit_io_quiet);
+ *   - no IRQ is latched, and the walk to now has not reached the beam's
+ *     event (the same two tests as SNESRECOMP_PORT_REPLAY_KEEP_EVENT).
+ * A time kept too early is harmless (the settle tests each thing that may
+ * be due for itself); one kept too late would not be, which is why the
+ * list names what is known not to move anything and leaves the rest out:
+ *   the PPU's $2100-$213F but $2133 (overscan moves the blank's first line),
+ *   writes to the sound ports (reads leave: the port-poll learner counts on
+ *   a block leaving after one), the WRAM port, the multiplier and divider,
+ *   reads of $4212 and $4214-$421F, and the DMA channels' registers.
+ * Not on it: $4016/$4017, $4200, $4201, $4207-$420D, $4210, $4211, and
+ * everything outside $2100-$437F (cartridge RAM, coprocessors).
+ * 0 is the reference (every such access ends the slice). */
+#ifndef SNESRECOMP_JIT_IO_KEEP_EVENT
+#define SNESRECOMP_JIT_IO_KEEP_EVENT 0
+#endif
+uint32_t g_jit816_iokeep[2];              /* (N64_JIT_REPORT) register accesses from a block: event times kept, dropped */
+static inline int jit_io_quiet(uint32_t adr, int write) {
+    const uint32_t bank = (adr >> 16) & 0xffu, a = adr & 0xffffu;
+    if (!(bank < 0x40u || (bank >= 0x80u && bank < 0xC0u))) return 0;
+    if (a >= 0x2100u && a <= 0x213Fu) return a != 0x2133u;
+    if (a >= 0x2140u && a <= 0x217Fu) return write;
+    if (a >= 0x2180u && a <= 0x2183u) return 1;
+    if (a >= 0x4202u && a <= 0x4206u) return 1;
+    if (a == 0x4212u || (a >= 0x4214u && a <= 0x421Fu)) return !write;
+    if (a >= 0x4300u && a <= 0x437Fu) return 1;
+    return 0;
+}
+#if SNESRECOMP_JIT_IO_KEEP_EVENT
+#define JIT_IO_BEGIN() const uint64_t be_ = s_beam_next_event, le_ = s_lean_event
+#ifdef N64_JIT_REPORT
+#define JIT_IO_NOTE(k_) (g_jit816_iokeep[k_]++)
+#else
+#define JIT_IO_NOTE(k_) ((void)0)
+#endif
+#define JIT_IO_END(quiet_) do { \
+        if (!s_lean_event && !s_beam_next_event && be_ && le_) { \
+            if ((quiet_) && !g_snes->inIrq && g_master_cycles < be_) { s_beam_next_event = be_; s_lean_event = le_; JIT_IO_NOTE(0); } \
+            else JIT_IO_NOTE(1); \
+        } } while (0)
+#else
+#define JIT_IO_BEGIN() ((void)0)
+#define JIT_IO_END(quiet_) ((void)0)
+#endif
+static uint32_t jit_rd8(uint32_t adr) {
+    JIT_IO_BEGIN();
+    const uint32_t v = bridge_bus_read(s_jit_cpu, adr);
+    JIT_IO_END(jit_io_quiet(adr, 0));
+    return v;
+}
 static uint32_t jit_rd16(uint32_t lo, uint32_t hi) {
     uint16_t v;
-    if (bridge_bus_read_word(s_jit_cpu, lo, hi, &v)) return v;
-    const uint32_t b = bridge_bus_read(s_jit_cpu, lo);
-    return b | (uint32_t)bridge_bus_read(s_jit_cpu, hi) << 8;
+    JIT_IO_BEGIN();
+    uint32_t r;
+    if (bridge_bus_read_word(s_jit_cpu, lo, hi, &v)) r = v;
+    else {
+        const uint32_t b = bridge_bus_read(s_jit_cpu, lo);
+        r = b | (uint32_t)bridge_bus_read(s_jit_cpu, hi) << 8;
+    }
+    JIT_IO_END(jit_io_quiet(lo, 0) && jit_io_quiet(hi, 0));
+    return r;
 }
-static void jit_wr8(uint32_t adr, uint32_t v) { bridge_bus_write(s_jit_cpu, adr, (uint8_t)v); }
+static void jit_wr8(uint32_t adr, uint32_t v) {
+    JIT_IO_BEGIN();
+    bridge_bus_write(s_jit_cpu, adr, (uint8_t)v);
+    JIT_IO_END(jit_io_quiet(adr, 1));
+}
 static void jit_wr16(uint32_t lo, uint32_t hi, uint32_t v) {
-    if (bridge_bus_write_word(s_jit_cpu, lo, hi, (uint16_t)v, false)) return;
-    bridge_bus_write(s_jit_cpu, lo, (uint8_t)v);
-    bridge_bus_write(s_jit_cpu, hi, (uint8_t)(v >> 8));
+    JIT_IO_BEGIN();
+    if (!bridge_bus_write_word(s_jit_cpu, lo, hi, (uint16_t)v, false)) {
+        bridge_bus_write(s_jit_cpu, lo, (uint8_t)v);
+        bridge_bus_write(s_jit_cpu, hi, (uint8_t)(v >> 8));
+    }
+    JIT_IO_END(jit_io_quiet(lo, 1) && jit_io_quiet(hi, 1));
 }
 
 static void jit_wr16r(uint32_t lo, uint32_t hi, uint32_t v) {   /* a read-modify-write's write-back: high byte first */
+    JIT_IO_BEGIN();
     bridge_bus_write(s_jit_cpu, hi, (uint8_t)(v >> 8));
     bridge_bus_write(s_jit_cpu, lo, (uint8_t)v);
+    JIT_IO_END(jit_io_quiet(lo, 1) && jit_io_quiet(hi, 1));
 }
 /* The time left has run out at a step's end (the clock is out). 1: only a
  * refresh line was due; it is charged and s_lean_event is the next event,

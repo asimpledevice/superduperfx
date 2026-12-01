@@ -924,6 +924,10 @@ static int host_main(void) {
                              (unsigned long)g_jit816_stats[0], (unsigned long)g_jit816_stats[1],
                              (unsigned long)g_jit816_stats[2], (unsigned long)g_jit816_stats[3],
                              (unsigned long)g_jit816_stats[4], (unsigned long)g_jit816_stats[5]);
+            { extern uint32_t g_jit816_iokeep[2];
+              n64_platform_log("[jit816-io] register accesses from a block since the last report: event times kept %lu, dropped %lu\n",
+                               (unsigned long)g_jit816_iokeep[0], (unsigned long)g_jit816_iokeep[1]);
+              g_jit816_iokeep[0] = g_jit816_iokeep[1] = 0; }
             { extern uint32_t g_jit816_chained;
               n64_platform_log("[jit816-chain] blocks entered from a block since the last report: %lu\n", (unsigned long)g_jit816_chained);
               { extern uint32_t g_jit816_nochain[7];
