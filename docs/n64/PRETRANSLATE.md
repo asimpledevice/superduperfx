@@ -4,6 +4,15 @@
 recompilation process. Companion: [CPU_REDESIGN.md](CPU_REDESIGN.md).
 Nothing here is built.
 
+**Deferred by owner direction, 2026-12-01.** P0 below was run and answered:
+translated code already runs Super Mario World at the compiled-C build's
+speed in steady state, so this plan can wait; work goes to the console
+translator (CPU_REDESIGN.md). What a pack would still buy is the seconds
+that make many blocks at about 1.9 ms each. An input worth remembering if
+this is picked up: code/data logs from standard debugging emulators
+(bsnes-plus usage maps, BizHawk's Code/Data Logger) carry the instruction
+starts and register widths the cfg files are written by hand to give.
+
 ## 1. What exists
 
 Two ways a game's 65816 code becomes N64 code today.

@@ -3203,7 +3203,10 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
 #endif
     /* (the big loop's steps since the last event was worked out can
      * only have moved it later, except by raising an IRQ) */
-    if (g_snes->inIrq) s_lean_event = 0;
+#ifndef SNESRECOMP_PLANT
+#define SNESRECOMP_PLANT 0
+#endif
+    if (SNESRECOMP_PLANT != 3 && g_snes->inIrq) s_lean_event = 0;   /* (plant 3: a latched IRQ not noticed here) */
     s_interp_bus_timing_active = 1;
     for (;;) {
         const uint32_t bpc = ((uint32_t)BINP_R(k) << 16) | in->pc;

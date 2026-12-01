@@ -704,6 +704,9 @@ void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
   }
 }
 
+#ifndef SNESRECOMP_PLANT   /* a planted error, to see the torture test catch it (n64/tools/jit816_torture.sh, PLANT=n): never in a real build */
+#define SNESRECOMP_PLANT 0
+#endif
 uint8_t snes_readReg_raw(Snes* snes, uint16_t adr) {
   switch(adr) {
     case 0x4210: {
@@ -751,7 +754,7 @@ uint8_t snes_readReg_raw(Snes* snes, uint16_t adr) {
       // The synthetic advance shares the live beam helper, so IRQ and
       // auto-joypad edges remain coherent with the reported counters.
       uint8_t val = (snes->autoJoyTimer > 0);
-      val |= (snes->hPos >= 1024) << 6;
+      val |= (snes->hPos >= (SNESRECOMP_PLANT == 1 ? 1040 : 1024)) << 6;   /* (plant 1: the blank flag 16 dots late) */
       val |= (snes->inVblank || snes->vPos >= 225) << 7;
       return val;
     }

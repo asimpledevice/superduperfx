@@ -3907,6 +3907,9 @@ static inline void ppu_writeData(Ppu* ppu, uint8_t adr, uint8_t val) {
   }
 }
 
+#ifndef SNESRECOMP_PLANT   /* a planted error, to see the torture test catch it (n64/tools/jit816_torture.sh, PLANT=n): never in a real build */
+#define SNESRECOMP_PLANT 0
+#endif
 #ifndef SNESRECOMP_DMA_BULK
 #define SNESRECOMP_DMA_BULK 0
 #endif
@@ -3952,6 +3955,9 @@ void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
     for (; k + 2 <= n; k += 2, a += 2u * (uint32_t)step) {
       const uint16_t p = ppu->vramPointer;
       ppu->vram[p & 0x7fff] = (uint16_t)(DMA_SRC(a) | DMA_SRC(a + (uint32_t)step) << 8);
+#if SNESRECOMP_PLANT == 2   /* (plant 2: one word in 128 of a DMA to VRAM wrong) */
+      if ((p & 0x7f) == 0x55) ppu->vram[p & 0x7fff] ^= 0x0100;
+#endif
       ppu_markVramDirty(ppu, p);
       ppu->vramPointer = (uint16_t)(p + ppu->vramIncrement);
     }
