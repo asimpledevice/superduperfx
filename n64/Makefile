@@ -317,6 +317,10 @@ N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
 # 225, not every half line (SNESRECOMP_BEAM_SPARSE_EVENTS, snes.c); 0 is the reference.
 BEAMSPARSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
+# PORTKEEP=1: a replayed port poll keeps the beam's cached next event
+# (SNESRECOMP_PORT_REPLAY_KEEP_EVENT, interp_bridge.c); 0 is the reference.
+PORTKEEP ?= 0
+N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 # JITCHAIN=1: translated blocks jump to the next block at a forward exit
 # when no event is due (docs/n64/CPU_REDESIGN.md step 1); 0 is the reference.
 JITCHAIN ?= 0

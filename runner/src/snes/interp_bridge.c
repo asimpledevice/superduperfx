@@ -172,6 +172,9 @@ int interp816m_runOpcode(Interp816 *cpu);
 /* 0: the detector never yields a stable wait; the loop is interpreted to the
  * deadline or the IRQ. Slow, and the reference the two above are checked
  * against. */
+#ifndef SNESRECOMP_PORT_REPLAY_KEEP_EVENT   /* (see bridge_wait_replay; 0 is the reference) */
+#define SNESRECOMP_PORT_REPLAY_KEEP_EVENT 0
+#endif
 #ifndef SNESRECOMP_QUIESCENT_YIELD
 #define SNESRECOMP_QUIESCENT_YIELD 1
 #endif
@@ -2604,7 +2607,18 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
              * (bridge_bus_read_slow, snes_readBBus), then the ports. */
             extern int rtl_apu_ports_peek(uint8_t out[4]);   /* common_rtl.c */
             uint8_t now[4];
+#if SNESRECOMP_PORT_REPLAY_KEEP_EVENT
+            /* The walk drops the beam's cached next event, for what an
+             * access may do to it; a sound port's read does nothing to it,
+             * and the walk to now has passed no event while now is before
+             * it. Kept, the step's bridge_beam_after_step has nothing to
+             * work out again (9,300 times a frame in Pitfall's loading). */
+            { const uint64_t beam_ev = s_beam_next_event;
+              bridge_beam_catchup(cpu);
+              if (!g_snes->inIrq && g_master_cycles < beam_ev) s_beam_next_event = beam_ev; }
+#else
             bridge_beam_catchup(cpu);   /* (a read outside RAM and ROM walks the beam to now first) */
+#endif
             bridge_apu_flush(cpu);
             if (!bridge_apu_guest_time_ready() || !rtl_apu_ports_peek(now)) { port_changed = 1; break; }
             for (int p = 0; p < 4; p++)
