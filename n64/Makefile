@@ -322,6 +322,10 @@ N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
 # (SNESRECOMP_PORT_REPLAY_KEEP_EVENT, interp_bridge.c); 0 is the reference.
 PORTKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
+# JITSOFT=1: a refresh line due inside a block is charged there and the
+# block goes on (SNESRECOMP_JIT_SOFT_REFRESH, jit816.inc); 0 is the reference.
+JITSOFT ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_SOFT_REFRESH=$(JITSOFT)
 # JITCHAIN=1: translated blocks jump to the next block at a forward exit
 # when no event is due (docs/n64/CPU_REDESIGN.md step 1); 0 is the reference.
 JITCHAIN ?= 0

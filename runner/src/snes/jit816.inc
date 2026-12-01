@@ -98,7 +98,7 @@ static uint32_t s_jit_rd8, s_jit_rd16;   /* word indexes of the shared read rout
  * move the clock, as DMA does, or the event). */
 #define JR JS8
 static uint32_t s_jit_syncout;           /* word index: the subroutine (clobbers t0-t3) */
-enum { JC_WR8, JC_WR16, JC_WR16R, JC_RD8, JC_RD16, JC_PTR24, JC_N };
+enum { JC_WR8, JC_WR16, JC_WR16R, JC_RD8, JC_RD16, JC_PTR24, JC_SOFT, JC_N };
 static uint32_t s_jit_c[JC_N];           /* word indexes: the C bus functions, with the clock handed over and back */
 /* Stores: a byte to plain WRAM is made here, as bridge_bus_write and
  * cpu_write8 make it when nothing watches stores (s_jit_store_ok, from
@@ -177,6 +177,21 @@ static int32_t s_jit_chain_room;          /* a block may be chained to while few
 uint32_t g_jit816_nochain[7];              /* (N64_JIT_REPORT) not chained: the event, not forward, time due, the cap, no entry, the page, decimal */
 uint32_t g_jit816_chained;                /* (statistics: N64_JIT_REPORT counts them) */
 static inline void jit_chain_clear(void) { memset(s_jit_chain, 0, sizeof s_jit_chain); }
+/* SNESRECOMP_JIT_SOFT_REFRESH=1 (CPU_REDESIGN step 2): a refresh line
+ * falling due inside a block is charged there and the block goes on. The
+ * step's end calls (bltzal) a stub of the block's, which has the clock put
+ * out, asks jit_soft, and either returns into the block with the time left
+ * taken again or leaves as an event. jit_soft does what the lean loop's
+ * settle does when nothing but the line is due, and says no in every other
+ * case, so the settle still does everything else. For the branch-and-link
+ * the time left is kept one less (kJitBias): "<= 0" is then "< 0". */
+#ifndef SNESRECOMP_JIT_SOFT_REFRESH
+#define SNESRECOMP_JIT_SOFT_REFRESH 0
+#endif
+enum { kJitBias = SNESRECOMP_JIT_SOFT_REFRESH ? 1 : 0 };
+static int s_jit_soft_autoq;              /* the lean run's auto_quiescent and SPC threshold, for jit_soft */
+static uint64_t s_jit_soft_thresh;
+uint32_t g_jit816_soft[2];                /* refresh lines charged in a block; times jit_soft said no */
 uint32_t g_jit816_make[2];                /* (N64_JIT_REPORT) ticks making blocks, blocks made or refused with a translation */
 uint32_t g_jit816_stats[8];               /* blocks, instructions translated, runs, instructions run, flushes or collections, refused, blocks dropped by collections, blocks kept */
 /* Words emitted, by what they are for: 0 the instruction's own work, 1 its
@@ -369,6 +384,33 @@ static void jit_wr16r(uint32_t lo, uint32_t hi, uint32_t v) {   /* a read-modify
     bridge_bus_write(s_jit_cpu, hi, (uint8_t)(v >> 8));
     bridge_bus_write(s_jit_cpu, lo, (uint8_t)v);
 }
+/* The time left has run out at a step's end (the clock is out). 1: only a
+ * refresh line was due; it is charged and s_lean_event is the next event,
+ * as the lean loop's settle would have left them. 0: anything else. */
+static uint32_t jit_soft(void) {
+    if (!s_lean_event || g_snes->inIrq || !g_refresh_charged_upto || g_refresh_phase >= 1364u ||
+        g_master_cycles >= s_beam_next_event ||
+        (s_jit_soft_autoq && s_lle_master_deadline && g_master_cycles >= s_lle_master_deadline) ||
+        BRIDGE_APU_FLUSH_DUE(s_jit_soft_thresh)) { g_jit816_soft[1]++; return 0; }
+    snes_refresh_charge_inline(g_master_cycles);
+    g_coprocessor_master_cycles = g_master_cycles;
+    if (!g_refresh_charged_upto || g_refresh_phase >= 1364u) { g_jit816_soft[1]++; return 0; }
+    uint64_t ev = s_beam_next_event;
+    const uint64_t line = g_refresh_charged_upto + (1364u - g_refresh_phase);
+    if (line < ev) ev = line;
+    if (s_jit_soft_autoq && s_lle_master_deadline && s_lle_master_deadline < ev) ev = s_lle_master_deadline;
+    uint64_t spc_at = s_jit_soft_thresh;
+#if SNESRECOMP_LLE_APU_FLUSH_READY
+    if ((uint64_t)(SNESRECOMP_LLE_APU_FLUSH_READY) > spc_at && bridge_apu_guest_time_ready())
+        spc_at = (uint64_t)(SNESRECOMP_LLE_APU_FLUSH_READY);
+#endif
+    const uint64_t spc = s_apu_pending_master >= spc_at ? 0 : g_master_cycles + (spc_at - s_apu_pending_master);
+    if (spc < ev) ev = spc;
+    if (g_master_cycles >= ev) { g_jit816_soft[1]++; return 0; }   /* (due with the charge made: the settle's, which finds it made) */
+    s_lean_event = ev;
+    g_jit816_soft[0]++;
+    return 1;
+}
 static uint32_t jit_ptr24(uint32_t a0, uint32_t a1, uint32_t a2) {   /* [dp]: the 24-bit pointer */
     return jit_rd16(a0, a1) | jit_rd8(a2) << 16;
 }
@@ -378,6 +420,7 @@ enum { FRAME = 192, F_RA2 = 40, F_RA3 = 144, F_T0 = 128, F_T1 = 136, F_RA4 = 152
 static void jit_syncout_body(void) {   /* (t0-t3) */
     { const int lo = jaddr(&s_lean_event); J_LD(JT0, lo, JB); }
     J_DSUBU(JT0, JT0, JR);                 /* the clock now */
+    if (kJitBias) jI(25, JT0, JT0, -kJitBias);
     J_DMFC1(JT1, FMC);
     J_DSUBU(JT2, JT0, JT1);                /* since it was last written */
     J_DMTC1(JT0, FMC);
@@ -392,6 +435,7 @@ static void jit_syncin(void) {         /* (t0, t1) */
     { const int lo = jaddr(&s_lean_event); J_LD(JT0, lo, JB); }
     J_DMFC1(JT1, FMC);
     J_DSUBU(JR, JT0, JT1);
+    if (kJitBias) jI(25, JR, JR, -kJitBias);   /* (daddiu) */
 }
 #if SNESRECOMP_JIT_EVICT
 static void jit_layout_reset(void);
@@ -438,7 +482,7 @@ static void jit816_flush(void) {
     J_JR(JRA);
     J_NOP();
     /* The C bus functions: the clock out before, JR again after. */
-    { void *const fns[JC_N] = { (void *)jit_wr8, (void *)jit_wr16, (void *)jit_wr16r, (void *)jit_rd8, (void *)jit_rd16, (void *)jit_ptr24 };
+    { void *const fns[JC_N] = { (void *)jit_wr8, (void *)jit_wr16, (void *)jit_wr16r, (void *)jit_rd8, (void *)jit_rd16, (void *)jit_ptr24, (void *)jit_soft };
       for (int k = 0; k < JC_N; k++) {
         s_jit_c[k] = s_jit_n;
         J_SD(JRA, F_RA2, JSP);
@@ -665,7 +709,7 @@ static void jit816_flush(void) {
             J_SLTU(JT0, JT4, JT8);
             jbr(4, JT0, JZERO, CH_NO(1));                    /* not forward: a loop head is the lean loop's to judge */
             J_NOP();
-            jbr(6, JR, JZERO, CH_NO(2));                     /* blez: the event is due */
+            if (kJitBias) jbr(1, JR, JZERO, CH_NO(2)); else jbr(6, JR, JZERO, CH_NO(2));   /* the event is due (blez; bltz with the bias) */
             J_NOP();
             { const int lo = jaddr_at(&s_jit_chain_room); J_LW(JT0, lo, JAT); }
             J_SLT(JT0, JS1, JT0);
@@ -1158,7 +1202,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     for (int i = 0; i < n; i++) { ldense[i] = -1; dbus[i] = 0xFFFFFFFFu; }
     int label[kJitMaxInsns + 1], lexit[kJitMaxInsns];
     for (int i = 0; i <= n; i++) label[i] = jlabel();
-    const int lthunk_next = jlabel(), lthunk_to = jlabel();
+    const int lthunk_next = jlabel(), lthunk_to = jlabel(), lsoft = jlabel();
     uint32_t tab[kJitMaxInsns];
     memset(tab, 0, sizeof tab);
     uint32_t at[kJitMaxInsns];
@@ -1231,7 +1275,8 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 jI(25, JR, JR, -(int)fixed);        /* (delay slot, both ways) the branch's 2 cycles */
                 /* not taken */
                 J_ADDIU(JS1, JS1, 1);
-                jbr(6, JR, JZERO, lthunk_next); J_ORI(JT0, JZERO, i);   /* blez: the event */
+                if (kJitBias) jbr(1, JR, JZERO, lthunk_next); else jbr(6, JR, JZERO, lthunk_next);
+                J_ORI(JT0, JZERO, i);   /* the event (blez; bltz with the bias) */
                 { const int lskip = label[i + 1]; jbr(4, JZERO, JZERO, lskip); J_NOP(); }
             }
             /* taken: one more internal cycle (BRA's is in its count) */
@@ -1239,7 +1284,8 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             jI(25, JR, JR, o.op == JO_BR ? -6 : -(int)fixed);   /* (a conditional branch's 2 cycles are taken above) */
             J_ADDIU(JS1, JS1, 1);
             if (tl >= 0) {
-                J_SLT(JT4, JZERO, JR);                    /* time left */
+                if (kJitBias) { J_SLT(JT4, JR, JZERO); J_XORI(JT4, JT4, 1); }   /* time left (with the bias: not below zero) */
+                else J_SLT(JT4, JZERO, JR);
                 if (tl <= i) {
                     /* A loop inside the block. While it makes progress --
                      * A, X or Y differ from the lap before, or something
@@ -1899,7 +1945,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         g_jit816_words[0] += w_step - w_start;
         if (bus) J_DSUBU(JR, JR, JS4); else jI(25, JR, JR, -(int)fixed);   /* (daddiu) */
         J_ADDIU(JS1, JS1, 1);
-        jbr(6, JR, JZERO, ldense[i] >= 0 ? ldense[i] : lthunk_next); J_ORI(JT0, JZERO, i);   /* blez: the event (the delay slot names the instruction) */
+        if (kJitBias && ldense[i] < 0) jbr(1, JR, 16, lsoft);   /* bltzal: the block's soft stub, which comes back here or leaves */
+        else if (kJitBias) jbr(1, JR, JZERO, ldense[i]);
+        else jbr(6, JR, JZERO, ldense[i] >= 0 ? ldense[i] : lthunk_next);   /* blez: the event */
+        J_ORI(JT0, JZERO, i);   /* (the delay slot names the instruction) */
         g_jit816_words[1] += s_jit_n - w_step;
         if (ldense[i] >= 0) { g_jit816_dense[0]++; g_jit816_dense[1] += s_jit_n - w_start; }
         { int k = o.mode;
@@ -1940,6 +1989,16 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     #undef JIT_DBUS
     J_ADDIU(JT5, JZERO, -2);
     jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, n - 1);
+    jbind(lsoft);
+    if (kJitBias) {   /* ra = the step's successor; s2, s3: free between instructions */
+        J_MOVE(JS3, JRA);
+        jjal_code(s_jit_c[JC_SOFT]);
+        J_MOVE(JS2, JT0);
+        jbr(4, JV0, JZERO, lthunk_next);    /* an event: out, with the instruction's index back in t0 */
+        J_MOVE(JT0, JS2);
+        J_JR(JS3);
+        J_NOP();
+    }
     jbind(lthunk_next);
     J_ADDIU(JT5, JZERO, -1);
     jbind(lthunk_to);

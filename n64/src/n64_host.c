@@ -932,6 +932,10 @@ static int host_main(void) {
                                  (unsigned long)g_jit816_nochain[4], (unsigned long)g_jit816_nochain[5], (unsigned long)g_jit816_nochain[6]);
                 memset(g_jit816_nochain, 0, sizeof g_jit816_nochain); }
               g_jit816_chained = 0; }
+            { extern uint32_t g_jit816_soft[2];
+              n64_platform_log("[jit816-soft] refresh lines charged in a block since the last report: %lu; left to the settle %lu\n",
+                               (unsigned long)g_jit816_soft[0], (unsigned long)g_jit816_soft[1]);
+              g_jit816_soft[0] = g_jit816_soft[1] = 0; }
             { extern uint32_t g_jit816_make[2];
               n64_platform_log("[jit816-make] since the last report: %lu blocks made or refused, %lu us in all, %lu us each\n",
                                (unsigned long)g_jit816_make[1], (unsigned long)((uint64_t)g_jit816_make[0] * 64 / 3000),
