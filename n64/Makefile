@@ -313,6 +313,10 @@ JIT816 ?= 0
 ifeq ($(JIT816),1)
 INTERPREGS := 1
 N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
+# BEAMSPARSE=1: the beam's next event is an IRQ latch or the start of line
+# 225, not every half line (SNESRECOMP_BEAM_SPARSE_EVENTS, snes.c); 0 is the reference.
+BEAMSPARSE ?= 0
+N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
 # JITCHAIN=1: translated blocks jump to the next block at a forward exit
 # when no event is due (docs/n64/CPU_REDESIGN.md step 1); 0 is the reference.
 JITCHAIN ?= 0
