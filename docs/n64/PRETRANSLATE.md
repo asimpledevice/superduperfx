@@ -174,6 +174,37 @@ while any game is better with it. Host exports (routines the host calls by
 name) need an entry path that does not assume a C function; list them in
 P0.
 
+### P0 so far (2026-12-01): not yet, and three separate reasons
+
+Seed build of Super Mario World (`auto_vectors`, `tier_down_stubs`,
+`ROMPAGING=1`, `JIT816=1`; the recompiler still finds 358 routines from
+the vectors, about Pitfall's 364), DMABULK=1, ares, frames 900-1560:
+
+| | total | CPU phase |
+|---|---|---|
+| compiled C, `CODECACHE=1` | 46.2 ms | 36.5 |
+| seed build, 192 KB translation buffer | 112.8 ms | 102.4 |
+| seed build, 768 KB (`-DSNESRECOMP_JIT_CODE_KB=768`) | 126.7 ms | 116.3 |
+
+(The two seed builds are within each other's noise: single seconds range
+from 52 to 203 ms.)
+
+1. **The 192 KB buffer thrashes**: 135 collections over the run and still
+   climbing, about 4,000 instructions a frame interpreted by the lean loop
+   because nothing is made for 100,000 steps after a collection that frees
+   little. At 768 KB: 13 collections, almost nothing interpreted, the lean
+   loop 52 -> 12.5 ms a frame. Understood; the frame time did not follow.
+2. **Making a block costs about 1.9 ms** (`[jit816-make]`, added to
+   `N64_JIT_REPORT`): 6,308 blocks in 2,280 frames, 11.8 s, 5.2 ms a frame
+   on average and 22-30 ms a frame in the seconds that make 700 of them.
+   The attract demo never stops reaching new code (about 53,000
+   instructions translated by the end). This is the cost a pack removes.
+3. **Running the blocks is slow**: about 74 ms a frame in translated
+   blocks for some 20,000 instructions, about 3.7 us an instruction, over
+   ten times Joe & Mac 2's. Cause not found yet (a sampling profile of
+   this build is the next step). Until it is, the pack has nothing to
+   stand on for this game.
+
 ## 5. What the cfg files become
 
 Unchanged as inputs. The manifest's node states map across:

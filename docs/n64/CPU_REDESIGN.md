@@ -134,6 +134,18 @@ interrupts inside a run of blocks, or waits. Add:
 *Proved by:* each new case failing when a deliberate error is planted
 (late event test, swapped write order).
 
+*Done so far (2026-12-01):* `jit816_torture.py --io` and
+`TORTURE_IO=1 jit816_torture.sh`: the multiplier and divider, the WRAM
+port, VRAM, CGRAM and OAM through their ports, sound ports, timed reads
+(blank and interrupt flags, the latched counters, pad data), general DMA
+of random shapes, NMI and a line IRQ with handlers that hash the address
+they interrupted, and waits on the blank flag and on the NMI's counter.
+`[ppumem]` is compared as well as WRAM; `REF_FLAGS` compares two
+translator builds. Seed 3: interpreter against translator with DMABULK=1,
+1,312 lines the same. Not done: a planted error for each new case, more
+seeds, register rows the generator does not reach yet (window, colour
+math and mode registers are write-only latches with nothing to read back).
+
 ### Step 1. Blocks chain; C is the exception
 
 - A block's end jumps to the next block's code when it is known (direct
