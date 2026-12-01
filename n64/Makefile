@@ -362,6 +362,11 @@ endif
 # reference (collections that keep what ran).
 JITRING ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_RING=$(JITRING)
+# JITGEN=1 (with JITRING=1): two rings, young and old; a block made again
+# after it was evicted goes to the old one (SNESRECOMP_JIT_RING_GEN).
+# 0: one ring.
+JITGEN ?= 1
+N64_CFLAGS += -DSNESRECOMP_JIT_RING_GEN=$(JITGEN)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
 JITDENSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)

@@ -1050,11 +1050,35 @@ static bool s_jit_collected;
 #ifndef SNESRECOMP_JIT_RING
 #define SNESRECOMP_JIT_RING 0
 #endif
-static uint32_t s_jit_ring_evict, s_jit_ring_end;
-uint32_t g_jit816_ring[2];                /* (statistics) wraps, blocks evicted */
+/* SNESRECOMP_JIT_RING_GEN=1 (with SNESRECOMP_JIT_RING): two rings, so that
+ * code that stays in use is not written over with the rest. A block is
+ * first made in the young ring; one made again -- its address is in the
+ * table of those translated before (s_jit_seen), so it was evicted and is
+ * wanted still -- is made in the old ring. Nothing marks a block as it
+ * runs: being asked for twice is the sign. Code run once (a title
+ * sequence, a loading routine) goes round the young ring and never reaches
+ * the old one, which turns over only as fast as code proves itself wanted.
+ * SNESRECOMP_JIT_RING_YOUNG_PCT: the young ring's share of the buffer.
+ * 0: one ring. */
+#ifndef SNESRECOMP_JIT_RING_GEN
+#define SNESRECOMP_JIT_RING_GEN 1
+#endif
+#ifndef SNESRECOMP_JIT_RING_YOUNG_PCT
+#define SNESRECOMP_JIT_RING_YOUNG_PCT 40
+#endif
+/* A ring: [lo, hi) its words; [lo, top) the blocks placed since its last
+ * wrap, [evict, end) those of before it not yet written over. */
+typedef struct { uint32_t lo, hi, top, evict, end; } JitRing;
+static JitRing s_jit_rings[2];            /* young, old (one ring: the first is the whole buffer) */
+static bool s_jit_take_old;               /* the block being placed was made before (jit816_run) */
+uint32_t g_jit816_ring[5];                /* (statistics) wraps and blocks evicted: young, then old; [4] blocks placed in the old ring */
 static void jit_layout_reset(void) {
     s_jit_top = s_jit_shared_end; s_jit_holding = false; s_jit_collected = false;
-    s_jit_ring_evict = s_jit_ring_end = s_jit_shared_end;
+    const uint32_t lo = s_jit_shared_end, hi = (uint32_t)kJitCodeWords - (uint32_t)kJitBlockRoom;
+    const uint32_t mid = (SNESRECOMP_JIT_RING && SNESRECOMP_JIT_RING_GEN)
+                       ? lo + (uint32_t)((uint64_t)(hi - lo) * SNESRECOMP_JIT_RING_YOUNG_PCT / 100u) : hi;
+    s_jit_rings[0] = (JitRing){ lo, mid, lo, lo, lo };
+    s_jit_rings[1] = (JitRing){ mid, hi, mid, mid, mid };
 }
 /* The place for a block of len words at or after w: past the shared
  * routines' lines if it would lie on them. */
@@ -1137,26 +1161,26 @@ static void jit_collect(void) {
     g_jit816_stats[4]++;
 }
 #if SNESRECOMP_JIT_RING
-static uint32_t jit_take(uint32_t len) {
-    uint32_t w = jit_place(s_jit_top, len);
-    if (w + len > (uint32_t)kJitTileEnd) {
+static uint32_t jit_ring_take(JitRing *r, int which, uint32_t len) {
+    uint32_t w = jit_place(r->top, len);
+    if (w + len > r->hi) {
         /* The end: start again at the beginning. What was placed since the
          * last wrap becomes what is written over next; old blocks not yet
          * reached stay, behind a skip over the words between. */
-        if (s_jit_ring_evict < s_jit_ring_end) {
-            if (s_jit_ring_evict > s_jit_top) s_jit_code[s_jit_top] = s_jit_ring_evict - s_jit_top;
-        } else s_jit_ring_end = s_jit_top;
-        s_jit_ring_evict = s_jit_top = s_jit_shared_end;
-        g_jit816_ring[0]++;
-        w = jit_place(s_jit_top, len);
-        if (w + len > (uint32_t)kJitTileEnd) return 0;            /* (no block is that long) */
+        if (r->evict < r->end) {
+            if (r->evict > r->top) s_jit_code[r->top] = r->evict - r->top;
+        } else r->end = r->top;
+        r->evict = r->top = r->lo;
+        g_jit816_ring[which * 2]++;
+        w = jit_place(r->top, len);
+        if (w + len > r->hi) return 0;                            /* (the ring is shorter than a block: nothing fits) */
     }
     /* Out with what lies in the way. */
-    const uint32_t ev0 = s_jit_ring_evict;
-    while (s_jit_ring_evict < s_jit_ring_end && s_jit_ring_evict < w + len) {
-        const uint32_t b = s_jit_ring_evict;
+    const uint32_t ev0 = r->evict;
+    while (r->evict < r->end && r->evict < w + len) {
+        const uint32_t b = r->evict;
         const uint32_t hdr = s_jit_code[b], blen = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
-        if (!blen) { s_jit_ring_evict = s_jit_ring_end; break; }  /* (not a header: nothing after it can be trusted) */
+        if (!blen) { r->evict = r->end; break; }                  /* (not a header: nothing after it can be trusted) */
         if (n) {
             /* (one at a time: taking an entry out moves others) */
             for (uint32_t v = 0; v < jit_block_keys(b); v++)
@@ -1164,20 +1188,25 @@ static uint32_t jit_take(uint32_t len) {
                     JitEntry *e = jit_find(jit_block_base(b, v) | (s_jit_code[b + blen - n + i] & 0xFFFFu));
                     if (e && e->code >= b && e->code < b + blen) jit_del(e);
                 }
-            g_jit816_stats[6]++; g_jit816_ring[1]++;
+            g_jit816_stats[6]++; g_jit816_ring[which * 2 + 1]++;
         }
-        s_jit_ring_evict = b + blen;
+        r->evict = b + blen;
     }
 #if SNESRECOMP_JIT_CHAIN
-    if (s_jit_ring_evict != ev0) {                               /* the chain slots of what left */
-        const uint32_t lo = (uint32_t)(uintptr_t)&s_jit_code[ev0], hi = (uint32_t)(uintptr_t)&s_jit_code[s_jit_ring_evict];
+    if (r->evict != ev0) {                                       /* the chain slots of what left */
+        const uint32_t lo = (uint32_t)(uintptr_t)&s_jit_code[ev0], hi = (uint32_t)(uintptr_t)&s_jit_code[r->evict];
         for (unsigned k = 0; k < kJitChain; k++)
             if (s_jit_chain[k].code >= lo && s_jit_chain[k].code < hi) s_jit_chain[k].key = 0;
     }
 #endif
-    if (w != s_jit_top) s_jit_code[s_jit_top] = w - s_jit_top;
-    s_jit_top = w + len;
+    if (w != r->top) s_jit_code[r->top] = w - r->top;
+    r->top = w + len;
     return w;
+}
+static uint32_t jit_take(uint32_t len) {
+    const int old = SNESRECOMP_JIT_RING_GEN && s_jit_take_old;
+    if (old) g_jit816_ring[4]++;
+    return jit_ring_take(&s_jit_rings[old], old, len);
 }
 #else
 /* The place for the block of len words just made, or 0: none for now. */
@@ -1212,7 +1241,11 @@ void jit816_fpr_census(uint32_t from[32], uint32_t to[32], uint32_t *words, uint
     memset(from, 0, 32 * sizeof from[0]); memset(to, 0, 32 * sizeof to[0]);
     *words = *insns = 0;
 #if SNESRECOMP_JIT_EVICT
-    for (uint32_t w = s_jit_shared_end; w < s_jit_top; ) {
+    for (int part = 0; part < (SNESRECOMP_JIT_RING ? 4 : 1); part++) {
+    const JitRing *const r = &s_jit_rings[part >> 1];
+    const uint32_t w0 = !SNESRECOMP_JIT_RING ? s_jit_shared_end : (part & 1) ? r->evict : r->lo;
+    const uint32_t w1 = !SNESRECOMP_JIT_RING ? s_jit_top : (part & 1) ? r->end : r->top;
+    for (uint32_t w = w0; w < w1; ) {
         const uint32_t hdr = s_jit_code[w], len = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
         if (!len) break;
         if (n) {
@@ -1226,6 +1259,7 @@ void jit816_fpr_census(uint32_t from[32], uint32_t to[32], uint32_t *words, uint
             }
         }
         w += len;
+    }
     }
 #endif
 }
@@ -2571,6 +2605,8 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         uint32_t *seen = &s_jit_seen[(pc24 ^ (pc24 >> 9) ^ mx << 7) & (kJitSeen - 1)];
         if (*seen == (key ^ 0x40000000u)) return 0;   /* nothing translatable starts here */
         if (*seen != key && *seen != (key ^ 0x20000000u)) { *seen = key; return 0; }
+        const bool seen_before = *seen == (key ^ 0x20000000u);   /* made before, and no longer there: evicted while wanted */
+        (void)seen_before;
 #if SNESRECOMP_JIT_EVICT
         if (s_jit_running) { g_jit816_nested++; return 0; }
         if (s_jit_holding) {                                             /* the buffer is full of code that runs */
@@ -2586,6 +2622,7 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
             return 0;
         }
         const uint32_t len = s_jit_n - kJitTileEnd;
+        s_jit_take_old = seen_before;
         uint32_t start; JIT_PART(1, start = jit_take(len));
         if (!start) return 0;                                            /* (still known as seen: made when there is room) */
         JIT_PART(2, {
