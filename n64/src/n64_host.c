@@ -964,6 +964,9 @@ static int host_main(void) {
                                  (unsigned long)((uint64_t)g_jit816_make_part[0] * 64 / 3000), (unsigned long)((uint64_t)g_jit816_make_part[1] * 64 / 3000),
                                  (unsigned long)((uint64_t)g_jit816_make_part[2] * 64 / 3000), (unsigned long)((uint64_t)g_jit816_make_part[3] * 64 / 3000));
                 g_jit816_make_part[0] = g_jit816_make_part[1] = g_jit816_make_part[2] = g_jit816_make_part[3] = 0; }
+              { extern uint32_t g_jit816_room_max;
+                n64_platform_log("[jit816-make] longest single search for room since the last report: %lu us\n", (unsigned long)((uint64_t)g_jit816_room_max * 64 / 3000));
+                g_jit816_room_max = 0; }
               g_jit816_make[0] = g_jit816_make[1] = 0; }
             { extern uint32_t g_jit816_ring[4];
               n64_platform_log("[jit816-ring] wraps %lu, blocks evicted %lu, stepped over %lu, found full %lu (in all)\n", (unsigned long)g_jit816_ring[0],

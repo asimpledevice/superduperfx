@@ -208,10 +208,12 @@ enum { kJitBias = SNESRECOMP_JIT_SOFT_REFRESH ? 1 : 0 };
 static int s_jit_soft_autoq;              /* the lean run's auto_quiescent and SPC threshold, for jit_soft */
 static uint64_t s_jit_soft_thresh;
 uint32_t g_jit816_soft[2];                /* refresh lines charged in a block; times jit_soft said no */
+uint32_t g_jit816_room_max;               /* (N64_JIT_REPORT) the longest single search for room, ticks (a collection, or the ring's hand going round) */
 uint32_t g_jit816_make_part[4];           /* (N64_JIT_REPORT) of those ticks: translating, finding room (collections), copy and entries, cache writes */
 #ifdef N64_JIT_REPORT
 #define JIT_PART(i_, stmt_) do { uint32_t a_, b_; __asm__ volatile("mfc0 %0, $9" : "=r"(a_)); stmt_; \
-        __asm__ volatile("mfc0 %0, $9" : "=r"(b_)); g_jit816_make_part[i_] += b_ - a_; } while (0)
+        __asm__ volatile("mfc0 %0, $9" : "=r"(b_)); g_jit816_make_part[i_] += b_ - a_; \
+        if ((i_) == 1 && b_ - a_ > g_jit816_room_max) g_jit816_room_max = b_ - a_; } while (0)
 #else
 #define JIT_PART(i_, stmt_) do { stmt_; } while (0)
 #endif
@@ -1069,10 +1071,13 @@ static bool s_jit_collected;
 #define SNESRECOMP_JIT_RING 0
 #endif
 static uint32_t s_jit_ring_evict, s_jit_ring_end;
+static uint32_t s_jit_ring_wrap_at;       /* g_interp_bridge_steps when the hand last started round */
+static bool s_jit_ring_wrapped;
 uint32_t g_jit816_ring[4];                /* (statistics) wraps, blocks evicted, blocks stepped over (they had run), times the buffer was found full of code in use */
 static void jit_layout_reset(void) {
     s_jit_top = s_jit_shared_end; s_jit_holding = false; s_jit_collected = false;
     s_jit_ring_evict = s_jit_ring_end = s_jit_shared_end;
+    s_jit_ring_wrapped = false;
 }
 /* The place for a block of len words at or after w: past the shared
  * routines' lines if it would lie on them. */
@@ -1195,6 +1200,17 @@ static uint32_t jit_take(uint32_t len) {
              * code in use, so nothing is made for a while and what does not
              * fit is interpreted (as the reference does). */
             if (++wraps > 1) { w = 0; break; }
+            /* Nor may the hand go round faster than use can show: a mark
+             * taken down says "has not run since the last pass" only if
+             * there was time to run in between. A second trip within
+             * kJitHoldSteps of the last one's start is the same finding --
+             * the buffer is turning over as fast as it is filled -- with
+             * the same answer. (Measured without this, Joe & Mac 2 past
+             * frame 3,000 at 192 KB: the hand went round 1.5 times a frame,
+             * so code run once a frame lost its mark and then its place
+             * between two runs: 219 blocks made a frame.) */
+            if (s_jit_ring_wrapped && (uint32_t)g_interp_bridge_steps - s_jit_ring_wrap_at < (uint32_t)kJitHoldSteps) { w = 0; break; }
+            s_jit_ring_wrapped = true; s_jit_ring_wrap_at = (uint32_t)g_interp_bridge_steps;
             if (s_jit_ring_evict < s_jit_ring_end) {
                 if (s_jit_ring_evict > s_jit_top) s_jit_code[s_jit_top] = s_jit_ring_evict - s_jit_top;
             } else s_jit_ring_end = s_jit_top;
