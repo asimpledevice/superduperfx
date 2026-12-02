@@ -610,14 +610,22 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
 #endif
             J_ANDI(JT6, JT8, kJitChain - 1); J_SLL(JT6, JT6, 4);
             { const int lo = jaddr_at(s_jit_chain); J_ADDU(JAT, JAT, JT6);
-              J_LW(JT6, lo, JAT); J_LW(JT9, lo + 4, JAT); J_LW(JT7, lo + 8, JAT); J_LW(JT0, lo + 12, JAT); }
+              J_LW(JT6, lo, JAT); J_LW(JT9, lo + 4, JAT); J_LW(JT7, lo + 8, JAT); J_LW(JT0, lo + 12, JAT);
             { const int lhit = jlabel();
               jbr(4, JT6, JT3, lhit);                         /* beq: a block the lean loop has entered at this key */
               J_OR(JT6, JT2, JT8);
-              { const int lo = jaddr_at(&s_jit_chain_want); J_SW(JT3, lo, JAT); }   /* not there: jit816_run is to put it there */
+              { const int lo2 = jaddr_at(&s_jit_chain_want); J_SW(JT3, lo2, JAT); }   /* not there: jit816_run is to put it there */
               jbr(4, JZERO, JZERO, CH_NO(4));
               J_NOP();
-              jbind(lhit); }
+              jbind(lhit);
+#if SNESRECOMP_JIT_RING
+              /* The slot's use mark (the upper half of its last word; jit_chain_harvest): the
+               * block is being run from here, where no C function sees it. One store, to the
+               * line just read; s7 holds a constant whose lower half is not 0 (else two). */
+              if (s_jit_base & 0xffffu) J_SH(JS7, lo + 12, JAT);
+              else { J_ORI(JT6, JZERO, 1); J_SH(JT6, lo + 12, JAT); J_OR(JT6, JT2, JT8); }
+#endif
+            } }
             J_SRL(JT6, JT6, kCpuFastMapPageShift); J_SLL(JT6, JT6, 2);
             { const int lo = jaddr_at(g_cpu_fast_read_page); J_ADDU(JAT, JAT, JT6); J_LW(JT6, lo, JAT); }
             jbr(5, JT6, JT7, CH_NO(5));                      /* the page is not where the block was made from */
@@ -1036,9 +1044,19 @@ static bool s_jit_collected;
  * and whatever lies where a block is about to be written -- the oldest code
  * there is -- leaves first, entries and chain slots with it. Nothing is
  * moved, nothing but the new block is written to the caches, and a block's
- * making costs what it evicts and no more; a block evicted while still in
- * use is made again when it is next reached (its address stays known as
- * translated, so at once). 0 is the reference: the collections of
+ * making costs what it evicts and no more. A block that has run since the
+ * hand last passed it is stepped over, staying where it is (a second
+ * chance: its marks are taken down as it is passed), so code in use is not
+ * written over; the marks are kJitUsed in a block's entries, set by
+ * jit816_run when C enters a block and, for a block entered from another,
+ * by one store in the chained exit to the chain slot it has just read
+ * (jit_chain_harvest moves those to the entries). When the hand goes all
+ * the way round and everything had run, the buffer is full of code in use:
+ * nothing is made for kJitHoldSteps and what does not fit is interpreted.
+ * (Without the marks -- the first form of this, measured in Joe & Mac 2
+ * past frame 3,000 with 192 KB -- a scene whose code is larger than the
+ * buffer has its code written over and made again every frame: 127 blocks
+ * a frame, 100 ms where the reference took 52.) 0 is the reference: the collections of
  * jit_collect, which keep what ran and move it together -- every block
  * read, the survivors copied and the whole buffer written to the caches at
  * one time (about 7 ms at 192 KB), and when that frees too little nothing
@@ -1051,7 +1069,7 @@ static bool s_jit_collected;
 #define SNESRECOMP_JIT_RING 0
 #endif
 static uint32_t s_jit_ring_evict, s_jit_ring_end;
-uint32_t g_jit816_ring[2];                /* (statistics) wraps, blocks evicted */
+uint32_t g_jit816_ring[4];                /* (statistics) wraps, blocks evicted, blocks stepped over (they had run), times the buffer was found full of code in use */
 static void jit_layout_reset(void) {
     s_jit_top = s_jit_shared_end; s_jit_holding = false; s_jit_collected = false;
     s_jit_ring_evict = s_jit_ring_end = s_jit_shared_end;
@@ -1137,44 +1155,92 @@ static void jit_collect(void) {
     g_jit816_stats[4]++;
 }
 #if SNESRECOMP_JIT_RING
-static uint32_t jit_take(uint32_t len) {
-    uint32_t w = jit_place(s_jit_top, len);
-    if (w + len > (uint32_t)kJitTileEnd) {
-        /* The end: start again at the beginning. What was placed since the
-         * last wrap becomes what is written over next; old blocks not yet
-         * reached stay, behind a skip over the words between. */
-        if (s_jit_ring_evict < s_jit_ring_end) {
-            if (s_jit_ring_evict > s_jit_top) s_jit_code[s_jit_top] = s_jit_ring_evict - s_jit_top;
-        } else s_jit_ring_end = s_jit_top;
-        s_jit_ring_evict = s_jit_top = s_jit_shared_end;
-        g_jit816_ring[0]++;
-        w = jit_place(s_jit_top, len);
-        if (w + len > (uint32_t)kJitTileEnd) return 0;            /* (no block is that long) */
-    }
-    /* Out with what lies in the way. */
-    const uint32_t ev0 = s_jit_ring_evict;
-    while (s_jit_ring_evict < s_jit_ring_end && s_jit_ring_evict < w + len) {
-        const uint32_t b = s_jit_ring_evict;
-        const uint32_t hdr = s_jit_code[b], blen = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
-        if (!blen) { s_jit_ring_evict = s_jit_ring_end; break; }  /* (not a header: nothing after it can be trusted) */
-        if (n) {
-            /* (one at a time: taking an entry out moves others) */
-            for (uint32_t v = 0; v < jit_block_keys(b); v++)
-                for (uint32_t i = 0; i < n; i++) {
-                    JitEntry *e = jit_find(jit_block_base(b, v) | (s_jit_code[b + blen - n + i] & 0xFFFFu));
-                    if (e && e->code >= b && e->code < b + blen) jit_del(e);
-                }
-            g_jit816_stats[6]++; g_jit816_ring[1]++;
-        }
-        s_jit_ring_evict = b + blen;
-    }
+/* The use marks the chained exit leaves in the chain table's slots, moved to
+ * the entries they stand for (kJitUsed, where jit816_run puts its own). */
+static void jit_chain_harvest(void) {
 #if SNESRECOMP_JIT_CHAIN
-    if (s_jit_ring_evict != ev0) {                               /* the chain slots of what left */
-        const uint32_t lo = (uint32_t)(uintptr_t)&s_jit_code[ev0], hi = (uint32_t)(uintptr_t)&s_jit_code[s_jit_ring_evict];
+    for (unsigned k = 0; k < kJitChain; k++) {
+        JitChain *const c = &s_jit_chain[k];
+        if (!(c->arith >> 16)) continue;
+        c->arith &= 0xffffu;
+        if (!c->key) continue;
+        JitEntry *const e = jit_find(c->key);
+        if (e && (uint32_t)(uintptr_t)&s_jit_code[e->code] == c->code) e->n |= kJitUsed;
+    }
+#endif
+}
+/* Has the block at b run since the hand last passed it? Its marks are taken
+ * down either way (a second chance, not a pardon). */
+static bool jit_ring_ran(uint32_t b, uint32_t blen, uint32_t n) {
+    bool used = false;
+    for (uint32_t v = 0; v < jit_block_keys(b); v++)
+        for (uint32_t i = 0; i < n; i++) {
+            JitEntry *e = jit_find(jit_block_base(b, v) | (s_jit_code[b + blen - n + i] & 0xFFFFu));
+            if (e && e->code >= b && e->code < b + blen && (e->n & kJitUsed)) { used = true; e->n &= ~(uint32_t)kJitUsed; }
+        }
+    return used;
+}
+static uint32_t jit_take(uint32_t len) {
+    bool harvested = false;
+    uint32_t ev0 = s_jit_ring_evict, ev_lo = 0xFFFFFFFFu, ev_hi = 0;   /* (the span blocks left from, for the chain slots) */
+    uint32_t w = 0;
+    for (int wraps = 0;;) {
+        w = jit_place(s_jit_top, len);
+        if (w + len > (uint32_t)kJitTileEnd) {
+            /* The end: start again at the beginning. What was placed (or
+             * kept) since the last wrap becomes what the hand reaches next;
+             * old blocks not yet reached stay, behind a skip over the words
+             * between. A second wrap in one call: the hand has been all the
+             * way round and everything had run -- the buffer is full of
+             * code in use, so nothing is made for a while and what does not
+             * fit is interpreted (as the reference does). */
+            if (++wraps > 1) { w = 0; break; }
+            if (s_jit_ring_evict < s_jit_ring_end) {
+                if (s_jit_ring_evict > s_jit_top) s_jit_code[s_jit_top] = s_jit_ring_evict - s_jit_top;
+            } else s_jit_ring_end = s_jit_top;
+            s_jit_ring_evict = s_jit_top = s_jit_shared_end;
+            g_jit816_ring[0]++;
+            continue;
+        }
+        /* What lies in the way: a block that ran stays where it is, and
+         * placing goes on after it; one that did not leaves. */
+        bool kept = false;
+        while (s_jit_ring_evict < s_jit_ring_end && s_jit_ring_evict < w + len) {
+            const uint32_t b = s_jit_ring_evict;
+            const uint32_t hdr = s_jit_code[b], blen = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
+            if (!blen) { s_jit_ring_evict = s_jit_ring_end; break; }  /* (not a header: nothing after it can be trusted) */
+            if (n) {
+                if (!harvested) { jit_chain_harvest(); harvested = true; }
+                if (jit_ring_ran(b, blen, n)) {
+                    if (b > s_jit_top) s_jit_code[s_jit_top] = b - s_jit_top;
+                    s_jit_top = s_jit_ring_evict = b + blen;
+                    g_jit816_ring[2]++;
+                    kept = true;
+                    break;
+                }
+                /* (one at a time: taking an entry out moves others) */
+                for (uint32_t v = 0; v < jit_block_keys(b); v++)
+                    for (uint32_t i = 0; i < n; i++) {
+                        JitEntry *e = jit_find(jit_block_base(b, v) | (s_jit_code[b + blen - n + i] & 0xFFFFu));
+                        if (e && e->code >= b && e->code < b + blen) jit_del(e);
+                    }
+                g_jit816_stats[6]++; g_jit816_ring[1]++;
+                if (b < ev_lo) ev_lo = b;
+                if (b + blen > ev_hi) ev_hi = b + blen;
+            }
+            s_jit_ring_evict = b + blen;
+        }
+        if (!kept) break;
+    }
+    (void)ev0;
+#if SNESRECOMP_JIT_CHAIN
+    if (ev_hi) {                                                 /* the chain slots of what left */
+        const uint32_t lo = (uint32_t)(uintptr_t)&s_jit_code[ev_lo], hi = (uint32_t)(uintptr_t)&s_jit_code[ev_hi];
         for (unsigned k = 0; k < kJitChain; k++)
             if (s_jit_chain[k].code >= lo && s_jit_chain[k].code < hi) s_jit_chain[k].key = 0;
     }
 #endif
+    if (!w) { s_jit_hold = (uint32_t)g_interp_bridge_steps; s_jit_holding = true; g_jit816_ring[3]++; return 0; }
     if (w != s_jit_top) s_jit_code[s_jit_top] = w - s_jit_top;
     s_jit_top = w + len;
     return w;
