@@ -915,7 +915,8 @@ static int host_main(void) {
                 if (g_jit816_cls_n[k]) o += snprintf(b + o, sizeof b - (size_t)o, " %d:%lu/%lu", k, (unsigned long)g_jit816_cls_n[k], (unsigned long)g_jit816_cls_w[k]);
               n64_platform_log("[jit816-census] kind:instructions/words%s\n", b);
               { extern uint32_t g_jit816_dense[2];
-                n64_platform_log("[jit816-dense] instructions %lu, words %lu\n", (unsigned long)g_jit816_dense[0], (unsigned long)g_jit816_dense[1]); } }
+                n64_platform_log("[jit816-dense] instructions %lu, words %lu\n", (unsigned long)g_jit816_dense[0], (unsigned long)g_jit816_dense[1]);
+                { extern uint32_t g_jit816_bothctx; n64_platform_log("[jit816-bothctx] blocks good for both contexts, made once: %lu\n", (unsigned long)g_jit816_bothctx); } } }
             { extern uint32_t g_jit816_words[6];
               n64_platform_log("[jit816-words] work %lu, step end %lu, exit stubs %lu, branches %lu, transfers %lu, tails %lu (all translations so far)\n",
                                (unsigned long)g_jit816_words[0], (unsigned long)g_jit816_words[1], (unsigned long)g_jit816_words[2],
