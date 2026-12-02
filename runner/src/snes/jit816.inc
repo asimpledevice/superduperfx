@@ -56,12 +56,17 @@ extern const uint8_t cyclesPerOpcode[256];   /* interp816.c */
 #define SNESRECOMP_JIT_EVICT 1
 #endif
 /* The code buffer's size (KB), the last 12 of them the room a block is made
- * in. 192 with collections runs the three test games as 384 did with
- * flushes (docs/n64/TODO.md); a game whose running code is larger
- * interprets what does not fit. The table of entries (one a translated
- * instruction, 16 bytes) follows the size. */
+ * in. A game whose running code is larger interprets what does not fit.
+ * The table of entries (one a translated instruction, 16 bytes) follows
+ * the size. 384 by owner decision, 2026-12-01: 192 held the three test
+ * games' timed windows, but Joe & Mac 2 past frame 3,000 runs more code
+ * than that -- a collection every few frames, each freeing little, and
+ * 600 instructions a frame interpreted; with 384, per frame over frames
+ * 3,060-4,380 (report build): 54.4 -> 42.1 ms, finding room 0.90 -> 0.08,
+ * 613 -> 87 instructions interpreted. (768 with 32,768 entries hung before
+ * the first frame on an earlier day; not looked into.) */
 #ifndef SNESRECOMP_JIT_CODE_KB
-#define SNESRECOMP_JIT_CODE_KB (SNESRECOMP_JIT_EVICT ? 192 : 384)
+#define SNESRECOMP_JIT_CODE_KB 384
 #endif
 /* The entry table (one entry a translated instruction; a power of two).
  * SNESRECOMP_JIT_HASH_MUL=1 (the default): a multiplicative hash. The old
