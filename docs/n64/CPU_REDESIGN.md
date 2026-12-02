@@ -681,6 +681,77 @@ report (an ARM dynamic recompiler), the apple-one-jit project (6502 to
 AArch64), and A. Kelley's account of statically recompiling NES games
 through LLVM, which concludes for a dynamic approach.
 
+### Steps 3 and 4 and block-making: what was built (2026-12-01 and 02)
+
+All on by default by owner decision, 2026-12-02; 0 selects each reference.
+
+- **Step 3, `JITDENSE`: direct forms.** In the dense context (D = 0, a
+  data bank that shows WRAM's first 8 KB, plain stores) loads, stores and
+  read operations at a WRAM address known when the block is made go to
+  the host address; so do read-modify-write instructions, the same with
+  an 8-bit index, pushes and pulls (S tested as the instruction runs, the
+  general form out of line), and the pointer of `(dp)`, `(dp),Y`,
+  `(dp,X)`, `[dp]`, `[dp],Y`. Dense blocks chain. A block with no dense
+  form is entered under both contexts and made once. Still general:
+  16-bit indexed, `(sr,S),Y`, 16-bit register accesses.
+- **Step 3, `JITREG`: registers.** A byte access to a hardware register
+  from a block goes through register-only bus functions (no page lookup,
+  no ROM or stable-memory classification, no decode in `cpu_read8` /
+  `cpu_write8`). Decided where the access arrives in C, so computed
+  addresses are covered; the in-block page test for fixed registers is
+  left to step 6.
+- **Step 4, `JITNZ`: the lazy N/Z value in a general register** (a3)
+  inside a block. The count that chose it (`[jit816-fpr]`): 1,446 of
+  about 3,000 moves between FPU and general registers in the blocks Joe &
+  Mac 2 keeps. Carry and the rest wait for a free register (the
+  instruction count's goes with 1b). Dead flag work goes with 1b too.
+- **Block-making, `JITRING`: the code buffer as a ring with a second
+  chance.** Nothing is moved; only the new block is written to the
+  caches. A block that ran since the hand last passed is stepped over
+  (marks from `jit816_run`, and from one store in the chained exit); the
+  hand may not go round within `kJitHoldSteps` of its last start, and
+  when it would, or finds everything in use, nothing is made for a while.
+  Two forms before this were measured and wrong, and are in the history:
+  eviction by age alone (127 blocks made a frame where collections made
+  1.2) and marks without the rate limit (219). Two generations, promoted
+  by being asked for twice, made it worse and was dropped.
+
+Joe & Mac 2, frames 3,060-3,900, report builds, per frame, and the longest
+single search for room in a 60-frame interval:
+
+| | frame | made | finding room | interpreted | longest |
+|---|---|---|---|---|---|
+| collections, 192 KB | 52.6 ms | 1.2 | 0.96 ms | 589 | 18.7 ms |
+| ring, 192 KB | 52.9 | 0.5 | 0.64 | 519 | 4.6 |
+| collections, 384 KB | 40.5 | 0.5 | 0.08 | 88 | 34.3 |
+| ring, 384 KB | 40.4 | 0.4 | 0.09 | 88 | 4.2 |
+
+Plain builds on the layout trained with all four on (seed 6; Super Mario
+World, Pitfall play and Pitfall loading traces, Joe & Mac 2 held out), ms
+a frame; "before" is the defaults and layout of 2026-12-01:
+
+| | before | off, new layout | on, new layout |
+|---|---|---|---|
+| Super Mario World | 45.88 | 46.14 | 46.03 |
+| Joe & Mac 2 (1300-2620) | 31.77 | 32.41 | 31.67 |
+| Joe & Mac 2 late (3060-3900) | not measured | 38.29 | 36.75 |
+| Pitfall play (840-1680) | 32.39 | 32.50 | 31.95 |
+| Pitfall later play (2160-4000) | 42.40 | 42.62 | 42.01 |
+| Pitfall loading (660, 720) | 225, 224 | 228, 227 | 228, 226 |
+| Pitfall loading (1860, 1920) | 220, 259 | 222, 265 | 223, 265 |
+
+Loading is about 1.5% slower than before, from the layout (the options
+make no difference to it); accepted as immaterial at 200 ms a frame.
+**Joe & Mac 2 has a second timing window, frames 3,060-3,900**: the scene
+past the first window where the code no longer fitted 192 KB, never timed
+before 2026-12-01.
+
+Exact with all four on: torture `--io` seeds 3 and 7 (also with a 64 KB
+buffer, 3,552 trips round in one run); Joe & Mac 2, Super Mario World and
+Pitfall states, S-DSP marks and video memory against the earlier defaults
+(also Joe & Mac 2 and Pitfall with 96 KB). Report builds count each dense
+form: the torture ROM reaches all of them.
+
 ### The code buffer: owner notes (2026-12-01)
 
 - **384 KB now** (default). 192 KB held the timed windows, but Joe & Mac 2

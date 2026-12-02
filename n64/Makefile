@@ -345,12 +345,14 @@ N64_CFLAGS += -DSNESRECOMP_JIT_IO_KEEP_EVENT=$(JITIOKEEP)
 # JITNZ=1: the lazy N/Z value in a general register inside a block
 # (SNESRECOMP_JIT_NZ_REG, jit816.inc; docs/n64/CPU_REDESIGN.md step 4).
 # 0 is the reference.
-JITNZ ?= 0
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITNZ ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_NZ_REG=$(JITNZ)
 # JITREG=1: byte accesses to hardware registers from translated blocks go
 # through register-only bus functions (SNESRECOMP_JIT_REG_DIRECT,
 # interp_bridge.c; docs/n64/CPU_REDESIGN.md step 3). 0 is the reference.
-JITREG ?= 0
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITREG ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_REG_DIRECT=$(JITREG)
 # JITKB=n: the JIT's code buffer in KB (SNESRECOMP_JIT_CODE_KB; the default
 # is jit816.inc's). A small one makes a test fill it many times.
@@ -360,10 +362,12 @@ endif
 # JITRING=1: the JIT's code buffer as a ring -- the oldest code is written
 # over, nothing is moved (SNESRECOMP_JIT_RING, jit816.inc). 0 is the
 # reference (collections that keep what ran).
-JITRING ?= 0
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITRING ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_RING=$(JITRING)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
-JITDENSE ?= 0
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITDENSE ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
 # With the JIT, both exact and faster on all three test games: the wait
 # detector behind its one-word filter, and the SPC caught up once a field
