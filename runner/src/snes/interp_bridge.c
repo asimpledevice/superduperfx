@@ -524,6 +524,21 @@ static inline void bridge_beam_catchup(const CpuState *cpu) {
     (void)cpu;
 #endif
 }
+/* SNESRECOMP_PORT_READ_NO_WALK=1: reads of the sound ports do not walk the
+ * beam to now first (bridge_bus_read_slow_body, bridge_wait_replay); 0 is
+ * the reference. bridge_beam_event_ahead: the beam's next event is known
+ * and still to come, and no IRQ is latched -- nothing the walk would do
+ * before it can be seen by anything but the beam's own registers. */
+#ifndef SNESRECOMP_PORT_READ_NO_WALK
+#define SNESRECOMP_PORT_READ_NO_WALK 0
+#endif
+static inline int bridge_beam_event_ahead(void) {
+#if SNESRECOMP_LAZY_BEAM
+    return g_snes && s_beam_next_event && !g_snes->inIrq && g_master_cycles < s_beam_next_event;
+#else
+    return 0;
+#endif
+}
 SDFX_HOT_INLINE void bridge_beam_after_step(const CpuState *cpu) {
     if (!g_snes) return;
 #if SNESRECOMP_LAZY_BEAM
@@ -595,9 +610,16 @@ static inline __attribute__((always_inline)) uint8_t bridge_bus_read_slow_body(C
     s_jr_slow = 1;
 #endif
     uint8_t value;
-    bridge_beam_catchup(cpu);
     int stable_rom = 0;
     const int is_port = known ? known == 2 : bridge_is_apu_port(adr);
+    /* A sound port's read does not look at the beam, and the walk to now
+     * passes no event while now is before the cached next one: with
+     * SNESRECOMP_PORT_READ_NO_WALK the walk is left to whoever next needs
+     * the beam (another register, or bridge_beam_after_step when the event
+     * is due). The lean loop's own event time is still dropped, so a
+     * translated block leaves after the read as before. */
+    if (SNESRECOMP_PORT_READ_NO_WALK && is_port && bridge_beam_event_ahead()) BRIDGE_LEAN_EVENT_RESET();
+    else bridge_beam_catchup(cpu);
 #if SNESRECOMP_INTERP_FUSED_ROM_READ
     if (!known)
     /* A ROM fetch used to decode the same mapping twice: once to establish
@@ -2656,6 +2678,7 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
              * and the walk to now has passed no event while now is before
              * it. Kept, the step's bridge_beam_after_step has nothing to
              * work out again (9,300 times a frame in Pitfall's loading). */
+            if (!(SNESRECOMP_PORT_READ_NO_WALK && bridge_beam_event_ahead()))   /* (not walked at all: see SNESRECOMP_PORT_READ_NO_WALK) */
             { const uint64_t beam_ev = s_beam_next_event;
               bridge_beam_catchup(cpu);
               if (!g_snes->inIrq && g_master_cycles < beam_ev) s_beam_next_event = beam_ev; }
