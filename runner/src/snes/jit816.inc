@@ -1078,7 +1078,7 @@ static bool s_jit_collected;
 static uint32_t s_jit_ring_evict, s_jit_ring_end;
 static uint32_t s_jit_ring_wrap_at;       /* g_interp_bridge_steps when the hand last started round */
 static bool s_jit_ring_wrapped;
-uint32_t g_jit816_ring[4];                /* (statistics) wraps, blocks evicted, blocks stepped over (they had run), times the buffer was found full of code in use */
+uint32_t g_jit816_ring[5];                /* (statistics) wraps, blocks evicted, blocks stepped over (they had run), times the buffer was found full of code in use, times a block waited for the hand (jit_ring_ready) */
 static void jit_layout_reset(void) {
     s_jit_top = s_jit_shared_end; s_jit_holding = false; s_jit_collected = false;
     s_jit_ring_evict = s_jit_ring_end = s_jit_shared_end;
@@ -1190,10 +1190,19 @@ static bool jit_ring_ran(uint32_t b, uint32_t blen, uint32_t n) {
         }
     return used;
 }
-static uint32_t jit_take(uint32_t len) {
+/* Room for a block of len words where the hand stands: what lies in the way
+ * and did not run leaves, what ran is stepped over. 1: *wout is the place
+ * (nothing is written there yet); 0: the buffer is full of code in use, or
+ * turning over too fast -- nothing is to be made for a while; -1: budget
+ * blocks were looked at and there is no room yet -- the hand stays where it
+ * got to, for the next call (budget 0: no limit). */
+enum { kJitRingAhead = 768,      /* words cleared before a block is translated (jit_ring_ready); a block is seldom longer */
+       kJitRingBudget = 48 };    /* blocks the hand may look at in one such call */
+static int jit_ring_clear(uint32_t len, int budget, uint32_t *wout) {
     bool harvested = false;
-    uint32_t ev0 = s_jit_ring_evict, ev_lo = 0xFFFFFFFFu, ev_hi = 0;   /* (the span blocks left from, for the chain slots) */
+    uint32_t ev_lo = 0xFFFFFFFFu, ev_hi = 0;   /* (the span blocks left from, for the chain slots) */
     uint32_t w = 0;
+    int res = 1, looked = 0;
     for (int wraps = 0;;) {
         w = jit_place(s_jit_top, len);
         if (w + len > (uint32_t)kJitTileEnd) {
@@ -1204,7 +1213,7 @@ static uint32_t jit_take(uint32_t len) {
              * way round and everything had run -- the buffer is full of
              * code in use, so nothing is made for a while and what does not
              * fit is interpreted (as the reference does). */
-            if (++wraps > 1) { w = 0; break; }
+            if (++wraps > 1) { res = 0; break; }
             /* Nor may the hand go round faster than use can show: a mark
              * taken down says "has not run since the last pass" only if
              * there was time to run in between. A second trip within
@@ -1214,7 +1223,7 @@ static uint32_t jit_take(uint32_t len) {
              * frame 3,000 at 192 KB: the hand went round 1.5 times a frame,
              * so code run once a frame lost its mark and then its place
              * between two runs: 219 blocks made a frame.) */
-            if (s_jit_ring_wrapped && (uint32_t)g_interp_bridge_steps - s_jit_ring_wrap_at < (uint32_t)kJitHoldSteps) { w = 0; break; }
+            if (s_jit_ring_wrapped && (uint32_t)g_interp_bridge_steps - s_jit_ring_wrap_at < (uint32_t)kJitHoldSteps) { res = 0; break; }
             s_jit_ring_wrapped = true; s_jit_ring_wrap_at = (uint32_t)g_interp_bridge_steps;
             if (s_jit_ring_evict < s_jit_ring_end) {
                 if (s_jit_ring_evict > s_jit_top) s_jit_code[s_jit_top] = s_jit_ring_evict - s_jit_top;
@@ -1231,6 +1240,7 @@ static uint32_t jit_take(uint32_t len) {
             const uint32_t hdr = s_jit_code[b], blen = hdr & kJitHdrLen, n = hdr >> kJitHdrNShift;
             if (!blen) { s_jit_ring_evict = s_jit_ring_end; break; }  /* (not a header: nothing after it can be trusted) */
             if (n) {
+                if (budget && ++looked > budget) { res = -1; break; }
                 if (!harvested) { jit_chain_harvest(); harvested = true; }
                 if (jit_ring_ran(b, blen, n)) {
                     if (b > s_jit_top) s_jit_code[s_jit_top] = b - s_jit_top;
@@ -1251,9 +1261,8 @@ static uint32_t jit_take(uint32_t len) {
             }
             s_jit_ring_evict = b + blen;
         }
-        if (!kept) break;
+        if (res < 0 || !kept) break;
     }
-    (void)ev0;
 #if SNESRECOMP_JIT_CHAIN
     if (ev_hi) {                                                 /* the chain slots of what left */
         const uint32_t lo = (uint32_t)(uintptr_t)&s_jit_code[ev_lo], hi = (uint32_t)(uintptr_t)&s_jit_code[ev_hi];
@@ -1261,11 +1270,30 @@ static uint32_t jit_take(uint32_t len) {
             if (s_jit_chain[k].code >= lo && s_jit_chain[k].code < hi) s_jit_chain[k].key = 0;
     }
 #endif
-    if (!w) { s_jit_hold = (uint32_t)g_interp_bridge_steps; s_jit_holding = true; g_jit816_ring[3]++; return 0; }
+    if (!res) { s_jit_hold = (uint32_t)g_interp_bridge_steps; s_jit_holding = true; g_jit816_ring[3]++; }
+    *wout = w;
+    return res;
+}
+static uint32_t jit_take(uint32_t len) {
+    uint32_t w;
+    if (jit_ring_clear(len, 0, &w) <= 0) return 0;
     if (w != s_jit_top) s_jit_code[s_jit_top] = w - s_jit_top;
     s_jit_top = w + len;
     return w;
 }
+/* Before a block is translated: is there room for one of the usual length,
+ * or can the hand make it within its budget? False: not yet (the hand has
+ * moved on; ask again when the block is next wanted), or not for a while.
+ * This is what keeps the search for room short: without it one call walked
+ * the hand past every block that had run, 4 ms at a time in Joe & Mac 2
+ * past frame 3,000. A longer block finds the rest of its room in jit_take. */
+static bool jit_ring_ready(void) {
+    uint32_t w;
+    const int r = jit_ring_clear(kJitRingAhead, kJitRingBudget, &w);
+    if (r < 0) g_jit816_ring[4]++;
+    return r > 0;
+}
+
 #else
 /* The place for the block of len words just made, or 0: none for now. */
 static uint32_t jit_take(uint32_t len) {
@@ -2665,6 +2693,9 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
             s_jit_holding = false;
         }
         if (s_jit_nent > kJitEntries - kJitEntries / 4) jit816_flush();   /* (not expected: the buffer bounds the entries) */
+#if SNESRECOMP_JIT_RING
+        { bool ready; JIT_PART(1, ready = jit_ring_ready()); if (!ready) return 0; }   /* (room first: the block is not translated to be turned away) */
+#endif
         s_jit_n = kJitTileEnd + 2; s_jit_limit = kJitCodeWords; s_jit_full = false;
         int n; JIT_PART(0, n = jit_translate(pc24, pg, (mx & 2) != 0, (mx & 1) != 0, dl != 0, false, dense != 0));
         if (n <= 0) {
