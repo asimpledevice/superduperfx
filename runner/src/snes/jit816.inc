@@ -452,7 +452,7 @@ static inline int jit_io_quiet(uint32_t adr, int write) {
     return 0;
 }
 #if SNESRECOMP_JIT_IO_KEEP_EVENT
-#define JIT_IO_BEGIN() const uint64_t be_ = s_beam_next_event, le_ = s_lean_event
+#define JIT_IO_BEGIN() bridge_jit_line_charge(); const uint64_t be_ = s_beam_next_event, le_ = s_lean_event
 #ifdef N64_JIT_REPORT
 #define JIT_IO_NOTE(k_) (g_jit816_iokeep[k_]++)
 #else
@@ -462,10 +462,11 @@ static inline int jit_io_quiet(uint32_t adr, int write) {
         if (!s_lean_event && !s_beam_next_event && be_ && le_) { \
             if ((quiet_) && !g_snes->inIrq && g_master_cycles < be_) { s_beam_next_event = be_; s_lean_event = le_; JIT_IO_NOTE(0); } \
             else JIT_IO_NOTE(1); \
-        } } while (0)
+        } \
+        bridge_jit_event_update(); } while (0)
 #else
-#define JIT_IO_BEGIN() ((void)0)
-#define JIT_IO_END(quiet_) ((void)0)
+#define JIT_IO_BEGIN() bridge_jit_line_charge()
+#define JIT_IO_END(quiet_) bridge_jit_event_update()
 #endif
 static uint32_t jit_rd8(uint32_t adr) {
     JIT_IO_BEGIN();
@@ -546,8 +547,14 @@ static uint32_t jit_ptr24(uint32_t a0, uint32_t a1, uint32_t a2) {   /* [dp]: th
 
 /* A block's stack frame (set up on the way in). */
 enum { FRAME = 192, F_RA2 = 40, F_RA3 = 144, F_T0 = 128, F_T1 = 136, F_RA4 = 152, F_BM = 160, F_LAPS = 168, F_RMW = 176 };   /* 0-39: the called C functions' argument area; 40: a routine's return address */
+#if SNESRECOMP_JIT_LAZY_REFRESH && SNESRECOMP_JIT_SOFT_REFRESH
+#error "SNESRECOMP_JIT_LAZY_REFRESH replaces SNESRECOMP_JIT_SOFT_REFRESH: not both"
+#endif
+/* What a block counts down to: the lean loop's event, or with
+ * SNESRECOMP_JIT_LAZY_REFRESH the same less the refresh pauses before it. */
+#define JIT_EVENT_ADR (SNESRECOMP_JIT_LAZY_REFRESH ? (const void *)&s_jit_event : (const void *)&s_lean_event)
 static void jit_syncout_body(void) {   /* (t0-t3) */
-    { const int lo = jaddr(&s_lean_event); J_LD(JT0, lo, JB); }
+    { const int lo = jaddr(JIT_EVENT_ADR); J_LD(JT0, lo, JB); }
     J_DSUBU(JT0, JT0, JR);                 /* the clock now */
     if (kJitBias) jI(25, JT0, JT0, -kJitBias);
     J_DMFC1(JT1, FMC);
@@ -562,7 +569,7 @@ static void jit_spill_axy(void) {      /* the FPU registers from their copies */
     if (SNESRECOMP_JIT_NZ_REG) J_MTC1_RAW(JCNZ, 28);
 }
 static void jit_syncin(void) {         /* (t0, t1) */
-    { const int lo = jaddr(&s_lean_event); J_LD(JT0, lo, JB); }
+    { const int lo = jaddr(JIT_EVENT_ADR); J_LD(JT0, lo, JB); }
     J_DMFC1(JT1, FMC);
     J_DSUBU(JR, JT0, JT1);
     if (kJitBias) jI(25, JR, JR, -kJitBias);   /* (daddiu) */
@@ -2562,7 +2569,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, n - 1);
     jbind(lsoft);
     if (kJitBias) {   /* ra = the step's successor; s2, s3: free between instructions */
-        { const int lo = jaddr(&s_lean_event); J_LD(JT1, lo, JB); }
+        { const int lo = jaddr(JIT_EVENT_ADR); J_LD(JT1, lo, JB); }
         jbr(4, JT1, JZERO, lthunk_next);    /* the event time was dropped (a register access): an event, nothing to ask */
         J_MOVE(JS3, JRA);
         jjal_code(s_jit_c[JC_SOFT]);
@@ -2724,6 +2731,7 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
     }
     s_jit_chain_room = (int32_t)(room - ((long)kJitRunMax + 2 * kJitMaxInsns));
 #endif
+    bridge_jit_event_update();   /* (s_jit_event from the lean loop's event and the clock now) */
     s_jit_running = true;
     const uint32_t ran = ((JitEnterFn)(void *)&s_jit_code[0])(&s_jit_code[e->code], in);
     s_jit_running = false;

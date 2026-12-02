@@ -511,6 +511,50 @@ static uint64_t s_beam_next_event;
 #if SNESRECOMP_INTERP_BURST == 2
 static uint64_t s_lean_event;
 #define BRIDGE_LEAN_EVENT_RESET() (s_lean_event = 0)
+/* SNESRECOMP_JIT_LAZY_REFRESH=1 (docs/n64/CPU_REDESIGN.md step 1b, the
+ * first part): the refresh pause is not an event for translated code. The
+ * pause is 40 clocks for every 1,364 clocks of CPU work, a function of the
+ * work done and nothing else, so it need only be in the clock when the
+ * clock is looked at: before a C bus function (jit816.inc's wrappers) and
+ * when a block's run comes back to the lean loop. What a block counts down
+ * to is then s_jit_event: the event's time less the pauses that fall before
+ * it, i.e. the clock without them at which the true clock reaches the
+ * event (bridge_jit_event_update) -- so the block still leaves after the
+ * very instruction the reference would. The lean loop's own event
+ * (s_lean_event, the true clock) no longer includes the next line; the
+ * steps it interprets charge the pause as the big loop does, each step.
+ * 0 is the reference: the next line is an event, 262 a frame. */
+#ifndef SNESRECOMP_JIT_LAZY_REFRESH
+#define SNESRECOMP_JIT_LAZY_REFRESH 0
+#endif
+static uint64_t s_jit_event;
+static void bridge_jit_event_update(void) {
+    const uint64_t E = s_lean_event, c = g_master_cycles;
+    s_jit_event = E;
+    if (!SNESRECOMP_JIT_LAZY_REFRESH || !E || E <= c) return;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 7   /* (a deliberate error, never in a real build: the pauses before the event forgotten) */
+    return;
+#endif
+    const uint64_t upto = g_refresh_charged_upto;
+    if (!upto || c < upto) { s_jit_event = 0; return; }           /* (the refresh state is not known: every step settles) */
+    const uint64_t ph = g_refresh_phase + (c - upto);              /* the work since the last pause */
+    if (ph >= 1364u) { s_jit_event = c; return; }                  /* (a pause is owed now: back to the loop) */
+    const uint64_t T = E - c, first = 1364u - ph;                  /* the true time to the event; the work to the next pause */
+    uint64_t w;                                                    /* the least work after which the true clock is at the event */
+    if (T <= first) w = T;
+    else if (T <= first + 40u) w = first;                          /* (the pause itself takes the clock there) */
+    else {
+        const uint64_t t1 = T - first - 40u, lines = t1 / 1404u, rem = t1 - lines * 1404u;
+        w = first + lines * 1364u + (rem <= 1364u ? rem : 1364u);
+    }
+    s_jit_event = c + w;
+}
+/* The pauses owed up to now, into the clock (where it is about to be looked at). */
+static inline void bridge_jit_line_charge(void) {
+    if (!SNESRECOMP_JIT_LAZY_REFRESH) return;
+    snes_refresh_charge_inline(g_master_cycles);
+    g_coprocessor_master_cycles = g_master_cycles;
+}
 #else
 #define BRIDGE_LEAN_EVENT_RESET() ((void)0)
 #endif
@@ -3419,6 +3463,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
     lean_after_step:
 #endif
         check = 0;
+        bridge_jit_line_charge();   /* (SNESRECOMP_JIT_LAZY_REFRESH: the step's, or the block's, pauses) */
         if (g_master_cycles >= s_lean_event) {
 #ifdef N64_JIT_EXITS
             /* Why the lean loop settles: 0 the event time had been dropped
@@ -3451,7 +3496,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
                 if (line < ev) settle_kind = 4;
                 if (a->auto_quiescent && s_lle_master_deadline && s_lle_master_deadline < (line < ev ? line : ev)) settle_kind = 5;
 #endif
-                if (line < ev) ev = line;
+                if (!SNESRECOMP_JIT_LAZY_REFRESH && line < ev) ev = line;
                 if (a->auto_quiescent && s_lle_master_deadline && s_lle_master_deadline < ev)
                     ev = s_lle_master_deadline;
                 /* (the interval that applies: SNESRECOMP_LLE_APU_FLUSH_READY's once the SPC has guest time) */

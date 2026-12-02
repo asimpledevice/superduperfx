@@ -322,6 +322,11 @@ N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
 # (SNESRECOMP_PORT_REPLAY_KEEP_EVENT, interp_bridge.c); 0 is the reference.
 PORTKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
+# JITLINE=1: the refresh pause is not an event for translated code; it is
+# put in the clock where the clock is looked at (SNESRECOMP_JIT_LAZY_REFRESH,
+# interp_bridge.c; step 1b's first part). 0 is the reference. Not with JITSOFT.
+JITLINE ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
 # JITSOFT=1: a refresh line due inside a block is charged there and the
 # block goes on (SNESRECOMP_JIT_SOFT_REFRESH, jit816.inc); 0 is the reference.
 JITSOFT ?= 0
