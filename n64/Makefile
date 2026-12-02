@@ -327,6 +327,11 @@ N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 # interp_bridge.c; step 1b's first part). 0 is the reference. Not with JITSOFT.
 JITLINE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
+# JITBT: a block's time tested on the way in (SNESRECOMP_JIT_BLOCK_TIME,
+# jit816.inc; step 1b's second and third parts). 1: the test; 2: and
+# instructions that cannot reach C drop their own. 0 is the reference.
+JITBT ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_BLOCK_TIME=$(JITBT)
 # JITSOFT=1: a refresh line due inside a block is charged there and the
 # block goes on (SNESRECOMP_JIT_SOFT_REFRESH, jit816.inc); 0 is the reference.
 JITSOFT ?= 0
