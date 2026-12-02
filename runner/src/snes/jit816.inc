@@ -432,6 +432,7 @@ static void jfix_all(void) {
 #ifndef SNESRECOMP_JIT_IO_KEEP_EVENT
 #define SNESRECOMP_JIT_IO_KEEP_EVENT 0
 #endif
+uint32_t g_jit816_dense_kind[6];          /* (statistics) dense instructions translated: fixed address, its read-modify-write, indexed, indexed read-modify-write, push, pull */
 uint32_t g_jit816_bothctx;                /* (statistics) blocks entered under both values of the dense bit */
 uint32_t g_jit816_iokeep[2];              /* (N64_JIT_REPORT) register accesses from a block: event times kept, dropped */
 static inline int jit_io_quiet(uint32_t adr, int write) {
@@ -1546,6 +1547,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         if (iop[i].op == JO_TCD || iop[i].op == JO_PLD || iop[i].op == JO_PLB) dense = false;
     int ldense[kJitMaxInsns];             /* a dense instruction's way out at the event: the bus address first */
     uint32_t dbus[kJitMaxInsns];          /* its last access's address (0xFFFFFFFF: not dense); bit 24: in the data bank */
+    uint8_t dkind[kJitMaxInsns];          /* a dense instruction's kind (g_jit816_dense_kind) */
     bool sbyte[kJitMaxInsns];
     int sgen[kJitMaxInsns], sjoin[kJitMaxInsns];   /* a dense push's or pull's general form, out of line (-1: none), and where it comes back */
     for (int i = 0; i < n; i++) { ldense[i] = -1; dbus[i] = 0xFFFFFFFFu; sgen[i] = -1; }
@@ -1903,6 +1905,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                   if (dense && jit_stack_dense(true, byte, lgen)) {
                       sgen[i] = lgen; sbyte[i] = byte; sjoin[i] = jlabel(); jbind(sjoin[i]);
                       dbus[i] = 0x8000001u;                      /* (the last byte pushed: the new S and 1) */
+                      dkind[i] = 4;
                       ldense[i] = jlabel();
                   } else jit_push_general(byte, last_adr, last_byte, ilen[i]); }
                 J_ANDI(JS2, JS2, 0xffff);
@@ -1915,6 +1918,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                   if (dense && jit_stack_dense(false, byte, lgen)) {
                       sgen[i] = lgen; sbyte[i] = byte; sjoin[i] = jlabel(); jbind(sjoin[i]);
                       dbus[i] = 0x8000000u;                      /* (the last byte pulled: the new S) */
+                      dkind[i] = 5;
                       ldense[i] = jlabel();
                   } else jit_pull_general(byte, last_adr, last_byte); }
                 J_MTC1(JS2, FS);
@@ -2069,6 +2073,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                           : (0x1000000u | (a16 + lastb));
                   if (idx == JCX) dbus[i] |= 0x2000000u;               /* (and the index, which the instruction leaves as it was) */
                   if (idx == JCY) dbus[i] |= 0x4000000u; }
+                dkind[i] = (uint8_t)((idx >= 0 ? 2 : 0) + (rmw ? 1 : 0));
                 ldense[i] = jlabel();
             } else {
                 const uint32_t adr = (dpm || ptr || o.mode == JM_SR) ? b1 : (uint32_t)(b1 | b2 << 8);
@@ -2319,7 +2324,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         else jbr(6, JR, JZERO, ldense[i] >= 0 ? ldense[i] : lthunk_next);   /* blez: the event */
         J_ORI(JT0, JZERO, i);   /* (the delay slot names the instruction) */
         g_jit816_words[1] += s_jit_n - w_step;
-        if (ldense[i] >= 0) { g_jit816_dense[0]++; g_jit816_dense[1] += s_jit_n - w_start; }
+        if (ldense[i] >= 0) { g_jit816_dense[0]++; g_jit816_dense[1] += s_jit_n - w_start; g_jit816_dense_kind[dkind[i]]++; }
         { int k = o.mode;
           if (o.mode == JM_ABS && (b1 | b2 << 8) < 0x2000) k = 21;
           else if ((o.mode == JM_AL || o.mode == JM_ALX) && (b3 == 0x7e || b3 == 0x7f)) k = 22;
