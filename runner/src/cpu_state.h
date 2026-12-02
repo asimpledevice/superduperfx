@@ -347,6 +347,8 @@ static inline void cpu_write_y_x(CpuState *cpu, uint32 v) {
  */
 
 uint8  cpu_read8 (CpuState *cpu, uint32 bank, uint32 addr);
+uint8  cpu_read8_hwreg(CpuState *cpu, uint32 bank, uint32 addr);   /* (the address is known to be a hardware register) */
+void   cpu_write8_hwreg(CpuState *cpu, uint32 bank, uint32 addr, uint32 v);
 uint16 cpu_read16(CpuState *cpu, uint32 bank, uint32 addr);
 void   cpu_write8 (CpuState *cpu, uint32 bank, uint32 addr, uint32 v);
 void   cpu_write16(CpuState *cpu, uint32 bank, uint32 addr, uint32 v);

@@ -347,6 +347,11 @@ N64_CFLAGS += -DSNESRECOMP_JIT_IO_KEEP_EVENT=$(JITIOKEEP)
 # 0 is the reference.
 JITNZ ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_NZ_REG=$(JITNZ)
+# JITREG=1: byte accesses to hardware registers from translated blocks go
+# through register-only bus functions (SNESRECOMP_JIT_REG_DIRECT,
+# interp_bridge.c; docs/n64/CPU_REDESIGN.md step 3). 0 is the reference.
+JITREG ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_REG_DIRECT=$(JITREG)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
 JITDENSE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
