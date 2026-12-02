@@ -752,6 +752,18 @@ Pitfall states, S-DSP marks and video memory against the earlier defaults
 (also Joe & Mac 2 and Pitfall with 96 KB). Report builds count each dense
 form: the torture ROM reaches all of them.
 
+**The ring's longest pause: tried and not taken (2026-12-02, branch
+`small-ring-spread`).** Making room before a block is translated, 48
+blocks a call, cut the longest search for room from about 4.5 ms to 1.2,
+exact, but the frame was slower: 52.9 -> 67.8 ms at 192 KB and 40.4 ->
+44.5 at 384. The block's length is not known before it is translated, so
+room was cleared for a generous length, and every block that had to stay
+inside that stretch was stepped over with the space before it abandoned;
+the ring wrapped ten times as often and tripped its own rate limit. To do
+it properly the length must be known before the hand moves: hold a
+translated block aside until there is room, or let the hand keep a reserve
+of free space in small steps apart from block-making.
+
 ### The code buffer: owner notes (2026-12-01)
 
 - **384 KB now** (default). 192 KB held the timed windows, but Joe & Mac 2
