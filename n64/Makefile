@@ -322,6 +322,10 @@ N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
 # (SNESRECOMP_PORT_REPLAY_KEEP_EVENT, interp_bridge.c); 0 is the reference.
 PORTKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
+# PORTNOWALK=1: a sound port's read does not walk the beam to now first
+# (SNESRECOMP_PORT_READ_NO_WALK, interp_bridge.c); 0 is the reference.
+PORTNOWALK ?= 0
+N64_CFLAGS += -DSNESRECOMP_PORT_READ_NO_WALK=$(PORTNOWALK)
 # JITSOFT=1: a refresh line due inside a block is charged there and the
 # block goes on (SNESRECOMP_JIT_SOFT_REFRESH, jit816.inc); 0 is the reference.
 JITSOFT ?= 0
