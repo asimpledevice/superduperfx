@@ -547,6 +547,41 @@ static uint32_t jit_ptr24(uint32_t a0, uint32_t a1, uint32_t a2) {   /* [dp]: th
 
 /* A block's stack frame (set up on the way in). */
 enum { FRAME = 192, F_RA2 = 40, F_RA3 = 144, F_T0 = 128, F_T1 = 136, F_RA4 = 152, F_BM = 160, F_LAPS = 168, F_RMW = 176 };   /* 0-39: the called C functions' argument area; 40: a routine's return address */
+/* SNESRECOMP_JIT_BLOCK_TIME (docs/n64/CPU_REDESIGN.md step 1b, parts 2 and
+ * 3): a block's time, tested on the way in.
+ * 2: an instruction that cannot reach C (no bus access, or a dense form at
+ *    a fixed or indexed address) does not test the time after itself. What
+ *    makes that safe is tested before the run of such instructions it
+ *    belongs to: every instruction has a bound -- the most clocks the
+ *    untested instructions from it on can take, up to the next one that
+ *    tests (0 for one that tests itself), each access at its dearest (12)
+ *    -- and the run is entered only with more time than that left before
+ *    the event. Entered from C (jit816_run) or from another block (the
+ *    chained exit), the bound is kept with the instruction's entry
+ *    (JitEntry.n, bits 0-11, in units of 2 clocks) and its chain slot (the
+ *    arith word, bits 4-15); entered from the instruction before, or by a
+ *    branch inside the block, that instruction's own test is "more time
+ *    than the bound of what follows" where it was "any time". Without the
+ *    time, the block is left and the lean loop interprets up to the event.
+ *    An instruction that can reach C keeps its test because a C bus
+ *    function may drop the event (a register that can move one, DMA); the
+ *    test then leaves. The pauses of SNESRECOMP_JIT_LAZY_REFRESH need no
+ *    allowance: what a block counts down to has them taken out already.
+ *    (The first form bounded the whole of the block from the instruction
+ *    entered at: up to 32 instructions, so any event within a couple of
+ *    thousand clocks sent the block to the interpreter -- 247 instructions
+ *    a frame interpreted in Pitfall's loading where 2 were.)
+ * 1: the bounds and the tests on the way in, with every instruction still
+ *    testing for itself (so a wrong bound cannot show).
+ * 0 is the reference. */
+#ifndef SNESRECOMP_JIT_BLOCK_TIME
+#define SNESRECOMP_JIT_BLOCK_TIME 0
+#endif
+enum { kJitBoundMask = 0xfff, kJitBoundUnit = 2, kJitAccessMax = 12 };
+uint32_t g_jit816_bt[4];                  /* (statistics) entries from C turned away: no event known, the event due, within the bound; [3] of the last, the bound 0 */
+#if SNESRECOMP_JIT_BLOCK_TIME && SNESRECOMP_JIT_SOFT_REFRESH
+#error "SNESRECOMP_JIT_BLOCK_TIME is not for SNESRECOMP_JIT_SOFT_REFRESH (use SNESRECOMP_JIT_LAZY_REFRESH)"
+#endif
 #if SNESRECOMP_JIT_LAZY_REFRESH && SNESRECOMP_JIT_SOFT_REFRESH
 #error "SNESRECOMP_JIT_LAZY_REFRESH replaces SNESRECOMP_JIT_SOFT_REFRESH: not both"
 #endif
@@ -638,6 +673,15 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
                * line just read; s7 holds a constant whose lower half is not 0 (else two). */
               if (s_jit_base & 0xffffu) J_SH(JS7, lo + 12, JAT);
               else { J_ORI(JT6, JZERO, 1); J_SH(JT6, lo + 12, JAT); J_OR(JT6, JT2, JT8); }
+#endif
+#if SNESRECOMP_JIT_BLOCK_TIME
+              /* Time for the block from the instruction entered at: more left than its bound
+               * (the slot's last word, bits 4-15, in units of 2). t3 and t5 are free here. */
+              J_SRL(JT3, JT0, 4); J_ANDI(JT3, JT3, kJitBoundMask); J_SLL(JT3, JT3, 1);
+              if (kJitBias) jI(9, JT3, JT3, -kJitBias);    /* (JR carries the bias) */
+              J_SLT(JT5, JT3, JR);
+              jbr(4, JT5, JZERO, CH_NO(2));
+              J_NOP();
 #endif
             } }
             J_SRL(JT6, JT6, kCpuFastMapPageShift); J_SLL(JT6, JT6, 2);
@@ -1031,7 +1075,7 @@ static void jit_add(uint32_t key, uint32_t code, const uint8_t *pg, uint32_t n) 
 enum { kJitUsed = 0x40000000u, kJitHdrLen = 0x000FFFFFu, kJitHdrNShift = 20,
        kJitHoldSteps = 100000,   /* 65816 instructions (translated or not): some frames' worth */
        kJitTileEnd = kJitCodeWords - kJitBlockRoom };   /* the buffer's last words: where a block is made, before it is placed */
-static struct { uint32_t base, arith, at[kJitMaxInsns]; uint16_t pc[kJitMaxInsns]; bool both; } s_jit_made;   /* the block just made */
+static struct { uint32_t base, arith, at[kJitMaxInsns]; uint16_t pc[kJitMaxInsns], bnd[kJitMaxInsns]; bool both; } s_jit_made;   /* the block just made */
 static void jit_del(JitEntry *e) {   /* (linear probing: the entries after it move up; only jit_collect calls it, which clears the chain table) */
     uint32_t i = (uint32_t)(e - s_jit_ent), j = i;
     for (;;) {
@@ -1641,6 +1685,17 @@ static bool jit_ptr_dense(uint32_t dp, int nb, int idx) {
     g_jit816_dense_kind[6]++;
     return true;
 }
+/* Does the instruction make bus accesses as it runs (data, a push, a pull)? */
+static bool jit_op_bus(JitOp o) {
+    const bool dpm = o.mode == JM_DP || o.mode == JM_DPX || o.mode == JM_DPY;
+    const bool data = dpm || jit_mode_ptr(o.mode) || o.mode == JM_ABS || o.mode == JM_ABX || o.mode == JM_ABY ||
+                      o.mode == JM_ALX || o.mode == JM_AL || o.mode == JM_SR;
+    const bool push = o.op == JO_PHA || o.op == JO_PHX || o.op == JO_PHY ||
+                      o.op == JO_PHB || o.op == JO_PHK || o.op == JO_PHD || o.op == JO_PHP;
+    const bool pull = o.op == JO_PLA || o.op == JO_PLX || o.op == JO_PLY ||
+                      o.op == JO_PLB || o.op == JO_PLD || o.op == JO_PLP;
+    return data || push || pull;
+}
 /* A dense operand's bytes are reached from one lui (and, indexed, one add):
  * true when the last byte's host address has the same upper half as the
  * first's. (Not so for one address in 65,536; the general form serves it.) */
@@ -1728,10 +1783,29 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         if (iop[i].op == JO_TCD || iop[i].op == JO_PLD || iop[i].op == JO_PLB) dense = false;
     int ldense[kJitMaxInsns];             /* a dense instruction's way out at the event: the bus address first */
     uint32_t dbus[kJitMaxInsns];          /* its last access's address (0xFFFFFFFF: not dense); bit 24: in the data bank */
+    uint16_t icost[kJitMaxInsns];         /* an instruction's dearest cost, clocks (SNESRECOMP_JIT_BLOCK_TIME) */
+    uint32_t bback_at[3 * kJitMaxInsns]; uint8_t bback_tl[3 * kJitMaxInsns]; int nbback = 0;   /* time tests against a bound: where each is, and the instruction whose bound it wants */
+    bool notest[kJitMaxInsns];            /* the instruction does not test the time itself (SNESRECOMP_JIT_BLOCK_TIME 2) */
+    /* An instruction's test of the time, leaving for `to_` with t0 = its
+     * index (the delay slot). When the instruction after it may be one that
+     * does not test (not known until that one is translated: no bus access,
+     * or any in a dense block), the test is "more time than that run's
+     * bound", its immediate set when the bounds are known (bback_*). */
+    #define JIT_TIME_TEST(i_, to_) do { \
+        const bool run_ = SNESRECOMP_JIT_BLOCK_TIME >= 2 && !kJitBias && (i_) + 1 < n && \
+                          !jit_op_xfer(iop[(i_) + 1].op) && iop[(i_) + 1].op != JO_BR && iop[(i_) + 1].op != JO_BRA && \
+                          (!jit_op_bus(iop[(i_) + 1]) || dense); \
+        if (run_) { \
+            bback_at[nbback] = s_jit_n; bback_tl[nbback++] = (uint8_t)((i_) + 1); \
+            jI(10, JR, JAT, 0);                       /* slti at, JR, bound + 1 */ \
+            jbr(5, JAT, JZERO, (to_)); \
+        } else if (kJitBias) jbr(1, JR, JZERO, (to_)); \
+        else jbr(6, JR, JZERO, (to_));                /* blez: the event */ \
+        J_ORI(JT0, JZERO, (i_)); } while (0)
     uint8_t dkind[kJitMaxInsns];          /* a dense instruction's kind (g_jit816_dense_kind) */
     bool sbyte[kJitMaxInsns];
     int sgen[kJitMaxInsns], sjoin[kJitMaxInsns];   /* a dense push's or pull's general form, out of line (-1: none), and where it comes back */
-    for (int i = 0; i < n; i++) { ldense[i] = -1; dbus[i] = 0xFFFFFFFFu; sgen[i] = -1; }
+    for (int i = 0; i < n; i++) { ldense[i] = -1; dbus[i] = 0xFFFFFFFFu; sgen[i] = -1; notest[i] = false; }
     int label[kJitMaxInsns + 1], lexit[kJitMaxInsns];
     for (int i = 0; i <= n; i++) label[i] = jlabel();
     const int lthunk_next = jlabel(), lthunk_to = jlabel(), lsoft = jlabel();
@@ -1790,6 +1864,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                                ((dl && (dpm || (ptr && o.mode != JM_ISY))) ? 6u : 0u);
         const uint32_t last_adr = bank | ((ipc[i] + ilen[i] - 1u) & 0xFFFFu);
         const uint8_t last_byte = pg[(ipc[i] + ilen[i] - 1u) & 0x1FFFu];
+        /* The most this instruction can cost (SNESRECOMP_JIT_BLOCK_TIME): what is
+         * known, every data access at the dearest speed, and 12 for what is added
+         * as it runs (a branch taken, a page crossed, a 16-bit index). */
+        icost[i] = (uint16_t)(fixed + (uint32_t)(accesses - ilen[i]) * kJitAccessMax + 12u);
 
         if (o.op == JO_BR || o.op == JO_BRA) {
             /* The flag, taken when it equals bit 5 of the opcode. */
@@ -1809,8 +1887,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 jI(25, JR, JR, -(int)fixed);        /* (delay slot, both ways) the branch's 2 cycles */
                 /* not taken */
                 J_ADDIU(JS1, JS1, 1);
-                if (kJitBias) jbr(1, JR, JZERO, lthunk_next); else jbr(6, JR, JZERO, lthunk_next);
-                J_ORI(JT0, JZERO, i);   /* the event (blez; bltz with the bias) */
+                JIT_TIME_TEST(i, lthunk_next);   /* the event (blez; bltz with the bias) */
                 { const int lskip = label[i + 1]; jbr(4, JZERO, JZERO, lskip); J_NOP(); }
             }
             /* taken: one more internal cycle (BRA's is in its count) */
@@ -1819,6 +1896,13 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             J_ADDIU(JS1, JS1, 1);
             if (tl >= 0) {
                 if (kJitBias) { J_SLT(JT4, JR, JZERO); J_XORI(JT4, JT4, 1); }   /* time left (with the bias: not below zero) */
+                else if (SNESRECOMP_JIT_BLOCK_TIME) {
+                    /* Into the block at another instruction: as an entry there, more time than
+                     * the target's bound (the immediate is set when the bounds are known). */
+                    bback_at[nbback] = s_jit_n; bback_tl[nbback++] = (uint8_t)tl;
+                    jI(10, JR, JT4, 0);                   /* slti t4, JR, bound + 1 */
+                    J_XORI(JT4, JT4, 1);
+                }
                 else J_SLT(JT4, JZERO, JR);
                 if (tl <= i) {
                     /* A loop inside the block. While it makes progress --
@@ -2509,10 +2593,15 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         g_jit816_words[0] += w_step - w_start;
         if (bus) J_DSUBU(JR, JR, JS4); else jI(25, JR, JR, -(int)fixed);   /* (daddiu) */
         J_ADDIU(JS1, JS1, 1);
-        if (kJitBias && ldense[i] < 0) jbr(1, JR, 16, lsoft);   /* bltzal: the block's soft stub, which comes back here or leaves */
-        else if (kJitBias) jbr(1, JR, JZERO, ldense[i]);
-        else jbr(6, JR, JZERO, ldense[i] >= 0 ? ldense[i] : lthunk_next);   /* blez: the event */
-        J_ORI(JT0, JZERO, i);   /* (the delay slot names the instruction) */
+        /* SNESRECOMP_JIT_BLOCK_TIME 2: no event can fall in a block that was
+         * entered, and this instruction cannot reach C (no bus access, or a
+         * dense form at a fixed or indexed address): no test of its own. */
+        notest[i] = SNESRECOMP_JIT_BLOCK_TIME >= 2 && !kJitBias && (!bus || (ldense[i] >= 0 && dkind[i] <= 3));
+        if (notest[i]) { /* (nothing) */ }
+        else {
+        if (kJitBias && ldense[i] < 0) { jbr(1, JR, 16, lsoft); J_ORI(JT0, JZERO, i); }   /* bltzal: the block's soft stub, which comes back here or leaves */
+        else JIT_TIME_TEST(i, ldense[i] >= 0 ? ldense[i] : lthunk_next);   /* (the delay slot names the instruction) */
+        }
         g_jit816_words[1] += s_jit_n - w_step;
         if (ldense[i] >= 0) { g_jit816_dense[0]++; g_jit816_dense[1] += s_jit_n - w_start; g_jit816_dense_kind[dkind[i]]++; }
         { int k = o.mode;
@@ -2544,6 +2633,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         for (int i = 0; i < n; i++) {
             if (ldense[i] < 0) continue;
             jbind(ldense[i]);                 /* (t0 = i, from the delay slot of the branch here) */
+            if (notest[i]) continue;          /* (no test, so no way here: nothing to emit) */
             JIT_DBUS(i);
             jjal_code(s_jit_setbus); J_NOP();
             jbr(4, JZERO, JZERO, lthunk_next); J_NOP();
@@ -2623,6 +2713,21 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     s_jit_made.both = dense_key;
     for (int i = 0; i < n; i++) if (ldense[i] >= 0) s_jit_made.both = false;
     for (int i = 0; i < n; i++) { s_jit_made.pc[i] = ipc[i]; s_jit_made.at[i] = at[i]; }
+    {   /* each instruction's bound: the dearest the run of untested instructions from it on can be (0: it tests itself) */
+        uint32_t run[kJitMaxInsns + 1];
+        run[n] = 0;
+        for (int i = n - 1; i >= 0; i--) run[i] = notest[i] ? (uint32_t)icost[i] + run[i + 1] : 0u;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 8   /* (a deliberate error, never in a real build: a quarter of each bound) */
+        for (int i = 0; i < n; i++) run[i] /= 4u;
+#endif
+        for (int i = 0; i < n; i++) {
+            const uint32_t b = (run[i] + kJitBoundUnit - 1u) / kJitBoundUnit;
+            s_jit_made.bnd[i] = (uint16_t)(b > kJitBoundMask ? kJitBoundMask : b);   /* (5,600 clocks at the very most: 2,800 units) */
+        }
+        for (int k = 0; k < nbback; k++)
+            if (bback_at[k] < s_jit_limit)
+                s_jit_code[bback_at[k]] |= (run[bback_tl[k]] + 1u) & 0xffffu;
+    }
 #else
     for (int i = 0; i < n; i++)
         jit_add(0x80000000u | (dense_key ? 1u << 27 : 0u) | (dl ? 1u << 26 : 0u) | mx << 24 | bank | ipc[i], at[i], pg, arith);
@@ -2688,10 +2793,10 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         s_jit_code[start + 1] = s_jit_made.base | (s_jit_made.both ? (uint32_t)kJitBothCtx : 0u);
         jit_set_table(start, len, (uint32_t)n);
         for (int i = 0; i < n; i++)
-            jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith);
+            jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i]);
         if (s_jit_made.both) {
             for (int i = 0; i < n; i++)
-                jit_add((s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith);
+                jit_add((s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i]);
             g_jit816_bothctx++;
         }
         });
@@ -2727,11 +2832,25 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         s_jit_chain_want = 0;
         JitChain *const c = &s_jit_chain[pc24 & (kJitChain - 1)];
         c->key = key; c->code = (uint32_t)(uintptr_t)&s_jit_code[e->code]; c->pg = pg;
-        c->arith = (e->n & 0x80000000u) ? 8u : 0u;
+        c->arith = ((e->n & 0x80000000u) ? 8u : 0u) | (e->n & (uint32_t)kJitBoundMask) << 4;   /* (and the bound, for the chained exit) */
     }
     s_jit_chain_room = (int32_t)(room - ((long)kJitRunMax + 2 * kJitMaxInsns));
 #endif
     bridge_jit_event_update();   /* (s_jit_event from the lean loop's event and the clock now) */
+    if (SNESRECOMP_JIT_BLOCK_TIME) {
+        /* Time for the block from here? (With SNESRECOMP_JIT_LAZY_REFRESH
+         * s_jit_event is what the block counts down to; without, the
+         * lean loop's event.) No event known is no time. */
+        const uint64_t ev = SNESRECOMP_JIT_LAZY_REFRESH ? s_jit_event : s_lean_event;
+        if (ev <= g_master_cycles + (uint64_t)(e->n & (uint32_t)kJitBoundMask) * kJitBoundUnit) {
+            g_jit816_bt[!ev ? 0 : ev <= g_master_cycles ? 1 : 2]++;
+            if (ev && !(e->n & (uint32_t)kJitBoundMask)) g_jit816_bt[3]++;
+#if SNESRECOMP_JIT_CHAIN
+            s_jit_chain_room = chain_room_was;
+#endif
+            return 0;
+        }
+    }
     s_jit_running = true;
     const uint32_t ran = ((JitEnterFn)(void *)&s_jit_code[0])(&s_jit_code[e->code], in);
     s_jit_running = false;

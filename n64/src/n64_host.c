@@ -689,6 +689,16 @@ static int host_main(void) {
   if (rom != s_rom_window) free(rom);  /* else the cartridge reads the window */
   n64_platform_log("[heap] snes %p ppu %p apu %p cart rom %p\n", (void *)g_snes, (void *)g_ppu,
                    (void *)g_snes->apu, (void *)g_snes->cart->rom);
+  /* The RAM left above the heap's break once the machine is set up. What is
+   * allocated later (and the stack) comes out of it; with none left a
+   * malloc fails and the program stops without a word -- how a 768 KB JIT
+   * buffer with a 32,768-entry table "hung before the first frame" in the
+   * Super Mario World seed build: 484 KB left at this point, where about
+   * 540 KB more is allocated by frame 300 (Joe & Mac 2: 1,940 KB here,
+   * 1,400 at frame 300). Said at every start, and loudly when it is short. */
+  { const unsigned long left = (unsigned long)((0x80000000u + (*(volatile uint32_t *)0x80000318) - (uintptr_t)sbrk(0)) / 1024);
+    n64_platform_log("[mem] %lu KB of RAM left above the heap at start\n", left);
+    if (left < 640) n64_platform_log("[mem] WARNING: under 640 KB left; about 540 KB more is allocated in the first frames, so this may stop without a word (a smaller JITKB, or less compiled code)\n"); }
   /* All OAM changes here go through the PPU ports or a save-state load. */
   ppu_set_oam_write_tracking(g_ppu);
 #if N64_SAVE
@@ -968,6 +978,10 @@ static int host_main(void) {
                 n64_platform_log("[jit816-make] longest single search for room since the last report: %lu us\n", (unsigned long)((uint64_t)g_jit816_room_max * 64 / 3000));
                 g_jit816_room_max = 0; }
               g_jit816_make[0] = g_jit816_make[1] = 0; }
+            { extern uint32_t g_jit816_bt[4];
+              n64_platform_log("[jit816-bt] entries from C turned away since the last report: no event known %lu, the event due %lu, within the bound %lu (bound 0: %lu)\n",
+                               (unsigned long)g_jit816_bt[0], (unsigned long)g_jit816_bt[1], (unsigned long)g_jit816_bt[2], (unsigned long)g_jit816_bt[3]);
+              g_jit816_bt[0] = g_jit816_bt[1] = g_jit816_bt[2] = g_jit816_bt[3] = 0; }
             { extern uint32_t g_jit816_ring[4];
               n64_platform_log("[jit816-ring] wraps %lu, blocks evicted %lu, stepped over %lu, found full %lu (in all)\n", (unsigned long)g_jit816_ring[0],
                                (unsigned long)g_jit816_ring[1], (unsigned long)g_jit816_ring[2], (unsigned long)g_jit816_ring[3]); }

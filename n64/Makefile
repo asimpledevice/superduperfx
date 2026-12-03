@@ -327,6 +327,17 @@ N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 # interp_bridge.c; step 1b's first part). 0 is the reference. Not with JITSOFT.
 JITLINE ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
+# JITBT: a block's time tested on the way in (SNESRECOMP_JIT_BLOCK_TIME,
+# jit816.inc; step 1b's second and third parts). 1: the test; 2: and
+# instructions that cannot reach C drop their own. 0 is the reference.
+JITBT ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_BLOCK_TIME=$(JITBT)
+# PORTNOWALK=1: a sound port's read does not walk the beam to now first
+# (SNESRECOMP_PORT_READ_NO_WALK, interp_bridge.c); 0 is the reference.
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games;
+# Pitfall loading 228, 226 -> 208, 208 and 222, 265 -> 203, 242 ms a frame, play level).
+PORTNOWALK ?= 1
+N64_CFLAGS += -DSNESRECOMP_PORT_READ_NO_WALK=$(PORTNOWALK)
 # JITSOFT=1: a refresh line due inside a block is charged there and the
 # block goes on (SNESRECOMP_JIT_SOFT_REFRESH, jit816.inc); 0 is the reference.
 JITSOFT ?= 0
