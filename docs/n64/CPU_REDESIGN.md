@@ -164,11 +164,19 @@ built:
   built, `JITBACK`, off until the game state hashes pass (torture `--io`
   seeds 3 and 7 pass). Indirect calls and jumps (`JSR (a,X)`, `JMP (a)`,
   `JMP (a,X)`, `JML [a]`): queued next, as their own option.
-- **1b. The block-level time test.** Time checked once a block when
-  enough is left, instead of three words on every instruction. Not
-  started. It is where the code-size gain of this step is.
-  **Parked by the owner, 2026-12-01.** Design notes for when it is
-  taken up: (1) it needs refresh not to be an event first, because a
+- **1b. The block-level time test.** Built in three parts: the refresh
+  pause is not an event for translated code (`JITLINE`); each instruction
+  carries a bound, the dearest cost of the run of untested instructions
+  from it to the next one that tests the time, and a block is entered
+  only with more time than that left (`JITBT`); instructions that cannot
+  reach C drop their own test (`JITBT=2`). **On by default by owner
+  decision of 2026-12-03**, as the proper structure and not on its
+  timings: in plain builds on the committed layout Joe & Mac 2 gains
+  0.3 to 0.5 ms a frame, Super Mario World loses 0.2, Pitfall 0.2 in
+  play and 0.7 later, and Pitfall's loading 5 to 14. Each instruction
+  still pays its cost subtraction and its count; batching those is next.
+  The notes below are the design as it was written before the build.
+  (Parked by the owner on 2026-12-01, taken up on 2026-12-02.) Design notes: (1) it needs refresh not to be an event first, because a
   block's bound is of the order of a scanline and a refresh falls every
   line; refresh is a function of the clock and can be applied wherever
   the clock is observed. (2) With that, the events needing an exact

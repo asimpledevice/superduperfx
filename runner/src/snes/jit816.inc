@@ -575,7 +575,7 @@ enum { FRAME = 192, F_RA2 = 40, F_RA3 = 144, F_T0 = 128, F_T1 = 136, F_RA4 = 152
  *    testing for itself (so a wrong bound cannot show).
  * 0 is the reference. */
 #ifndef SNESRECOMP_JIT_BLOCK_TIME
-#define SNESRECOMP_JIT_BLOCK_TIME 0
+#define SNESRECOMP_JIT_BLOCK_TIME 2
 #endif
 enum { kJitBoundMask = 0xfff, kJitBoundUnit = 2, kJitAccessMax = 12 };
 uint32_t g_jit816_bt[4];                  /* (statistics) entries from C turned away: no event known, the event due, within the bound; [3] of the last, the bound 0 */

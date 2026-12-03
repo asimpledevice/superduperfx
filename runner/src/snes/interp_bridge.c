@@ -525,7 +525,7 @@ static uint64_t s_lean_event;
  * steps it interprets charge the pause as the big loop does, each step.
  * 0 is the reference: the next line is an event, 262 a frame. */
 #ifndef SNESRECOMP_JIT_LAZY_REFRESH
-#define SNESRECOMP_JIT_LAZY_REFRESH 0
+#define SNESRECOMP_JIT_LAZY_REFRESH 1
 #endif
 static uint64_t s_jit_event;
 static void bridge_jit_event_update(void) {

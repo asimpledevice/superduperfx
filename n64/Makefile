@@ -325,12 +325,14 @@ N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 # JITLINE=1: the refresh pause is not an event for translated code; it is
 # put in the clock where the clock is looked at (SNESRECOMP_JIT_LAZY_REFRESH,
 # interp_bridge.c; step 1b's first part). 0 is the reference. Not with JITSOFT.
-JITLINE ?= 0
+# On by default by owner decision of 2026-12-03.
+JITLINE ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
 # JITBT: a block's time tested on the way in (SNESRECOMP_JIT_BLOCK_TIME,
 # jit816.inc; step 1b's second and third parts). 1: the test; 2: and
 # instructions that cannot reach C drop their own. 0 is the reference.
-JITBT ?= 0
+# 2 by default by owner decision of 2026-12-03.
+JITBT ?= 2
 N64_CFLAGS += -DSNESRECOMP_JIT_BLOCK_TIME=$(JITBT)
 # PORTNOWALK=1: a sound port's read does not walk the beam to now first
 # (SNESRECOMP_PORT_READ_NO_WALK, interp_bridge.c); 0 is the reference.
