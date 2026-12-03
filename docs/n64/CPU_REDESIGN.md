@@ -713,6 +713,38 @@ All on by default by owner decision, 2026-12-02; 0 selects each reference.
   about 3,000 moves between FPU and general registers in the blocks Joe &
   Mac 2 keeps. Carry and the rest wait for a free register (the
   instruction count's goes with 1b). Dead flag work goes with 1b too.
+- **Step 4, `JITDEAD`: dead flag writes left out** (2026-12-03, on by
+  default). Inside a run of instructions that cannot leave the block
+  (1b: no bus access, no time test), a write of N/Z, C or V is not
+  emitted when a later instruction of the run writes the flag again
+  before anything reads it. No way out and no C function can fall
+  between the two, and an entry in the middle of the run only skips the
+  write, so it is exact by construction. Any instruction not in the
+  table of flag uses reads everything; any instruction that can leave
+  makes everything live. Limit: only register and immediate forms are
+  in such runs for this purpose, because whether a memory form can leave
+  is known only while it is translated (a second pass over the block
+  would lift that; not built). Joe & Mac 2's blocks: 627 N/Z writes,
+  112 C and 1 V left out, of 1,681 such instructions that write a flag.
+  Checked: torture `--io` seeds 3 and 7; the planted error (`PLANT=9`,
+  every such write taken as dead) fails on every frame; the three
+  games' hashes without differences.
+- **Step 4, carry in a general register: waits for a register.** Every
+  general register a block may use is taken. The instruction count's
+  (s1) is the candidate, but the count cannot be estimated or dropped
+  yet: the big loop's wait detector indexes its history by the step
+  count (`steps & 63`, `steps - old->step`), so a different count
+  changes which waits are found. It comes free when waits no longer
+  depend on step counts (steps 5 and 7).
+- **Batching the cost subtraction: designed, not built** (skipped by the
+  owner, 2026-12-03). A run's known costs summed and subtracted once, at
+  the tested instruction that ends it. Every instruction is an entry, so
+  an entry in the middle of a run needs a correction: from C, in the
+  entry record's spare bits; from a branch inside the block, in the
+  branch's own subtraction; from a chained exit, either a word more in
+  the chain table and two instructions on every chained exit, or (the
+  recommendation) chain only to entries with no correction and start a
+  new block at a chained target that has one.
 - **Block-making, `JITRING`: the code buffer as a ring with a second
   chance.** Nothing is moved; only the new block is written to the
   caches. A block that ran since the hand last passed is stepped over

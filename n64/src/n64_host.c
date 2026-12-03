@@ -931,6 +931,9 @@ static int host_main(void) {
                   n64_platform_log("[jit816-dense] by kind: fixed address %lu, its read-modify-write %lu, indexed %lu, indexed read-modify-write %lu, push %lu, pull %lu\n",
                                    (unsigned long)g_jit816_dense_kind[0], (unsigned long)g_jit816_dense_kind[1], (unsigned long)g_jit816_dense_kind[2],
                                    (unsigned long)g_jit816_dense_kind[3], (unsigned long)g_jit816_dense_kind[4], (unsigned long)g_jit816_dense_kind[5]); }
+                { extern uint32_t g_jit816_deadflags[4];
+                  n64_platform_log("[jit816-dead] flag writes left out, blocks made: N/Z %lu, C %lu, V %lu; of %lu register and immediate instructions that write one\n",
+                                   (unsigned long)g_jit816_deadflags[0], (unsigned long)g_jit816_deadflags[1], (unsigned long)g_jit816_deadflags[2], (unsigned long)g_jit816_deadflags[3]); }
                 { extern uint32_t g_jit816_bothctx; n64_platform_log("[jit816-bothctx] blocks good for both contexts, made once: %lu\n", (unsigned long)g_jit816_bothctx); } } }
             { extern uint32_t g_jit816_words[6];
               n64_platform_log("[jit816-words] work %lu, step end %lu, exit stubs %lu, branches %lu, transfers %lu, tails %lu (all translations so far)\n",

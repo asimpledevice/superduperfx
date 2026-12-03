@@ -334,6 +334,13 @@ N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
 # 2 by default by owner decision of 2026-12-03.
 JITBT ?= 2
 N64_CFLAGS += -DSNESRECOMP_JIT_BLOCK_TIME=$(JITBT)
+# JITDEAD=1: a flag an instruction writes is not computed when nothing can
+# read it before it is written again, inside a run of instructions that
+# cannot leave the block (SNESRECOMP_JIT_DEAD_FLAGS, jit816.inc; step 4).
+# Needs JITBT=2. 0 is the reference. On by default (2026-12-03: the owner's
+# rule that the proper structure is the default once it is shown exact).
+JITDEAD ?= 1
+N64_CFLAGS += -DSNESRECOMP_JIT_DEAD_FLAGS=$(JITDEAD)
 # PORTNOWALK=1: a sound port's read does not walk the beam to now first
 # (SNESRECOMP_PORT_READ_NO_WALK, interp_bridge.c); 0 is the reference.
 # On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games;
