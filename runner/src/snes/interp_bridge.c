@@ -3324,6 +3324,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
     extern bool s_guest_scope_active;   /* common_rtl.c */
     uint32_t prev = a->pc_before;
     int check = 1;
+    int presettled = 0;   /* (SNESRECOMP_JIT_BLOCK_TIME) the settle before this instruction has been made */
 #if SNESRECOMP_PORT_POLL_REPLAY
     int port_break = 0;
 #endif
@@ -3336,6 +3337,26 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
     s_interp_bus_timing_active = 1;
     for (;;) {
         const uint32_t bpc = ((uint32_t)BINP_R(k) << 16) | in->pc;
+#if SNESRECOMP_JIT816
+        /* SNESRECOMP_JIT_BLOCK_TIME: a block is not entered without knowing
+         * how long there is, and here the event time has been dropped (the
+         * big loop's step before this run, an access outside RAM and ROM).
+         * Settle first -- what the step's end would do, done at this
+         * instruction boundary instead of the next -- so that the block is
+         * entered and not interpreted an instruction at a time. Not when the
+         * step before read a sound port: where the run stands after the
+         * next step is what the port-poll learner goes by. (presettled: 2
+         * while that settle is made, 1 once it has been for this address.) */
+        if (SNESRECOMP_JIT_BLOCK_TIME && !s_lean_event && !presettled
+#if SNESRECOMP_PORT_POLL_REPLAY
+            && !s_step_port_mask
+#endif
+            ) {
+            presettled = 2;
+            goto lean_after_step;
+        }
+        presettled = 0;
+#endif
 #ifdef N64_JIT_EXITS
         if ((bpc ^ prev) >> 16) g_lean_break[1]++;
         else if (bpc <= prev) g_lean_break[0]++;
@@ -3569,7 +3590,8 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
         }
         if (steps == 0 && a->out_landing)
             *a->out_landing = ((uint32_t)BINP_R(k) << 16) | in->pc;
-        prev = last;
+        if (presettled == 2) presettled = 1;   /* (no step was made: the last address stays) */
+        else prev = last;
     }
     s_interp_bus_timing_active = 0;
     a->steps = steps;

@@ -578,7 +578,7 @@ enum { FRAME = 192, F_RA2 = 40, F_RA3 = 144, F_T0 = 128, F_T1 = 136, F_RA4 = 152
 #define SNESRECOMP_JIT_BLOCK_TIME 0
 #endif
 enum { kJitBoundMask = 0xfff, kJitBoundUnit = 2, kJitAccessMax = 12 };
-uint32_t g_jit816_bt[2];                  /* (statistics) entries from C turned away by the bound, of them with no event known */
+uint32_t g_jit816_bt[4];                  /* (statistics) entries from C turned away: no event known, the event due, within the bound; [3] of the last, the bound 0 */
 #if SNESRECOMP_JIT_BLOCK_TIME && SNESRECOMP_JIT_SOFT_REFRESH
 #error "SNESRECOMP_JIT_BLOCK_TIME is not for SNESRECOMP_JIT_SOFT_REFRESH (use SNESRECOMP_JIT_LAZY_REFRESH)"
 #endif
@@ -2843,7 +2843,8 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
          * lean loop's event.) No event known is no time. */
         const uint64_t ev = SNESRECOMP_JIT_LAZY_REFRESH ? s_jit_event : s_lean_event;
         if (ev <= g_master_cycles + (uint64_t)(e->n & (uint32_t)kJitBoundMask) * kJitBoundUnit) {
-            g_jit816_bt[0]++; if (!ev) g_jit816_bt[1]++;
+            g_jit816_bt[!ev ? 0 : ev <= g_master_cycles ? 1 : 2]++;
+            if (ev && !(e->n & (uint32_t)kJitBoundMask)) g_jit816_bt[3]++;
 #if SNESRECOMP_JIT_CHAIN
             s_jit_chain_room = chain_room_was;
 #endif

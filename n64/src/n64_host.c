@@ -978,6 +978,10 @@ static int host_main(void) {
                 n64_platform_log("[jit816-make] longest single search for room since the last report: %lu us\n", (unsigned long)((uint64_t)g_jit816_room_max * 64 / 3000));
                 g_jit816_room_max = 0; }
               g_jit816_make[0] = g_jit816_make[1] = 0; }
+            { extern uint32_t g_jit816_bt[4];
+              n64_platform_log("[jit816-bt] entries from C turned away since the last report: no event known %lu, the event due %lu, within the bound %lu (bound 0: %lu)\n",
+                               (unsigned long)g_jit816_bt[0], (unsigned long)g_jit816_bt[1], (unsigned long)g_jit816_bt[2], (unsigned long)g_jit816_bt[3]);
+              g_jit816_bt[0] = g_jit816_bt[1] = g_jit816_bt[2] = g_jit816_bt[3] = 0; }
             { extern uint32_t g_jit816_ring[4];
               n64_platform_log("[jit816-ring] wraps %lu, blocks evicted %lu, stepped over %lu, found full %lu (in all)\n", (unsigned long)g_jit816_ring[0],
                                (unsigned long)g_jit816_ring[1], (unsigned long)g_jit816_ring[2], (unsigned long)g_jit816_ring[3]); }
