@@ -539,12 +539,98 @@ time-keeping; 8a shrinks the code as well as the stop count.
 
 **Expectation.** Roughly 2 to 3 ms of the 10, mostly from 8a, with 8b on
 top. Held loosely: the front-end lag was estimated at more than it gave.
+(Measured since: 8a costs time. See "Step 8: what was built and measured"
+below.)
 
 **Rules.** The per-edge path stays as the reference behind a build option.
 Check with the SPC state hashes (`dbpair.sh`) on all three games, and
 listen in ares, before any default changes. Porting the SPC onto the
 65816's block cache and linker is a later question, and only if 8a to 8c
 leave duplicated mechanism worth sharing.
+
+### Step 8: what was built and measured (2026-12-03 and 04)
+
+**8a, lazy sample edges: built, exact, slower. Removed.**
+Two forms were built behind a build option (`SPCLAZY`). The code was taken
+out again on the owner's decision of 2026-12-04; it is in the history of
+the `spc-lazy-edges` branch (commit e6e5b36).
+
+1. Edges run in one C call when a store or an I/O access asks, at the
+   run's end, or at a block end past an edge that starts or ends a batch.
+2. As 1, and a store asks only at the edge after which the front end has
+   a sample to process (`DspFrontEnd.next`) or at a batch edge; a store to
+   a watched page runs the edges in its slow path; while a voice is
+   untracked a store asks at every edge.
+
+Both match the SPC interpreter (`SPCDBT=0`) on Pitfall, Joe & Mac 2 and
+Super Mario World (state lines and audio marks, no differences). In Joe &
+Mac 2 form 2 stops about 300 times a frame (217 for stores, 85 for I/O)
+against 533.
+
+ares, ms a frame (run + PPU + present), same flags otherwise:
+
+| Game | Per-edge | Form 1 | Form 2 | Per-edge, layout retrained for form 2 | Form 2, same layout |
+|---|---|---|---|---|---|
+| Super Mario World, play | 46.30 | 47.70 | 47.72 | 45.99 | 46.41 |
+| Joe & Mac 2, play | 31.48 | 32.75 | 33.21 | 31.53 | 31.95 |
+| Joe & Mac 2, late | 36.51 | 38.17 | 38.28 | 36.45 | 36.76 |
+| Pitfall, play | 32.25 | 34.96 | 34.52 | 33.05 | 33.76 |
+| Pitfall, later | 42.79 | 44.95 | 45.05 | 42.99 | 43.85 |
+
+On the committed layout most of the loss is two pairs of functions on the
+same cache lines (`spc_dbt_settle` with `dsp_fe_run`, `spc_dbt_marks` with
+`apu_feBlock`: about 1,050 misses a frame each way in Joe & Mac 2; 11,700
+-> 15,300 misses a frame in emulation). With the layout retrained on the
+lazy build that goes away, and lazy edges are still 0.3 to 0.9 ms slower.
+
+Why: a per-edge stop is a short stub and a small C function that stay in
+the cache; what costs is the front end, which runs as often either way.
+The marks the lazy form keeps (after every helper call) cost more than the
+stops it removes. The expectation above (2 to 3 ms, mostly from 8a) was
+wrong; the evidence already listed there (`SNESRECOMP_FE_EDGE_FLAG` saved
+nothing) pointed this way. The retrained layout was not installed.
+
+**Defaults from 2026-12-04 (owner decision).** `SPCDBT`, `JIT816`,
+`RSPDSP_STREAM` and `SCENE` are on in `n64/Makefile`: the configuration
+every measurement in this document was made in is now the build with no
+flags. `0` stays the reference for each (`SPCDBT=0` is the SPC
+interpreter, the reference for everything in this step). The per-game
+options (`CODECACHE`, `ROMPAGING`) are still given per game. The rule
+going forward: a proper design becomes the default; one that measures
+slower is fixed or removed, not left as an option.
+
+**A fault found on the way (fixed in both modes).** The shared edge
+routine used `t3`; `mov dp,dp` with an I/O destination (`mov $F3,dp`)
+holds its operand there across the edge test. With an edge due at that
+instruction the wrong byte went to the register. The per-edge build seldom
+has an edge due there, so its hashes had not shown it; the lazy build did,
+in Pitfall (key-on written as 00). The routine now keeps `t3` and `t4`.
+
+**What the checks do and do not show.** Planted errors: an I/O access or
+run end seeing the edges a sample late fails on Joe & Mac 2 and Pitfall;
+the front end asked for a sample late fails on Pitfall and is not seen on
+Joe & Mac 2; a run not ending at a batch's first edge is not seen in any
+of the three (that rule is kept from the reference, not shown needed).
+
+**8b/8c, CPU port reads inline (`SPCPORT`, default 1).** In the per-edge
+build `apu_cpuRead` and translated code evict each other about 330 times a
+frame each way in Joe & Mac 2: the driver polls the ports. A read of
+$F4-$F7 at a fixed address is now a two-instruction load from
+`Apu.inPorts` (the byte changes only at a queued port write, where a run
+already ends), with no edge test and no call.
+Checked against the SPC interpreter: Pitfall 70 state lines / 33 audio
+marks, Joe & Mac 2 44 / 21, Super Mario World 46 / 22, no differences; a
+planted error (the neighbouring port) fails on Joe & Mac 2 and Pitfall.
+ares, ms a frame, off -> on: Super Mario World 46.30 -> 46.11; Joe & Mac 2
+31.48 -> 31.28, late 36.51 -> 36.34; Pitfall 32.25 -> 32.01, later 42.79
+-> 42.54; about 250 fewer instruction-cache misses a frame in Joe & Mac 2.
+Default on from 2026-12-04 (a load where a call was; `SPCPORT=0` is the
+reference). Not run on hardware.
+
+**Still open in 8b.** The remaining evictions in translated SPC code are
+between blocks and the helpers they call. The fix that fits is for the
+block buffer to leave out the cache lines of those helpers (their
+addresses are known at link time); not built.
 
 ## 7. Order and size
 

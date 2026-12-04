@@ -193,7 +193,14 @@ enum { RSPC = S0, RA_ = S1, RX = S2, RY = S3, RSP_ = S4, RC = S5, RZ = S6, RN = 
 /* The frame (one per entry from C): 32 bytes of argument home, saved
  * registers, then locals. */
 enum { FRAME = 176, F_END = 112, F_LIMIT = 116, F_T8 = 120, F_T9 = 124, F_FE = 128,
-       F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156 };
+       F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156,
+       F_K3 = 164, F_K4 = 168 /* t3 and t4 across the edge routine: an instruction may hold an operand there */ };
+
+/* SNESRECOMP_SPC_PORT_INLINE=1: a read of a CPU port ($F4-$F7) at a fixed
+ * address is a load, not a call into the runtime (rd). 0 is the reference. */
+#ifndef SNESRECOMP_SPC_PORT_INLINE
+#define SNESRECOMP_SPC_PORT_INLINE 0
+#endif
 
 static bool s_full;
 static void put(uint32_t w) {
@@ -351,6 +358,8 @@ static void emit_shared(void) {
   s_edge = s_ncode;
   SW(RA, F_RET, SP);
   SW(T0, F_TMP2, SP);
+  SW(T3, F_K3, SP);                  /* (an operand already read: mov $f3,dp; t3 is used below) */
+  SW(T4, F_K4, SP);
   SW(ZERO, F_FLAG, SP);
   const uint32_t edge_loop = s_ncode;
   LW(T0, F_TMP2, SP);
@@ -387,6 +396,8 @@ static void emit_shared(void) {
   NOP();
   s_code[edge_test] |= (uint32_t)(s_ncode - (edge_test + 1)) & 0xffff;
   LW(T1, F_FLAG, SP);
+  LW(T3, F_K3, SP);
+  LW(T4, F_K4, SP);
   i_(5, T1, ZERO, 3);                /* bne: a batch changed: end the run here */
   LW(RA, F_RET, SP);
   JR(RA);
@@ -966,6 +977,21 @@ static void rd(Ctx *c, const Addr *a, int dst) {
   } else if (a->dyn) {
     ADDU(T1, RRAM, T0);
     LBU(dst, -0x8000, T1);
+#if SNESRECOMP_SPC_PORT_INLINE && !defined(N64_APU_PORTSTAT)
+  } else if (a->adr >= 0xf4 && a->adr <= 0xf7) {
+    /* A CPU port: the byte the 65816 last wrote (apu_cpuRead). It changes
+     * only at a queued port write, which is where a run ends: no sample
+     * edge and no call. (Still an I/O access to the loop rules: c->io.) */
+    enum { kPortOff = (int)offsetof(Apu, inPorts) - (int)offsetof(Apu, ram) - 0x8000 - 0x7fff };
+    _Static_assert(kPortOff >= -0x8000 && kPortOff + 3 <= 0x7fff, "inPorts within reach of the ARAM base register");
+    ADDIU(T1, RRAM, 0x7fff);
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 13   /* (a deliberate error, never in a real build: the neighbouring port) */
+    LBU(dst, kPortOff + (int)((a->adr - 0xf4) ^ 1), T1);
+#else
+    LBU(dst, kPortOff + (int)(a->adr - 0xf4), T1);
+#endif
+    c->io = true;
+#endif
   } else if (is_io(a->adr)) {
     edge_sync(c);
     li(A1, a->adr);

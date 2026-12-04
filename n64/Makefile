@@ -62,6 +62,9 @@ $(BUILD_DIR)/rsp_snesdsp.o $(BUILD_DIR)/rsp_snesdsp_ne.o: rspdsp/rsp_snesdsp.S r
 # RSPDSP_BLOCKS=1: the S-DSP microcode takes BRR blocks and key-on starts
 # from records the S-DSP front end makes inline with the SPC
 # (runner/src/snes/dsp_frontend.c), not from ARAM (docs/n64/RED_DESIGN.md).
+# (RSPDSP_STREAM, described below, implies it. Default on, owner decision
+# 2026-12-04; 0 is the reference.)
+RSPDSP_STREAM ?= 1
 ifeq ($(RSPDSP_STREAM),1)
 RSPDSP_BLOCKS := 1
 endif
@@ -78,7 +81,6 @@ RSPDSP_ECHO_IN_PLACE ?= 0
 # RSPDSP_STREAM=1: the audio split (docs/n64/RED_DESIGN.md). The S-DSP on Red
 # owns its state, runs from batches Blue posts and never joins, writes its
 # audio to the ring Green plays from. Implies the two options above.
-RSPDSP_STREAM ?= 0
 ifeq ($(RSPDSP_STREAM),1)
 RSPDSP_ECHO_IN_PLACE := 1
 N64_CFLAGS := $(filter-out -DSNESRECOMP_DSP_LAUNCH_HOOK=% -DSNESRECOMP_DSP_JOIN_HOOK=%,$(N64_CFLAGS))
@@ -182,13 +184,20 @@ ifeq ($(APUTIME),1)
 N64_CFLAGS += -DSNESRECOMP_APU_TIME
 endif
 
-# SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c),
-# prototype; off by default.
-SPCDBT ?= 0
+# SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c).
+# Default on (owner decision 2026-12-04); 0 is the reference, the SPC
+# interpreter.
+SPCDBT ?= 1
 ifeq ($(SPCDBT),1)
 N64_CFLAGS += -DSNESRECOMP_SPC_DBT=1
 OBJS += $(BUILD_DIR)/spc_dbt.o
 endif
+# SPCPORT=1 (with SPCDBT=1): translated SPC code reads a CPU port ($F4-$F7)
+# at a fixed address with a load instead of a call into the runtime
+# (SNESRECOMP_SPC_PORT_INLINE, src/spc_dbt.c; step 8b/8c). Default on from
+# 2026-12-04; 0 is the reference.
+SPCPORT ?= 1
+N64_CFLAGS += -DSNESRECOMP_SPC_PORT_INLINE=$(SPCPORT)
 # SPCDBT_TEST=1 (with SPCDBT=1): the ROM runs the translator's differential
 # test (src/spc_dbt_test.c: random SPC programs, translated against
 # interpreted) and prints the result instead of starting the game.
@@ -201,7 +210,8 @@ endif
 # SCENE=1: the scene builder (docs/n64/PPU_DESIGN.md step 4): main-screen
 # BG layers drawn from the tile cache (n64/rsptile) as texture rectangles.
 # Needs RSPBG=1 (the VRAM snapshot) and the frame description.
-SCENE ?= 0
+# Default on (owner decision 2026-12-04); 0 is the reference.
+SCENE ?= 1
 ifeq ($(SCENE),1)
 N64_CFLAGS += -DN64PPU_SCENE=1 -DN64PPU_DESC=1 -Irsptile
 OBJS += $(BUILD_DIR)/n64_ppu_scene.o $(BUILD_DIR)/rsptile/tile_cache.o \
@@ -309,7 +319,8 @@ N64_CFLAGS += -DSNESRECOMP_CPU_REGS_FPU=$(CPUFPU)
 # struct core, which only coprocessors then call, goes to plain .text.
 # JIT816=1: the 65816 JIT (runner/src/snes/jit816.inc). It runs inside the lean
 # interpreter loop and uses the registers of INTERPREGS=1, so it turns both on.
-JIT816 ?= 0
+# Default on (owner decision 2026-12-04); 0 is the reference, the interpreter.
+JIT816 ?= 1
 ifeq ($(JIT816),1)
 INTERPREGS := 1
 N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
