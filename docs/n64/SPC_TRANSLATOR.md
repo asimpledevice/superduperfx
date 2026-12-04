@@ -106,11 +106,11 @@ makes later timings comparable.
    block start. [dp+X] and [dp]+Y are written (targets checked at run
    time: I/O and IPL ROM leave the block, sync-marked pages read through
    the runtime, stores to translated code lines leave the block, MOV's
-   dummy read syncs like the interpreter's) but **opt-in**
-   (`EXTRA_CFLAGS=-DSPC_DBT_IDX=1`): exact in SMW, Joe & Mac 2 and the
-   random test with a live S-DSP, yet Pitfall's ARAM diverges from frame
-   ~290 with them on (same SPC cycle count, so a real difference; not
-   reproduced by the random test, even with Pitfall's loop code in it).
+   dummy read syncs like the interpreter's). They were opt-in while
+   Pitfall diverged with them on; the cause was the IPL ROM range test
+   (sltiu with 0xffc0, which the CPU sign-extends: it never fired, and
+   Pitfall reads the ROM through a pointer). Fixed 2026-12-04, and the
+   modes are always translated (docs/n64/CPU_REDESIGN.md, step 9).
    Computed I/O through the helpers (`SPC_DBT_DYN_IO=1`) was exact but
    neutral (21.01 vs 21.02 ms SPC time): off. Left: PSW push/pop,
    TCALL/PCALL, BRK/RETI, SETP/CLRP (blocks are kept per pc, not per

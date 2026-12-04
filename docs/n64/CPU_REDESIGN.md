@@ -632,6 +632,89 @@ between blocks and the helpers they call. The fix that fits is for the
 block buffer to leave out the cache lines of those helpers (their
 addresses are known at link time); not built.
 
+### Step 9: why the SPC interpreter still ran (2026-12-04)
+
+With the translator on, the interpreter still executed 155 instructions a
+frame in Super Mario World, 130 in Pitfall and 41 in Joe & Mac 2 in play
+(`-DSNESRECOMP_SPC_PC_PROFILE` now prints `[spcwhy]`: the interpreter's
+instructions by reason and opcode). Reasons, instructions a frame:
+
+| Reason | Super Mario World | Pitfall | Joe & Mac 2 |
+|---|---|---|---|
+| [dp+X] / [dp]+Y not translated | 11 | 61 | 15 |
+| Tail: after one handed-over instruction, on to the next jump | 99 | 33 | 19 |
+| Port access through abs+X (`SPC_DBT_DYN_IO` is 0) | 23 | 0 | 0 |
+| SETP / CLRP | 15 | 0 | 0 |
+| Code on a 32-byte line the program stores into | 17 | 9 | 0 |
+| op dp,dp / op dp,#imm writing an I/O register | 0 | 8 | 0 |
+| No time left for the block at the end of a slice | 5 | 8 | 4 |
+
+Built:
+
+1. **The IPL ROM range test.** `sltiu t1, t0, 0xffc0` never fires (the CPU
+   sign-extends the immediate), so translated code read ARAM where the SPC
+   reads the ROM. Pitfall keeps the ROM readable and reads through a
+   pointer up there: that was its divergence with [dp+X]/[dp]+Y on. The
+   same test sat in the default build's abs+X/abs+Y path. Fixed
+   (`rom_test`); those modes are now always translated.
+   `SNESRECOMP_PLANT=14` (the old test) fails on Pitfall.
+2. **No tails.** When a block leaves an instruction to the interpreter at
+   run time, the instruction after it may start a block. Leaving for want
+   of time or at a batch change does not count.
+3. **I/O registers as destination** of op dp,dp, op dp,#imm and
+   read-modify-write.
+4. **A new sync mark makes only the blocks that read the page stale**
+   (`spc_dbt_page_marked`; `SPC_DBT_MARK_EPOCH=1` is the old way, a new
+   epoch for every block). Pitfall gets such a mark about 0.8 times a
+   frame in play; each made every block re-check through the slow link
+   path (about 0.9 ms a frame in its profile). Now 15 blocks per mark.
+
+All four match the SPC interpreter on the three games (state lines and
+audio marks, no differences; the last build: Pitfall 67 / 32, Joe & Mac 2
+74 / 35, Super Mario World 53 / 25). The random differential test
+(`SPCDBT_TEST=1`, without the audio split) passed its first 96 programs in
+the eight minutes it was given.
+
+What the checks do not show: neither skipping every other block in 4
+(`SNESRECOMP_PLANT=15`) nor making no block stale at all changes Pitfall's
+or Joe & Mac 2's hashes. In these games a block is never refused for a
+sync mark in play (the mark is stale and the exact test clears it), so 4
+rests on the argument (a block's validity depends on its own read pages'
+marks only), not on the hashes. No planted error was tried for 3.
+
+ares, ms a frame (run + PPU + present), same frames on each side:
+
+| Game, frames | Before | 1 and 2 | 1 to 4 |
+|---|---|---|---|
+| Pitfall, 1000-1600 | 32.78 | 32.08 | 31.53 |
+| Pitfall, 2400-3660 | 42.60 | 41.53 | 41.15 |
+| Joe & Mac 2, 1300-2620 | 31.27 | 31.09 | 31.01 |
+| Joe & Mac 2, 3060-3840 | 35.16 | 34.80 | 34.76 |
+| Super Mario World, 900-1560 | 46.18 | 46.11 | 46.31 |
+| Super Mario World, 1560-2040 | 49.39 | 49.28 | 49.39 |
+
+Super Mario World's +0.2 ms with 4 is code placement, not behaviour: it
+has no such marks in play; the same build with `SPC_DBT_MARK_EPOCH=1`
+reads 46.26 and 49.40; with 1 to 3 only it reads 46.10 and 49.29; and a
+variant that only moves 4's table to the heap reads 46.33 and 48.98. The
+layout has not been retrained since step 1b; that is the fix for it.
+
+What this showed about cost. The instructions moved out of the
+interpreter cost about as much translated as interpreted in Super Mario
+World (its profile: interpreter functions -0.4 ms, translated code +0.4).
+Code that runs a few times a frame pays for cache misses whoever runs it.
+The SPC side's cost is the cost per instruction of translated code (about
+1 microsecond, some 90 CPU cycles, per SPC instruction) and the front end,
+not the interpreter's share.
+
+Still interpreted, and not built: port access through abs+X (Super Mario
+World, 23 a frame), SETP/CLRP (15), code on lines the program stores into
+(17 and 9), reads of the IPL ROM through a pointer (Pitfall, 13), block
+ends for want of time (about 30 with their tails). Pitfall's loading
+scene (frames 1800-2400, 85 ms a frame) runs its SPC code from the direct
+page ($003C-$0059), which the translator does not cover (below $0200):
+1,700 interpreted instructions a frame there.
+
 ## 7. Order and size
 
 Steps 0, 1 and 2 are the redesign; 3 to 6 are what it then allows. Step 1
