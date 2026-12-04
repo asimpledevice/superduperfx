@@ -193,8 +193,15 @@ endif
 # code; the edges are run in one call when a store or an I/O access asks,
 # and only an edge that starts or ends an S-DSP batch ends the run
 # (SNESRECOMP_SPC_LAZY_EDGES, src/spc_dbt.c; step 8a). 0 is the reference.
+# Measured slower in three games (docs/n64/CPU_REDESIGN.md): leave it off.
 SPCLAZY ?= 0
 N64_CFLAGS += -DSNESRECOMP_SPC_LAZY_EDGES=$(SPCLAZY)
+# SPCPORT=1 (with SPCDBT=1): translated SPC code reads a CPU port ($F4-$F7)
+# at a fixed address with a load instead of a call into the runtime
+# (SNESRECOMP_SPC_PORT_INLINE, src/spc_dbt.c; step 8b/8c). Default on from
+# 2026-12-04; 0 is the reference.
+SPCPORT ?= 1
+N64_CFLAGS += -DSNESRECOMP_SPC_PORT_INLINE=$(SPCPORT)
 # SPCDBT_TEST=1 (with SPCDBT=1): the ROM runs the translator's differential
 # test (src/spc_dbt_test.c: random SPC programs, translated against
 # interpreted) and prints the result instead of starting the game.

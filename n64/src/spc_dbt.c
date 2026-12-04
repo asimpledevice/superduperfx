@@ -218,6 +218,11 @@ enum { FRAME = 176, F_END = 112, F_LIMIT = 116, F_T8 = 120, F_T9 = 124, F_FE = 1
 #ifndef SNESRECOMP_SPC_LAZY_EDGES
 #define SNESRECOMP_SPC_LAZY_EDGES 0
 #endif
+/* SNESRECOMP_SPC_PORT_INLINE=1: a read of a CPU port ($F4-$F7) at a fixed
+ * address is a load, not a call into the runtime (rd). 0 is the reference. */
+#ifndef SNESRECOMP_SPC_PORT_INLINE
+#define SNESRECOMP_SPC_PORT_INLINE 0
+#endif
 #if SNESRECOMP_SPC_LAZY_EDGES && defined(SNESRECOMP_FE_EDGE_FLAG)
 #error "SNESRECOMP_SPC_LAZY_EDGES replaces SNESRECOMP_FE_EDGE_FLAG: not both"
 #endif
@@ -1081,6 +1086,21 @@ static void rd(Ctx *c, const Addr *a, int dst) {
   } else if (a->dyn) {
     ADDU(T1, RRAM, T0);
     LBU(dst, -0x8000, T1);
+#if SNESRECOMP_SPC_PORT_INLINE && !defined(N64_APU_PORTSTAT)
+  } else if (a->adr >= 0xf4 && a->adr <= 0xf7) {
+    /* A CPU port: the byte the 65816 last wrote (apu_cpuRead). It changes
+     * only at a queued port write, which is where a run ends: no sample
+     * edge and no call. (Still an I/O access to the loop rules: c->io.) */
+    enum { kPortOff = (int)offsetof(Apu, inPorts) - (int)offsetof(Apu, ram) - 0x8000 - 0x7fff };
+    _Static_assert(kPortOff >= -0x8000 && kPortOff + 3 <= 0x7fff, "inPorts within reach of the ARAM base register");
+    ADDIU(T1, RRAM, 0x7fff);
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 13   /* (a deliberate error, never in a real build: the neighbouring port) */
+    LBU(dst, kPortOff + (int)((a->adr - 0xf4) ^ 1), T1);
+#else
+    LBU(dst, kPortOff + (int)(a->adr - 0xf4), T1);
+#endif
+    c->io = true;
+#endif
   } else if (is_io(a->adr)) {
     edge_sync(c);
     li(A1, a->adr);
