@@ -1211,12 +1211,10 @@ static bool emit_generic(Ctx *c, uint8_t op, int *len) {
   const bool store = o == O_MOVS || o == O_MOVSX || o == O_MOVSY;
   const uint8_t flag = (uint8_t)(rmw || store ? 3 : 1);
   if ((rmw || store) && mode == M_IMM) return false;
-  /* RMW of an I/O register: left to the interpreter. */
-  if (rmw && !(mode == M_IND || mode == M_DPX || mode == M_DPY || mode == M_ABX || mode == M_ABY)) {
-    const uint16_t pg = (uint16_t)(c->p << 8);
+  /* (RMW of the IPL ROM's range: left to the interpreter.) */
+  if (rmw && mode == M_ABS) {
     const uint8_t b1 = c->ram[(uint16_t)(c->pc + 1)], b2 = c->ram[(uint16_t)(c->pc + 2)];
-    const uint16_t adr = mode == M_DP ? (uint16_t)(pg | b1) : (uint16_t)(b1 | b2 << 8);
-    if (is_io(adr) || is_rom(adr)) return false;
+    if (is_rom((uint16_t)(b1 | b2 << 8))) return false;
   }
   if (rmw || store) {
     /* A plain store needs the front end caught up first; an I/O store does
@@ -1279,8 +1277,8 @@ static bool emit_generic(Ctx *c, uint8_t op, int *len) {
         case O_INC: ADDIU(T3, T3, 1); ANDI(T3, T3, 0xff); break;
         case O_DEC: ADDIU(T3, T3, -1); ANDI(T3, T3, 0xff); break;
       }
+      set_zn(T3);                   /* (before the store: an I/O store calls C, and t3 does not survive) */
       wr(c, &a, T3);
-      set_zn(T3);
       return true;
     }
   }
@@ -1314,7 +1312,6 @@ static bool emit_dp2(Ctx *c, uint8_t op, int *len) {
   Addr s = { false, imm ? (uint16_t)(c->pc + 1) : (uint16_t)(pg | b1), false, false };
   Addr d = { false, (uint16_t)(pg | b2), false, false };
   const bool store = k != 3;
-  if (store && is_io(d.adr) && (d.adr == 0xf1 || d.adr == 0xf2 || d.adr == 0xf3 || d.adr >= 0xfd)) return false;
   if (store) fe_check(c);
   if (!imm) add_range(c->b, s.adr, s.adr, 1);
   add_range(c->b, d.adr, d.adr, store ? 3 : 1);
