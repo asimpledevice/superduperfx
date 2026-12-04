@@ -17,12 +17,8 @@
 #if SNESRECOMP_APU_DEFER_DSP
 static inline void apu_dspJoin(Apu* apu);
 /* The SPC translator caches which blocks may run against the page marks:
- * a new sync mark starts a new epoch (apu_dspMark; n64/src/spc_dbt.c). */
-#if SNESRECOMP_SPC_DBT
-#define SPC_DBT_MARKS_CHANGED() (g_spc_dbt_epoch += 2)   /* (bit 0 follows P: spc.c) */
-#else
-#define SPC_DBT_MARKS_CHANGED() ((void)0)
-#endif
+ * a new sync mark makes the blocks that read the page stale (apu_dspMark,
+ * apu_streamSetSlow; spc_dbt_page_marked in n64/src/spc_dbt.c). */
 #endif
 #if SNESRECOMP_DSP_FRONTEND
 static void apu_feNow(Apu* apu);
@@ -543,10 +539,10 @@ static void apu_dspMark(Apu* apu, uint16_t start, uint32_t len, uint8_t bits) {
 #if SNESRECOMP_SPC_DBT
     /* Translated blocks were checked against the sync marks (their reads);
      * log marks are checked by every store and clearing marks never makes
-     * a block invalid, so only a new sync mark starts an epoch. */
+     * a block invalid, so only a new sync mark makes blocks stale. */
     if ((bits & APU_DSP_WATCH_SYNC) && !(apu->spc->dspWatchSync[(p >> 3) & 31] & bit) &&
         (g_spc_dbt_rpages[(p >> 3) & 31] & bit))   /* (a page no block reads: none to recheck) */
-      SPC_DBT_MARKS_CHANGED();
+      spc_dbt_page_marked(p & 255);
     /* The S-DSP may write this page (echo): translated code on it would go
      * stale without an SPC store to say so. */
     if ((bits & APU_DSP_WATCH_SYNC) && g_spc_dbt_code[p & 255]) spc_dbt_code_page_written((uint16_t)(p << 8));
@@ -898,7 +894,7 @@ static void apu_streamSetSlow(Apu* apu, uint32_t p, bool reads) {
   spc->dspWatchLog[p >> 3] |= bit;
   if (reads && !(spc->dspWatchSync[p >> 3] & bit)) {
 #if SNESRECOMP_SPC_DBT
-    if (g_spc_dbt_rpages[p >> 3] & bit) SPC_DBT_MARKS_CHANGED();
+    if (g_spc_dbt_rpages[p >> 3] & bit) spc_dbt_page_marked(p);
     if (g_spc_dbt_code[p]) spc_dbt_code_page_written((uint16_t)(p << 8));
 #endif
     spc->dspWatchSync[p >> 3] |= bit;

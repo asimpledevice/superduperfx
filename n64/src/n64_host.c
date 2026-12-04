@@ -1355,7 +1355,11 @@ static int host_main(void) {
                          (unsigned long)g_spc_dbt_stub_n[2], (unsigned long)g_spc_dbt_stub_words[2]);
       }
       { static uint32_t s_epoch0;
-        n64_platform_log("[spcdbt]   epochs %lu\n", (unsigned long)(g_spc_dbt_epoch - s_epoch0));
+        extern uint32_t g_spc_dbt_marked[2];
+        n64_platform_log("[spcdbt]   epochs %lu; new sync marks on read pages %lu, blocks made stale %lu\n",
+                         (unsigned long)(g_spc_dbt_epoch - s_epoch0), (unsigned long)g_spc_dbt_marked[0],
+                         (unsigned long)g_spc_dbt_marked[1]);
+        g_spc_dbt_marked[0] = g_spc_dbt_marked[1] = 0;
         s_epoch0 = g_spc_dbt_epoch; }
       { extern uint32_t g_spc_dbt_refused[4], g_spc_dbt_code_flushes;
         n64_platform_log("[spcdbt]   refused: direct page %lu, watched read %lu, watched write %lu, code %lu; "

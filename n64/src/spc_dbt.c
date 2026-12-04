@@ -91,6 +91,11 @@ typedef struct {
 } Block;
 static Block s_blocks[kBlocks];
 static uint32_t s_nblocks;
+/* For each block, its read pages as bits (page & 31): which blocks a new
+ * sync mark on a page concerns (spc_dbt_page_marked), without walking the
+ * blocks themselves. */
+static uint32_t s_rsig[kBlocks];
+enum { kStaleEpoch = 0xffffffffu };   /* (g_spc_dbt_epoch never gets there) */
 static void *s_pages[kMapPages][256];   /* map pages, handed out in order */
 static uint32_t s_npages;
 static const uint8_t *s_cyc;
@@ -171,6 +176,32 @@ void spc_dbt_code_written(uint16_t adr) {
 #endif
   s_flush_why = 3;
   spc_dbt_flush();
+}
+/* A page got a sync mark it did not have: the blocks that read it must be
+ * checked again before they run (spc_dbt_valid: the mark may be stale, or
+ * the block is refused). The other blocks' checks stand: a block's validity
+ * depends on the marks of its own read pages only, so no new epoch.
+ * (SPC_DBT_MARK_EPOCH=1: the old way, a new epoch for every block.) */
+#ifndef SPC_DBT_MARK_EPOCH
+#define SPC_DBT_MARK_EPOCH 0
+#endif
+uint32_t g_spc_dbt_marked[2];   /* marks, and blocks made stale by them (statistics) */
+void spc_dbt_page_marked(uint32_t page) {
+  g_spc_dbt_marked[0]++;
+#if SPC_DBT_MARK_EPOCH
+  g_spc_dbt_epoch += 2;
+#else
+  const uint32_t bit = 1u << (page & 31);
+  for (uint32_t i = 0; i < s_nblocks; i++) {
+    if (!(s_rsig[i] & bit)) continue;
+    Block *const b = &s_blocks[i];
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 15   /* (a deliberate error, never in a real build: only every other block) */
+    if (i & 1) continue;
+#endif
+    for (int k = 0; k < b->npages; k++)
+      if (b->page[k] == (uint8_t)page && (b->pflag[k] & 1)) { b->epoch = kStaleEpoch; g_spc_dbt_marked[1]++; break; }
+  }
+#endif
 }
 /* The S-DSP may write a page that holds translated code (echo). */
 void spc_dbt_code_page_written(uint16_t adr) {
@@ -1925,9 +1956,16 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     }
   }
 #endif
-  /* Its read pages: a new sync mark on one starts an epoch (apu_dspMark). */
+  /* Its read pages: a new sync mark on one makes it stale (apu_dspMark,
+   * spc_dbt_page_marked). */
+  uint32_t rsig = 0;
   for (int i = 0; i < b->npages; i++)
-    if (b->pflag[i] & 1) g_spc_dbt_rpages[b->page[i] >> 3] |= (uint8_t)(1u << (b->page[i] & 7));
+    if (b->pflag[i] & 1) {
+      g_spc_dbt_rpages[b->page[i] >> 3] |= (uint8_t)(1u << (b->page[i] & 7));
+      rsig |= 1u << (b->page[i] & 31);
+    }
+  s_rsig[s_nblocks] = rsig;
+  b->epoch = kStaleEpoch;   /* not checked yet */
   /* Mark its code lines, so stores to them flush. */
   uint8_t new_lines = 0;
   for (int i = 0; i < s_ntr; i++)
