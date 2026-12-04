@@ -60,7 +60,12 @@ enum { kCodeWords = 65536, kBlocks = 1536, kMaxInsns = 32, kMapPages = 48 };
 /* On a 16 KB boundary (the instruction cache's size), so the cache lines the
  * translations use are the same in every build: see s_jit_code. */
 static uint32_t s_code[kCodeWords] __attribute__((aligned(16384)));
-static uint32_t s_ncode, s_epilogue, s_exit, s_edge, s_fe, s_enter, s_link, s_dyn, s_wstore, s_edge_fe;
+static uint32_t s_ncode, s_epilogue, s_exit, s_exit_time, s_edge, s_fe, s_enter, s_link, s_dyn, s_wstore, s_edge_fe;
+static uint32_t s_exit_was_time;   /* the run ended at a segment's time test or a batch change */
+/* The last run ended before an instruction its block leaves to the
+ * interpreter (an address it does not handle): the one after it may start a
+ * block (the run loop). */
+bool g_spc_dbt_bailed;
 static void *s_target;   /* the block s_enter starts */
 /* Bumped whenever a block's entry conditions may have changed (page marks,
  * the direct page, translated code): a block validated in the current
@@ -259,7 +264,11 @@ static int32_t s_label[kMaxLabels];
 static int s_nlabels;
 static struct { uint32_t at; int label; } s_fix[kMaxFix];
 static int s_nfix;
-static int new_label(void) { s_label[s_nlabels] = -1; return s_nlabels++; }
+static int new_label(void) {
+  if (s_nlabels == kMaxLabels) { s_full = true; return kMaxLabels - 1; }   /* (the block is dropped) */
+  s_label[s_nlabels] = -1;
+  return s_nlabels++;
+}
 static void bind(int l) { s_label[l] = (int32_t)s_ncode; }
 static void br(int op, int rs, int rt, int l) {   /* BEQ 4, BNE 5 */
   if (s_nfix < kMaxFix) { s_fix[s_nfix].at = s_ncode; s_fix[s_nfix].label = l; s_nfix++; }
@@ -320,6 +329,12 @@ static void emit_shared(void) {
   JR(RA);
   ADDIU(SP, SP, FRAME);
 
+  /* exit, for want of time (a segment's time test) or at a batch change
+   * (edge): says so, so that the run loop does not take the instruction
+   * for one the block left to the interpreter (spc_dbt_run) */
+  s_exit_time = s_ncode;
+  li(T1, (uint32_t)(uintptr_t)&s_exit_was_time);
+  SW(T1, 0, T1);                     /* (nonzero) */
   /* exit */
   s_exit = s_ncode;
   SRL(T2, T0, 16);
@@ -403,7 +418,7 @@ static void emit_shared(void) {
   JR(RA);
   NOP();
   LW(T0, F_TMP2, SP);
-  j_(s_exit);
+  j_(s_exit_time);                   /* (not the instruction's doing either) */
   NOP();
 
   /* fe */
@@ -632,6 +647,17 @@ static void add_range(Block *b, uint16_t lo, uint16_t hi, uint8_t flag) {
 
 static inline bool is_io(uint16_t adr) { return (adr & 0xfff0) == 0x00f0; }
 static inline bool is_rom(uint16_t adr) { return adr >= 0xffc0; }
+/* r = nonzero if t0 (0-$FFFF) is in the IPL ROM's range. (Not sltiu with
+ * 0xffc0: the CPU sign-extends the immediate, and the test never fires.) */
+static void rom_test(int r) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 14   /* (a deliberate error, never in a real build: the old test) */
+  SLTIU(r, T0, 0xffc0);
+  XORI(r, r, 1);
+#else
+  ADDIU(r, T0, 0x40);
+  SRL(r, r, 16);
+#endif
+}
 
 /* Call a runtime helper with apu in a0, the instruction's start cycle in
  * a3 (io_write) or a2 (io_read). Callers have set a1/a2. */
@@ -760,13 +786,6 @@ static bool addr_of(Ctx *c, int mode, Addr *a, int *len, uint8_t flag) {
       return true;
     }
     case M_IDX: case M_IDY: {
-      /* SPC_DBT_IDX=1 enables these. Off by default: exact in SMW, Joe &
-       * Mac 2 and the random test (live S-DSP included), but Pitfall's
-       * state diverges from frame ~290 with them on, for a reason not yet
-       * found (docs/n64/SPC_TRANSLATOR.md). */
-#if !defined(SPC_DBT_IDX) || !SPC_DBT_IDX
-      return false;
-#endif
       /* [dp+X] / [dp]+Y: a pointer in the direct page, then anywhere: the
        * target is checked at run time (rd/wr), not by the block's pages.
        * Edges first: rd's slow read calls C, which clobbers t0. */
@@ -824,8 +843,8 @@ static bool addr_of(Ctx *c, int mode, Addr *a, int *len, uint8_t flag) {
         NOP();
       }
       if (wraps || hi >= 0xffc0) {   /* can reach the IPL ROM's range */
-        SLTIU(T1, T0, 0xffc0);
-        BEQ(T1, ZERO, c->bail);
+        rom_test(T1);
+        BNE(T1, ZERO, c->bail);
         c->bail_used = true;
         NOP();
       }
@@ -933,8 +952,8 @@ static void rd_any(Ctx *c, int dst) {
   SLTIU(T1, T1, 0x10);
   BNE(T1, ZERO, c->bail);
   NOP();
-  SLTIU(T1, T0, 0xffc0);
-  BEQ(T1, ZERO, c->bail);
+  rom_test(T1);
+  BNE(T1, ZERO, c->bail);
   NOP();
   c->bail_used = true;
   SRL(T1, T0, 11);
@@ -945,11 +964,7 @@ static void rd_any(Ctx *c, int dst) {
   r_(T2, T1, T1, 0, 6);              /* srlv t1, t1, t2 */
   ANDI(T1, T1, 1);
   const int cold = new_label(), back = new_label();
-#ifdef SPC_DBT_IDX_SYNC_BAIL
-  BNE(T1, ZERO, c->bail);   /* (bisection) */
-#else
   BNE(T1, ZERO, cold);
-#endif
   NOP();
   ADDU(T1, RRAM, T0);
   LBU(dst, -0x8000, T1);
@@ -1196,9 +1211,6 @@ static bool emit_generic(Ctx *c, uint8_t op, int *len) {
   const bool store = o == O_MOVS || o == O_MOVSX || o == O_MOVSY;
   const uint8_t flag = (uint8_t)(rmw || store ? 3 : 1);
   if ((rmw || store) && mode == M_IMM) return false;
-#ifdef SPC_DBT_IDX_NOSTORE
-  if ((rmw || store) && (mode == M_IDX || mode == M_IDY)) return false;   /* (bisection) */
-#endif
   /* RMW of an I/O register: left to the interpreter. */
   if (rmw && !(mode == M_IND || mode == M_DPX || mode == M_DPY || mode == M_ABX || mode == M_ABY)) {
     const uint16_t pg = (uint16_t)(c->p << 8);
@@ -1742,13 +1754,14 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     s_tr_label[tri] = new_label();
     bind(s_tr_label[tri]);
     s_ntr++;
+    int tbail = -1;
     if (open_seg) {               /* the segment's longest path must fit */
       s_seg_at[s_nseg - 1] = (int32_t)s_ncode;
+      tbail = new_label();
       SLTI(T1, RBUD, 0);
-      BNE(T1, ZERO, c.bail);
+      BNE(T1, ZERO, tbail);
       NOP();
       g_spc_dbt_cat[6] += 3;
-      c.bail_used = true;
     }
     int len = 0;
     c.branch_len = 0;
@@ -1780,6 +1793,13 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     if (c.bail_used) {
       s_stub[s_nstub].kind = 0;   /* leaving before this instruction */
       s_stub[s_nstub].label = c.bail;
+      s_stub[s_nstub].pc = c.pc;
+      s_stub[s_nstub].o = c.o;
+      s_nstub++;
+    }
+    if (tbail >= 0) {
+      s_stub[s_nstub].kind = 8;   /* leaving before it for want of time */
+      s_stub[s_nstub].label = tbail;
       s_stub[s_nstub].pc = c.pc;
       s_stub[s_nstub].o = c.o;
       s_nstub++;
@@ -1821,9 +1841,9 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     const uint32_t w_stub = s_ncode;
     bind(st->label);
     /* (pc << 16 | o: its low half goes in the jump's delay slot) */
-    if (st->kind == 0) {          /* leave before the instruction */
+    if (st->kind == 0 || st->kind == 8) {   /* leave before the instruction */
       LUI(T0, st->pc);
-      j_(s_exit);
+      j_(st->kind == 8 ? s_exit_time : s_exit);
       ORI(T0, T0, st->o);
     } else if (st->kind == 1 || st->kind == 4 || (st->kind == 2 && st->where)) {
       /* the sample edges before a point (kind 2: and then the front end) */
@@ -2030,6 +2050,7 @@ static void *spc_dbt_link(Spc *spc, uint32_t *stub, uint32_t pc, uint32_t budget
 
 uint32_t spc_dbt_run(Apu *apu, uint32_t limit) {
   Spc *const spc = apu->spc;
+  g_spc_dbt_bailed = false;
   const uint16_t pc = spc->pc;
   void **pg = map_page((uint8_t)(pc >> 8));
   if (!pg) return 0;
@@ -2051,7 +2072,9 @@ uint32_t spc_dbt_run(Apu *apu, uint32_t limit) {
   extern uint32_t g_spc_dbt_edges;
   const uint32_t e0 = g_spc_dbt_edges;
 #endif
+  s_exit_was_time = 0;
   const uint32_t used = ((EnterFn)(void *)&s_code[s_enter])(spc, c0, edge0, limit);
+  g_spc_dbt_bailed = !s_exit_was_time && (g_spc_dbt_exit_o != 0 || !used);
   if (g_spc_dbt_trace_runs) {
     extern void n64_platform_log(const char *fmt, ...);
     extern uint16_t g_spc_dbt_watch[3];

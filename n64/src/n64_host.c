@@ -1382,7 +1382,7 @@ static int host_main(void) {
 #endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
     if (frame % 300 == 299) {
-      extern uint32_t g_spc_pc_cycles[0x10000], g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;
+      extern uint32_t g_spc_pc_cycles[0x10000]; extern uint32_t g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;
       n64_platform_log("[spcprof] 300 frames: %lu cycles executed, %lu skipped in %lu skips\n",
                        (unsigned long)g_spc_run_cycles, (unsigned long)g_spc_skip_cycles,
                        (unsigned long)g_spc_skip_count);
@@ -1422,7 +1422,7 @@ static int host_main(void) {
         }
       }
 #endif
-      for (int k = 0; k < 24; k++) {
+      for (int k = 0; k < 44; k++) {
         uint32_t best = 0; int bpc = -1;
         for (int pc = 0; pc < 0x10000; pc++) if (g_spc_pc_cycles[pc] > best) { best = g_spc_pc_cycles[pc]; bpc = pc; }
         if (bpc < 0) break;
@@ -1432,6 +1432,25 @@ static int host_main(void) {
                          (unsigned long)(best * 1000ull / (g_spc_run_cycles ? g_spc_run_cycles : 1) % 10));
         g_spc_pc_cycles[bpc] = 0;
       }
+#if SNESRECOMP_SPC_DBT
+      { extern uint32_t g_spc_why[6][256][2];
+        static const char *const names[6] = { "no block can start here", "not a block start", "no time left",
+                                              "refused or not made", "out of range", "translated code left before it" };
+        for (int w = 0; w < 6; w++) {
+          uint32_t n = 0, cyc = 0;
+          for (int op = 0; op < 256; op++) { n += g_spc_why[w][op][0]; cyc += g_spc_why[w][op][1]; }
+          n64_platform_log("[spcwhy] %s: %lu instructions, %lu cycles:", names[w], (unsigned long)n, (unsigned long)cyc);
+          for (int k = 0; k < 14; k++) {
+            int best = -1; uint32_t bn = 0;
+            for (int op = 0; op < 256; op++) if (g_spc_why[w][op][0] > bn) { bn = g_spc_why[w][op][0]; best = op; }
+            if (best < 0) break;
+            n64_platform_log(" %02x:%lu", best, (unsigned long)bn);
+            g_spc_why[w][best][0] = 0;
+          }
+          n64_platform_log("\n");
+        }
+        memset(g_spc_why, 0, sizeof g_spc_why); }
+#endif
       memset(g_spc_pc_cycles, 0, sizeof g_spc_pc_cycles);
       g_spc_skip_cycles = g_spc_skip_count = g_spc_run_cycles = 0;
     }

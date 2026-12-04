@@ -307,6 +307,7 @@ uint32_t spc_dbt_run(Apu* apu, uint32_t limit);
 /* The offset (cycles into its block) of the instruction the last run
  * stopped before: 0 when it left at a block boundary. */
 extern uint32_t g_spc_dbt_exit_o;
+extern bool g_spc_dbt_bailed;
 /* Bits by pc: a wait loop the run loop's wait skip handles starts there. */
 extern uint8_t g_spc_dbt_wait[8192];
 extern bool g_spc_dbt_enabled;   /* run-time switch (spc_dbt_test.c) */
