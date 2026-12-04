@@ -298,7 +298,7 @@ int spc_dbt_edge(Apu* apu, uint32_t cycle);
 void spc_dbt_fe(Apu* apu);
 void spc_dbt_slow_write(Apu* apu, uint32_t adr, uint32_t val, uint32_t cycle);
 uint32_t spc_dbt_io_read(Apu* apu, uint32_t adr, uint32_t cycle);
-uint32_t spc_dbt_read_any(Apu* apu, uint32_t adr, uint32_t cycle, uint32_t o);
+uint32_t spc_dbt_read_any(Apu* apu, uint32_t adr, uint32_t cycle);
 void spc_dbt_io_write(Apu* apu, uint32_t adr, uint32_t val, uint32_t cycle);
 /* The translator's side: run a block at the SPC's pc if one fits in
  * `limit` cycles (returns the cycles it ran, 0: none ran); forget every

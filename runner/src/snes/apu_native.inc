@@ -282,94 +282,6 @@ int spc_dbt_edge(Apu *apu, uint32_t cycle) {
   return 0;
 #endif
 }
-#ifndef SNESRECOMP_SPC_LAZY_EDGES
-#define SNESRECOMP_SPC_LAZY_EDGES 0
-#endif
-void spc_dbt_fe(Apu *apu);
-#if SNESRECOMP_SPC_LAZY_EDGES
-/* Lazy sample edges (n64/src/spc_dbt.c, SNESRECOMP_SPC_LAZY_EDGES). The
- * frame's words, as spc_dbt.c names them: F_END, F_T9, F_FE. */
-uint32_t *g_spc_dbt_frame;
-uint32_t g_spc_dbt_next_edge;
-enum { kDbtFEnd = 112 / 4, kDbtFT9 = 124 / 4, kDbtFFe = 128 / 4, kDbtFPe = 160 / 4, kDbtFSe = 172 / 4 };
-/* How many edges from now the next one that starts or ends a batch is
- * (apu_dspEdge: a batch starts at the first edge with none pending, and
- * ends when it is full or at the output ring's end). */
-uint32_t spc_dbt_stop_edges(Apu *apu) {
-#if SNESRECOMP_APU_DEFER_DSP
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 10   /* (a deliberate error, never in a real build: a batch's first edge not seen) */
-  if (!apu->dspPending) return 64;
-#endif
-  if (!apu->dspPending) return 1;
-  uint32_t k = APU_DSP_MAX_PENDING - apu->dspPending;
-#if SNESRECOMP_DSP_STREAM
-  const uint32_t r = APU_STREAM_RING - (apu->dspEdges & (APU_STREAM_RING - 1));
-  if (r < k) k = r;
-#endif
-  return k;
-#else
-  (void)apu; return 1;
-#endif
-}
-/* The frame's two time marks, after anything that can move them. */
-static void spc_dbt_marks(Apu *apu) {
-  uint32_t *const f = g_spc_dbt_frame;
-  const uint32_t stop = g_spc_dbt_next_edge + 32u * (spc_dbt_stop_edges(apu) - 1u);
-  f[kDbtFT9] = f[kDbtFEnd] - stop;
-  f[kDbtFPe] = f[kDbtFEnd] - g_spc_dbt_next_edge;
-  /* A store's mark: the first edge after which the front end has a sample
-   * to process (APU_FE_DUE: its next event is before the edges run), or
-   * the batch edge above. `past`: any store from here on asks. */
-  uint32_t se = stop;
-#if SNESRECOMP_DSP_FRONTEND
-  const uint32_t past = g_spc_dbt_next_edge - 32u;
-  uint32_t due = se;
-  if (apu->feValid) {
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 12   /* (a deliberate error, never in a real build: the front end asked for a sample late) */
-    uint32_t d = apu->fe.next + 1u - apu->dspEdges;
-    due = apu->fe.next + 1u < apu->dspEdges ? past : g_spc_dbt_next_edge + 32u * (d > 4096u ? 4096u : d);
-#else
-    uint32_t d = apu->fe.next - apu->dspEdges;
-    due = apu->fe.next < apu->dspEdges ? past : g_spc_dbt_next_edge + 32u * (d > 4096u ? 4096u : d);
-#endif
-    if ((int32_t)(due - se) < 0) se = due;
-  }
-#if SNESRECOMP_DSP_STREAM
-  /* (untracked voices: spc_dbt_fe sets the watch bits again after every
-   * edge, as the reference's call per edge did) */
-  if (apu->fe.untracked) {
-    due = f[kDbtFFe] ? past : g_spc_dbt_next_edge;
-    if ((int32_t)(due - se) < 0) se = due;
-  }
-#endif
-#endif
-  f[kDbtFSe] = f[kDbtFEnd] - se;
-}
-int spc_dbt_edge(Apu *apu, uint32_t cycle);
-/* The sample edges before `cycle`; then (fe) the front end if it is behind,
- * unless an edge started or synced a batch: the run ends there, and the
- * return is nonzero. As the per-edge routines did, one edge a call. */
-int spc_dbt_settle(Apu *apu, uint32_t cycle, int fe) {
-  uint32_t *const f = g_spc_dbt_frame;
-  int flag = 0;
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 11   /* (a deliberate error, never in a real build: an access sees the edges one sample late) */
-  if (!fe) cycle -= 32u;
-#endif
-  while ((int32_t)(g_spc_dbt_next_edge - cycle) < 0) {
-    flag |= spc_dbt_edge(apu, g_spc_dbt_next_edge) & 1;
-    g_spc_dbt_next_edge += 32u;
-    f[kDbtFFe] = 1;
-  }
-  if (fe && !flag && f[kDbtFFe]) { spc_dbt_fe(apu); f[kDbtFFe] = 0; }
-  spc_dbt_marks(apu);
-  return flag;
-}
-/* After a helper: the front end is asked again before the next store (as
- * the reference's F_FE = 1 after every call), and the marks. */
-#define spc_dbt_after(apu) (g_spc_dbt_frame[kDbtFFe] = 1, spc_dbt_marks(apu))
-#else
-#define spc_dbt_after(apu) ((void)0)
-#endif
 void spc_dbt_fe(Apu *apu) {
   APU_FE_BEFORE_ARAM_WRITE(apu);
 #if SNESRECOMP_DSP_STREAM
@@ -378,22 +290,10 @@ void spc_dbt_fe(Apu *apu) {
    * path. The exact test keeps these bits while it lasts. */
   if (apu->fe.untracked) memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog);
 #endif
-#if SNESRECOMP_SPC_LAZY_EDGES
-  g_spc_dbt_frame[kDbtFFe] = 0;
-  spc_dbt_marks(apu);   /* (the front end's next event has moved, and it can post a batch) */
-#endif
 }
 void spc_dbt_slow_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
   /* A store to a page the deferred S-DSP watches: apu_spcWriteRam's slow
    * path (the front end has been caught up). */
-#if SNESRECOMP_SPC_LAZY_EDGES
-  /* (The edges before it, which the store's test did not ask about: none
-   * of them has work for the front end or changes a batch, or the test
-   * would have stopped.) */
-  while ((int32_t)(g_spc_dbt_next_edge - cycle) < 0) {
-    spc_dbt_edge(apu, g_spc_dbt_next_edge); g_spc_dbt_next_edge += 32u; g_spc_dbt_frame[kDbtFFe] = 1;
-  }
-#endif
   apu->cycles = cycle;
 #if SNESRECOMP_DSP_STREAM
   /* The audio split: the page's bit says "maybe". (apu_spcWriteRam after
@@ -407,35 +307,18 @@ void spc_dbt_slow_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
 #else
   apu_dspWriteSlow(apu, (uint16_t)adr, (uint8_t)val);
 #endif
-  spc_dbt_after(apu);
 }
-uint32_t spc_dbt_read_any(Apu *apu, uint32_t adr, uint32_t cycle, uint32_t o) {
-#if SNESRECOMP_SPC_LAZY_EDGES
-  /* (No test of the edges comes before this read in a block. The
-   * reference has run the ones before the block's start, at the block
-   * ends before it; the same here. None of them starts or ends a batch:
-   * a block's end would have stopped for it.) */
-  while ((int32_t)(g_spc_dbt_next_edge - (cycle - o)) < 0) {
-    spc_dbt_edge(apu, g_spc_dbt_next_edge); g_spc_dbt_next_edge += 32u; g_spc_dbt_frame[kDbtFFe] = 1;
-  }
-#else
-  (void)o;
-#endif
+uint32_t spc_dbt_read_any(Apu *apu, uint32_t adr, uint32_t cycle) {
   apu->cycles = cycle;   /* a read of a page the S-DSP may write: it syncs */
-  const uint32_t v = apu_spcReadRam(apu, (uint16_t)adr);
-  spc_dbt_after(apu);
-  return v;
+  return apu_spcReadRam(apu, (uint16_t)adr);
 }
 uint32_t spc_dbt_io_read(Apu *apu, uint32_t adr, uint32_t cycle) {
   apu->cycles = cycle;   /* (a sync it causes starts a new epoch itself) */
-  const uint32_t v = apu_cpuRead(apu, (uint16_t)adr);
-  spc_dbt_after(apu);
-  return v;
+  return apu_cpuRead(apu, (uint16_t)adr);
 }
 void spc_dbt_io_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
   apu->cycles = cycle;
   apu_cpuWrite(apu, (uint16_t)adr, (uint8_t)val);
-  spc_dbt_after(apu);
 }
 uint32_t g_spc_dbt_total;   /* SPC cycles run (statistics) */
 /* Whether the run loop should hand the instruction at pc to the

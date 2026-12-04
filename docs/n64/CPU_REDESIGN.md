@@ -550,8 +550,10 @@ leave duplicated mechanism worth sharing.
 
 ### Step 8: what was built and measured (2026-12-03 and 04)
 
-**8a, lazy sample edges (`SPCLAZY`, default 0): built, exact, slower. Off.**
-Two forms were built behind `SNESRECOMP_SPC_LAZY_EDGES`.
+**8a, lazy sample edges: built, exact, slower. Removed.**
+Two forms were built behind a build option (`SPCLAZY`). The code was taken
+out again on the owner's decision of 2026-12-04; it is in the history of
+the `spc-lazy-edges` branch (commit e6e5b36).
 
 1. Edges run in one C call when a store or an I/O access asks, at the
    run's end, or at a block end past an edge that starts or ends a batch.
@@ -587,6 +589,15 @@ The marks the lazy form keeps (after every helper call) cost more than the
 stops it removes. The expectation above (2 to 3 ms, mostly from 8a) was
 wrong; the evidence already listed there (`SNESRECOMP_FE_EDGE_FLAG` saved
 nothing) pointed this way. The retrained layout was not installed.
+
+**Defaults from 2026-12-04 (owner decision).** `SPCDBT`, `JIT816`,
+`RSPDSP_STREAM` and `SCENE` are on in `n64/Makefile`: the configuration
+every measurement in this document was made in is now the build with no
+flags. `0` stays the reference for each (`SPCDBT=0` is the SPC
+interpreter, the reference for everything in this step). The per-game
+options (`CODECACHE`, `ROMPAGING`) are still given per game. The rule
+going forward: a proper design becomes the default; one that measures
+slower is fixed or removed, not left as an option.
 
 **A fault found on the way (fixed in both modes).** The shared edge
 routine used `t3`; `mov dp,dp` with an I/O destination (`mov $F3,dp`)
