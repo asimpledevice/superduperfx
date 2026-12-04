@@ -193,7 +193,35 @@ enum { RSPC = S0, RA_ = S1, RX = S2, RY = S3, RSP_ = S4, RC = S5, RZ = S6, RN = 
 /* The frame (one per entry from C): 32 bytes of argument home, saved
  * registers, then locals. */
 enum { FRAME = 176, F_END = 112, F_LIMIT = 116, F_T8 = 120, F_T9 = 124, F_FE = 128,
-       F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156 };
+       F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156,
+       F_K3 = 164, F_K4 = 168, /* t3 and t4 across the edge routine: an instruction may hold an operand there */
+       F_PE = 160 /* SNESRECOMP_SPC_LAZY_EDGES: the budget value of the next sample edge not yet run */ };
+
+/* SNESRECOMP_SPC_LAZY_EDGES=1 (docs/n64/CPU_REDESIGN.md step 8a): a sample
+ * edge is not a stop. Nothing the SPC can observe changes at one unless it
+ * starts an S-DSP batch or ends one, so the edges are run in one C call
+ * (spc_dbt_settle) when something asks: a store or an I/O access (with the
+ * front end, as before), the run's end, or a block's end past an edge that
+ * does start or end a batch. In the frame, t9's slot is then the budget
+ * value of the next edge that starts or ends a batch (tested at a block's
+ * end, as the next edge was), and F_PE the budget value of the next edge
+ * not yet run (tested before a store or an I/O access, as t9 was). F_FE is
+ * what it was: the front end is to be caught up before a store. The C side
+ * writes the two marks after every call that can change them, and F_FE
+ * when it runs edges or the front end (g_spc_dbt_frame).
+ * 0 is the reference: every edge stops at the first block end after it. */
+#ifndef SNESRECOMP_SPC_LAZY_EDGES
+#define SNESRECOMP_SPC_LAZY_EDGES 0
+#endif
+#if SNESRECOMP_SPC_LAZY_EDGES && defined(SNESRECOMP_FE_EDGE_FLAG)
+#error "SNESRECOMP_SPC_LAZY_EDGES replaces SNESRECOMP_FE_EDGE_FLAG: not both"
+#endif
+#if SNESRECOMP_SPC_LAZY_EDGES
+extern uint32_t *g_spc_dbt_frame;        /* apu_native.inc: the running entry's frame */
+extern uint32_t g_spc_dbt_next_edge;     /* the cycle of the next sample edge not yet run */
+int spc_dbt_settle(Apu *apu, uint32_t cycle, int fe);
+uint32_t spc_dbt_stop_edges(Apu *apu);
+#endif
 
 static bool s_full;
 static void put(uint32_t w) {
@@ -321,6 +349,15 @@ static void emit_shared(void) {
   SW(T3, F_TMP, SP);
   li(T1, (uint32_t)(uintptr_t)&g_spc_dbt_exit_o);
   SW(T3, 0, T1);                     /* 0: left at a block boundary */
+#if SNESRECOMP_SPC_LAZY_EDGES
+  LW(A1, F_END, SP);
+  SUBU(A1, A1, RBUD);
+  ADDU(A1, A1, T3);                  /* F_END - t8 + o: where the run ends */
+  MOVE(A2, ZERO);
+  jal((void *)spc_dbt_settle);       /* the edges before it */
+  LW(A0, offsetof(Spc, apu), RSPC);
+  LW(RBUD, F_T8, SP);
+#else
   const uint32_t exit_loop = s_ncode;
   LW(T3, F_TMP, SP);
   SUBU(T1, RBUD, REDGE);
@@ -340,6 +377,7 @@ static void emit_shared(void) {
   br_to(4, ZERO, ZERO, exit_loop);
   NOP();
   s_code[exit_test] |= (uint32_t)(s_ncode - (exit_test + 1)) & 0xffff;
+#endif
   LW(V0, F_LIMIT, SP);
   SUBU(V0, V0, RBUD);
   LW(T3, F_TMP, SP);
@@ -347,10 +385,55 @@ static void emit_shared(void) {
   j_(s_epilogue);
   NOP();
 
+#if SNESRECOMP_SPC_LAZY_EDGES
+  /* edge, fe, edge_fe: one routine. (jal) t0 = pc << 16 | o: the sample
+   * edges before offset o and the front end, in one C call; if an edge
+   * started or synced an S-DSP batch, end the run there. */
+  s_edge = s_ncode;
+  i_(4, ZERO, ZERO, 2);              /* b: the edges alone */
+  MOVE(A2, ZERO);
+  s_edge_fe = s_ncode;
+  ORI(A2, ZERO, 1);                  /* and then the front end, if it is behind */
+  SW(RA, F_RET2, SP);
+  SW(T0, F_TMP2, SP);
+  SW(T3, F_K3, SP);
+  SW(T4, F_K4, SP);
+  ANDI(T3, T0, 0xffff);
+  LW(A1, F_END, SP);
+  SUBU(A1, A1, RBUD);
+  ADDU(A1, A1, T3);                  /* F_END - t8 + o: this instruction's cycle */
+  jal((void *)spc_dbt_settle);
+  LW(A0, offsetof(Spc, apu), RSPC);
+  LW(RBUD, F_T8, SP);
+  LW(REDGE, F_T9, SP);
+  LW(T3, F_K3, SP);
+  LW(T4, F_K4, SP);
+  i_(5, V0, ZERO, 3);                /* bne: a batch changed: end the run here */
+  LW(RA, F_RET2, SP);
+  JR(RA);
+  NOP();
+  LW(T0, F_TMP2, SP);
+  j_(s_exit);
+  NOP();
+  /* fe: (jal) the front end before a store, the edges having been asked about */
+  s_fe = s_ncode;
+  SW(RA, F_RET, SP);
+  LW(A0, offsetof(Spc, apu), RSPC);
+  jal((void *)spc_dbt_fe);
+  NOP();
+  SW(ZERO, F_FE, SP);
+  LW(RBUD, F_T8, SP);
+  LW(REDGE, F_T9, SP);
+  LW(RA, F_RET, SP);
+  JR(RA);
+  NOP();
+#else
   /* edge */
   s_edge = s_ncode;
   SW(RA, F_RET, SP);
   SW(T0, F_TMP2, SP);
+  SW(T3, F_K3, SP);                  /* (an operand already read: mov $f3,dp; t3 is used below) */
+  SW(T4, F_K4, SP);
   SW(ZERO, F_FLAG, SP);
   const uint32_t edge_loop = s_ncode;
   LW(T0, F_TMP2, SP);
@@ -387,6 +470,8 @@ static void emit_shared(void) {
   NOP();
   s_code[edge_test] |= (uint32_t)(s_ncode - (edge_test + 1)) & 0xffff;
   LW(T1, F_FLAG, SP);
+  LW(T3, F_K3, SP);
+  LW(T4, F_K4, SP);
   i_(5, T1, ZERO, 3);                /* bne: a batch changed: end the run here */
   LW(RA, F_RET, SP);
   JR(RA);
@@ -431,6 +516,8 @@ static void emit_shared(void) {
   JR(RA);
   NOP();
 
+#endif
+
   /* A store to a watched page: the runtime's write. a1 = the address, a2 =
    * the byte, a3 = the instruction's cycle offset in the block. (One
    * routine: as a stub of each store it was a quarter of all the code.) */
@@ -465,6 +552,15 @@ static void emit_shared(void) {
   SW(RBUD, F_T8, SP);
   SUBU(REDGE, A3, A2);
   SW(REDGE, F_T9, SP);
+#if SNESRECOMP_SPC_LAZY_EDGES
+  li(T0, (uint32_t)(uintptr_t)&g_spc_dbt_frame);
+  SW(SP, 0, T0);
+  li(T0, (uint32_t)(uintptr_t)&g_spc_dbt_next_edge);
+  LW(T0, 0, T0);
+  SUBU(T0, T0, A1);                  /* cycles to the next edge */
+  SUBU(T0, A3, T0);
+  SW(T0, F_PE, SP);
+#endif
   ORI(T0, ZERO, 1);
   SW(T0, F_FE, SP);
   LBU(RA_, offsetof(Spc, a), RSPC);
@@ -649,6 +745,11 @@ static void edge_sync(Ctx *c) {
   if (c->edges_synced) return;
   c->edges_synced = true;
   const int cold = new_label(), back = new_label();
+  if (SNESRECOMP_SPC_LAZY_EDGES) {   /* (the next edge not yet run: F_PE) */
+    LW(T1, F_PE, SP);
+    SUBU(T1, RBUD, T1);
+    g_spc_dbt_cat[3] += 1;
+  } else
   SUBU(T1, RBUD, REDGE);
   SLTI(T1, T1, c->o);
   BNE(T1, ZERO, cold);
@@ -678,7 +779,8 @@ static void fe_check(Ctx *c) {
   const int cold = new_label(), back = new_label();
   if (both) {
     LW(T2, F_FE, SP);
-    SUBU(T1, RBUD, REDGE);
+    if (SNESRECOMP_SPC_LAZY_EDGES) { LW(T1, F_PE, SP); SUBU(T1, RBUD, T1); g_spc_dbt_cat[3] += 1; }
+    else SUBU(T1, RBUD, REDGE);
     SLTI(T1, T1, c->o);
     OR(T1, T1, T2);
     g_spc_dbt_cat[3] += 3;
@@ -1820,6 +1922,7 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     } else if (st->kind == 7) {   /* a read of a page the S-DSP may write */
       SW(T0, F_SAVE0, SP);
       MOVE(A1, T0);
+      if (SNESRECOMP_SPC_LAZY_EDGES) ORI(A3, ZERO, st->o);   /* (its offset: the edges before the block's start are run first) */
       call_cycle_at(st->o, (void *)spc_dbt_read_any, A2);
       MOVE(st->src, V0);
       LW(T0, F_SAVE0, SP);
@@ -2018,7 +2121,13 @@ uint32_t spc_dbt_run(Apu *apu, uint32_t limit) {
   if (b->max_cycles > limit) { g_spc_dbt_stats[5]++; return 0; }
   if (b->epoch != g_spc_dbt_epoch && !spc_dbt_valid(b, spc)) return 0;
   const uint32_t c0 = apu->cycles;
+#if SNESRECOMP_SPC_LAZY_EDGES
+  /* (the cycles to the first edge that starts or ends a batch: t9's slot) */
+  g_spc_dbt_next_edge = c0 + ((32u - (c0 & 31u)) & 31u);
+  const uint32_t edge0 = ((32u - (c0 & 31u)) & 31u) + 32u * (spc_dbt_stop_edges(apu) - 1u);
+#else
   const uint32_t edge0 = (32u - (c0 & 31u)) & 31u;
+#endif
   s_target = (void *)b->fn;
   s_flushed = false;
 #ifdef SPC_DBT_SELFCHECK

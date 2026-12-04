@@ -189,6 +189,12 @@ ifeq ($(SPCDBT),1)
 N64_CFLAGS += -DSNESRECOMP_SPC_DBT=1
 OBJS += $(BUILD_DIR)/spc_dbt.o
 endif
+# SPCLAZY=1 (with SPCDBT=1): a sample edge does not stop translated SPC
+# code; the edges are run in one call when a store or an I/O access asks,
+# and only an edge that starts or ends an S-DSP batch ends the run
+# (SNESRECOMP_SPC_LAZY_EDGES, src/spc_dbt.c; step 8a). 0 is the reference.
+SPCLAZY ?= 0
+N64_CFLAGS += -DSNESRECOMP_SPC_LAZY_EDGES=$(SPCLAZY)
 # SPCDBT_TEST=1 (with SPCDBT=1): the ROM runs the translator's differential
 # test (src/spc_dbt_test.c: random SPC programs, translated against
 # interpreted) and prints the result instead of starting the game.
