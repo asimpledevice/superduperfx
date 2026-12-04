@@ -195,7 +195,8 @@ enum { RSPC = S0, RA_ = S1, RX = S2, RY = S3, RSP_ = S4, RC = S5, RZ = S6, RN = 
 enum { FRAME = 176, F_END = 112, F_LIMIT = 116, F_T8 = 120, F_T9 = 124, F_FE = 128,
        F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156,
        F_K3 = 164, F_K4 = 168, /* t3 and t4 across the edge routine: an instruction may hold an operand there */
-       F_PE = 160 /* SNESRECOMP_SPC_LAZY_EDGES: the budget value of the next sample edge not yet run */ };
+       F_PE = 160, /* SNESRECOMP_SPC_LAZY_EDGES: the budget value of the next sample edge not yet run */
+       F_SE = 172  /* and of the first edge a store must see run (the front end has work at it, or t9's) */ };
 
 /* SNESRECOMP_SPC_LAZY_EDGES=1 (docs/n64/CPU_REDESIGN.md step 8a): a sample
  * edge is not a stop. Nothing the SPC can observe changes at one unless it
@@ -205,10 +206,14 @@ enum { FRAME = 176, F_END = 112, F_LIMIT = 116, F_T8 = 120, F_T9 = 124, F_FE = 1
  * does start or end a batch. In the frame, t9's slot is then the budget
  * value of the next edge that starts or ends a batch (tested at a block's
  * end, as the next edge was), and F_PE the budget value of the next edge
- * not yet run (tested before a store or an I/O access, as t9 was). F_FE is
- * what it was: the front end is to be caught up before a store. The C side
- * writes the two marks after every call that can change them, and F_FE
- * when it runs edges or the front end (g_spc_dbt_frame).
+ * not yet run (tested before an I/O access, as t9 was). A store asks less:
+ * it needs the edges only when the front end has a sample to process
+ * before it (its next event, DspFrontEnd.next, is known ahead) or a batch
+ * changes, and F_SE is the budget value of the first such edge; a store to
+ * a watched page runs the edges itself (spc_dbt_slow_write). F_FE is kept
+ * by the C side alone: an edge has run since the front end was last
+ * called. The C side writes the marks after every call that can change
+ * them (g_spc_dbt_frame).
  * 0 is the reference: every edge stops at the first block end after it. */
 #ifndef SNESRECOMP_SPC_LAZY_EDGES
 #define SNESRECOMP_SPC_LAZY_EDGES 0
@@ -560,6 +565,8 @@ static void emit_shared(void) {
   SUBU(T0, T0, A1);                  /* cycles to the next edge */
   SUBU(T0, A3, T0);
   SW(T0, F_PE, SP);
+  LUI(T0, 0x7fff);
+  SW(T0, F_SE, SP);                  /* (the first store asks: the C side then sets the mark) */
 #endif
   ORI(T0, ZERO, 1);
   SW(T0, F_FE, SP);
@@ -773,14 +780,20 @@ static void fe_check(Ctx *c) {
   /* With the edges still to ask about: one test for both, and one stub
    * (the edges, then the front end if it is behind, as the two tests in a
    * row did). Any t-register is free here: the stub's C calls keep none. */
-  const bool both = !c->edges_synced;
-  c->edges_synced = true;
+  /* (Lazy edges: the store's test asks about fewer edges than an I/O
+   * access must see, so it does not stand for edge_sync.) */
+  const bool both = SNESRECOMP_SPC_LAZY_EDGES || !c->edges_synced;
+  if (!SNESRECOMP_SPC_LAZY_EDGES) c->edges_synced = true;
   c->fe_checked = true;
   const int cold = new_label(), back = new_label();
-  if (both) {
+  if (SNESRECOMP_SPC_LAZY_EDGES) {   /* (one mark for both questions, and with the edges asked about) */
+    LW(T1, F_SE, SP);
+    SUBU(T1, RBUD, T1);
+    SLTI(T1, T1, c->o);
+    g_spc_dbt_cat[3] += 3;
+  } else if (both) {
     LW(T2, F_FE, SP);
-    if (SNESRECOMP_SPC_LAZY_EDGES) { LW(T1, F_PE, SP); SUBU(T1, RBUD, T1); g_spc_dbt_cat[3] += 1; }
-    else SUBU(T1, RBUD, REDGE);
+    SUBU(T1, RBUD, REDGE);
     SLTI(T1, T1, c->o);
     OR(T1, T1, T2);
     g_spc_dbt_cat[3] += 3;
