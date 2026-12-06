@@ -913,6 +913,9 @@ bool RtlRunFrame(uint32 inputs) {
 
 
   apu_dspFrameSync(g_snes->apu);  /* host code between frames sees a current DSP */
+#if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
+  apu_idleFrame();
+#endif
   if (g_rtl_game_info->frame_end) g_rtl_game_info->frame_end();
   return false;
 }

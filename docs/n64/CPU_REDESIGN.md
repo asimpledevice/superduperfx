@@ -715,6 +715,94 @@ scene (frames 1800-2400, 85 ms a frame) runs its SPC code from the direct
 page ($003C-$0059), which the translator does not cover (below $0200):
 1,700 interpreted instructions a frame there.
 
+### Step 10: idle passes (2026-12-06; built, exact, off by default)
+
+`SNESRECOMP_SPC_IDLE_SKIP` (apu.h, default 0; the code is in
+`runner/src/snes/apu_native.inc`).
+
+**What it is for.** The wait skip handles a driver that spins on a timer
+counter (Super Mario World at $0549). Pitfall's driver does not spin: its
+main loop runs from a timer read at $072F round to it again, 887 cycles
+and 235 instructions when there is nothing to do, comparing 21 shadow
+values with S-DSP registers and polling a port. About eight such passes a
+frame, some 40% of its SPC cycles. Joe & Mac 2's driver is never idle.
+
+**The mechanism.** One pass is recorded while the interpreter runs it (the
+SPC core reports every read and write through `Spc.idleRec`): the
+registers at the read, the cells read before they were written with their
+values, the cells written first with their last values, the ports, the
+S-DSP registers the S-DSP does not change, $F2, and each timer read with
+its cycle. The pass is idle if it returns to the read with the same
+registers and changed no cell it had read. A later arrival at the read
+with those registers and values in place is the same pass as long as its
+timer reads return what a recorded pass saw (worked out in closed form
+from the timers), and is skipped: time moves on, the cells written first
+get their values, the timers the state the reads leave, the S-DSP its
+sample edges. A skip never crosses a queued CPU write or the end of the
+run. Nothing is assumed about the code.
+
+**Where translated code stops.** At a timer read with a record a block
+ends, and the block that starts there asks C before it runs, as for a
+wait loop. At other timer reads nothing changes, except that a block
+which happens to start at one is marked the same way until the read has
+led nowhere often enough (then it is left alone for a doubling number of
+frames). A read that never starts a block is never found.
+
+**What is checked.** The three games match the SPC-interpreter reference
+with the skip on: state lines / audio marks Pitfall 41 / 19, Super Mario
+World 36 / 17, Joe & Mac 2 56 / 26, no differences. Two planted errors
+are caught: every third cell unchecked (`SNESRECOMP_PLANT=16`) and any
+counter values accepted (`SNESRECOMP_PLANT=17`): Pitfall differs with
+both (2 and 42 state lines), Super Mario World with the second (40);
+Joe & Mac 2 with neither, having no pass to skip. The default build
+(skip off) matches too.
+Not checked: hardware, listening, the random differential test ROM, save
+states taken while a pass is being recorded.
+
+**What it gives.** Pitfall in play: 1.3 to 2.1 million SPC cycles skipped
+per 300 frames (4,000 to 7,000 of about 17,000 a frame), in 1,500 to
+2,400 passes. Joe & Mac 2 and Super Mario World: nothing to skip.
+
+ares, ms a frame (run + PPU + present), same frames on each side. "First"
+ended a block at every timer read; "last" is the code as committed:
+
+| Game, frames | Before | First | Last |
+|---|---|---|---|
+| Pitfall, 1000-1600 | 31.53 | 30.76 | 31.26 |
+| Pitfall, 1800-2400 | 84.86 | 85.82 | 86.23 |
+| Joe & Mac 2, 1300-2620 | 31.01 | 31.36 | 31.05 |
+| Joe & Mac 2, 3060-3900 | 35.97 | 36.31 | 36.80 |
+| Super Mario World, 900-1560 | 46.31 | 45.53 | 45.73 |
+
+**Why it is off.** The gain is one game's, at most 0.8 ms a frame, and
+not steady: five variants of where blocks end moved every row by 0.3 to
+1 ms in both directions, including rows where the variants run the same
+SPC code (Joe & Mac 2 in play, where every read is left alone, measured
+from 30.85 to 31.36). That is the size of the effect of code placement,
+so these runs cannot show that the other games do not lose, and
+Pitfall's second scene lost in four variants of five. Four costs were
+measured on the way:
+
+- Growing the run loop by 540 bytes made it share I-cache lines with
+  `snes_advance_beam`: +13% in Pitfall's loading scene. The run loop is
+  now the size it was (0xa84 bytes); the work is in the wait skip's call
+  and in the SPC core's hooks.
+- Ending a block at every timer read, with the block after it asking C
+  each time: about 0.6 ms a frame in Joe & Mac 2, 1 ms in Pitfall's
+  second scene.
+- Making translated code again when a read changes state: about 30 ms a
+  flush (300 blocks). Removed.
+- A look at an arrival that goes past the quick test costs about 12,000
+  CPU count ticks (0.26 ms): it checks up to six records of a few hundred
+  cells. Pitfall pays 0.5 to 0.8 ms a frame for it, against roughly 2 ms
+  of translated code not run.
+
+**What would make it worth turning on.** A cheaper look (one record per
+state, cells checked by 16-byte line, or stores into the cells a record
+depends on marked the way S-DSP pages are), and a measurement that
+separates the mechanism from code placement: counts of SPC cycles run
+and host ticks in the SPC, not frame times.
+
 ## 7. Order and size
 
 Steps 0, 1 and 2 are the redesign; 3 to 6 are what it then allows. Step 1

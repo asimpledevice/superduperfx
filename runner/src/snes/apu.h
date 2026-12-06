@@ -283,6 +283,33 @@ const char *apu_time_implementation(void);
 uint8_t apu_cpuRead(Apu* apu, uint16_t adr);
 void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val);
 
+/* Idle passes (SNESRECOMP_SPC_IDLE_SKIP, apu_native.inc): a sound driver's
+ * main loop, run from one read of a timer counter back to it, that changed
+ * nothing is not run again while what it read stays the same. The SPC core
+ * reports its reads and writes while one pass is being recorded
+ * (Spc.idleRec); translated code leaves before the reads (apu_idleReadAt
+ * says where they are). 0 runs every pass. */
+#ifndef SNESRECOMP_SPC_IDLE_SKIP
+#define SNESRECOMP_SPC_IDLE_SKIP 0
+#endif
+#if SNESRECOMP_SPC_IDLE_SKIP
+extern const uint8_t kApuIdleRead[256];
+void apu_idleRead(Apu* apu, uint16_t adr, uint8_t val);
+void apu_idleWrite(Apu* apu, uint16_t adr, uint8_t val);
+void apu_idleInsn(Apu* apu);
+void apu_idleCancel(void);
+void apu_idleFrame(void);          /* once a frame */
+int apu_idleReadKind(uint16_t pc);  /* for the translator: 0 nothing, 1 mark a block that starts there, 2 end the block and mark */
+/* Whether the instruction at pc is a MOV or CMP of A, X or Y with a timer
+ * counter ($FD-$FF) by dp (direct page 0) or !abs. */
+static inline bool apu_idleReadAt(const uint8_t* ram, uint16_t pc, bool p) {
+  const unsigned form = kApuIdleRead[ram[pc]];
+  if (form - 1u > 1u || pc >= 0xffbd) return false;   /* (3: the wait skip's CMP dp,#imm) */
+  if (ram[pc + 1] < 0xfd) return false;
+  return form == 1 ? !p : !ram[pc + 2];
+}
+#endif
+
 /* SPC700 dynamic translation (SNESRECOMP_SPC_DBT, the N64 host's
  * n64/src/spc_dbt.c): the runtime's side. The translator runs blocks of SPC
  * code compiled to MIPS from apu_runCycles_native, and they call back here

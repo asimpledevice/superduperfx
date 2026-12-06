@@ -1384,6 +1384,31 @@ static int host_main(void) {
       g_spc_dbt_total = 0;
     }
 #endif
+#if SNESRECOMP_SPC_IDLE_SKIP && (defined(SNESRECOMP_SPC_PC_PROFILE) || defined(N64_SPC_IDLE_STATS))
+    if (frame % 300 == 299) {   /* idle passes (apu_native.inc): what was skipped, recorded, and why recordings stopped */
+      { extern uint32_t g_spc_idle_stats[8], g_spc_idle_why[16];
+        n64_platform_log("[spcidle] 300 frames: %lu cycles in %lu passes skipped at %lu reads; %lu arrivals, %lu past the quick look; %lu recordings, %lu failed; %lu ticks\n",
+                         (unsigned long)g_spc_idle_stats[0], (unsigned long)g_spc_idle_stats[4],
+                         (unsigned long)g_spc_idle_stats[1], (unsigned long)g_spc_idle_stats[5],
+                         (unsigned long)g_spc_idle_stats[6], (unsigned long)g_spc_idle_stats[2],
+                         (unsigned long)g_spc_idle_stats[3], (unsigned long)g_spc_idle_stats[7]);
+        n64_platform_log("[spcidle] why:");
+        for (int i = 0; i < 16; i++) n64_platform_log(" %lu", (unsigned long)g_spc_idle_why[i]);
+        n64_platform_log("\n");
+#ifdef N64_SPC_IDLE_STATS
+        { extern void apu_idleDump(uint32_t out[5][5]);
+          uint32_t hd[5][5];
+          apu_idleDump(hd);
+          n64_platform_log("[spcidle] reads (pc flags fail wait dormant):");
+          for (int i = 0; i < 5; i++)
+            n64_platform_log(" %04lx %lu %lu %lu %lu;", (unsigned long)hd[i][0], (unsigned long)hd[i][1],
+                             (unsigned long)hd[i][2], (unsigned long)hd[i][3], (unsigned long)hd[i][4]);
+          n64_platform_log("\n"); }
+#endif
+        memset(g_spc_idle_why, 0, sizeof g_spc_idle_why);
+        memset(g_spc_idle_stats, 0, sizeof g_spc_idle_stats); }
+    }
+#endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
     if (frame % 300 == 299) {
       extern uint32_t g_spc_pc_cycles[0x10000]; extern uint32_t g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;

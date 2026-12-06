@@ -377,3 +377,15 @@ themselves do is about a fifth.
   about 2 ms, is not reachable by trimming: 45% of a block is the time
   machinery (edges every 32 cycles, the front end, the budget, linking),
   and that is the design, not slack.
+
+## Idle passes and block ends (2026-12-06)
+
+`SNESRECOMP_SPC_IDLE_SKIP` (default 0) skips a driver's main-loop passes
+that change nothing; see Step 10 in [CPU_REDESIGN.md](CPU_REDESIGN.md).
+With it on, `translate()` asks `apu_idleReadKind` at each read of a timer
+counter: a block ends before a read that has a recorded pass, and the
+block starting there keeps its `g_spc_dbt_wait` bit, so links to it go
+through C. `spc_dbt_run` returns at once while a pass is being recorded
+(the interpreter runs it). Measured on the way: a block end at every
+timer read costs about 0.6 ms a frame in Joe & Mac 2, and a flush costs
+about 30 ms (300 blocks made again).

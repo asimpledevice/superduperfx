@@ -97,11 +97,15 @@ static inline uint8_t apu_native_fetch(const Apu *apu, uint16_t adr) {
  * checks the opcode and the address inline and calls apu_native_waitSkip
  * only for a read of a port or timer counter: other instructions pay a table
  * load, common reads (MOV A,dp, ...) a few more. */
+#if SNESRECOMP_SPC_IDLE_SKIP
+#define kApuWaitRead kApuIdleRead   /* (one table: apu.h) */
+#else
 static const uint8_t kApuWaitRead[256] = {
   [0xe4] = 1, [0xf8] = 1, [0xeb] = 1, [0x64] = 1, [0x3e] = 1, [0x7e] = 1,
   [0xe5] = 2, [0xe9] = 2, [0xec] = 2, [0x65] = 2, [0x1e] = 2, [0x5e] = 2,
   [0x78] = 3,
 };
+#endif
 static inline bool apu_native_waitCandidate(const Apu *apu) {
   const uint16_t pc = apu->spc->pc;
   const unsigned form = kApuWaitRead[apu_native_fetch(apu, pc)];
@@ -118,7 +122,11 @@ static inline bool apu_native_waitCandidate(const Apu *apu) {
 }
 /* Out of line: the run loop stays the size its I-cache slot was planned for
  * (n64/icache_order.ld). */
+#if SNESRECOMP_SPC_IDLE_SKIP   /* (apu_native_waitSkip follows the idle passes: it looks for one too) */
+static inline __attribute__((always_inline)) uint32_t apu_native_waitSkipLoop(Apu *apu, uint32_t clocks) {
+#else
 static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t clocks) {
+#endif
   Spc *spc = apu->spc;
   const uint16_t pc = spc->pc;
   const uint8_t op = apu_native_fetch(apu, pc);
@@ -252,6 +260,671 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
   apu->portClock += skip;
   return skip;
 }
+#endif
+
+#if SNESRECOMP_SPC_IDLE_SKIP
+/* Idle passes. A driver's main loop that has nothing to do still runs from
+ * one read of a timer counter round to it again: poll the ports, compare a
+ * table with the S-DSP's registers, return. Such a pass is a function of
+ * what it read. One pass is recorded while the interpreter runs it (the SPC
+ * core reports every read and write): the registers at the read, the
+ * memory cells it read before writing them and their values, the cells it
+ * wrote first and the last values, the ports, S-DSP registers (those the
+ * S-DSP does not change) and $F2 it read, and the timer counters it read,
+ * each with its cycle. The pass is idle if it comes back to the read with
+ * the registers it left with and stored nothing but what was there (cells
+ * it wrote first aside: their old values did not matter). Then, at the
+ * read, with those registers and those values in place, the next pass is
+ * the same pass as long as its timer reads return what the recorded ones
+ * did (worked out from the timers in closed form, read by read), and it is
+ * skipped: time moves by its length, the cells it writes first get their
+ * values, the timers the state its reads leave. A pass that came out the
+ * same with other counter values adds them to the record. Like the wait
+ * skip, a skip never crosses a queued CPU write or the end of the run and
+ * gives the S-DSP its sample edges. Nothing is assumed about the code: a
+ * pass that would differ reads something that differs.
+ *
+ * When to record is a matter of cost only (a recording runs the pass in
+ * the interpreter): not from a read inside another read's recorded pass,
+ * not while a timer every known pass read as 0 has a count, not with
+ * counters zero and nonzero as when a recording failed, and after a
+ * failure with no record to go by, only after a growing number of
+ * arrivals. Most arrivals end in apu_native_waitSkip's few lines or in
+ * apu_native_idleQuick.
+ *
+ * The run loop itself is as it was (its size is planned: n64/
+ * icache_order.ld). It comes here from the wait skip's call, which it makes
+ * at a read of a port or timer reached by a backward transfer, at the start
+ * of a run, or where translated code left (it leaves before every such
+ * read of a timer). A recording is driven by the SPC core alone: its reads
+ * and writes, and each instruction's start (apu_idleInsn), which ends it;
+ * translated code does not run meanwhile (spc_dbt_run). */
+enum { kIdleHeads = 5, kIdleMemos = 6, kIdleChk = 384, kIdleEv = 6, kIdleTup = 4, kIdleIo = 40,
+       kIdleMinLen = 24, kIdleMaxLen = 4000, kIdleMaxAccess = 6000, kIdleHash = 1024, kIdleRetry = 2048, kIdleInner = 4 };
+const uint8_t kApuIdleRead[256] = {   /* (the wait skip's reads: 1 dp, 2 !abs, 3 CMP dp,#imm) */
+  [0xe4] = 1, [0xf8] = 1, [0xeb] = 1, [0x64] = 1, [0x3e] = 1, [0x7e] = 1,
+  [0xe5] = 2, [0xe9] = 2, [0xec] = 2, [0x65] = 2, [0x1e] = 2, [0x5e] = 2,
+  [0x78] = 3,
+};
+typedef struct {
+  uint16_t pc, len, nchk;
+  uint8_t nev, nio;
+  uint8_t reg[6];                          /* a x y sp flags, 0 */
+  uint16_t ev_off[kIdleEv];                /* timer reads: cycle in the pass, timer */
+  uint8_t ev_t[kIdleEv];
+  uint8_t io_kind[kIdleIo], io_idx[kIdleIo], io_val[kIdleIo];   /* 0 port in, 1 S-DSP register, 2 $F2, 3 port out */
+  uint8_t rpages[32], wpages[32];          /* pages of the cells read first, written first */
+  uint16_t chk_adr[kIdleChk];
+  uint8_t chk_val[kIdleChk], chk_wr[kIdleChk];
+} IdleBody;
+typedef struct {
+  uint8_t ntup, tup_next;
+  uint16_t blocked;                        /* arrivals `tried` turned away (it is forgotten after kIdleRetry) */
+  uint64_t tried;                          /* zero/nonzero patterns of values a recording started from here failed with */
+  uint8_t tup[kIdleTup][kIdleEv];          /* counter values the pass is known to be this pass with */
+  IdleBody b;
+} IdleMemo;
+static IdleMemo s_idle_memo[kIdleMemos];
+static uint16_t s_idle_memo_pc[kIdleMemos + 2] = { 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff };   /* (0xffff: none) */
+/* The reads: one 16-byte line of addresses, one line each of state. */
+enum { kIdleInnerRead = 1, kIdleHasMemo = 2, kIdleQuiet = 4 };
+static struct {
+  uint16_t pc[kIdleHeads];
+  uint8_t dorm;                            /* a bit per read: left alone for its `wait` arrivals (frames if kIdleQuiet) */
+  uint8_t next, recording;
+  uint8_t pad[3];
+} s_idle_q = { { 0xffff, 0xffff, 0xffff, 0xffff, 0xffff }, 0, 0, 0, { 0, 0, 0 } };
+static struct {
+  uint8_t flags, fail, zmask, esc;
+  uint8_t reg[5];                          /* the registers of its latest record */
+  uint8_t stale;                           /* arrivals with other registers since its records last skipped a pass */
+  uint16_t wait;                           /* arrivals before the next look (dorm) or the next recording with no record */
+  uint32_t hold;                           /* nothing more to skip at this cycle */
+} s_idle_head[kIdleHeads];
+_Static_assert(sizeof s_idle_q == 16 && sizeof s_idle_head[0] == 16, "one D-cache line each");
+static uint8_t s_idle_memo_next;
+static struct {
+  uint8_t abort, nomemo, ninner;
+  uint16_t naccess;
+  uint32_t start;
+  Spc *spc;
+  uint8_t tupv[kIdleEv];
+  uint8_t pat[kIdleMemos];                 /* the pattern each valid record saw at the start (0xff none) */
+  uint16_t inner[kIdleInner];              /* other reads the pass came by */
+  uint16_t hash[kIdleHash];                /* cell index + 1 by address */
+  IdleMemo m;
+} s_idle_rec;
+/* Statistics: [0] cycles skipped, [1] skips, [2] recordings, [3] recordings
+ * that failed, [4] passes skipped, [5] arrivals, [6] arrivals that went past
+ * the quick look, [7] CPU count ticks in this code (N64_SPC_IDLE_STATS);
+ * and why recordings stopped ([1..12] the numbered places
+ * below, [13] the registers or the length at the end, [14] started with no
+ * record that held, [15] with one). */
+uint32_t g_spc_idle_stats[8], g_spc_idle_why[16];
+
+/* What translated code does at a read (apu_idleReadKind, asked when a
+ * block is made). At a read with a record (2) a block ends, and the block
+ * that starts there is marked (g_spc_dbt_wait): links to it go through C,
+ * so the run loop sees every arrival. At any other read nothing ends: a
+ * block that happens to start there is marked (1) and the read is found
+ * that way, or not at all. A read that keeps leading nowhere is left alone
+ * for longer and longer; from kIdleQuietFail on, by frames and without its
+ * mark (kIdleQuiet, 0), so translated code runs through it as if this
+ * mechanism were not there. apu_idleFrame puts the mark back when the time
+ * is up. Ending blocks at every read, or asking C at every one, costs more
+ * than idle passes give in a driver that has none. */
+enum { kIdleQuietFail = 6, kIdleMaxFail = 18 };
+static void apu_idleMark(uint16_t pc, bool on) {
+#if SNESRECOMP_SPC_DBT
+  if (on) {
+    g_spc_dbt_wait[pc >> 3] |= (uint8_t)(1u << (pc & 7));
+    g_spc_dbt_epoch += 2;                  /* links into it go back through C */
+  } else {
+    g_spc_dbt_wait[pc >> 3] &= (uint8_t)~(1u << (pc & 7));
+  }
+#else
+  (void)pc; (void)on;
+#endif
+}
+int apu_idleReadKind(uint16_t pc) {
+  for (int i = 0; i < kIdleHeads; i++)
+    if (s_idle_q.pc[i] == pc)
+      return (s_idle_head[i].flags & kIdleQuiet) ? 0 : (s_idle_head[i].flags & kIdleHasMemo) ? 2 : 1;
+  return 1;
+}
+/* The read in place h is left alone: for `wait` arrivals, or quiet. */
+static void apu_idleSleep(int h) {
+  const unsigned fail = s_idle_head[h].fail;
+  s_idle_q.dorm |= (uint8_t)(1u << h);
+#ifndef SPC_IDLE_NO_QUIET
+  if (fail >= kIdleQuietFail) {
+    s_idle_head[h].flags |= kIdleQuiet;
+    s_idle_head[h].wait = (uint16_t)(1u << (fail - 3));
+    apu_idleMark(s_idle_q.pc[h], false);
+  }
+#endif
+}
+#ifdef N64_SPC_IDLE_STATS
+/* (Diagnostic: the reads, as pc, flags, fail, wait, dormant.) */
+void apu_idleDump(uint32_t out[kIdleHeads][5]) {
+  for (int h = 0; h < kIdleHeads; h++) {
+    out[h][0] = s_idle_q.pc[h]; out[h][1] = s_idle_head[h].flags; out[h][2] = s_idle_head[h].fail;
+    out[h][3] = s_idle_head[h].wait; out[h][4] = s_idle_q.dorm >> h & 1;
+  }
+}
+#endif
+void apu_idleFrame(void) {
+  if (!s_idle_q.dorm) return;
+  for (int h = 0; h < kIdleHeads; h++)
+    if ((s_idle_q.dorm >> h & 1) && (s_idle_head[h].flags & kIdleQuiet) && !--s_idle_head[h].wait) {
+      s_idle_q.dorm &= (uint8_t)~(1u << h);
+      s_idle_head[h].flags &= (uint8_t)~kIdleQuiet;
+      apu_idleMark(s_idle_q.pc[h], true);
+    }
+}
+static int apu_idleHeadFind(uint16_t pc, bool add) {
+  for (int i = 0; i < kIdleHeads; i++)
+    if (s_idle_q.pc[i] == pc) return i;
+  if (!add) return -1;
+  const int i = s_idle_q.next;
+  s_idle_q.next = (uint8_t)((s_idle_q.next + 1) % kIdleHeads);
+  memset(&s_idle_head[i], 0, sizeof s_idle_head[i]);
+  s_idle_q.dorm &= (uint8_t)~(1u << i);
+  s_idle_q.pc[i] = pc;
+  return i;
+}
+/* What the quick look goes by, from the records of the read at pc. */
+static void apu_idleHeadRefresh(uint16_t pc, const uint8_t *reg) {
+  const int h = apu_idleHeadFind(pc, false);
+  if (h < 0) return;
+  unsigned seen = 0, nonzero = 0;
+  bool has = false;
+  for (int i = 0; i < kIdleMemos; i++) {
+    if (s_idle_memo_pc[i] != pc) continue;
+    const IdleMemo *const m = &s_idle_memo[i];
+    has = true;
+    for (unsigned e = 0; e < m->b.nev; e++) {
+      seen |= 1u << m->b.ev_t[e];
+      for (unsigned k = 0; k < m->ntup; k++)
+        if (m->tup[k][e]) nonzero |= 1u << m->b.ev_t[e];
+    }
+  }
+  s_idle_head[h].flags = (uint8_t)((s_idle_head[h].flags & ~kIdleHasMemo) | (has ? kIdleHasMemo : 0));
+  s_idle_head[h].zmask = (uint8_t)(seen & ~nonzero);
+  if (reg) memcpy(s_idle_head[h].reg, reg, 5);
+}
+static void apu_idleAbort(int why) {
+  g_spc_idle_why[why]++;
+  s_idle_rec.abort = 1;
+  if (s_idle_rec.spc) s_idle_rec.spc->idleRec = 0;
+}
+void apu_idleCancel(void) {
+  if (s_idle_rec.spc) s_idle_rec.spc->idleRec = 0;
+  s_idle_q.recording = 0;
+  for (int i = 0; i < kIdleMemos; i++) s_idle_memo_pc[i] = 0xffff;
+  for (int i = 0; i < kIdleHeads; i++) {
+    s_idle_head[i].flags = 0;
+    s_idle_q.pc[i] = 0xffff;
+  }
+  s_idle_q.dorm = 0;
+}
+static void apu_idleIo(unsigned kind, unsigned idx, uint8_t val) {
+  IdleBody *const b = &s_idle_rec.m.b;
+  for (unsigned i = 0; i < b->nio; i++)
+    if (b->io_kind[i] == kind && b->io_idx[i] == idx) {
+      if (b->io_val[i] != val) apu_idleAbort(1);   /* it changed during the pass */
+      return;
+    }
+  if (b->nio == kIdleIo) { apu_idleAbort(2); return; }
+  b->io_kind[b->nio] = (uint8_t)kind;
+  b->io_idx[b->nio] = (uint8_t)idx;
+  b->io_val[b->nio++] = val;
+}
+/* A memory cell read (its value) or written (the value stored). */
+static void apu_idleCell(Apu *apu, uint16_t adr, uint8_t val, bool write) {
+  IdleBody *const b = &s_idle_rec.m.b;
+  unsigned h = (adr * 0x9e37u >> 4) & (kIdleHash - 1);
+  for (;; h = (h + 1) & (kIdleHash - 1)) {
+    const unsigned e = s_idle_rec.hash[h];
+    if (!e) break;
+    if (b->chk_adr[e - 1] != adr) continue;
+    if (!write) return;
+    if (b->chk_wr[e - 1]) b->chk_val[e - 1] = val;
+    else if (b->chk_val[e - 1] != val) apu_idleAbort(3);   /* the pass changes a cell it read */
+    return;
+  }
+  if (b->nchk == kIdleChk) { apu_idleAbort(4); return; }
+  if (!write) {
+#if SNESRECOMP_APU_DEFER_DSP
+    if (APU_DSP_PAGE_BIT(apu->spc->dspWatchSync, adr)) { apu_idleAbort(5); return; }   /* the S-DSP may write it */
+#endif
+    b->rpages[adr >> 11] |= (uint8_t)(1u << ((adr >> 8) & 7));
+  } else {
+    b->wpages[adr >> 11] |= (uint8_t)(1u << ((adr >> 8) & 7));
+  }
+  (void)apu;
+  b->chk_adr[b->nchk] = adr;
+  b->chk_val[b->nchk] = val;
+  b->chk_wr[b->nchk] = write;
+  s_idle_rec.hash[h] = (uint16_t)(++b->nchk);
+}
+void apu_idleRead(Apu *apu, uint16_t adr, uint8_t val) {
+  IdleBody *const b = &s_idle_rec.m.b;
+  if (++s_idle_rec.naccess > kIdleMaxAccess) { apu_idleAbort(6); return; }   /* too long */
+  if ((adr & 0xfff0) == 0x00f0) {
+    switch (adr) {
+      case 0xf0: case 0xf1: case 0xfa: case 0xfb: case 0xfc: return;   /* read as 0 */
+      case 0xf2: {
+        for (unsigned i = 0; i < b->nchk; i++)
+          if (b->chk_adr[i] == 0xf2) return;                           /* the pass's own value */
+        apu_idleIo(2, 0, val);
+        return;
+      }
+      case 0xf3: {
+#if SNESRECOMP_APU_DEFER_DSP
+        const unsigned r = apu->dspAdr & 0x7f;
+        if ((r & 0xf) == 8 || (r & 0xf) == 9 || r == 0x7c) apu_idleAbort(7);   /* the S-DSP changes these */
+        else apu_idleIo(1, r, val);
+#else
+        apu_idleAbort(7);
+#endif
+        return;
+      }
+      case 0xf4: case 0xf5: case 0xf6: case 0xf7: apu_idleIo(0, adr - 0xf4u, val); return;
+      case 0xfd: case 0xfe: case 0xff: {
+        const uint32_t off = apu->cycles - s_idle_rec.start;
+        if (b->nev == kIdleEv || off > kIdleMaxLen) { apu_idleAbort(8); return; }
+        b->ev_off[b->nev] = (uint16_t)off;
+        b->ev_t[b->nev] = (uint8_t)(adr - 0xfd);
+        s_idle_rec.tupv[b->nev++] = val;
+        return;
+      }
+      default: apu_idleAbort(9); return;
+    }
+  }
+  if (adr >= 0xffc0) { apu_idleAbort(10); return; }   /* (the IPL ROM may be there) */
+  apu_idleCell(apu, adr, val, false);
+}
+void apu_idleWrite(Apu *apu, uint16_t adr, uint8_t val) {
+  if ((adr & 0xfff0) == 0x00f0) {
+    if (adr == 0xf2) {
+      apu_idleCell(apu, adr, val, true);
+    } else if (adr >= 0xf4 && adr <= 0xf7 && apu->outPorts[adr - 0xf4] == val && apu->ram[adr] == val) {
+      apu_idleIo(3, adr - 0xf4u, val);
+      apu_idleCell(apu, adr, val, false);
+    } else {
+      apu_idleAbort(11);
+    }
+    return;
+  }
+  if (adr >= 0xffc0) { apu_idleAbort(12); return; }
+  apu_idleCell(apu, adr, val, true);
+}
+static inline void apu_idleRegs(const Spc *spc, uint8_t reg[6]) {
+  reg[0] = spc->a; reg[1] = spc->x; reg[2] = spc->y; reg[3] = spc->sp;
+  reg[4] = (uint8_t)(spc->c | spc->z << 1 | spc->v << 2 | spc->n << 3 | spc->i << 4 | spc->h << 5 | spc->p << 6 |
+                     spc->b << 7);
+  reg[5] = 0;
+}
+/* Whether what the record's pass read is in place. */
+static bool apu_idleValid(const Apu *apu, const IdleMemo *m) {
+  const IdleBody *const b = &m->b;
+#if SNESRECOMP_APU_DEFER_DSP
+  for (int i = 0; i < 32; i++)
+    if ((b->rpages[i] & apu->spc->dspWatchSync[i]) | (b->wpages[i] & apu->spc->dspWatchLog[i])) return false;
+#endif
+  const uint8_t *const ram = apu->ram;
+  for (unsigned i = 0; i < b->nchk; i++)
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 16   /* (a deliberate error, never in a real build: every third cell unchecked) */
+    if (i % 3 == 0) continue; else
+#endif
+    if (!b->chk_wr[i] && ram[b->chk_adr[i]] != b->chk_val[i]) return false;
+  for (unsigned i = 0; i < b->nio; i++) {
+    uint8_t now;
+    switch (b->io_kind[i]) {
+      case 0: now = apu->inPorts[b->io_idx[i]]; break;
+#if SNESRECOMP_APU_DEFER_DSP
+      case 1: now = apu->dspRegs[b->io_idx[i]]; break;
+#endif
+      case 2: now = apu->dspAdr; break;
+      default: now = apu->outPorts[b->io_idx[i]]; break;
+    }
+    if (now != b->io_val[i]) return false;
+  }
+  return true;
+}
+/* The record's pass from timers t (current at its start): the values its
+ * reads return, and the timers after it. */
+static void apu_idleSim(const IdleBody *b, Timer t[3], uint8_t v[kIdleEv]) {
+  uint32_t pos = 0;
+  for (unsigned e = 0; e <= b->nev; e++) {
+    const uint32_t off = e < b->nev ? b->ev_off[e] : b->len;
+    if (off != pos) {
+      apu_native_timer(&t[0], off - pos, 7, 1);
+      apu_native_timer(&t[1], off - pos, 7, 0);
+      apu_native_timer(&t[2], off - pos, 4, 0);
+      pos = off;
+    }
+    if (e < b->nev) {
+      v[e] = t[b->ev_t[e]].counter;
+      t[b->ev_t[e]].counter = 0;
+    }
+  }
+}
+static unsigned apu_idlePattern(const IdleBody *b, const uint8_t v[kIdleEv]) {
+  unsigned pat = 0;
+  for (unsigned e = 0; e < b->nev; e++) pat |= (unsigned)(v[e] != 0) << e;
+  return pat;
+}
+/* The recording ends: at its read again (done), or given up. */
+static void apu_idleEnd(Apu *apu, bool done) {
+  IdleMemo *const m = &s_idle_rec.m;
+  IdleBody *const b = &m->b;
+  bool ok = done && !s_idle_rec.abort;
+  s_idle_q.recording = 0;
+  apu->spc->idleRec = 0;
+  if (ok) {
+    uint8_t reg[6];
+    apu_idleRegs(apu->spc, reg);
+    const uint32_t len = apu->cycles - s_idle_rec.start;
+    /* (a pass of a few cycles is a wait loop: the wait skip's) */
+    ok = len >= kIdleMinLen && len <= kIdleMaxLen && !memcmp(reg, b->reg, 6);
+    if (!ok) g_spc_idle_why[13]++;
+    b->len = (uint16_t)len;
+    /* $F2 read before the pass wrote it: the pass must leave what it found. */
+    for (unsigned i = 0; ok && i < b->nio; i++)
+      if (b->io_kind[i] == 2)
+        for (unsigned k = 0; k < b->nchk; k++)
+          if (b->chk_adr[k] == 0xf2 && b->chk_val[k] != b->io_val[i]) ok = false;
+  }
+  const int h = apu_idleHeadFind(b->pc, false);
+  if (!ok) {
+    g_spc_idle_stats[3]++;
+    for (int i = 0; i < kIdleMemos; i++)
+      if (s_idle_rec.pat[i] != 0xff) s_idle_memo[i].tried |= 1ull << s_idle_rec.pat[i];
+    if (s_idle_rec.nomemo && h >= 0) {
+      if (s_idle_head[h].fail < kIdleMaxFail) s_idle_head[h].fail++;
+      s_idle_head[h].wait = (uint16_t)((1u << (s_idle_head[h].fail < 12 ? s_idle_head[h].fail : 12)) - 1u);
+    }
+    return;
+  }
+  if (h >= 0) s_idle_head[h].fail = s_idle_head[h].wait = 0;
+  /* The reads the pass came by are inside it: nothing starts from them. */
+  for (unsigned i = 0; i < s_idle_rec.ninner; i++) {
+    const int o = apu_idleHeadFind(s_idle_rec.inner[i], false);
+    if (o >= 0 && o != h) s_idle_head[o].flags |= kIdleInnerRead;
+  }
+  if (h >= 0) s_idle_head[h].flags &= (uint8_t)~kIdleInnerRead;
+  /* The same pass with other counter values: one more row. */
+  for (int i = 0; i < kIdleMemos; i++) {
+    IdleMemo *const o = &s_idle_memo[i];
+    if (s_idle_memo_pc[i] != b->pc || memcmp(&o->b, b, sizeof *b)) continue;
+    bool have = false;
+    for (unsigned k = 0; k < o->ntup && !have; k++) have = !memcmp(o->tup[k], s_idle_rec.tupv, kIdleEv);
+    if (!have) {
+      unsigned k = o->ntup;
+      if (k == kIdleTup) { k = o->tup_next; o->tup_next = (uint8_t)((o->tup_next + 1) % kIdleTup); }
+      else o->ntup++;
+      memcpy(o->tup[k], s_idle_rec.tupv, kIdleEv);
+    }
+    apu_idleHeadRefresh(b->pc, b->reg);
+    return;
+  }
+  /* A new record: over one for this read that no longer holds, or a free
+   * one, or the next in turn. */
+  int at = -1;
+  for (int i = 0; i < kIdleMemos && at < 0; i++)
+    if (s_idle_memo_pc[i] == b->pc && !apu_idleValid(apu, &s_idle_memo[i])) at = i;
+  for (int i = 0; i < kIdleMemos && at < 0; i++)
+    if (s_idle_memo_pc[i] == 0xffff) at = i;
+  if (at < 0) { at = s_idle_memo_next; s_idle_memo_next = (uint8_t)((s_idle_memo_next + 1) % kIdleMemos); }
+  IdleMemo *const o = &s_idle_memo[at];
+  const uint16_t was = s_idle_memo_pc[at];
+  /* Over a record of the same read with the same timer reads: what failed
+   * from that one (a pass with work to do, as a rule) is not tried again. */
+  if (!(was == b->pc && o->b.nev == b->nev && !memcmp(o->b.ev_off, b->ev_off, sizeof b->ev_off) &&
+        !memcmp(o->b.ev_t, b->ev_t, sizeof b->ev_t))) {
+    o->tried = 0;
+    o->blocked = 0;
+  }
+  memcpy(&o->b, b, sizeof *b);
+  s_idle_memo_pc[at] = b->pc;
+  o->ntup = 1;
+  o->tup_next = 0;
+  memcpy(o->tup[0], s_idle_rec.tupv, kIdleEv);
+  if (was != 0xffff && was != b->pc) apu_idleHeadRefresh(was, NULL);
+  apu_idleHeadRefresh(b->pc, b->reg);
+}
+/* An instruction is about to start while a pass is recorded (the SPC core,
+ * with apu->cycles at its start): back at the read, the recording is done. */
+void apu_idleInsn(Apu *apu) {
+  const uint16_t pc = apu->spc->pc;
+  const uint32_t len = apu->cycles - s_idle_rec.start;
+  if (pc == s_idle_rec.m.b.pc) {
+    if (len) apu_idleEnd(apu, true);
+  } else if (len > kIdleMaxLen) {
+    apu_idleAbort(6);
+  } else if (apu_idleReadAt(apu->ram, pc, apu->spc->p)) {   /* another read inside the pass */
+    unsigned i = 0;
+    while (i < s_idle_rec.ninner && s_idle_rec.inner[i] != pc) i++;
+    if (i == s_idle_rec.ninner && i < kIdleInner) s_idle_rec.inner[s_idle_rec.ninner++] = pc;
+  }
+}
+/* At a read of a timer counter, between instructions: the cycles skipped
+ * (0: none). Out of line, as the wait skip is. */
+static __attribute__((noinline)) uint32_t apu_native_idle(Apu *apu, uint32_t clocks) {
+  Spc *const spc = apu->spc;
+  const uint16_t pc = spc->pc;
+#ifdef SPC_IDLE_START_OFF   /* (bisection: built in but never used) */
+  return 0;
+#endif
+  g_spc_idle_stats[6]++;
+  if (apu->romReadable && pc >= 0xff00) return 0;
+  if (s_idle_q.recording) {
+    if (!s_idle_rec.abort) return 0;        /* (a read inside the pass: apu_idleInsn noted it) */
+    apu_idleEnd(apu, false);
+  }
+  const int h = apu_idleHeadFind(pc, true);
+  if (s_idle_head[h].flags & kIdleInnerRead) return 0;
+  uint8_t reg[6];
+  apu_idleRegs(spc, reg);
+
+  uint64_t room = clocks;
+  if (apu->portQHead != apu->portQTail) {
+    const ApuPortWrite *write = &apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)];
+    const uint64_t distance = write->target_cycle - apu->portClock;
+    if (distance < room) room = distance;
+  }
+  apu_native_timers_sync(apu);
+  extern uint64_t g_apu_timer0_total_ticks;
+  Timer base[3];
+  memcpy(base, apu->timer, sizeof base);
+  uint8_t state[kIdleMemos];               /* 0 not looked at, 1 holds, 2 does not, 3 holds and its writes are made */
+  uint8_t pat[kIdleMemos];
+  memset(state, 0, sizeof state);
+  memset(pat, 0xff, sizeof pat);
+  uint32_t total = 0, passes = 0;
+  bool want = false, any = false, tight = false, blocked = false, more = false;
+  for (;;) {
+    bool went = false;
+    for (int i = 0; i < kIdleMemos && !went; i++) {
+      if (s_idle_memo_pc[i] != pc) continue;
+      IdleMemo *const m = &s_idle_memo[i];
+      if (state[i] == 2 || memcmp(m->b.reg, reg, 6)) continue;
+      if (m->b.len > room - total) { tight = true; continue; }
+      Timer t[3];
+      uint8_t v[kIdleEv];
+      memset(v, 0, sizeof v);
+      memcpy(t, base, sizeof t);
+      const uint64_t ticks = g_apu_timer0_total_ticks;
+      apu_idleSim(&m->b, t, v);
+      bool known = false;
+      for (unsigned k = 0; k < m->ntup && !known; k++) known = !memcmp(m->tup[k], v, kIdleEv);
+      const unsigned p = apu_idlePattern(&m->b, v);
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 17   /* (a deliberate error, never in a real build: any counter values will do) */
+      known = true;
+#endif
+      if (!known) {
+        g_apu_timer0_total_ticks = ticks;
+        /* Worth recording with these values? Not if a recording from here
+         * failed with counters zero and nonzero as now. */
+        if (m->tried >> p & 1) {
+          if (!total) {
+            blocked = true;
+            if (++m->blocked == kIdleRetry) { m->tried = 0; m->blocked = 0; }
+          }
+          continue;
+        }
+        if (total) { more = true; continue; }   /* (the next arrival decides) */
+        if (!state[i]) state[i] = apu_idleValid(apu, m) ? 1 : 2;
+        if (state[i] == 1) { any = true; want = true; pat[i] = (uint8_t)p; }
+        continue;
+      }
+      if (!state[i]) state[i] = apu_idleValid(apu, m) ? 1 : 2;
+      if (state[i] == 2) { g_apu_timer0_total_ticks = ticks; continue; }
+      any = true;
+      /* The pass is skipped. Its first skip stores what it writes first. */
+      if (state[i] == 1) {
+        for (unsigned k = 0; k < m->b.nchk; k++) {
+          if (!m->b.chk_wr[k]) continue;
+          const uint16_t adr = m->b.chk_adr[k];
+          if (adr == 0xf2) apu_cpuWrite(apu, adr, m->b.chk_val[k]);
+          else if (apu->ram[adr] != m->b.chk_val[k]) apu_spcWriteRam(apu, adr, m->b.chk_val[k]);
+        }
+        for (int o = 0; o < kIdleMemos; o++)
+          if (o != i && state[o] == 1) state[o] = 0;   /* (they may have read those cells) */
+        state[i] = 3;
+      }
+      memcpy(base, t, sizeof base);
+      total += m->b.len;
+      passes++;
+      went = true;
+    }
+    if (!went) break;
+  }
+  if (total) {
+    memcpy(apu->timer, base, sizeof base);
+    /* The sample edges at the multiples of 32 in [cycles, cycles + total). */
+    const uint32_t to_edge = (32u - (apu->cycles & 31u)) & 31u;
+    if (total > to_edge) {
+      for (uint32_t e = (total - 1u - to_edge) / 32u + 1u; e; --e) {
+#if SNESRECOMP_APU_DEFER_DSP
+        apu_dspEdge(apu);
+#else
+        APU_NATIVE_DSP_CYCLE(apu->dsp);
+        APU_FE_EDGE(apu);
+#endif
+      }
+    }
+    apu->cycles += total;
+    apu->portClock += total;
+    apu->timerSyncCycle = apu->cycles;
+    /* The pass after these is not one to skip (unless time ran out, or it
+     * may be worth a recording): the run loop comes straight back here. */
+    if (!tight && !more) s_idle_head[h].hold = apu->cycles;
+    s_idle_head[h].stale = 0;
+    g_spc_idle_stats[0] += total;
+    g_spc_idle_stats[1]++;
+    g_spc_idle_stats[4] += passes;
+    return total;
+  }
+  /* Nothing skipped: record the pass from here? */
+  if (tight && !want) return 0;
+  if (!any) {
+    if (blocked) return 0;
+    if (s_idle_head[h].wait) { s_idle_head[h].wait--; return 0; }
+  } else if (!want) {
+    return 0;
+  }
+  memset(&s_idle_rec, 0, sizeof s_idle_rec);
+  memcpy(s_idle_rec.pat, pat, sizeof pat);
+  s_idle_rec.nomemo = !any;
+  g_spc_idle_why[any ? 15 : 14]++;
+  s_idle_rec.start = apu->cycles;
+  s_idle_rec.spc = spc;
+  s_idle_rec.m.b.pc = pc;
+  memcpy(s_idle_rec.m.b.reg, reg, 6);
+  s_idle_q.recording = 1;
+  spc->idleRec = 1;
+  g_spc_idle_stats[2]++;
+  return 0;
+}
+/* The quick look at an arrival (h: the read's place, kIdleHeads if it has
+ * none yet): most have nothing to skip and nothing worth recording, and
+ * end here on two lines of data. */
+static __attribute__((noinline)) uint32_t apu_native_idleQuick(Apu *apu, uint32_t clocks, int h) {
+  const Spc *const spc = apu->spc;
+  const uint16_t pc = spc->pc;
+  g_spc_idle_stats[5]++;
+  if (h == kIdleHeads || s_idle_q.recording) return apu_native_idle(apu, clocks);
+  const unsigned flags = s_idle_head[h].flags;
+  if (flags & kIdleInnerRead) {            /* (left alone) */
+    if (s_idle_head[h].fail < 9) s_idle_head[h].fail = 9;
+    else if (s_idle_head[h].fail < kIdleMaxFail) s_idle_head[h].fail++;
+    s_idle_head[h].wait = 4095;
+    apu_idleSleep(h);
+    return 0;
+  }
+  if (s_idle_head[h].hold == apu->cycles) return 0;
+  if (flags & kIdleHasMemo) {
+    uint8_t reg[6];
+    apu_idleRegs(spc, reg);
+    if (!memcmp(reg, s_idle_head[h].reg, 5)) {
+      /* A timer every known pass read as 0 already has a count: a pass
+       * with work to do (now and then it is looked at all the same). */
+      const unsigned z = s_idle_head[h].zmask;
+      if (z) {
+        apu_native_timers_sync(apu);
+        if (((z & 1) && apu->timer[0].counter) || ((z & 2) && apu->timer[1].counter) ||
+            ((z & 4) && apu->timer[2].counter)) {
+          if (++s_idle_head[h].esc) return 0;
+        }
+      }
+      return apu_native_idle(apu, clocks);
+    }
+    /* Records nothing has matched for 255 arrivals are dropped (a state the
+     * driver has left): the read may then be left alone. */
+    if (!++s_idle_head[h].stale) {
+      for (int i = 0; i < kIdleMemos; i++)
+        if (s_idle_memo_pc[i] == pc) s_idle_memo_pc[i] = 0xffff;
+      s_idle_head[h].flags &= (uint8_t)~kIdleHasMemo;
+    }
+  }
+  if (s_idle_head[h].wait) {
+    if (flags & kIdleHasMemo) s_idle_head[h].wait--;
+    else apu_idleSleep(h);   /* apu_native_waitSkip or apu_idleFrame counts down */
+    return 0;
+  }
+  return apu_native_idle(apu, clocks);
+}
+#if SNESRECOMP_SPC_WAIT_SKIP
+/* The run loop's call at a read of a port or timer counter: a wait loop's
+ * passes, or idle passes from a read of a timer. */
+static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t clocks) {
+  const uint32_t skipped = apu_native_waitSkipLoop(apu, clocks);
+  if (skipped) return skipped;
+  const uint16_t pc = apu->spc->pc;
+  if (!apu_idleReadAt(apu->ram, pc, apu->spc->p)) return 0;
+  int h = 0;
+  while (h < kIdleHeads && s_idle_q.pc[h] != pc) h++;
+  if (h < kIdleHeads && (s_idle_q.dorm >> h & 1)) {   /* a read that leads nowhere: left alone for a while */
+#ifdef N64_SPC_IDLE_STATS
+    g_spc_idle_why[0]++;                   /* (arrivals at a read left alone) */
+#endif
+    if (!(s_idle_head[h].flags & kIdleQuiet) && !--s_idle_head[h].wait) s_idle_q.dorm &= (uint8_t)~(1u << h);
+    return 0;
+  }
+#ifdef N64_SPC_IDLE_STATS
+  uint32_t t0; __asm__ volatile("mfc0 %0,$9" : "=r"(t0));
+  const uint32_t r = apu_native_idleQuick(apu, clocks, h);
+  uint32_t t1; __asm__ volatile("mfc0 %0,$9" : "=r"(t1));
+  g_spc_idle_stats[7] += t1 - t0;          /* (CPU count ticks in the idle-pass code) */
+  return r;
+#else
+  return apu_native_idleQuick(apu, clocks, h);
+#endif
+}
+#endif
 #endif
 
 #ifdef SNESRECOMP_SPC_PC_PROFILE

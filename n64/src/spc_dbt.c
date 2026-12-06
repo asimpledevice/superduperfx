@@ -1763,6 +1763,18 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
         APU_DSP_PAGE_BIT(apu->spc->dspWatchSync, (uint16_t)(c.pc + 2))) break;
     /* Nor code on a line the program stores into (s_volatile). */
     if (volatile_at(c.pc) || volatile_at((uint16_t)(c.pc + 2))) break;
+#if SNESRECOMP_SPC_IDLE_SKIP
+    /* A read of a timer counter (idle passes, apu_native.inc): where a
+     * pass is known to start, a block ends before it, and links to the
+     * block that starts with it go through C, as for a wait loop, so the
+     * run loop sees every arrival. Elsewhere only a block that starts at
+     * the read anyway is marked so (apu_idleReadKind). */
+    if (apu_idleReadAt(c.ram, c.pc, p)) {
+      const int kind = apu_idleReadKind(c.pc);
+      if (kind == 2 || (kind == 1 && !n)) g_spc_dbt_wait[c.pc >> 3] |= (uint8_t)(1u << (c.pc & 7));
+      if (kind == 2 && n) break;
+    }
+#endif
     c.bail = new_label();
     c.exit_after = false;
     c.fe_checked = false;
@@ -2086,6 +2098,9 @@ static void *spc_dbt_link(Spc *spc, uint32_t *stub, uint32_t pc, uint32_t budget
 uint32_t spc_dbt_run(Apu *apu, uint32_t limit) {
   Spc *const spc = apu->spc;
   g_spc_dbt_bailed = false;
+#if SNESRECOMP_SPC_IDLE_SKIP
+  if (spc->idleRec) return 0;   /* a pass is being recorded: the interpreter runs it (apu_native.inc) */
+#endif
   const uint16_t pc = spc->pc;
   void **pg = map_page((uint8_t)(pc >> 8));
   if (!pg) return 0;
