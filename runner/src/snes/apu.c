@@ -68,6 +68,9 @@ void apu_reset(Apu* apu) {
 #if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
   apu_idleCancel();
 #endif
+#if SNESRECOMP_SPC_HLE
+  spc_hle_reset();
+#endif
 #if SNESRECOMP_SPC_DBT
   spc_dbt_flush();   /* ARAM is about to change wholesale */
   spc_dbt_reset_volatile();
@@ -98,6 +101,9 @@ void apu_reset(Apu* apu) {
   }
   apu->cpuCyclesLeft = 7;
   apu->portClock = 0;
+#ifdef SNESRECOMP_APU_PORT_TRACE
+  { extern void n64_platform_log(const char *fmt, ...); n64_platform_log("PW reset\n"); }
+#endif
   apu_clearPortQueue(apu);
 #if SNESRECOMP_DSP_FRONTEND
   apu->dspEdges = 0;
@@ -197,6 +203,12 @@ bool apu_schedulePortWrite(Apu* apu, uint8_t port, uint8_t val,
   w->port = (uint8_t)(port & 3);
   w->val = val;
   apu->portQTail++;
+#ifdef SNESRECOMP_APU_PORT_TRACE
+  /* (The CPU's port writes with the SPC cycle each lands at: with the UP0
+   * and UP1 lines of the uploads, the input of tools/n64/spc_hle/harness.c.) */
+  { extern void n64_platform_log(const char *fmt, ...);
+    n64_platform_log("PW %lx %x %x\n", (unsigned long)target, port & 3, val); }
+#endif
   apu->portLastGuest = guest_cycle;
   apu->portLastTarget = target;
   return true;
@@ -784,8 +796,12 @@ static inline void apu_cycle_reference(Apu* apu) {
 #if SNESRECOMP_APU_NATIVE
 #include "apu_native.inc"
 #endif
+#include "spc_hle.inc"
 
 void apu_cycle(Apu* apu) {
+#if SNESRECOMP_SPC_HLE
+  if (spc_hle_active()) { spc_hle_run(apu, 1); return; }
+#endif
 #if SNESRECOMP_APU_NATIVE
   apu_runCycles_native(apu, 1);
 #else
@@ -806,6 +822,10 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
   extern uint32_t snesrecomp_apu_ticks(void);
   extern uint64_t g_apu_time_ticks;
   const uint32_t t0 = snesrecomp_apu_ticks();
+#endif
+#if SNESRECOMP_SPC_HLE
+  if (spc_hle_active()) spc_hle_run(apu, clocks);
+  else
 #endif
 #if SNESRECOMP_APU_NATIVE
   apu_runCycles_native(apu, clocks);

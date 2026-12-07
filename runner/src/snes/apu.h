@@ -283,6 +283,19 @@ const char *apu_time_implementation(void);
 uint8_t apu_cpuRead(Apu* apu, uint16_t adr);
 void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val);
 
+/* The game's sound driver run as C in place of the SPC700 (spc_hle.h,
+ * spc_hle.inc; n64: SPCHLE=<driver description>). 0 is the reference, the
+ * SPC700. */
+#ifndef SNESRECOMP_SPC_HLE
+#define SNESRECOMP_SPC_HLE 0
+#endif
+#if SNESRECOMP_SPC_HLE
+bool spc_hle_active(void);
+bool spc_hle_boot(Apu* apu, uint16_t entry);
+void spc_hle_reset(void);
+void spc_hle_run(Apu* apu, uint32_t clocks);
+#endif
+
 /* Idle passes (SNESRECOMP_SPC_IDLE_SKIP, apu_native.inc): a sound driver's
  * main loop, run from one read of a timer counter back to it, that changed
  * nothing is not run again while what it read stays the same. The SPC core

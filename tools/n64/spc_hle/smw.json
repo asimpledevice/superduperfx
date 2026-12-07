@@ -1,0 +1,30 @@
+{
+  "name": "spc_hle_smw",
+  "comment": "Super Mario World (USA): N-SPC. boot runs from the entry to the main loop's timer read; iter is one pass of the main loop from just after that read (Y = timer 0's count). The driver's own block transfer ($12F2, called at $09AA when port 1 reads $FF) is the host's: after it, after_transfer and iter_rest finish the pass.",
+  "roots": {
+    "boot": "0500",
+    "iter": "054e",
+    "after_transfer": "09ad",
+    "iter_rest": "0566"
+  },
+  "yield": [
+    "0549"
+  ],
+  "tables": {
+    "0d44": [
+      "0f90",
+      25
+    ]
+  },
+  "hooks": {
+    "12f2": {
+      "replace": "HLE_HOOK(1);"
+    }
+  },
+  "timer": 0,
+  "upload": "0e:8000",
+  "transfer": {
+    "pointer": "14",
+    "control": "31"
+  }
+}

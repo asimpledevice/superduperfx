@@ -946,6 +946,13 @@ report (an ARM dynamic recompiler), the apple-one-jit project (6502 to
 AArch64), and A. Kelley's account of statically recompiling NES games
 through LLVM, which concludes for a dynamic approach.
 
+### Step 11: the sound driver as C (2026-12-07; a trial, off by default)
+
+The game's sound driver converted to C at build time and called once for
+each count of its timer, in place of the SPC700 translator. SMW in ares:
+46.31 to 41.98 ms a frame. One game, not listened to, not on hardware.
+See [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md).
+
 ### Steps 3 and 4 and block-making: what was built (2026-12-01 and 02)
 
 All on by default by owner decision, 2026-12-02; 0 selects each reference.

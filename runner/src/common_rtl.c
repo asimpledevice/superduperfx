@@ -2158,6 +2158,12 @@ static bool RtlUploadSpcImageFromDpInternal(CpuState *cpu,
 #else
   RtlApuLock();
 #endif
+#ifdef SNESRECOMP_APU_PORT_TRACE
+  { extern void n64_platform_log(const char *fmt, ...);
+    n64_platform_log("UP0 %lx %lx %02x:%04x %d %d\n", (unsigned long)g_snes->apu->cycles,
+                     (unsigned long)g_snes->apu->portClock, data_bank, data_lo,
+                     (int)g_snes->apu->romReadable, (int)live_transfer); }
+#endif
   bool ipl_phase = g_snes->apu->romReadable;
   /* The HLE routine takes ownership only after all earlier CPU bus events
    * have reached the live SPC. For a running driver, honor its ready
@@ -2240,6 +2246,10 @@ static bool RtlUploadSpcImageFromDpInternal(CpuState *cpu,
       if (g_snes->apu->spc->sp == 0)
         g_snes->apu->spc->sp = 0xef;
       g_snes->apu->spc->pc = final_pc;
+#if SNESRECOMP_SPC_HLE
+      /* (the driver as C, if this is the driver it was generated from) */
+      spc_hle_boot(g_snes->apu, final_pc);
+#endif
     }
   } else if (live_transfer) {
     if (!apu_finishHleTransfer(g_snes->apu, final_pc, 1u << 20)) {
@@ -2254,6 +2264,11 @@ static bool RtlUploadSpcImageFromDpInternal(CpuState *cpu,
     memset(g_snes->apu->inPorts, 0, 4);
     memset(g_snes->apu->outPorts, 0, sizeof(g_snes->apu->outPorts));
   }
+#ifdef SNESRECOMP_APU_PORT_TRACE
+  { extern void n64_platform_log(const char *fmt, ...);
+    n64_platform_log("UP1 %lx %lx %04x %04x\n", (unsigned long)g_snes->apu->cycles,
+                     (unsigned long)g_snes->apu->portClock, final_pc, g_snes->apu->spc->pc); }
+#endif
   g_apu_last_sync_cycles = g_apu_pace_cycles_estimate;
   // Resync the master pointer too: an IPL-phase upload zeroes apuCatchupCycles,
   // so the next catch-up must start its delta from here, not replay the master

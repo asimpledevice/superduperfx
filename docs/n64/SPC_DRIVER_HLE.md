@@ -1,0 +1,126 @@
+# The game's sound driver as C (SPCHLE)
+
+Status 2026-12-07: a trial, off by default, one game (Super Mario World).
+Measured in ares only. Nobody has listened to it and it has not run on
+hardware.
+
+## What it is
+
+Until now the SPC700 is emulated: the game's sound driver (a program of a
+few kilobytes in the sound RAM) runs under the dynamic translator
+(`n64/src/spc_dbt.c`). With `SPCHLE=<description>` the driver's code is
+instead converted to C when the ROM is built, and the runtime calls it:
+one call of its main-loop body each time its timer counts. Nothing of the
+SPC700 runs once the driver is started: no translator, no interpreter, no
+blocks, no idle loop.
+
+Everything else is as before. The S-DSP (front end, RSP back end) is the
+same, the CPU's port writes arrive through the same queue at the same SPC
+cycles, the sound RAM is the same array and the driver keeps its state in
+it where the SPC700 code keeps it.
+
+The SPC700 path is the reference and stays the default: without `SPCHLE`
+none of this is compiled in.
+
+## Parts
+
+- `tools/n64/spc_hle/spc2c.py ROM DRIVER.json OUT.c`: reads the driver's
+  code out of the ROM's upload stream and writes one C function for each
+  routine. The conversion is mechanical, instruction by instruction: A, X,
+  Y, SP and the flags are variables, a CALL is a C call, a branch is a
+  goto. It also writes the cycle count of the instructions (the table of
+  `runner/src/snes/spc.c`) as `HLE_CYC(n)`, a straight run at a time, plus
+  2 for a taken branch. The generated file is made from the ROM: it is a
+  build product and is never committed.
+- `tools/n64/spc_hle/smw.json`: the description of a driver. Its entry
+  points (start-up, the main-loop body, where a pass goes on after a block
+  transfer), the address of the timer wait, jump tables, the timer, and
+  the transfer routine, which is replaced.
+- `runner/src/snes/spc_hle.h`, `spc_hle.inc`: the runtime side. Starts the
+  driver when the game's first upload ends at the entry the description
+  names and the uploaded code's hash is the one the C was made from;
+  otherwise the SPC700 runs as always.
+- `tools/n64/spc_hle/harness.c`, `compare.py`: the host tools the numbers
+  below come from. `SNESRECOMP_APU_PORT_TRACE` in an N64 build logs the
+  CPU's port writes and uploads with their SPC cycles; the harness replays
+  that log into the SPC700 reference or into the C driver.
+
+## Time
+
+The SPC700 driver goes round its main loop waiting for the timer. Here
+SPC time is moved straight to the cycle at which the loop's read would
+have found a count, and the body is called with that count. The body's
+own cycles are counted as it runs, so a pass takes the SPC time it takes
+on the SPC700: SPC time is brought up to the instruction before each I/O
+access, and the next timer read is when the pass's cycles have gone by.
+A long pass therefore finds a count of 2 or more next time, as on the
+SPC700 (SMW in ares: 10.5 % of passes; the reference, 11 %).
+
+## Differences from the reference
+
+- A pass runs to its end where it starts. The part of a pass that lies
+  past the end of the catch-up it began in does its I/O at that end: early
+  by at most the rest of the pass.
+- Cycles are charged a straight run of instructions at a time, at its
+  start, so an I/O access inside a run is a few cycles late.
+- Start-up and the driver's block transfer take no SPC time. The driver
+  after them is some hundreds of cycles ahead of the reference.
+- The transfer routine is not the driver's code: the runtime copies the
+  blocks (as it already does with the SPC700) and does the routine's last
+  steps itself.
+- A jump through a table to an address the description does not list
+  stops the driver (counted as "unknown jumps" in the `[spchle]` line).
+  There is no fall back to the SPC700 in mid-run.
+
+## Checks (host, SMW, a 72 s session from power-on with two transfers)
+
+1. The same inputs: the C driver is called once for each pass of the
+   emulated driver, with its timer counts and the port values it read.
+   Its S-DSP writes and port replies must be the emulated driver's, in
+   order: 32,141 passes, 146,551 outputs, all the same. A planted error in
+   the S-DSP write routine fails at the first output. This covers only
+   code the session ran: two errors planted in code it ran never or once
+   went unseen.
+2. Its own clock: the C driver under the runtime's time model against the
+   emulated driver, same port-write log.
+
+   | | pass in no time (first try) | pass with its cycles |
+   |---|---|---|
+   | S-DSP writes (reference 114,318) | 134,157 | 114,322 |
+   | key-ons, same voices in order | 845 of 845 | 845 of 845 |
+   | key-on time apart: median / 95 % / most | 10.2 / 33.7 / 133.9 ms | 2.95 / 6.08 / 9.22 ms |
+   | register file every 2 ms, values that differ | 1.79 % | 0.60 % |
+
+   The remaining differences are mostly pitch registers caught at
+   different points of a slide. Where the remaining 3 ms comes from has
+   not been looked into.
+
+## Cost (ares, SMW, frames 900 to 1560, ms per frame)
+
+| | whole frame | run |
+|---|---|---|
+| SPC700 translator (default) | 46.31 | 36.94 |
+| driver as C, pass in no time | 41.66 | 31.90 |
+| driver as C, pass with its cycles | 41.98 | 32.36 |
+
+The SPC catch-up itself (`APUTIME=1`) goes from about 10 to 11 ms a frame
+to about 4.5 to 6.5; what is left is mostly the S-DSP front end.
+
+## Not done
+
+- Listening, hardware, and any game play beyond the attract session.
+- Other games. Each driver needs a description; Pitfall and Joe & Mac 2
+  have different drivers. A description is small, but finding the entry
+  points takes a disassembly and a trace.
+- A driver whose passes depend on exact port timing inside a pass would
+  want the stricter design: the same generated code on its own stack,
+  paused at each port read until SPC time reaches it.
+- Save states and anything else that expects `spc->pc` to mean something
+  while the C driver runs.
+
+## Use
+
+    make ROM=... SPCHLE=../tools/n64/spc_hle/smw.json APUTIME=1
+
+`[spchle]` every 300 frames: on or off, passes, transfers, counts above
+1, unknown jumps.

@@ -184,6 +184,22 @@ ifeq ($(APUTIME),1)
 N64_CFLAGS += -DSNESRECOMP_APU_TIME
 endif
 
+# SPCHLE=<description>: the game's sound driver runs as C in place of the
+# SPC700 (runner/src/snes/spc_hle.inc). The C is generated here from ROM
+# and a description of the driver (tools/n64/spc_hle/*.json). Unset: the
+# SPC700, the reference.
+SPCHLE ?=
+ifneq ($(SPCHLE),)
+SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
+N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=$(SPCHLE_NAME)
+OBJS += $(BUILD_DIR)/spc_hle_driver.o
+$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) ../tools/n64/spc_hle/spc2c.py
+	@mkdir -p $(dir $@)
+	python3 ../tools/n64/spc_hle/spc2c.py $(ROM) $(SPCHLE) $@
+$(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
+	$(CC) -c $(CFLAGS) -O2 -o $@ $<
+endif
+
 # SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c).
 # Default on (owner decision 2026-12-04); 0 is the reference, the SPC
 # interpreter.

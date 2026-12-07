@@ -1088,6 +1088,15 @@ static int host_main(void) {
     if (frame < 8 || frame % 50 == 0)
       n64_platform_log("[n64] frame %lu: run %lu us, ppu %lu us\n", (unsigned long)frame,
                        (unsigned long)(t1 - t0), (unsigned long)(t2 - t1p));
+#if SNESRECOMP_SPC_HLE
+    if (frame % 300 == 299) {   /* the sound driver as C (spc_hle.inc) */
+      extern uint32_t g_spc_hle_stats[4];
+      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu transfers, %lu counts above 1, %lu unknown jumps\n",
+                       (unsigned long)frame, spc_hle_active() ? "on" : "off (the SPC700 runs)",
+                       (unsigned long)g_spc_hle_stats[0], (unsigned long)g_spc_hle_stats[1],
+                       (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3]);
+    }
+#endif
 #ifdef SNESRECOMP_APU_TIME
     { /* SPC catch-up time in this frame (APUTIME=1 builds). */
       extern uint32_t n64_platform_apu_us(void);
