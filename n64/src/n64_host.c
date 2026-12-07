@@ -1091,7 +1091,7 @@ static int host_main(void) {
 #if SNESRECOMP_SPC_HLE
     if (frame % 300 == 299) {   /* the sound driver as C (spc_hle.inc) */
       extern uint32_t g_spc_hle_stats[6];
-      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu transfers, %lu counts above 1, %lu hand-overs, %lu taken back, %lu code stores\n",
+      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu transfers, %lu counts above 1 (a polling loop: quiet turns not run), %lu hand-overs, %lu taken back, %lu code stores\n",
                        (unsigned long)frame, spc_hle_active() ? "on" : "off (the SPC700 runs)",
                        (unsigned long)g_spc_hle_stats[0], (unsigned long)g_spc_hle_stats[1],
                        (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3],

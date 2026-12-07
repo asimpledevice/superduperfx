@@ -57,7 +57,9 @@ prog = [
     # trick: throws its return address away and returns to alt (MOV A,#hi ; PUSH A ; MOV A,#lo ; PUSH A ; RET:
     # the two operands are filled in after assembly)
     L('trick'), B([0xae, 0xae]), L('trick_hi'), B([0xe8, 0x00, 0x2d]), L('trick_lo'), B([0xe8, 0x00, 0x2d, 0x6f]),
-    L('h3'), B([0xe4, 0x10, 0xc5]), ('abs', 'patch', 1), B([0x5f]), ('abs', 'done'),   # MOV A,$10 ; MOV !patch+1,A
+    # (indexed, so that the generator does not see which byte is stored: a store to
+    # a fixed operand address it would make an operand read from sound RAM instead)
+    L('h3'), B([0xe4, 0x10, 0xcd, 0x00, 0xd5]), ('abs', 'patch', 1), B([0x5f]), ('abs', 'done'),   # MOV A,$10 ; MOV X,#0 ; MOV !patch+1+X,A
     L('h4'), dsp(0x04, 0x44), B([0x5f]), ('abs', 'done'),
     L('h5'), B([0xe8, 0x00, 0xc5]), ('abs', 'patch', 1), dsp(0x05, 0x55), B([0x5f]), ('abs', 'done'),
     # tick: $12 += count + (operand); S-DSP $10 = $12

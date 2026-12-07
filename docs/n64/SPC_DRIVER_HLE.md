@@ -117,6 +117,73 @@ to about 4.5 to 6.5; what is left is mostly the S-DSP front end.
 - Save states and anything else that expects `spc->pc` to mean something
   while the C driver runs.
 
+## A second driver: the Terrific Audio Driver (2026-12-07)
+
+A homebrew driver (zlib licence, source available), tried to see what the
+approach needs for a driver that is not N-SPC. `tools/n64/spc_hle/tad/`
+builds its sound-test ROM and a description from its source
+(`build_rom.sh`); nothing of the driver is kept in this repository.
+
+What it needed, all in the shared tools and runtime:
+
+- **A polling main loop** (`"poll": {"timers": [0, 1]}`). The loop reads
+  the ports and two timer counters every turn (44 cycles when there is
+  nothing to do) and never waits. `iter` is one turn. A turn that changed
+  nothing (no byte of sound RAM, no I/O register written, no count read,
+  registers as before) is not run again until a timer it reads counts or
+  a port it reads is written; the turn that event falls in is then run
+  from where it started.
+- **A pass that can stop.** The driver's code runs on a stack of its own
+  (32 KB), and a pass that reaches the end of a catch-up stops at its next
+  I/O access and goes on in the next catch-up. Before this a pass ran to
+  its end where it started, and its S-DSP writes could be some
+  milliseconds early; now each I/O access is at its SPC cycle. An I/O
+  instruction's cycles are charged after its access, as the SPC core
+  does its accesses when an instruction starts.
+- **Operands the driver rewrites.** It stores into the immediate operand
+  of two `CMP X,#` every tick. The generator finds stores to fixed
+  addresses inside code and makes those operands reads of sound RAM;
+  they are left out of the code hash and the store check.
+- **RET as a jump.** Bytecode instructions are reached by pushing an
+  address from two byte tables and `RET`. A described RET
+  (`"tables": {"<pc>": {"lo": .., "hi": .., "n": ..}}`) becomes a switch.
+- **No start-up in C.** Its loader and start-up run on the SPC700; the C
+  takes over when the SPC700 is first at the main loop with the code as
+  generated (after a hand-over the SPC700 is stepped an instruction at a
+  time for 40000 cycles so that it is caught there). Each song load
+  jumps to the loader (`"lost"`), which is a hand-over.
+- The P flag: code reached with P set and clear is generated for both.
+  The bit instructions (`MOV1`, `AND1`, ...).
+
+Checked (host): the driver as C against the SPC700 on recorded port
+traffic of two sessions (one song; three songs with sound effects,
+pause, stop). All 11,034 and 34,746 S-DSP writes and port replies are the
+same and at the same SPC cycle. With the ports not looked at while
+asleep (`PLANT=19`) the check fails.
+Checked (N64, ares): the second session with `-DN64_STATE_HASH`, C
+driver against SPC700: WRAM and S-DSP output hashes equal at all 29
+frames compared (896,588 samples); sound RAM differs at 2 of them (plain
+stores are made ahead of their cycle inside a pass) and is equal again
+at the next.
+
+Cost (ares, sound-test ROM, frames 400 to 1500, per frame):
+
+| | SPC700 (translator) | C driver |
+|---|---|---|
+| one song playing: time in SPC catch-ups | 9.08 ms | 1.51 ms |
+| one song playing: `run` | 13.33 ms | 5.56 ms |
+| session with three song loads: SPC catch-ups | 13.18 ms | 5.87 ms |
+
+The translator is slow on this driver for a reason of its own: a line of
+code the program stores into is left to the interpreter for good
+(`s_volatile`), and this driver stores into two lines of its hot loop
+every tick. That is not fixed here.
+
+Not checked: hardware, listening, any other ROM using this driver, save
+states. Super Mario World has not been run since these changes (no ROM
+in the container): its description still generates nothing here, and
+its timer-wait path is covered only by the made-up driver test.
+
 ## Kept for later: a pre-digested form (owner's idea, 2026-12-07)
 
 Not built. The recompiler would write the sound code in a form already

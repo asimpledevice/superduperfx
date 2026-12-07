@@ -959,6 +959,12 @@ SPC700 goes on from that instruction, and the C takes over again at the
 main loop's wait once the code is as generated. Checked on the host
 with a made-up driver only; no game has been run with it.
 
+A second driver, the homebrew Terrific Audio Driver, runs as C too
+(polling main loop, passes that stop at a catch-up's end, operands the
+driver rewrites): the same S-DSP writes and port replies at the same SPC
+cycles as the SPC700 on the host, equal S-DSP output hashes in ares, and
+9.08 to 1.51 ms a frame in SPC catch-ups.
+
 ### Steps 3 and 4 and block-making: what was built (2026-12-01 and 02)
 
 All on by default by owner decision, 2026-12-02; 0 selects each reference.

@@ -53,7 +53,14 @@ typedef struct SpcHleDriver {
   uint8_t timer;                 /* the timer the main loop waits for */
   uint8_t xfer_ptr;              /* the transfer routine's pointer (direct page) */
   uint8_t xfer_control;          /* what it writes to $F1 when it ends */
+  /* A main loop that polls (the ports, several timers) instead of waiting
+   * for one timer: `iter` is one turn of it from `wait` round to `wait`,
+   * and `timers` a bit for each timer counter it reads. */
+  uint8_t poll, timers;
 } SpcHleDriver;
+/* (Polling loops.) Whether the turn of the loop being run has changed
+ * anything: a byte of sound RAM, an I/O register. */
+extern uint8_t g_spc_hle_changed;
 
 #ifdef SPC_HLE_GENERATED
 #define A g_spc_hle_regs.a
@@ -68,9 +75,19 @@ typedef struct SpcHleDriver {
 #define IOR(a) spc_hle_io_read(a)
 #define IOW(a, v) spc_hle_io_write(a, (uint8_t)(v))
 /* A store: WMF where the generator knows the line holds no code. */
-#define WMF(a, v) apu_spcWriteRam(g_spc_hle_apu, (uint16_t)(a), (uint8_t)(v))
+#ifdef SPC_HLE_POLL
+#define HLE_NOTE(a, v) (g_spc_hle_changed |= (uint8_t)(RAM[a] ^ (v)))
+#else
+#define HLE_NOTE(a, v) ((void)0)
+#endif
+static inline void spc_hle_wmf(uint16_t a, uint8_t v) {
+  HLE_NOTE(a, v);
+  apu_spcWriteRam(g_spc_hle_apu, a, v);
+}
+#define WMF(a, v) spc_hle_wmf((uint16_t)(a), (uint8_t)(v))
 static inline void spc_hle_wm(uint16_t a, uint8_t v) {
   if (__builtin_expect(g_spc_hle_lines[a >> 8] & (1u << ((a >> 5) & 7)), 0)) spc_hle_code_store(a);
+  HLE_NOTE(a, v);
   apu_spcWriteRam(g_spc_hle_apu, a, v);
 }
 #define WM(a, v) spc_hle_wm((uint16_t)(a), (uint8_t)(v))

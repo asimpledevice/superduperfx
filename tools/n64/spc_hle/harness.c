@@ -343,7 +343,7 @@ int main(int argc, char **argv) {
   fprintf(stderr, "ran to cycle %llx: %llu S-DSP writes, %llu port replies\n",
           (unsigned long long)s_apu->cycles, (unsigned long long)s_ndsp, (unsigned long long)s_nout);
 #if SNESRECOMP_SPC_HLE
-  fprintf(stderr, "the driver as C: %u passes, %u transfers, %u counts above 1, %u hand-overs to the SPC700, %u taken back, %u code stores\n",
+  fprintf(stderr, "the driver as C: %u passes, %u transfers, %u counts above 1 (a polling loop: quiet turns not run), %u hand-overs to the SPC700, %u taken back, %u code stores\n",
           g_spc_hle_stats[0], g_spc_hle_stats[1], g_spc_hle_stats[2], g_spc_hle_stats[3], g_spc_hle_stats[4], g_spc_hle_stats[5]);
 #endif
   return 0;

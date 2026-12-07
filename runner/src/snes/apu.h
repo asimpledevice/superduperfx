@@ -291,6 +291,7 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val);
 #endif
 #if SNESRECOMP_SPC_HLE
 bool spc_hle_active(void);
+bool spc_hle_fell(void);                /* the SPC700 has the driver for now */
 bool spc_hle_boot(Apu* apu, uint16_t entry);
 void spc_hle_reset(void);
 void spc_hle_run(Apu* apu, uint32_t clocks);

@@ -828,7 +828,7 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
 #if SNESRECOMP_SPC_HLE
   clocks = spc_hle_owed(clocks);
   spc_hle_rejoin(apu);
-  if (spc_hle_active()) spc_hle_run(apu, clocks);
+  if (spc_hle_active() || spc_hle_fell()) spc_hle_run(apu, clocks);   /* (fell: the SPC700 runs, watched for the main loop) */
   else
 #endif
 #if SNESRECOMP_APU_NATIVE

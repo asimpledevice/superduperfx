@@ -26,11 +26,17 @@ CYCLES = cycle_table()
 COND = {0x10: '!(fN & 0x80)', 0x30: '(fN & 0x80)', 0x50: '!fV', 0x70: 'fV', 0x90: '!fC', 0xb0: 'fC',
         0xd0: 'fZ', 0xf0: '!fZ'}
 
+def fname(k): return f'f_{k & 0xffff:04x}' + ('p' if k >> 16 else '')
+def lab(k): return f'L_{k & 0xffff:04x}' + ('p' if k >> 16 else '')
+
 class Gen:
     def __init__(self, mem, desc):
         self.m = mem
         self.yields = {int(k, 16) for k in desc.get('yield', [])}
-        self.tables = {int(k, 16): (int(v[0], 16), v[1]) for k, v in desc.get('tables', {}).items()}
+        self.tables = {int(k, 16): v for k, v in desc.get('tables', {}).items()}
+        self.lost = {int(k, 16) for k in desc.get('lost', [])}
+        self.poll = desc.get('poll')
+        self.live = set()        # operand bytes the driver's own code stores into: read from sound RAM as they are
         self.hooks = {int(k, 16): v for k, v in desc.get('hooks', {}).items()}
         self.roots = {k: int(v, 16) for k, v in desc['roots'].items()}
         self.timer = desc.get('timer', 0)
@@ -40,7 +46,31 @@ class Gen:
         self.todo = []
         self.uses_v = False
         self.code_bytes = set()
+        self.starts = set()
+        self.const_stores = set()
+        self.live_used = set()
 
+    def table_targets(self, pc):
+        """The routines a described jump at pc can go to: [address of words, n] or
+        {"lo": bytes, "hi": bytes, "n": n}; an entry of 0 is no routine."""
+        if pc not in self.tables: raise SystemExit(f'jump at {pc:04x} is not described')
+        t = self.tables[pc]
+        if isinstance(t, dict):
+            lo, hi, n = int(t['lo'], 16), int(t['hi'], 16), t['n']
+            return sorted({self.b(lo + i) | self.b(hi + i) << 8 for i in range(n)} - {0})
+        tab, n = int(t[0], 16), t[1]
+        return sorted({self.w(tab + 2 * i) for i in range(n)} - {0})
+    def imm(self, a):
+        """An immediate operand: the byte at a, or sound RAM there if the driver changes it."""
+        a &= 0xffff
+        if a in self.live: self.live_used.add(a); return f'RAM[0x{a:04x}]'
+        return f'0x{self.b(a):02x}'
+    def absw(self, a):
+        """An absolute operand at a: int, or an expression if the driver changes it."""
+        if a in self.live or (a + 1) & 0xffff in self.live:
+            self.live_used |= {a, (a + 1) & 0xffff}
+            return f'RD16w(0x{a:04x})'
+        return self.w(a)
     def b(self, a): return self.m[a & 0xffff]
     def w(self, a): return self.b(a) | self.b(a + 1) << 8
 
@@ -52,6 +82,7 @@ class Gen:
         return f'RAM[0x{a:04x}]'
     def wr_const(self, a, v):
         if 0xf0 <= a <= 0xff: return f'IOW(0x{a:02x}, {v});'
+        self.const_stores.add(a)
         return f'WM(0x{a:04x}, {v});'
     def rd(self, e): return f'RD({e})'
     def wr(self, e, v): return f'WR({e}, {v});'
@@ -62,9 +93,11 @@ class Gen:
         if mode == 'd': return self.dp(d), 1
         if mode == 'd+X': return f'({self.page()}(uint8_t)(0x{d:02x} + X))', 1
         if mode == 'd+Y': return f'({self.page()}(uint8_t)(0x{d:02x} + Y))', 1
-        if mode == '!a': return self.w(pc), 2
-        if mode == '!a+X': return f'(uint16_t)(0x{self.w(pc):04x} + X)', 2
-        if mode == '!a+Y': return f'(uint16_t)(0x{self.w(pc):04x} + Y)', 2
+        if mode in ('!a', '!a+X', '!a+Y'):
+            a = self.absw(pc)
+            if mode == '!a': return a, 2
+            a = f'0x{a:04x}' if isinstance(a, int) else a
+            return f'(uint16_t)({a} + {mode[-1]})', 2
         if mode == '(X)': return f'({self.page()}X)', 0
         if mode == '(Y)': return f'({self.page()}Y)', 0
         if mode == '[d+X]': return f'RD16({self.page()}(uint8_t)(0x{d:02x} + X), {self.page()}(uint8_t)(0x{d:02x} + X + 1))', 1
@@ -95,7 +128,7 @@ class Gen:
             n = ALU[o >> 5]
             mode = {0x04: 'd', 0x05: '!a', 0x06: '(X)', 0x07: '[d+X]', 0x08: '#', 0x14: 'd+X', 0x15: '!a+X',
                     0x16: '!a+Y', 0x17: '[d]+Y'}[o & 0x1f]
-            if mode == '#': val, k = f'0x{self.b(pc + 1):02x}', 1
+            if mode == '#': val, k = self.imm(pc + 1), 1
             else:
                 e, k = self.ea(mode, pc + 1); val = self.R(e)
             c, st = self.alu(n, 'A', val, True)
@@ -106,7 +139,7 @@ class Gen:
             return 3, c + (' ' + self.wr_const(dst, 't') if st else ''), [], True, None
         if o & 0x1f == 0x18 and (o >> 5) < 6:      # op d,#i
             n = ALU[o >> 5]; dst = self.dp(self.b(pc + 2))
-            c, st = self.alu(n, self.rd_const(dst), f'0x{self.b(pc + 1):02x}', True)
+            c, st = self.alu(n, self.rd_const(dst), self.imm(pc + 1), True)
             return 3, c + (' ' + self.wr_const(dst, 't') if st else ''), [], True, None
         if o & 0x1f == 0x19 and (o >> 5) < 6:      # op (X),(Y)
             n = ALU[o >> 5]; ex, _ = self.ea('(X)', pc); ey, _ = self.ea('(Y)', pc)
@@ -140,12 +173,16 @@ class Gen:
         if o == 0x2f: t = rel(pc + 1); return 2, f'goto L_{t:04x};', [t], False, None
         if o == 0x5f: t = self.w(pc + 1); return 3, f'goto L_{t:04x};', [t], False, None
         if o == 0x3f: t = self.w(pc + 1); return 3, f'HLE_CALL(f_{t:04x}, 0x{(pc + 3) & 0xffff:04x});', [], True, t
-        if o == 0x6f: return 1, 'HLE_RET();', [], False, None
+        if o == 0x6f:
+            if pc in self.tables:         # a RET that is a jump: the address was pushed from a table
+                ts = self.table_targets(pc)
+                sw = ' '.join(f'case 0x{t:04x}: goto L_{t:04x};' for t in ts)
+                return 1, (f'u16 = POP(); u16 |= (uint16_t)(POP() << 8); switch (u16) {{ {sw} '
+                           f'default: HLE_LOST(u16 | 0x{self.p << 16:05x}); }}'), ts, False, None
+            return 1, 'HLE_RET();', [], False, None
         if o == 0x1f:
-            if pc not in self.tables: raise SystemExit(f'jump table at {pc:04x} is not described')
-            tab, n = self.tables[pc]      # (where its entries are, how many; 0 is no routine)
+            ts = self.table_targets(pc)
             base = self.w(pc + 1)
-            ts = sorted({self.w(tab + 2 * i) for i in range(n)} - {0})
             sw = ' '.join(f'case 0x{t:04x}: goto L_{t:04x};' for t in ts)
             return 3, f'switch (RD16w((uint16_t)(0x{base:04x} + X))) {{ {sw} default: HLE_LOST(0x{pc | self.p << 16:05x}); }}', ts, False, None
         simple = {
@@ -165,10 +202,10 @@ class Gen:
             if o == 0x40: self.p = 1; return 1, '', [], True, None
             return 1, simple[o], [], True, None
         imm = {0xe8: 'A', 0xcd: 'X', 0x8d: 'Y'}
-        if o in imm: return 2, f'{imm[o]} = 0x{self.b(pc + 1):02x}; fZ = fN = {imm[o]};', [], True, None
+        if o in imm: return 2, f'{imm[o]} = {self.imm(pc + 1)}; fZ = fN = {imm[o]};', [], True, None
         cmpi = {0xc8: 'X', 0xad: 'Y'}
         if o in cmpi:
-            return 2, f'r = {cmpi[o]} + 0x{self.b(pc + 1) ^ 0xff:02x} + 1; fC = r > 0xff; fZ = fN = (uint8_t)r;', [], True, None
+            return 2, f'r = {cmpi[o]} + ({self.imm(pc + 1)} ^ 0xff) + 1; fC = r > 0xff; fZ = fN = (uint8_t)r;', [], True, None
         cmpm = {0x3e: ('X', 'd'), 0x1e: ('X', '!a'), 0x7e: ('Y', 'd'), 0x5e: ('Y', '!a')}
         if o in cmpm:
             reg, mode = cmpm[o]; e, n = self.ea(mode, pc + 1)
@@ -190,7 +227,7 @@ class Gen:
         if o == 0xfa:
             return 3, self.wr_const(self.dp(self.b(pc + 2)), self.rd_const(self.dp(self.b(pc + 1)))), [], True, None
         if o == 0x8f:
-            return 3, self.wr_const(self.dp(self.b(pc + 2)), f'0x{self.b(pc + 1):02x}'), [], True, None
+            return 3, self.wr_const(self.dp(self.b(pc + 2)), self.imm(pc + 1)), [], True, None
         if o == 0xaf: return 1, f'WR({self.page()}X, A); X++;', [], True, None
         if o == 0xbf: return 1, f'A = RD({self.page()}X); X++; fZ = fN = A;', [], True, None
         incdec = {0xab: ('d', 1), 0xac: ('!a', 1), 0xbb: ('d+X', 1), 0x8b: ('d', -1), 0x8c: ('!a', -1), 0x9b: ('d+X', -1)}
@@ -229,50 +266,85 @@ class Gen:
                            f'A = (uint8_t)r; Y = (uint8_t)(r >> 8); fN = Y; fZ = A | Y;'), [], True, None
             return 2, (f'r = {ya} + ({rdw} ^ 0xffff) + 1; fC = r > 0xffff; fN = (uint8_t)(r >> 8); '
                        f'fZ = (uint8_t)(r | r >> 8);'), [], True, None
+        if o in (0x0a, 0x2a, 0x4a, 0x6a, 0x8a, 0xaa, 0xca, 0xea):     # the bit instructions: m.b
+            wd = self.w(pc + 1); a = wd & 0x1fff; bit = wd >> 13
+            v = f'({self.rd_const(a)} >> {bit} & 1)'
+            if o == 0x0a: return 3, f'fC |= {v};', [], True, None
+            if o == 0x2a: return 3, f'fC |= {v} ^ 1;', [], True, None
+            if o == 0x4a: return 3, f'fC &= {v};', [], True, None
+            if o == 0x6a: return 3, f'fC &= {v} ^ 1;', [], True, None
+            if o == 0x8a: return 3, f'fC ^= {v};', [], True, None
+            if o == 0xaa: return 3, f'fC = {v};', [], True, None
+            if o == 0xca:
+                return 3, f't = (uint8_t)(({self.rd_const(a)} & 0x{(1 << bit) ^ 0xff:02x}) | (fC ? 0x{1 << bit:02x} : 0)); {self.wr_const(a, "t")}', [], True, None
+            return 3, f't = (uint8_t)({self.rd_const(a)} ^ 0x{1 << bit:02x}); {self.wr_const(a, "t")}', [], True, None
         raise SystemExit(f'opcode {o:02x} at {pc:04x} is not handled')
 
     # --- routines -----------------------------------------------------------------
     def routine(self, entry, root):
-        body = {}; work = [(entry, 0)]; pstate = {}
+        """One routine from `entry` (a pc, bit 16 the P flag it is entered with):
+        {pc | P << 16: (length, text, branch targets, falls through, what follows)}."""
+        body = {}; work = [entry]
         calls = set()
         while work:
-            pc, p = work.pop()
+            k = work.pop()
             while True:
-                if pc in body:
-                    if pstate[pc] != p: raise SystemExit(f'{pc:04x} reached with P=0 and P=1')
+                pc, p = k & 0xffff, k >> 16
+                if k in body: break
+                if pc in self.yields and (k != entry or body):
+                    body[k] = (0, 'HLE_YIELD();' if not root else 'return;', [], False, None)
                     break
-                if pc in self.yields and pc != entry or (pc in self.yields and body):
-                    body[pc] = (0, 'HLE_YIELD();' if not root else 'return;', [], False); pstate[pc] = p
+                if pc in self.hooks and self.hooks[pc].get('replace'):
+                    body[k] = (0, self.hooks[pc]['replace'], [], False, None)
                     break
-                if pc in self.hooks and (body or pc != entry or True) and self.hooks[pc].get('replace'):
-                    body[pc] = (0, self.hooks[pc]['replace'], [], False); pstate[pc] = p
+                if pc in self.lost:
+                    body[k] = (0, f'HLE_LOST(0x{k:05x});', [], False, None)
                     break
-                if pc != entry and pc in self.funcs_wanted:
-                    body[pc] = (0, f'f_{pc:04x}(); return;', [], False); pstate[pc] = p
+                if k != entry and k in self.funcs_wanted:
+                    body[k] = (0, f'{fname(k)}(); return;', [], False, None)
                     break
                 self.p = p
                 n, text, succ, falls, call = self.insn(pc)
                 for i in range(n): self.code_bytes.add(pc + i)
-                pstate[pc] = p; p2 = self.p
+                self.starts.add(pc)
+                for i in range(1, n):
+                    if pc + i in self.live and pc + i not in self.live_used:
+                        raise SystemExit(f'the driver changes the operand at {pc + i:04x} (instruction {self.b(pc):02x} at {pc:04x}): not handled')
+                p2 = self.p
+                if p2: text = re.sub(r'\bL_([0-9a-f]{4})\b', r'L_\1p', text)
+                if entry & 0xffff in self.yields:
+                    # the routine starts at the main loop's wait: a jump back to it ends the turn
+                    text = re.sub(rf'goto {lab(entry)};', 'return;' if root else 'HLE_YIELD();', text)
+                if 'HLE_RET' in text and p2 != entry >> 16:
+                    raise SystemExit(f'RET at {pc:04x} with another P than its routine {entry & 0xffff:04x} was called with')
                 if 'WM(' in text or 'WR(' in text:
                     # a store that may change the driver's code: checked after the instruction
                     # (a branch taken after the store carries its own check: DBNZ dp)
                     if 'goto' in text and 'HLE_CODECHK' not in text:
                         raise SystemExit(f'store and branch at {pc:04x}: no code check for it')
                     text += f' HLE_CODECHK(0x{((pc + n) & 0xffff) | p2 << 16:05x});'
-                body[pc] = (n, text, succ, falls)
+                nxt = ((pc + n) & 0xffff) | p2 << 16
                 if call is not None:
+                    call |= p2 << 16
                     calls.add(call)
-                    if p2: raise SystemExit(f'CALL at {pc:04x} with P=1')
-                for t in succ: work.append((t, p2))
+                    text = text.replace(f'f_{call & 0xffff:04x},', fname(call) + ',')
+                body[k] = (n, text, [t | p2 << 16 for t in succ], falls, nxt)
+                for t in succ: work.append(t | p2 << 16)
                 if not falls: break
-                pc = (pc + n) & 0xffff; p = p2
+                k = nxt
         return body, calls
 
     def run(self):
-        self.funcs_wanted = set(self.roots.values()) - self.yields
-        # the main-loop entry is reached by jumps from itself: not a routine to call
-        done = {}; pend = [(pc, True) for pc in self.roots.values()]
+        # Operands the driver's own code stores into (fixed addresses) are
+        # read from sound RAM: found by generating until no more turn up.
+        while True:
+            done = self.run_once()
+            live = {a for a in self.const_stores if a in self.code_bytes and a not in self.starts}
+            if live <= self.live: return done
+            self.live |= live
+
+    def run_once(self):
+        self.code_bytes = set(); self.starts = set(); self.const_stores = set(); self.live_used = set()
         self.funcs_wanted = set()
         # first pass to learn the call targets, then again with them as tail calls
         for _ in range(2):
@@ -294,7 +366,8 @@ def emit(gen, done, out, name):
     L.append(f'/* Generated by tools/n64/spc_hle/spc2c.py from a game\'s sound driver. Not committed. */')
     L.append('#define SPC_HLE_GENERATED 1')
     L.append('#include "snes/spc_hle.h"')
-    code = sorted(gen.code_bytes)
+    code = sorted(gen.code_bytes - gen.live)   # (a live operand is not part of what the C was made from)
+    if gen.poll: L.insert(1, '#define SPC_HLE_POLL 1')
     # the bytes the C was made from: checked against sound RAM before it is used
     runs = []
     for a in code:
@@ -313,47 +386,57 @@ def emit(gen, done, out, name):
         # a store to a fixed address on a line without code needs no check
         def one(m):
             a = int(m.group(1), 16)
+            if a in gen.live: return 'WMF(0x' + m.group(1) + ','
             return m.group(0) if lines[a >> 8] & (1 << ((a >> 5) & 7)) else 'WMF(0x' + m.group(1) + ','
         text = re.sub(r'\bWM\(0x([0-9a-f]{4}),', one, text)
         if 'WM(' not in text and 'WR(' not in text: text = re.sub(r' ?HLE_CODECHK\(0x[0-9a-f]+\);', '', text)
         return text
-    for pc in sorted(done): L.append(f'static void f_{pc:04x}(void);')
+    for pc in sorted(done): L.append(f'static void {fname(pc)}(void);')
     for pc in sorted(done):
         body, root = done[pc]
-        L.append(f'static void f_{pc:04x}(void) {{')
+        L.append(f'static void {fname(pc)}(void) {{')
         L.append('  uint8_t t, s, u; uint16_t ea, u16; uint32_t r; (void)t; (void)s; (void)u; (void)ea; (void)u16; (void)r;')
-        L.append(f'  goto L_{pc:04x};')
+        L.append(f'  goto {lab(pc)};')
         pcs = sorted(body)
         # The SPC's cycles, charged a straight run at a time (its first
         # instruction pays for all of it): a run ends at a branch, call or
         # return and before an instruction something jumps to.
-        targets = {pc} | {t for _, _, succ, _ in body.values() for t in succ}
-        charge = {}; head = None
+        targets = {pc} | {t for _, _, succ, _, _ in body.values() for t in succ}
+        charge = {}; after = {}; head = None
         for i, a in enumerate(pcs):
-            n, text, succ, falls = body[a]
+            n, text, succ, falls, nxt = body[a]
             if n == 0: head = None; continue
-            contiguous = i > 0 and pcs[i - 1] + body[pcs[i - 1]][0] == a
+            contiguous = i > 0 and body[pcs[i - 1]][0] and body[pcs[i - 1]][4] == a
+            if 'IOR(' in text or 'IOW(' in text:
+                # an I/O register: SPC time must be right at the access. The
+                # SPC core this stands in for (runner/src/snes/spc.c) does an
+                # instruction's accesses when it starts, so its cycles come after.
+                after[a] = CYCLES[gen.m[a & 0xffff]]; head = None
+                continue
             if head is None or a in targets or not contiguous: head = a; charge[head] = 0
-            charge[head] += CYCLES[gen.m[a]]
+            charge[head] += CYCLES[gen.m[a & 0xffff]]
             if succ or not falls or 'f_' in text or 'HLE_' in text or 'switch' in text: head = None
         for i, a in enumerate(pcs):
-            n, text, succ, falls = body[a]
+            n, text, succ, falls, nxt = body[a]
             text = fast_stores(text)
+            if a in after:
+                # (a branch the instruction ends with takes the cycles with it)
+                text = re.sub(r'\{ HLE_CYC\(2\);', f'{{ HLE_CYC({2 + after[a]});', text) + f' HLE_CYC({after[a]});'
             if a in charge: text = f'HLE_CYC({charge[a]}); ' + text
-            line = f'  L_{a:04x}: {text if text else ";"}'
+            line = f'  {lab(a)}: {text if text else ";"}'
             if falls:
-                nxt = (a + n) & 0xffff
-                if i + 1 >= len(pcs) or pcs[i + 1] != nxt: line += f' goto L_{nxt:04x};'
+                if i + 1 >= len(pcs) or pcs[i + 1] != nxt: line += f' goto {lab(nxt)};'
             L.append(line)
         L.append('}')
     L.append(f'static const uint16_t (*code_runs(unsigned *n, uint32_t *hash))[2] {{ *n = sizeof s_code_runs / sizeof s_code_runs[0]; *hash = CODE_HASH; return s_code_runs; }}')
     r = gen.roots
     def fn(k): return f'f_{r[k]:04x}' if k in r else '0'
     L.append(f'const SpcHleDriver {name} = {{ "{name}", {fn("boot")}, {fn("iter")}, {fn("after_transfer")}, {fn("iter_rest")}, '
-             f'code_runs, s_code_lines, 0x{r["boot"]:04x}, 0x{sorted(gen.yields)[0]:04x}, 0x{r.get("after_transfer", 0):04x}, '
-             f'0x{r.get("iter_rest", 0):04x}, {gen.timer}, 0x{gen.xfer[0]:02x}, 0x{gen.xfer[1]:02x} }};')
+             f'code_runs, s_code_lines, 0x{r.get("boot", 0):04x}, 0x{sorted(gen.yields)[0]:04x}, 0x{r.get("after_transfer", 0):04x}, '
+             f'0x{r.get("iter_rest", 0):04x}, {gen.timer}, 0x{gen.xfer[0]:02x}, 0x{gen.xfer[1]:02x}, '
+             f'{1 if gen.poll else 0}, {sum(1 << t for t in (gen.poll or {}).get("timers", []))} }};')
     open(out, 'w').write('\n'.join(L) + '\n')
-    return len(code), len(done)
+    return len(code), len(done), len(gen.live)
 
 def image_from_rom(rom, where):
     """Sound RAM as the boot upload leaves it: the blocks of the stream at bank:address (LoROM)."""
@@ -366,14 +449,26 @@ def image_from_rom(rom, where):
         if not n: return bytes(mem), target
         mem[target:target + n] = rom[p:p + n]; p += n
 
+def image_from_blob(rom, im):
+    """Sound RAM with the driver where its loader puts it: `size` bytes of the ROM, found by how they begin."""
+    sig = bytes.fromhex(im['find'])
+    p = rom.find(sig)
+    if p < 0 or rom.find(sig, p + 1) >= 0: raise SystemExit('the driver was not found in the ROM (or more than once)')
+    at = int(im['at'], 16)
+    mem = bytearray(0x10000)
+    mem[at:at + im['size']] = rom[p:p + im['size']]
+    return bytes(mem)
+
 if __name__ == '__main__':
     desc = json.load(open(sys.argv[2]))
     if sys.argv[1].endswith('.bin'):
         mem = open(sys.argv[1], 'rb').read()
+    elif 'image' in desc:
+        mem = image_from_blob(open(sys.argv[1], 'rb').read(), desc['image'])
     else:
         mem, entry = image_from_rom(open(sys.argv[1], 'rb').read(), desc['upload'])
         if entry != int(desc['roots']['boot'], 16): raise SystemExit(f'the upload starts the driver at {entry:04x}')
     g = Gen(mem, desc)
     done = g.run()
-    nb, nf = emit(g, done, sys.argv[3], desc['name'])
-    print(f'{desc["name"]}: {nf} routines from {nb} bytes of code', file=sys.stderr)
+    nb, nf, nl = emit(g, done, sys.argv[3], desc['name'])
+    print(f'{desc["name"]}: {nf} routines from {nb} bytes of code, {nl} operand bytes the driver changes', file=sys.stderr)
