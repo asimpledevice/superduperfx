@@ -953,6 +953,12 @@ each count of its timer, in place of the SPC700 translator. SMW in ares:
 46.31 to 41.98 ms a frame. One game, not listened to, not on hardware.
 See [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md).
 
+A fallback was added the same day: where the C cannot go on (a jump or
+return the generator did not know, a store into the driver's code) the
+SPC700 goes on from that instruction, and the C takes over again at the
+main loop's wait once the code is as generated. Checked on the host
+with a made-up driver only; no game has been run with it.
+
 ### Steps 3 and 4 and block-making: what was built (2026-12-01 and 02)
 
 All on by default by owner decision, 2026-12-02; 0 selects each reference.

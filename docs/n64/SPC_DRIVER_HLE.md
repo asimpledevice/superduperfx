@@ -69,8 +69,7 @@ SPC700 (SMW in ares: 10.5 % of passes; the reference, 11 %).
   blocks (as it already does with the SPC700) and does the routine's last
   steps itself.
 - A jump through a table to an address the description does not list
-  stops the driver (counted as "unknown jumps" in the `[spchle]` line).
-  There is no fall back to the SPC700 in mid-run.
+  hands over to the SPC700 (see the fallback below).
 
 ## Checks (host, SMW, a 72 s session from power-on with two transfers)
 
@@ -118,9 +117,56 @@ to about 4.5 to 6.5; what is left is mostly the S-DSP front end.
 - Save states and anything else that expects `spc->pc` to mean something
   while the C driver runs.
 
+## The fallback: the SPC700 takes over, and gives back (2026-12-07)
+
+The C covers only the code the generator was told about. Where it cannot
+go on, the SPC700 (the translator on N64) goes on from the same
+instruction with the same registers, and the C takes over again later.
+For this the generated code keeps what the SPC700 needs to find:
+
+- The stack. `HLE_CALL` pushes the return address the SPC's CALL would,
+  `HLE_RET` takes it off. A routine that returns somewhere else than
+  after its call hands over at that address.
+- The timer. The pass's count is read from the real timer (`$FD`+n), and
+  the next pass is due when the real timer next counts.
+- The code. A bit for each 32-byte line of sound RAM that holds driver
+  code; a store to such a line that changes a byte inside a code run
+  hands over at the next instruction. Stores whose address is fixed and
+  on a line without code skip the test (`WMF`).
+- A jump through a table to an entry the description does not list.
+
+Hand-over: `spc_hle_lost(pc)` copies the registers to the SPC, brings
+SPC time up to the cycles the pass has charged and leaves the pass. The
+cycles the pass ran past the end of the slice are owed and taken from
+the next slices. The SPC700 then runs as in a build without SPCHLE.
+
+Taking back: before each slice, if the SPC is at the main loop's timer
+read with nothing pending and the bytes of every code run hash to what
+the generator saw, the C goes on from there. While the code is changed
+the hash is tried once in 64 slices. After the driver's own block
+transfer the code is hashed too, and the SPC700 keeps the driver if the
+upload changed it.
+
+`[spchle]` reports hand-overs, takes back and code stores.
+
+Differences this adds: the hand-over happens at the end of the
+instruction's straight run of cycle charges, so SPC time at that point
+can be a few cycles off; H is not kept by the C (as before), so the
+SPC700 starts with H clear.
+
+Test (`tools/n64/spc_hle/test/run_test.sh`, host): a made-up driver of
+156 bytes whose commands return elsewhere, store into its own code, and
+jump to table entries left out of the description. The SPC700 and the C
+with fallback give the same 1211 S-DSP writes and port replies; 48
+hand-overs, 48 takes back. `PLANT=18` (take back without the hash) makes
+it differ.
+
+Not checked: any game (the SMW session has not been run again with the
+fallback in), any N64 run, timing. Both N64 builds compile.
+
 ## Use
 
     make ROM=... SPCHLE=../tools/n64/spc_hle/smw.json APUTIME=1
 
 `[spchle]` every 300 frames: on or off, passes, transfers, counts above
-1, unknown jumps.
+1, hand-overs, takes back, code stores.

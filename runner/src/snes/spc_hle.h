@@ -28,7 +28,15 @@ extern uint32_t g_spc_hle_cyc;   /* the SPC cycles the driver's code has taken s
 uint8_t spc_hle_io_read(unsigned adr);              /* $F0-$FF */
 void spc_hle_io_write(unsigned adr, uint8_t val);
 void spc_hle_yield(int code) __attribute__((noreturn));   /* leaves the driver's code: 0 its main loop's wait, else a hook */
-void spc_hle_lost(unsigned pc);                     /* a jump the generator did not know */
+/* The driver's code cannot go on as C from here (a jump to somewhere the
+ * generator did not know, a return to somewhere else than its call, a
+ * store into the driver's own code): the SPC700 goes on at pc (bit 16: the
+ * P flag) with the registers as they are. Does not return. */
+void spc_hle_lost(unsigned pc_p) __attribute__((noreturn));
+extern uint16_t g_spc_hle_ret;       /* where the last RET returned to (the address it took off the stack) */
+extern uint8_t g_spc_hle_dirty;      /* a store has changed the driver's code */
+extern const uint8_t *g_spc_hle_lines;   /* a bit for each 32-byte line of sound RAM that holds driver code */
+void spc_hle_code_store(unsigned adr);   /* a store to such a line */
 
 /* One driver, as generated: NAME_boot, NAME_iter, ... and its description. */
 typedef struct SpcHleDriver {
@@ -38,7 +46,10 @@ typedef struct SpcHleDriver {
   void (*after_transfer)(void);  /* what follows the driver's own block transfer, to its return */
   void (*iter_rest)(void);       /* the rest of the pass the transfer was called from */
   const uint16_t (*(*code_runs)(unsigned *n, uint32_t *hash))[2];
+  const uint8_t *code_lines;     /* 256 bytes: g_spc_hle_lines */
   uint16_t entry;                /* where the boot upload starts the driver */
+  uint16_t wait;                 /* the main loop's timer read: where the C takes over again */
+  uint16_t after_pc, rest_pc;    /* after_transfer's and iter_rest's addresses */
   uint8_t timer;                 /* the timer the main loop waits for */
   uint8_t xfer_ptr;              /* the transfer routine's pointer (direct page) */
   uint8_t xfer_control;          /* what it writes to $F1 when it ends */
@@ -56,14 +67,20 @@ typedef struct SpcHleDriver {
 #define RAM (g_spc_hle_apu->ram)
 #define IOR(a) spc_hle_io_read(a)
 #define IOW(a, v) spc_hle_io_write(a, (uint8_t)(v))
-#define WM(a, v) apu_spcWriteRam(g_spc_hle_apu, (uint16_t)(a), (uint8_t)(v))
+/* A store: WMF where the generator knows the line holds no code. */
+#define WMF(a, v) apu_spcWriteRam(g_spc_hle_apu, (uint16_t)(a), (uint8_t)(v))
+static inline void spc_hle_wm(uint16_t a, uint8_t v) {
+  if (__builtin_expect(g_spc_hle_lines[a >> 8] & (1u << ((a >> 5) & 7)), 0)) spc_hle_code_store(a);
+  apu_spcWriteRam(g_spc_hle_apu, a, v);
+}
+#define WM(a, v) spc_hle_wm((uint16_t)(a), (uint8_t)(v))
 static inline uint8_t spc_hle_rd(uint16_t a) {
   if ((unsigned)(a - 0xf0u) < 0x10u) return spc_hle_io_read(a);
   return apu_spcReadRam(g_spc_hle_apu, a);
 }
 static inline void spc_hle_wr(uint16_t a, uint8_t v) {
   if ((unsigned)(a - 0xf0u) < 0x10u) spc_hle_io_write(a, v);
-  else apu_spcWriteRam(g_spc_hle_apu, a, v);
+  else spc_hle_wm(a, v);
 }
 #define RD(e) spc_hle_rd((uint16_t)(e))
 #define WR(e, v) spc_hle_wr((uint16_t)(e), (uint8_t)(v))
@@ -75,6 +92,16 @@ static inline void spc_hle_wr(uint16_t a, uint8_t v) {
 #define HLE_YIELD() spc_hle_yield(0)
 #define HLE_HOOK(code) spc_hle_yield(code)
 #define HLE_LOST(pc) spc_hle_lost(pc)
+/* CALL and RET keep the SPC's stack as the SPC700 does, so that the SPC700
+ * can go on from anywhere; a routine that returns somewhere else than
+ * after its call (it has changed the stack) hands over there. */
+#define HLE_CALL(f, ret) \
+  do { PUSH((uint8_t)((ret) >> 8)); PUSH((uint8_t)(ret)); f(); \
+       if (__builtin_expect(g_spc_hle_ret != (ret), 0)) spc_hle_lost(g_spc_hle_ret); } while (0)
+#define HLE_RET() do { g_spc_hle_ret = POP(); g_spc_hle_ret |= (uint16_t)(POP() << 8); return; } while (0)
+/* After an instruction that stored where code may be: on from the next
+ * instruction on the SPC700 if it changed code. */
+#define HLE_CODECHK(pc) do { if (__builtin_expect(g_spc_hle_dirty, 0)) spc_hle_lost(pc); } while (0)
 /* DIV YA,X as runner/src/snes/spc.c has it. */
 static inline void hle_div(void) {
   const uint16_t value = (uint16_t)(A | Y << 8);

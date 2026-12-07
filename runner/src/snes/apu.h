@@ -294,6 +294,8 @@ bool spc_hle_active(void);
 bool spc_hle_boot(Apu* apu, uint16_t entry);
 void spc_hle_reset(void);
 void spc_hle_run(Apu* apu, uint32_t clocks);
+void spc_hle_rejoin(Apu* apu);          /* the C takes the driver over again, if it can here */
+uint32_t spc_hle_owed(uint32_t clocks); /* `clocks` less what SPC time is ahead by */
 #endif
 
 /* Idle passes (SNESRECOMP_SPC_IDLE_SKIP, apu_native.inc): a sound driver's

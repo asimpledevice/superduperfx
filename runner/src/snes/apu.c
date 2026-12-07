@@ -800,6 +800,8 @@ static inline void apu_cycle_reference(Apu* apu) {
 
 void apu_cycle(Apu* apu) {
 #if SNESRECOMP_SPC_HLE
+  if (!spc_hle_owed(1)) return;
+  spc_hle_rejoin(apu);
   if (spc_hle_active()) { spc_hle_run(apu, 1); return; }
 #endif
 #if SNESRECOMP_APU_NATIVE
@@ -824,6 +826,8 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
   const uint32_t t0 = snesrecomp_apu_ticks();
 #endif
 #if SNESRECOMP_SPC_HLE
+  clocks = spc_hle_owed(clocks);
+  spc_hle_rejoin(apu);
   if (spc_hle_active()) spc_hle_run(apu, clocks);
   else
 #endif

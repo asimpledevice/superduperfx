@@ -11,7 +11,7 @@ never committed.
 
   spc2c.py ROM.sfc|ARAM.bin DRIVER.json OUT.c
 """
-import json, sys
+import json, re, sys
 
 ALU = ['OR', 'AND', 'EOR', 'CMP', 'ADC', 'SBC']
 def cycle_table():
@@ -139,15 +139,15 @@ class Gen:
             return 2, f'if ({COND[o]}) {{ HLE_CYC(2); goto L_{t:04x}; }}', [t], True, None
         if o == 0x2f: t = rel(pc + 1); return 2, f'goto L_{t:04x};', [t], False, None
         if o == 0x5f: t = self.w(pc + 1); return 3, f'goto L_{t:04x};', [t], False, None
-        if o == 0x3f: t = self.w(pc + 1); return 3, f'f_{t:04x}();', [], True, t
-        if o == 0x6f: return 1, 'return;', [], False, None
+        if o == 0x3f: t = self.w(pc + 1); return 3, f'HLE_CALL(f_{t:04x}, 0x{(pc + 3) & 0xffff:04x});', [], True, t
+        if o == 0x6f: return 1, 'HLE_RET();', [], False, None
         if o == 0x1f:
             if pc not in self.tables: raise SystemExit(f'jump table at {pc:04x} is not described')
             tab, n = self.tables[pc]      # (where its entries are, how many; 0 is no routine)
             base = self.w(pc + 1)
             ts = sorted({self.w(tab + 2 * i) for i in range(n)} - {0})
             sw = ' '.join(f'case 0x{t:04x}: goto L_{t:04x};' for t in ts)
-            return 3, f'switch (RD16w((uint16_t)(0x{base:04x} + X))) {{ {sw} default: HLE_LOST(0x{pc:04x}); return; }}', ts, False, None
+            return 3, f'switch (RD16w((uint16_t)(0x{base:04x} + X))) {{ {sw} default: HLE_LOST(0x{pc | self.p << 16:05x}); }}', ts, False, None
         simple = {
             0x00: '', 0x20: None, 0x40: None, 0x60: 'fC = 0;', 0x80: 'fC = 1;', 0xed: 'fC ^= 1;', 0xe0: 'fV = 0;',
             0xa0: '', 0xc0: '',
@@ -204,7 +204,7 @@ class Gen:
             return 3, f'if (A != {self.R(e)}) {{ HLE_CYC(2); goto L_{t:04x}; }}', [t], True, None
         if o == 0x6e:
             a = self.dp(self.b(pc + 1)); t = rel(pc + 2)
-            return 3, f't = (uint8_t)({self.rd_const(a)} - 1); {self.wr_const(a, "t")} if (t) {{ HLE_CYC(2); goto L_{t:04x}; }}', [t], True, None
+            return 3, f't = (uint8_t)({self.rd_const(a)} - 1); {self.wr_const(a, "t")} if (t) {{ HLE_CYC(2); HLE_CODECHK(0x{t | self.p << 16:05x}); goto L_{t:04x}; }}', [t], True, None
         if o == 0xfe:
             t = rel(pc + 1); return 2, f'if (--Y) {{ HLE_CYC(2); goto L_{t:04x}; }}', [t], True, None
         if o in (0x0e, 0x4e):
@@ -254,6 +254,12 @@ class Gen:
                 n, text, succ, falls, call = self.insn(pc)
                 for i in range(n): self.code_bytes.add(pc + i)
                 pstate[pc] = p; p2 = self.p
+                if 'WM(' in text or 'WR(' in text:
+                    # a store that may change the driver's code: checked after the instruction
+                    # (a branch taken after the store carries its own check: DBNZ dp)
+                    if 'goto' in text and 'HLE_CODECHK' not in text:
+                        raise SystemExit(f'store and branch at {pc:04x}: no code check for it')
+                    text += f' HLE_CODECHK(0x{((pc + n) & 0xffff) | p2 << 16:05x});'
                 body[pc] = (n, text, succ, falls)
                 if call is not None:
                     calls.add(call)
@@ -299,6 +305,18 @@ def emit(gen, done, out, name):
         for i in range(a, b): h = ((h ^ gen.m[i]) * 16777619) & 0xffffffff
     L.append(f'static const uint16_t s_code_runs[][2] = {{ {", ".join(f"{{0x{a:04x}, 0x{b:04x}}}" for a, b in runs)} }};')
     L.append(f'#define CODE_HASH 0x{h:08x}u')
+    if any(a < 0x200 for a in code): raise SystemExit('driver code below $0200 (the stack, the I/O page) is not handled')
+    lines = bytearray(256)
+    for a in code: lines[a >> 8] |= 1 << ((a >> 5) & 7)
+    L.append(f'static const uint8_t s_code_lines[256] = {{ {", ".join(str(b) for b in lines)} }};')
+    def fast_stores(text):
+        # a store to a fixed address on a line without code needs no check
+        def one(m):
+            a = int(m.group(1), 16)
+            return m.group(0) if lines[a >> 8] & (1 << ((a >> 5) & 7)) else 'WMF(0x' + m.group(1) + ','
+        text = re.sub(r'\bWM\(0x([0-9a-f]{4}),', one, text)
+        if 'WM(' not in text and 'WR(' not in text: text = re.sub(r' ?HLE_CODECHK\(0x[0-9a-f]+\);', '', text)
+        return text
     for pc in sorted(done): L.append(f'static void f_{pc:04x}(void);')
     for pc in sorted(done):
         body, root = done[pc]
@@ -320,6 +338,7 @@ def emit(gen, done, out, name):
             if succ or not falls or 'f_' in text or 'HLE_' in text or 'switch' in text: head = None
         for i, a in enumerate(pcs):
             n, text, succ, falls = body[a]
+            text = fast_stores(text)
             if a in charge: text = f'HLE_CYC({charge[a]}); ' + text
             line = f'  L_{a:04x}: {text if text else ";"}'
             if falls:
@@ -331,7 +350,8 @@ def emit(gen, done, out, name):
     r = gen.roots
     def fn(k): return f'f_{r[k]:04x}' if k in r else '0'
     L.append(f'const SpcHleDriver {name} = {{ "{name}", {fn("boot")}, {fn("iter")}, {fn("after_transfer")}, {fn("iter_rest")}, '
-             f'code_runs, 0x{r["boot"]:04x}, {gen.timer}, 0x{gen.xfer[0]:02x}, 0x{gen.xfer[1]:02x} }};')
+             f'code_runs, s_code_lines, 0x{r["boot"]:04x}, 0x{sorted(gen.yields)[0]:04x}, 0x{r.get("after_transfer", 0):04x}, '
+             f'0x{r.get("iter_rest", 0):04x}, {gen.timer}, 0x{gen.xfer[0]:02x}, 0x{gen.xfer[1]:02x} }};')
     open(out, 'w').write('\n'.join(L) + '\n')
     return len(code), len(done)
 

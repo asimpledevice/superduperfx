@@ -68,6 +68,7 @@ static void step(void) {
   apu_cycle(s_apu);
 }
 #if SNESRECOMP_SPC_HLE
+extern bool g_spc_hle_absolute;
 /* (The driver as C: in catch-ups like the runtime's, not a cycle at a time.) */
 static void run_to(uint64_t cycle) {
   while (s_apu->cycles < cycle) {
@@ -154,6 +155,11 @@ extern const SpcHleDriver HLE_DRIVER;
 SpcHleRegs g_spc_hle_regs;
 Apu *g_spc_hle_apu;
 uint32_t g_spc_hle_cyc;
+uint16_t g_spc_hle_ret;
+uint8_t g_spc_hle_dirty;
+static const uint8_t s_no_lines[256];
+const uint8_t *g_spc_hle_lines = s_no_lines;
+void spc_hle_code_store(unsigned adr) { (void)adr; }   /* (the emulated driver's run is the judge here) */
 typedef struct { char kind; unsigned long long cyc; unsigned a, b, c, d, e, f; } Line;
 static Line *s_lines; static size_t s_nlines, s_next_r, s_next_out, s_at;
 static jmp_buf s_yield;
@@ -198,7 +204,7 @@ void spc_hle_io_write(unsigned adr, uint8_t val) {
   else if (adr == 0xf8 || adr == 0xf9) apu->inPorts[adr - 0xf4] = val;
 }
 void spc_hle_yield(int code) { longjmp(s_yield, code + 1); }
-void spc_hle_lost(unsigned pc) { hle_fail("a jump the generator did not know, at", pc >> 8, pc & 0xff); }
+void spc_hle_lost(unsigned pc) { hle_fail("the C cannot go on (an unknown jump, a return elsewhere), at", (pc >> 8) & 0xff, pc & 0xff); exit(1); }
 static int hle_call(void (*fn)(void)) {
   const int r = setjmp(s_yield);
   if (r) return r - 1;
@@ -256,7 +262,9 @@ static int run_hle(const char *log) {
         apu->outPorts[0] = (uint8_t)l->c; apu->outPorts[1] = (uint8_t)l->d;
         g_spc_hle_regs.x = 0x31;
         in_transfer = false;
-        if (hle_call(d->after_transfer) || hle_call(d->iter_rest)) hle_fail("a hook after a transfer", 0, 0);
+        g_spc_hle_regs.sp = (uint8_t)(g_spc_hle_regs.sp + 2);   /* the transfer routine's return */
+        if (hle_call(d->after_transfer) || g_spc_hle_ret != d->rest_pc || hle_call(d->iter_rest))
+          hle_fail("a hook after a transfer, or a return elsewhere", 0, 0);
       }
     } else if (l->kind == 'P') {
       if (in_transfer) hle_fail("an iteration during a transfer", 0, 0);
@@ -304,6 +312,9 @@ int main(int argc, char **argv) {
 #endif
   s_apu = apu_init();
   apu_reset(s_apu);
+#if SNESRECOMP_SPC_HLE
+  g_spc_hle_absolute = true;
+#endif
   FILE *t = fopen(argv[2], "r");
   if (!t) { perror(argv[2]); return 1; }
   char line[256];
@@ -331,5 +342,9 @@ int main(int argc, char **argv) {
   if (aram_file && !dumped) { FILE *o = fopen(aram_file, "wb"); fwrite(s_apu->ram, 1, 0x10000, o); fclose(o); }
   fprintf(stderr, "ran to cycle %llx: %llu S-DSP writes, %llu port replies\n",
           (unsigned long long)s_apu->cycles, (unsigned long long)s_ndsp, (unsigned long long)s_nout);
+#if SNESRECOMP_SPC_HLE
+  fprintf(stderr, "the driver as C: %u passes, %u transfers, %u counts above 1, %u hand-overs to the SPC700, %u taken back, %u code stores\n",
+          g_spc_hle_stats[0], g_spc_hle_stats[1], g_spc_hle_stats[2], g_spc_hle_stats[3], g_spc_hle_stats[4], g_spc_hle_stats[5]);
+#endif
   return 0;
 }

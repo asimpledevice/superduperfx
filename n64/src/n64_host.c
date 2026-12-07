@@ -1090,11 +1090,12 @@ static int host_main(void) {
                        (unsigned long)(t1 - t0), (unsigned long)(t2 - t1p));
 #if SNESRECOMP_SPC_HLE
     if (frame % 300 == 299) {   /* the sound driver as C (spc_hle.inc) */
-      extern uint32_t g_spc_hle_stats[4];
-      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu transfers, %lu counts above 1, %lu unknown jumps\n",
+      extern uint32_t g_spc_hle_stats[6];
+      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu transfers, %lu counts above 1, %lu hand-overs, %lu taken back, %lu code stores\n",
                        (unsigned long)frame, spc_hle_active() ? "on" : "off (the SPC700 runs)",
                        (unsigned long)g_spc_hle_stats[0], (unsigned long)g_spc_hle_stats[1],
-                       (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3]);
+                       (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3],
+                       (unsigned long)g_spc_hle_stats[4], (unsigned long)g_spc_hle_stats[5]);
     }
 #endif
 #ifdef SNESRECOMP_APU_TIME
