@@ -374,6 +374,13 @@ static void emit_shared(void) {
   SW(T3, F_TMP, SP);
   li(T1, (uint32_t)(uintptr_t)&g_spc_dbt_exit_o);
   SW(T3, 0, T1);                     /* 0: left at a block boundary */
+#if SNESRECOMP_SPC_LAZY
+  /* (the edges before the exit: spc_dbt_run, after the return) */
+  LW(V0, F_LIMIT, SP);
+  SUBU(V0, V0, RBUD);
+  j_(s_epilogue);
+  ADDU(V0, V0, T3);                  /* cycles of the whole run */
+#endif
   const uint32_t exit_loop = s_ncode;
   LW(T3, F_TMP, SP);
   SUBU(T1, RBUD, REDGE);
@@ -716,6 +723,9 @@ static int s_nstub;
 static void edge_sync(Ctx *c) {
   if (c->edges_synced) return;
   c->edges_synced = true;
+#if SNESRECOMP_SPC_LAZY
+  return;   /* the runtime's helpers do the edges before their cycle (spc_dbt_edges_to) */
+#endif
   const int cold = new_label(), back = new_label();
   SUBU(T1, RBUD, REDGE);
   SLTI(T1, T1, c->o);
@@ -737,6 +747,10 @@ static void edge_sync(Ctx *c) {
 
 static void fe_check(Ctx *c) {
   if (c->fe_checked) return;
+#if SNESRECOMP_SPC_LAZY
+  c->fe_checked = c->edges_synced = true;
+  return;   /* only a store to a watched page catches the front end up (spc_dbt_slow_write) */
+#endif
   /* With the edges still to ask about: one test for both, and one stub
    * (the edges, then the front end if it is behind, as the two tests in a
    * row did). Any t-register is free here: the stub's C calls keep none. */
@@ -1107,6 +1121,13 @@ static void exit_edges(Ctx *c, uint16_t pc, uint32_t used, bool dyn) {
    * (the stub's offset is 0: the block's end is where the budget stands),
    * and the saved copy is written on both paths (the stub's C call takes
    * t8 from it again). */
+#if SNESRECOMP_SPC_LAZY
+  ADDIU(RBUD, RBUD, -(int)used);
+  SW(RBUD, F_T8, SP);
+  (void)c; (void)pc; (void)dyn;
+  g_spc_dbt_cat[1] += 2; g_spc_dbt_cat[9]++;
+  return;
+#endif
   const int cold = new_label(), back = new_label();
   ADDIU(RBUD, RBUD, -(int)used);
   SUBU(T1, RBUD, REDGE);
@@ -2123,7 +2144,13 @@ uint32_t spc_dbt_run(Apu *apu, uint32_t limit) {
   const uint32_t e0 = g_spc_dbt_edges;
 #endif
   s_exit_was_time = 0;
+#if SNESRECOMP_SPC_LAZY
+  g_spc_dbt_lazy_next = c0 + edge0;
+#endif
   const uint32_t used = ((EnterFn)(void *)&s_code[s_enter])(spc, c0, edge0, limit);
+#if SNESRECOMP_SPC_LAZY
+  spc_dbt_edges_to(apu, c0 + used);
+#endif
   g_spc_dbt_bailed = !s_exit_was_time && (g_spc_dbt_exit_o != 0 || !used);
   if (g_spc_dbt_trace_runs) {
     extern void n64_platform_log(const char *fmt, ...);

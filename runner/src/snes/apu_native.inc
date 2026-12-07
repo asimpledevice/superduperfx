@@ -963,6 +963,26 @@ int spc_dbt_edge(Apu *apu, uint32_t cycle) {
   return 0;
 #endif
 }
+uint32_t g_spc_dbt_lazy_next;
+#if SNESRECOMP_SPC_LAZY
+/* The sample edges at cycles before `cycle` that have not run yet (an
+ * instruction that starts on an edge runs before it, as in the run loop). */
+void spc_dbt_edges_to(Apu *apu, uint32_t cycle) {
+  while ((int32_t)(g_spc_dbt_lazy_next - cycle) < 0) {
+    apu->cycles = g_spc_dbt_lazy_next;
+    g_spc_dbt_lazy_next += 32;
+    g_spc_dbt_edges++;
+    apu_dspEdge(apu);
+  }
+  apu->cycles = cycle;
+#if SNESRECOMP_DSP_STREAM
+  if (apu->fe.untracked) memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog);
+#endif
+}
+#define SPC_DBT_LAZY_EDGES(apu, cycle) spc_dbt_edges_to(apu, cycle)
+#else
+#define SPC_DBT_LAZY_EDGES(apu, cycle) ((void)0)
+#endif
 void spc_dbt_fe(Apu *apu) {
   APU_FE_BEFORE_ARAM_WRITE(apu);
 #if SNESRECOMP_DSP_STREAM
@@ -976,6 +996,10 @@ void spc_dbt_slow_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
   /* A store to a page the deferred S-DSP watches: apu_spcWriteRam's slow
    * path (the front end has been caught up). */
   apu->cycles = cycle;
+#if SNESRECOMP_SPC_LAZY
+  spc_dbt_edges_to(apu, cycle);
+  spc_dbt_fe(apu);
+#endif
 #if SNESRECOMP_DSP_STREAM
   /* The audio split: the page's bit says "maybe". (apu_spcWriteRam after
    * its front-end and code-line steps, which translated code has made.) */
@@ -990,14 +1014,17 @@ void spc_dbt_slow_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
 #endif
 }
 uint32_t spc_dbt_read_any(Apu *apu, uint32_t adr, uint32_t cycle) {
+  SPC_DBT_LAZY_EDGES(apu, cycle);
   apu->cycles = cycle;   /* a read of a page the S-DSP may write: it syncs */
   return apu_spcReadRam(apu, (uint16_t)adr);
 }
 uint32_t spc_dbt_io_read(Apu *apu, uint32_t adr, uint32_t cycle) {
+  SPC_DBT_LAZY_EDGES(apu, cycle);
   apu->cycles = cycle;   /* (a sync it causes starts a new epoch itself) */
   return apu_cpuRead(apu, (uint16_t)adr);
 }
 void spc_dbt_io_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
+  SPC_DBT_LAZY_EDGES(apu, cycle);
   apu->cycles = cycle;
   apu_cpuWrite(apu, (uint16_t)adr, (uint8_t)val);
 }

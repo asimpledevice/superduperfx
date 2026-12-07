@@ -214,6 +214,12 @@ endif
 # 2026-12-04; 0 is the reference.
 SPCPORT ?= 1
 N64_CFLAGS += -DSNESRECOMP_SPC_PORT_INLINE=$(SPCPORT)
+# SPCLAZY=1 (with SPCDBT=1): a measurement build, not exact: translated code
+# without sample edges or front-end tests (SNESRECOMP_SPC_LAZY, apu.h).
+SPCLAZY ?= 0
+ifeq ($(SPCLAZY),1)
+N64_CFLAGS += -DSNESRECOMP_SPC_LAZY=1
+endif
 # SPCDBT_TEST=1 (with SPCDBT=1): the ROM runs the translator's differential
 # test (src/spc_dbt_test.c: random SPC programs, translated against
 # interpreted) and prints the result instead of starting the game.
