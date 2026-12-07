@@ -344,15 +344,20 @@ void spc_dbt_io_write(Apu* apu, uint32_t adr, uint32_t val, uint32_t cycle);
  * `limit` cycles (returns the cycles it ran, 0: none ran); forget every
  * block; an SPC store hit translated code. */
 uint32_t spc_dbt_run(Apu* apu, uint32_t limit);
-/* SNESRECOMP_SPC_LAZY=1 (a measurement build, not exact): translated code
- * keeps no sample edges and never asks about the front end. The edges
- * before a cycle are run when the runtime is called with it (an I/O
- * access, a store to a watched page, the end of a run): spc_dbt_edges_to.
- * The front end is caught up only before a store to a watched page, so a
- * store to sample data it has yet to read is seen too early. */
+/* SNESRECOMP_SPC_LAZY=1 (n64 Makefile SPCLAZY=1; 0 is the reference):
+ * translated code keeps no sample edges and asks nothing before a store.
+ * The edges before a cycle are run when the runtime is called with it (an
+ * I/O access, a store to a watched page, the end of a run):
+ * spc_dbt_edges_to. The front end is caught up before a store only on the
+ * pages it may read while behind, which are marked ahead of time for
+ * APU_FE_LAZY_SAMPLES samples (apu.c, apu_feMarkReads); translated code
+ * runs no further than g_apu_fe_mark_cycle plus that. Needs the audio
+ * split (SNESRECOMP_DSP_STREAM). */
 #ifndef SNESRECOMP_SPC_LAZY
 #define SNESRECOMP_SPC_LAZY 0
 #endif
+#define APU_FE_LAZY_SAMPLES 512
+extern uint32_t g_apu_fe_mark_cycle;   /* apu->cycles when the front end's read pages were last marked */
 extern uint32_t g_spc_dbt_lazy_next;   /* the cycle of the next sample edge not yet run */
 void spc_dbt_edges_to(Apu* apu, uint32_t cycle);
 /* The offset (cycles into its block) of the instruction the last run

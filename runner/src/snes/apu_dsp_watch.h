@@ -36,8 +36,17 @@ void apu_streamLedger(Apu* apu, uint16_t adr);
 extern uint32_t g_apu_stream_slow_bad;
 /* (An untracked voice: every store goes in the ledger, which the slow path
  * keeps. The fast path keeps it too, but translated code's does not.) */
+#if SNESRECOMP_SPC_LAZY
+/* The pages the front end may read (directory entries, sample blocks)
+ * before it is next caught up: a store there catches it up first (apu.c,
+ * apu_feMarkReads). Never cleared but at a reset. */
+extern uint8_t g_apu_fe_pages[32];
+#define APU_FE_PAGE(p) ((g_apu_fe_pages[(p) >> 3] >> ((p) & 7)) & 1)
+#else
+#define APU_FE_PAGE(p) 0
+#endif
 static inline bool apu_streamWriteExact(const Apu* apu, uint32_t p) {
-  return ((apu->echoRegion[p >> 3] >> (p & 7)) & 1) || apu_streamLate(apu, apu->echoPageTouch[p]) ||
+  return APU_FE_PAGE(p) || ((apu->echoRegion[p >> 3] >> (p & 7)) & 1) || apu_streamLate(apu, apu->echoPageTouch[p]) ||
          apu_streamLate(apu, apu->echoPageDirty[p]) || (SNESRECOMP_SPC_DBT && apu->fe.untracked);
 }
 static inline bool apu_streamReadExact(const Apu* apu, uint32_t p) {

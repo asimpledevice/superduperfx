@@ -214,8 +214,9 @@ endif
 # 2026-12-04; 0 is the reference.
 SPCPORT ?= 1
 N64_CFLAGS += -DSNESRECOMP_SPC_PORT_INLINE=$(SPCPORT)
-# SPCLAZY=1 (with SPCDBT=1): a measurement build, not exact: translated code
-# without sample edges or front-end tests (SNESRECOMP_SPC_LAZY, apu.h).
+# SPCLAZY=1 (with SPCDBT=1 and the audio split): translated SPC code without
+# sample edges or front-end tests (SNESRECOMP_SPC_LAZY, apu.h). 0 is the
+# reference.
 SPCLAZY ?= 0
 ifeq ($(SPCLAZY),1)
 N64_CFLAGS += -DSNESRECOMP_SPC_LAZY=1

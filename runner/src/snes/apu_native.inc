@@ -1125,6 +1125,14 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
         const uint64_t distance = write->target_cycle - apu->portClock;
         if (limit > distance) limit = (uint32_t)distance;
       }
+#if SNESRECOMP_SPC_LAZY
+      /* No further than the front end's read pages are marked. */
+      if (apu->feValid) {
+        const int32_t reach = (int32_t)(g_apu_fe_mark_cycle + (APU_FE_LAZY_SAMPLES * 32u - 64u) - (uint32_t)apu->cycles);
+        if (reach <= 0) limit = 0;
+        else if (limit > (uint32_t)reach) limit = (uint32_t)reach;
+      }
+#endif
       const uint16_t bpc = apu->spc->pc;
       const uint32_t c0 = apu->cycles;
 #ifdef SNESRECOMP_SPC_PC_PROFILE

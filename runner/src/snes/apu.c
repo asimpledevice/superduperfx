@@ -22,6 +22,9 @@ static inline void apu_dspJoin(Apu* apu);
 #endif
 #if SNESRECOMP_DSP_FRONTEND
 static void apu_feNow(Apu* apu);
+#if SNESRECOMP_SPC_LAZY && SNESRECOMP_DSP_STREAM
+static void apu_feMarkReads(Apu* apu);
+#endif
 #endif
 #include "../audio_trace.h"
 
@@ -120,6 +123,9 @@ void apu_reset(Apu* apu) {
   memset(apu->echoPageDirty, 0, sizeof apu->echoPageDirty);
   memset(apu->spc->dspWatchLog, 0, sizeof apu->spc->dspWatchLog);
   memset(apu->spc->dspWatchSync, 0, sizeof apu->spc->dspWatchSync);
+#if SNESRECOMP_SPC_LAZY
+  memset(g_apu_fe_pages, 0, sizeof g_apu_fe_pages);
+#endif
   memset(apu->echoRegion, 0, sizeof apu->echoRegion);
   memset(apu->dspRegAt, 0, sizeof apu->dspRegAt);
   apu_feNow(apu);         /* the front end tracks from the first sample */
@@ -678,6 +684,11 @@ void apu_dspWriteSlow(Apu* apu, uint16_t adr, uint8_t val) {
     if (apu->fe.untracked) apu_streamLedger(apu, adr);
     apu->ram[adr] = val;
   }
+#if SNESRECOMP_SPC_LAZY
+  /* A store into the directory (the front end is at the SPC's time: the
+   * caller caught it up): the entry's new addresses. */
+  if (apu->feValid && (uint16_t)(adr - apu->fe.dir) < 0x400u) apu_feMarkReads(apu);
+#endif
   return;
 #endif
 #ifdef SNESRECOMP_DSP_LAUNCH_HOOK
@@ -1232,8 +1243,52 @@ static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsi
 #endif
 }
 /* At a batch's launch: hand its records over and start the next set. */
+#if SNESRECOMP_SPC_LAZY && SNESRECOMP_DSP_STREAM
+/* Lazy translated SPC code (apu.h) asks nothing before a store, so the
+ * front end may be behind the SPC when ARAM changes. What it will read
+ * while behind is marked beforehand: called with the front end at the
+ * SPC's time (a post, a register write that moves a voice, a store to the
+ * directory), this marks every page a voice can read in the next
+ * kFeLazySamples samples -- its directory entry, and the blocks from where
+ * it is, from its start address (a key on) and from its loop address, as
+ * far as the highest pitch gets. A store to a marked page leaves the fast
+ * path and catches the front end up first (spc_dbt_slow_write). Translated
+ * code runs no further than the marks reach (g_apu_fe_mark_cycle; the run
+ * loop). Voices that are not tracked put every store on the slow path
+ * already. */
+uint8_t g_apu_fe_pages[32];
+uint32_t g_apu_fe_mark_cycle;
+uint32_t g_apu_fe_marks;   /* statistics: calls */
+enum { kFeLazySamples = APU_FE_LAZY_SAMPLES, kFeLazySpan = (kFeLazySamples * 0x3fff / 0x10000 + 3) * 9 };
+static void apu_feMarkRange(Apu* apu, uint16_t start, uint32_t len) {
+  for (uint32_t p = start >> 8, last = ((uint32_t)start + len - 1) >> 8; p <= last; p++) {
+    const uint32_t q = p & 255;
+    const uint8_t bit = (uint8_t)(1u << (q & 7));
+    g_apu_fe_pages[q >> 3] |= bit;
+    apu->spc->dspWatchLog[q >> 3] |= bit;
+  }
+}
+static void apu_feMarkReads(Apu* apu) {
+  if (!apu->feValid) return;   /* (every page is slow) */
+  const DspFrontEnd *fe = &apu->fe;
+  g_apu_fe_marks++;
+  for (int i = 0; i < 8; i++) {
+    const DspFeVoice *v = &fe->v[i];
+    const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
+    apu_feMarkRange(apu, p, 4);
+    apu_feMarkRange(apu, (uint16_t)(apu->ram[p] | apu->ram[(uint16_t)(p + 1)] << 8), kFeLazySpan);
+    apu_feMarkRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kFeLazySpan);
+    apu_feMarkRange(apu, v->offset, kFeLazySpan);
+  }
+  g_apu_fe_mark_cycle = (uint32_t)apu->cycles;
+}
+#define APU_FE_MARK_READS(apu) apu_feMarkReads(apu)
+#else
+#define APU_FE_MARK_READS(apu) ((void)0)
+#endif
 static void apu_feTakeRecords(Apu* apu) {
   if (apu->feValid) dsp_fe_advance(&apu->fe, apu->dspEdges);
+  APU_FE_MARK_READS(apu);
 #if SNESRECOMP_ECHO_IN_PLACE
   if (apu->feValid) dsp_fe_echo_sync(&apu->fe);   /* the batch's echo lines, all of them */
   g_apu_dsp_records.nruns = apu->feValid ? apu->echoRuns : 17;
@@ -1326,6 +1381,8 @@ static void apu_feNow(Apu* apu) {
     apu->dspConflict = apu->fe.conflict;
 #endif
     apu->feValid = true;
+    dsp_fe_advance(&apu->fe, apu->dspEdges);
+    APU_FE_MARK_READS(apu);
   }
   dsp_fe_advance(&apu->fe, apu->dspEdges);
 }
@@ -1521,6 +1578,8 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
         apu_feEchoLogReg(apu, apu->dspAdr, val);
 #endif
         dsp_fe_write(&apu->fe, apu->dspAdr, val);
+        /* (a key on, a source number, the directory: where voices will read) */
+        if (apu->dspAdr == 0x4c || (apu->dspAdr & 0x0f) == 4 || apu->dspAdr == 0x5d) APU_FE_MARK_READS(apu);
 #if SNESRECOMP_DSP_STREAM
         if (apu->dspAdr == 0x6c || apu->dspAdr == 0x6d || apu->dspAdr == 0x7d) apu_streamRegion(apu);
 #endif
