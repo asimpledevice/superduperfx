@@ -1,0 +1,93 @@
+# How far ares's clock can be trusted (2026-12-07)
+
+Every time in these documents was measured in ares. This note records a check
+of ares itself against a test ROM written for real hardware.
+
+## The check
+
+`nemu64-test` (github.com/thelemmy/nemu64-test, MIT; the successor of
+n64-systemtest) decides pass or fail by itself and prints to the IS-Viewer.
+Built at its pinned nightly with `--features timing` and run in the ares build
+used here:
+
+| | recompiler (our default) | interpreter |
+|---|---|---|
+| base tests failed, of 4637 | 445 | 423 |
+| timing tests failed, of 1604 | 1593 | 924 |
+
+Most base failures are of no concern to this project: 386 are reserved
+coprocessor-1 encodings that should trap, the rest COP0 register details.
+Two groups are:
+
+- **Stale instruction cache.** On hardware, code that is overwritten keeps
+  running in its old form until the instruction cache line is flushed. The
+  ares recompiler runs the new code at once (24 tests fail; 2 in the
+  interpreter). Our 65816 and SPC translators write MIPS code at run time. A
+  missing flush would work in ares and fail on a console. ares cannot show
+  that our flushes are complete; only a console can.
+- **Data cache contents** (14 tests, both modes): cache instructions that
+  move, mark or drop lines do not behave as on hardware. We use the data
+  cache only in the ordinary way, so this matters only if someone starts
+  using `cache` instructions on data lines for tricks.
+
+In recompiler mode nearly every timing test fails because the test reads the
+cycle counter around a single instruction and the recompiler brings the
+counter up to date only at certain points. Those failures say little. The
+interpreter's failures, and a loop test of our own, say more.
+
+## The loop test
+
+`n64/profile/looptime` times loops of 100,000 turns and prints VR4300 cycles
+per turn, to the IS-Viewer and on screen (so it can run from an EverDrive).
+The empty loop is 3 cycles; subtract it.
+
+| loop body | ares | ares with `ARES_DCACHE_HIT_FREE=1` | what nemu64-test expects of hardware |
+|---|---|---|---|
+| 8 adds | 8 | 8 | 8 |
+| divu, mflo | 38 | 38 | 38 |
+| multu | 5 | 5 | 5 |
+| 8 loads (lw), results unused | 16 | 8 | 8 |
+| 8 byte loads (lbu) | 16 | 8 | 8 |
+| 8 stores (sw) | 16 | 8 | 8 |
+| 4 × (lw, add using it) | 12 | 8 | 12 (4 load-use stalls) |
+| 4 × (lw, nop, add using it) | 16 | 12 | 12 |
+
+ares charges one extra cycle for every data-cache hit, load or store, in both
+the interpreter (`dcache.cpp`) and the recompiler (`recompiler-ipu.cpp`). The
+test suite says a warm load or store takes one cycle, and that the extra cycle
+belongs only to a load whose result the next instruction uses. Neither ares
+variant models that stall, so stock ares is right for "load then use at once"
+and one cycle high for every other load and for every store; the switched
+build is right for those and one cycle low for "load then use at once".
+
+`n64/profile/ares-dcache-hit-free.patch` adds the switch (an environment
+variable read by ares; without it ares behaves as before).
+
+## What it is worth
+
+The Terrific Audio Driver ROM (JIT816, SCENE, the three-load input session,
+same ROM, same frames):
+
+| per frame | stock ares | hit cycle removed |
+|---|---|---|
+| sound | 8.09 ms | 6.19 ms |
+| CPU run | 13.27 ms | 11.84 ms |
+| PPU | 4.76 ms | 4.17 ms |
+
+So if hardware agrees with the test suite, the true cost lies between the two
+columns, and the times recorded so far are high by up to a tenth to a quarter,
+depending on how load-heavy the code is. Comparisons between two builds in the
+same ares still hold in direction; a change that trades instructions for loads
+or stores looks worse in stock ares than it is.
+
+## Not settled
+
+None of this has been run on a console. The table's last column is the test
+suite's claim, not a measurement made here. Running `looptime` from the
+EverDrive settles it: 8 loads reading 8 means the suite is right, 16 means
+ares is. Until then the default stays stock ares, the more pessimistic clock.
+
+Also not modelled by either: the cost of instruction-cache misses and of
+data-cache misses was not compared here beyond the suite's own result (a
+data-cache miss: 43 against 41 expected in the recompiler, 41 against about
+43 in the interpreter; close either way).
