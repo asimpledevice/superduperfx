@@ -1060,3 +1060,35 @@ two and two; that is a tolerance to ask for when the numbers are in.
 subtract first, checked by RENDER=2 on the test ROM's math scenes; the
 default follows the measured times. No test game needs it today, so the
 facts (F1-F5) are the work worth doing now; the rest waits for them.
+
+## A sweep of outside PPU test ROMs (2026-12-07)
+
+`n64/profile/ppu_sweep.sh WORKDIR SECS ROM.sfc...` builds each SNES ROM with
+both renderers (`RENDER=2`), runs it in ares and prints one line per ROM: the
+lines the RDP drew, the lines that fell back to software and why, and the
+frames whose two pictures differed.
+
+Run over the 47 ROMs under `PPU/` of PeterLemon's SNES test collection
+(github.com/PeterLemon/SNES; no licence is stated and several carry images
+from commercial games, so the ROMs and their pictures stay out of this
+repository), 25 seconds each:
+
+- No ROM had a differing frame.
+- Every ROM was drawn wholly by the RDP path except one. The seven
+  HiColor/PseudoHiRes tests draw their 224 lines "composed" (subscreen and
+  main screen blended by the RDP).
+- `RedSpace9BitHDMA` draws 39 lines on the RDP and 185 in software, reason
+  `N64PPU_WHY_PALETTES`: it rewrites CGRAM entry 0 on every line, each line
+  asks for its own palette set and the frame's pool runs out. The picture is
+  right. A line that differs from the one above only in the backdrop colour
+  needs no new palettes; that is a known lead, not yet a measured cost in a
+  game.
+- The Interlace and Mode 5 tests gave only 12 or 13 frames in 25 seconds
+  (about 1.8 s of PPU time per frame). Correct, and far from playable; no
+  recompiled title here uses those modes.
+
+What this does and does not say: the two renderers agree on a wide spread of
+modes, tile sizes, map sizes, HDMA, windows, mosaic and Mode 7. Both were
+written here, so an error they share is invisible to this check. A sample of
+the pictures was looked at by eye and looked right; none was compared with a
+real SNES or a reference emulator.
