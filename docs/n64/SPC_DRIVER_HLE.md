@@ -117,6 +117,18 @@ to about 4.5 to 6.5; what is left is mostly the S-DSP front end.
 - Save states and anything else that expects `spc->pc` to mean something
   while the C driver runs.
 
+## Kept for later: a pre-digested form (owner's idea, 2026-12-07)
+
+Not built. The recompiler would write the sound code in a form already
+analysed at build time (instruction boundaries, jump targets, which
+flags each instruction's result is needed for, which stores can reach
+code or registers), and the N64 would turn that into MIPS at start-up
+or on load, into RAM, in place of translating raw SPC700 as it runs.
+It would serve code the C does not cover, or code that arrives by
+upload in a known set of versions. Worth a look if the fallback turns
+out to run often in some game, or if the C driver's size in the cache
+becomes the limit.
+
 ## The fallback: the SPC700 takes over, and gives back (2026-12-07)
 
 The C covers only the code the generator was told about. Where it cannot
