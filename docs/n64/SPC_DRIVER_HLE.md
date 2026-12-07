@@ -174,10 +174,10 @@ Cost (ares, sound-test ROM, frames 400 to 1500, per frame):
 | one song playing: `run` | 13.33 ms | 5.56 ms |
 | session with three song loads: SPC catch-ups | 13.18 ms | 5.87 ms |
 
-The translator is slow on this driver for a reason of its own: a line of
-code the program stores into is left to the interpreter for good
-(`s_volatile`), and this driver stores into two lines of its hot loop
-every tick. That is not fixed here.
+The translator was slow on this driver for two reasons of its own, both
+fixed afterwards (docs/n64/SPC_TRANSLATOR.md, "Live bytes and I/O bit
+tests"): with them the SPC700 column reads 4.24 ms (one song) and 7.87 ms
+(the session).
 
 Not checked: hardware, listening, any other ROM using this driver, save
 states. Super Mario World has not been run since these changes (no ROM

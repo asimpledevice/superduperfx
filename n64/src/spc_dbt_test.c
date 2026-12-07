@@ -107,11 +107,30 @@ static void program_random(Apu *apu) {
   }
 }
 
-static void setup(Apu *apu, unsigned kind, uint32_t seed) {
+static void setup(Apu *apu, unsigned kind, uint32_t seed, bool selfmod) {
   apu_reset(apu);
   s_rng = seed;
   for (uint32_t a = 0; a < 0x10000; a++) apu->ram[a] = (uint8_t)rnd();
   if (!(kind & 1)) program_structured(apu); else program_random(apu);
+  if (selfmod) {
+    /* A loop that rewrites two of its own operands each turn: an immediate
+     * (read from ARAM by the code made) and the low byte of an absolute
+     * address (the instruction is left to the interpreter); spc_dbt.c,
+     * SPC_DBT_LIVE_BYTES. */
+    static const uint8_t k_selfmod[] = {
+      0x20,                   /* 0200 clrp */
+      0xe8, 0x00,             /* 0201 mov a,#$00      (0202 rewritten) */
+      0x60, 0x84, 0x10,       /* 0203 clrc ; adc a,$10 */
+      0xc4, 0x10,             /* 0206 mov $10,a */
+      0xe5, 0x00, 0x03,       /* 0208 mov a,!$0300    (0209 rewritten) */
+      0x60, 0x84, 0x11,       /* 020b clrc ; adc a,$11 */
+      0xc4, 0x11,             /* 020e mov $11,a */
+      0xac, 0x02, 0x02,       /* 0210 inc !$0202 */
+      0xac, 0x09, 0x02,       /* 0213 inc !$0209 */
+      0x2f, 0xe9,             /* 0216 bra $0201 */
+    };
+    memcpy(apu->ram + 0x200, k_selfmod, sizeof k_selfmod);
+  }
 #ifdef SPC_DBT_TEST_SNIPPET   /* (local experiments only: a code snippet from outside, not committed) */
   {
 #include SPC_DBT_TEST_SNIPPET
@@ -212,8 +231,10 @@ void spc_dbt_test(void) {
   for (unsigned prog = SPC_DBT_TEST_FIRST; prog < 256; prog++) {
     const unsigned kind = prog & 3;   /* bit 0 random/structured, bit 1 the S-DSP live */
     const uint32_t seed = 0x9e3779b9u * (prog + 1);
-    setup(ref, kind, seed);
-    setup(dbt, kind, seed);
+    /* (The first two programs: the self-modifying loop, without and with the S-DSP live.) */
+    const bool selfmod = prog < 2;
+    setup(ref, selfmod ? prog << 1 : kind, seed, selfmod);
+    setup(dbt, selfmod ? prog << 1 : kind, seed, selfmod);
     s_rng = seed ^ 0x5bd1e995u;
     for (unsigned step = 0; step < 512; step++) {
       if (!(step & 7)) {
@@ -247,7 +268,7 @@ void spc_dbt_test(void) {
         /* Replay to this slice, then trace it: the reference one cycle at
          * a time (each instruction start), the translator by its runs. */
         extern int g_spc_dbt_trace_runs;
-        setup(ref, kind, seed); setup(dbt, kind, seed);
+        setup(ref, selfmod ? prog << 1 : kind, seed, selfmod); setup(dbt, selfmod ? prog << 1 : kind, seed, selfmod);
         s_rng = seed ^ 0x5bd1e995u;
         for (unsigned st2 = 0; st2 <= step; st2++) {
           if (!(st2 & 7)) {
@@ -286,6 +307,7 @@ void spc_dbt_test(void) {
       }
     }
     programs++;
+    if (prog == 1) n64_platform_log("[spcdbt-test] the self-modifying loop: ok\n");
     if (!(programs % 32))
       n64_platform_log("[spcdbt-test] %u programs ok (%lu%% of cycles translated)\n", programs,
                        (unsigned long)(total ? translated * 100 / total : 0));

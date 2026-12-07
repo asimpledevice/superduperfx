@@ -155,8 +155,33 @@ uint32_t g_spc_dbt_code_flushes;
  * they held translated code. Kept across flushes; cleared with the SPC
  * (spc_dbt_reset_volatile). */
 static uint8_t s_volatile[256];
-void spc_dbt_reset_volatile(void) { memset(s_volatile, 0, sizeof s_volatile); }
 static inline bool volatile_at(uint16_t adr) { return (s_volatile[adr >> 8] >> ((adr >> 5) & 7)) & 1; }
+/* SPC_DBT_LIVE_BYTES=1 (in place of the volatile lines): the bytes of
+ * translated code the program has stored into, a bit each. An instruction
+ * whose opcode is such a byte is not translated. An immediate operand is
+ * read from ARAM when the instruction runs anyway (addr_of: M_IMM), so an
+ * instruction with a live immediate is translated as ever, a store to the
+ * byte drops nothing, and a block that stores to it at a fixed address is
+ * valid (spc_dbt_valid). Any other live operand byte leaves the
+ * instruction to the interpreter. Every block that holds a live byte was
+ * made after the byte was marked (marking drops the translations), so it
+ * holds it as such an operand. 0: the lines (the reference for this). */
+#ifndef SPC_DBT_LIVE_BYTES
+#define SPC_DBT_LIVE_BYTES 1
+#endif
+#if SPC_DBT_LIVE_BYTES
+static uint8_t s_live[8192];
+static inline bool live_at(uint16_t adr) { return (s_live[adr >> 3] >> (adr & 7)) & 1; }
+#else
+static inline bool live_at(uint16_t adr) { (void)adr; return false; }
+#endif
+uint32_t g_spc_dbt_live_stores;   /* stores to live bytes: nothing dropped (statistics) */
+void spc_dbt_reset_volatile(void) {
+  memset(s_volatile, 0, sizeof s_volatile);
+#if SPC_DBT_LIVE_BYTES
+  memset(s_live, 0, sizeof s_live);
+#endif
+}
 uint16_t g_spc_dbt_code_adr[8];   /* the last stores to translated code's lines (diagnostic) */
 void spc_dbt_code_written(uint16_t adr) {
 #ifdef SPC_DBT_DUMP
@@ -166,9 +191,13 @@ void spc_dbt_code_written(uint16_t adr) {
 #else
   (void)adr;
 #endif
+#if SPC_DBT_LIVE_BYTES
+  if (live_at(adr)) { g_spc_dbt_live_stores++; return; }
+  s_live[adr >> 3] |= (uint8_t)(1u << (adr & 7));
+#endif
   g_spc_dbt_code_flushes++;
   g_spc_dbt_code_adr[g_spc_dbt_code_flushes & 7] = adr;
-#if SPC_DBT_VOLATILE_LINES
+#if SPC_DBT_VOLATILE_LINES && !SPC_DBT_LIVE_BYTES
   /* The program stores into its own code here: leave this 32-byte line to
    * the interpreter from now on (translate), so the next store there finds
    * no translated code and costs nothing. */
@@ -1589,11 +1618,10 @@ static int emit_insn(Ctx *c, uint8_t op, int *len) {
     case 0x2e: case 0xde: {                                  /* cbne dp / dp+x */
       Addr a;
       int l;
-      if (op == 0x2e) {
-        const uint16_t adr = (uint16_t)(c->p << 8 | b1);
-        if (is_io(adr)) return 0;
-      }
-      if (!addr_of(c, op == 0x2e ? M_DP : M_DPX, &a, &l, 1)) return 0;
+      if (op == 0x2e && is_io((uint16_t)(c->p << 8 | b1))) {
+        /* An I/O register (a driver's port debounce): read as a load reads it. */
+        a = (Addr){ false, (uint16_t)(c->p << 8 | b1), false, false };
+      } else if (!addr_of(c, op == 0x2e ? M_DP : M_DPX, &a, &l, 1)) return 0;
       rd(c, &a, T3);
       XOR(T1, RA_, T3);
       branch_end(c, 3, (int8_t)c->ram[(uint16_t)(c->pc + 2)], cyc, true);
@@ -1615,9 +1643,14 @@ static int emit_insn(Ctx *c, uint8_t op, int *len) {
     case 0x03: case 0x23: case 0x43: case 0x63: case 0x83: case 0xa3: case 0xc3: case 0xe3:
     case 0x13: case 0x33: case 0x53: case 0x73: case 0x93: case 0xb3: case 0xd3: case 0xf3: {   /* bbs/bbc */
       const uint16_t adr = (uint16_t)(c->p << 8 | b1);
-      if (is_io(adr)) return 0;
-      add_range(c->b, adr, adr, 1);
-      LBU(T3, (int)adr - 0x8000, RRAM);
+      if (is_io(adr)) {
+        /* A bit of an I/O register (a polling loop's test of a port): read as a load reads it. */
+        const Addr a = { false, adr, false, false };
+        rd(c, &a, T3);
+      } else {
+        add_range(c->b, adr, adr, 1);
+        LBU(T3, (int)adr - 0x8000, RRAM);
+      }
       ANDI(T1, T3, 1 << (op >> 5));
       branch_end(c, 3, (int8_t)c->ram[(uint16_t)(c->pc + 2)], cyc, !(op & 0x10));
       return 2;
@@ -1763,6 +1796,8 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
         APU_DSP_PAGE_BIT(apu->spc->dspWatchSync, (uint16_t)(c.pc + 2))) break;
     /* Nor code on a line the program stores into (s_volatile). */
     if (volatile_at(c.pc) || volatile_at((uint16_t)(c.pc + 2))) break;
+    /* Nor an instruction whose opcode the program has stored into. */
+    if (live_at(c.pc)) break;
 #if SNESRECOMP_SPC_IDLE_SKIP
     /* A read of a timer counter (idle passes, apu_native.inc): where a
      * pass is known to start, a block ends before it, and links to the
@@ -1807,6 +1842,19 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     c.branch_len = 0;
     int r = emit_insn(&c, op, &len);
     if (c.branch_len) len = c.branch_len;   /* (the branch cases leave len at 1) */
+#if SPC_DBT_LIVE_BYTES
+    /* A live operand byte: only an immediate, which the code made reads
+     * from ARAM as it runs (M_IMM; op dp,#imm; MOV dp,#imm). */
+    if (r) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 20   /* (a deliberate error, never in a real build: any live operand is taken) */
+      const bool imm = true;
+#else
+      const bool imm = s_mode[op] == M_IMM || op == 0x8f || ((op & 0x1f) == 0x18 && op < 0xc0);
+#endif
+      for (int k = 1; k < len; k++)
+        if (live_at((uint16_t)(c.pc + k)) && !(imm && k == 1)) r = 0;
+    }
+#endif
     /* The instruction's code bytes are read from ARAM. */
     if (r) add_range(b, c.pc, (uint16_t)(c.pc + len - 1), 1);
     if (!r && n) {                /* no block can start here: the run loop starts one after it */
@@ -2004,6 +2052,12 @@ static bool code_in(uint16_t lo, uint16_t hi) {
   return false;
 }
 
+/* (A store to live bytes only changes no translated code: SPC_DBT_LIVE_BYTES.) */
+static bool all_live(uint16_t lo, uint16_t hi) {
+  if (!SPC_DBT_LIVE_BYTES || (uint16_t)(hi - lo) > 3) return false;
+  for (uint32_t a = lo; a <= hi; a++) if (!live_at((uint16_t)a)) return false;
+  return true;
+}
 /* Whether block b may run with the current page marks and direct page;
  * records the epoch it was checked in. Also called by the shared chain
  * code for a stale successor. */
@@ -2023,7 +2077,7 @@ static int spc_dbt_valid(void *block, Spc *spc) {
     }
   }
   for (int i = 0; i < b->nw; i++)
-    if (code_in(b->wlo[i], b->whi[i])) {
+    if (code_in(b->wlo[i], b->whi[i]) && !all_live(b->wlo[i], b->whi[i])) {
       g_spc_dbt_stats[4]++; g_spc_dbt_refused[3]++;
       if (SPC_DBT_INDEXED_STORE_CHECK && (b->windexed & (1u << i))) {
         /* Code has come to lie in an indexed store's range: forget the

@@ -389,3 +389,37 @@ through C. `spc_dbt_run` returns at once while a pass is being recorded
 (the interpreter runs it). Measured on the way: a block end at every
 timer read costs about 0.6 ms a frame in Joe & Mac 2, and a flush costs
 about 30 ms (300 blocks made again).
+
+## Live bytes and I/O bit tests (2026-12-07)
+
+Found with a homebrew driver (the Terrific Audio Driver's sound test,
+tools/n64/spc_hle/tad): its main loop polls the ports and two timers
+every 44 cycles and tests a port bit with `BBC`, and its tick rewrites
+the immediate operands of two `CMP X,#`.
+
+- **`BBS`/`BBC` and `CBNE dp` on an I/O register** were left to the
+  interpreter, which ended a run every turn of that loop (350 runs a
+  frame). They now read the register as a load does.
+- **Live bytes (`SPC_DBT_LIVE_BYTES`, default 1; 0 is the volatile lines
+  as before).** A store into translated code used to leave its whole
+  32-byte line to the interpreter for good. Now the byte is marked. An
+  instruction whose opcode is marked is not translated. A marked
+  immediate changes nothing: the code made reads immediates from ARAM as
+  it runs, so a later store to the byte drops no translations, and a
+  block that stores to it at a fixed address is valid. An instruction
+  with any other marked operand byte is left to the interpreter.
+
+Cost, time in SPC catch-ups a frame (ares, frames 400 to 1500): one song
+playing 9.08 to 4.24 ms; a session with three song loads 13.18 to 7.87 ms.
+
+Checked: the session against the SPC interpreter (`SPCDBT=0`) with
+`-DN64_STATE_HASH`: equal at all 21 frames compared; with the
+neighbouring port read (`SNESRECOMP_PLANT=13`) it differs. The random
+differential test has a self-modifying loop as its first two programs
+now: it passes, and with any marked operand taken as translatable
+(`SNESRECOMP_PLANT=20`) it fails at the first step. The first 32 random
+programs pass.
+Not checked: Super Mario World, Pitfall and Joe & Mac 2 (no ROMs in the
+container when this was made): both changes are on by default and those
+games have not been run or timed with them. Hardware.
+
