@@ -122,7 +122,39 @@ a third high where accesses are spaced out. The switched build is right for
 spaced-out accesses and far too low for dense ones. Stock ares stays the
 default clock; it errs on the slow side.
 
-`looptime` now separates the cases (spaced loads, spaced stores, load then
-store, pairs of loads) and prints a bar of marks beside each number. When its
-console readings are in, the rule can be put into ares in place of the flat
-hit cycle, and the whole-title times measured again.
+## The full ROM (looptime, third version)
+
+To keep trips to the console few, `looptime` now asks every timing question
+this project is likely to have in one run, about 135 lines:
+
+- CPU: integer operations, multiply and divide, branches (taken, untaken,
+  likely), 25 patterns of cached loads and stores (back to back, spaced, load
+  then use, pointer chasing, load then store and the reverse), floating point
+  (arithmetic, conversions, moves to and from the integer registers, loads and
+  stores), uncached loads and stores, a hardware register read.
+- Caches: a data-cache hit, a miss with a clean and with a dirty victim, a
+  store miss, an instruction-cache hit and miss, the cost of writing back and
+  of invalidating lines.
+- Overwritten code: whether code stored without a flush runs in its old form
+  (a console should print 1 1 1 2; ares prints the same in this simple case).
+- Memory and cartridge: memcpy, memset, cartridge DMA, the length of a video
+  frame.
+- RSP: scalar and vector operations with and without a dependency on the
+  instruction before, loads and stores, load then use, taken branches, a
+  vector and a scalar instruction alternating, and DMA into its memory.
+- RDP (run on Start, after the rest is on screen, so a hang there cannot lose
+  the other results): filling, copy mode and one-cycle mode over a 320x224
+  picture as 8x8 tiles, 32x32 tiles, lines and whole-screen rectangles, with
+  and without a texture load per tile, with and without blending.
+
+Loops are written wholly in assembly (the compiler changed the shape of one
+loop in the second version), run with interrupts off, and each number is
+followed by the same number in letters and, where small, a bar of marks.
+A shows the next page, B the one before, Z writes `looptime.txt` to the flash
+cart's SD card (not tested here: ares has no SD card).
+
+`ares_recompiler.txt` and `ares_interpreter.txt` beside the source are what
+the ares used here prints, for comparison with a console. Two things in them
+are already known to be emulator shortcuts: every RDP time is the same
+whatever the area drawn, and in the recompiler invalidating an
+instruction-cache line takes no time.
