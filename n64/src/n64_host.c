@@ -340,9 +340,19 @@ void debug_on_wram_write_word(uint32_t addr, uint16_t old_val, uint16_t new_val)
 
 /* ---- Game glue: the framework's generic beam-aligned driver ---------- */
 
+#if SNESRECOMP_HLE_DRAFT
+/* The HLE draft (docs/n64/HLE_DRAFT.md): a frame of game logic, not a frame
+ * of time. The engine's generic driver delivers NMI, runs the game until it
+ * parks on its wait, and draws the field with HDMA by line. */
+#include "generic_frame_driver.h"
+static void n64_run_frame(void) { snes_generic_frame_driver_run_frame(); }
+static void n64_draw_ppu_frame(void) { snes_generic_frame_driver_draw_ppu_frame(); }
+static void n64_reset(void) { snes_generic_frame_driver_reset(); }
+#else
 static void n64_run_frame(void) { snes_beam_frame_driver_run_frame(); }
 static void n64_draw_ppu_frame(void) { snes_beam_frame_driver_draw_ppu_frame(); }
 static void n64_reset(void) { snes_beam_frame_driver_reset(); }
+#endif
 
 static const RtlGameInfo kN64GameInfo = {
     .title = "n64-interp",

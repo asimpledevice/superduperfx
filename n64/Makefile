@@ -188,6 +188,12 @@ endif
 # SPC700 (runner/src/snes/spc_hle.inc). The C is generated here from ROM
 # and a description of the driver (tools/n64/spc_hle/*.json). Unset: the
 # SPC700, the reference.
+# HLEDRAFT=1: the HLE draft (docs/n64/HLE_DRAFT.md): frames of game logic in
+# place of the SNES's clock. 0 is the exact reference.
+HLEDRAFT ?= 0
+ifeq ($(HLEDRAFT),1)
+N64_CFLAGS += -DSNESRECOMP_HLE_DRAFT=1
+endif
 SPCHLE ?=
 ifneq ($(SPCHLE),)
 SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
