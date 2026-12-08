@@ -387,7 +387,11 @@ extern uint8_t g_apu_draft_answered;   /* the SPC700 wrote one of its ports (set
 extern uint32_t g_apu_draft_site;      /* translated code's read: where from (0: the SPC's pc says) */
 void apu_draftWritten(uint8_t port);   /* the 65816 wrote a port */
 void apu_draftRead(Apu* apu, uint8_t port);
-static inline void apu_draftRest(void) { g_apu_draft_unread = 0; }
+/* A run the 65816 side asked for ends where what it waits for happens
+ * (g_apu_draft_arm: 1 the SPC700 polling again, 2 that or an answer), not
+ * a slice later: apu_runCycles_native leaves when g_apu_draft_stop is set. */
+extern uint8_t g_apu_draft_arm, g_apu_draft_stop;
+static inline void apu_draftRest(void) { g_apu_draft_unread = 0; if (g_apu_draft_arm) g_apu_draft_stop = 1; }
 #endif
 /* Map a monotonic guest APU-cycle timestamp onto the live SPC timeline and
  * enqueue the write. False means the caller must advance the APU and retry. */

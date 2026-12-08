@@ -1962,6 +1962,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 else if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) { J_ANDI(JT0, JCNZ, 0xffff); J_SLTIU(JT0, JT0, 1); }
                 else { J_MFC1(JT0, FNZ); J_ANDI(JT0, JT0, 0xffff); J_SLTIU(JT0, JT0, 1); }
                 jbr(want ? 5 : 4, JT0, JZERO, ltaken);
+                if (SNESRECOMP_HLE_DRAFT) J_NOP(); else   /* (the HLE draft: the CPU's work costs no clock) */
                 jI(25, JR, JR, -(int)fixed);        /* (delay slot, both ways) the branch's 2 cycles */
                 /* not taken */
                 J_ADDIU(JS1, JS1, 1);
@@ -1970,6 +1971,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             }
             /* taken: one more internal cycle (BRA's is in its count) */
             jbind(ltaken);
+            if (!SNESRECOMP_HLE_DRAFT)
             jI(25, JR, JR, o.op == JO_BR ? -6 : -(int)fixed);   /* (a conditional branch's 2 cycles are taken above) */
             J_ADDIU(JS1, JS1, 1);
             if (tl >= 0) {
@@ -2079,7 +2081,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 J_MTC1(JS2, FS);
             } else jit_latch(last_adr, last_byte);
             if (!ret && lng) { J_ORI(JT0, JZERO, (int)(target >> 16)); J_MTC1(JT0, FPB); }
-            J_DSUBU(JR, JR, JS4);
+            if (!SNESRECOMP_HLE_DRAFT) J_DSUBU(JR, JR, JS4);
             J_ADDIU(JS1, JS1, 1);
             JIT_EXIT_KIND(1, 0);
             /* The lean loop's "last pc": for a call or a return, just below
@@ -2675,7 +2677,8 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         /* The step's end: clock, SPC pending time, count, event. */
         const uint32_t w_step = s_jit_n;
         g_jit816_words[0] += w_step - w_start;
-        if (bus) J_DSUBU(JR, JR, JS4); else jI(25, JR, JR, -(int)fixed);   /* (daddiu) */
+        if (SNESRECOMP_HLE_DRAFT) { }
+        else if (bus) J_DSUBU(JR, JR, JS4); else jI(25, JR, JR, -(int)fixed);   /* (daddiu) */
         J_ADDIU(JS1, JS1, 1);
         /* SNESRECOMP_JIT_BLOCK_TIME 2: no event can fall in a block that was
          * entered, and this instruction cannot reach C (no bus access, or a

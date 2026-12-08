@@ -137,7 +137,7 @@ void apu_clearPortQueue(Apu* apu) {
 }
 
 #if SNESRECOMP_HLE_DRAFT
-uint8_t g_apu_draft_unread, g_apu_draft_answered;
+uint8_t g_apu_draft_unread, g_apu_draft_answered, g_apu_draft_arm, g_apu_draft_stop;
 uint32_t g_apu_draft_site;
 static uint32_t s_draft_seen[32];
 static uint8_t s_draft_seen_n;
@@ -151,7 +151,7 @@ void apu_draftRead(Apu* apu, uint8_t port) {
    * three places, before it acts on a block's end. */
   const uint32_t key = (g_apu_draft_site ? g_apu_draft_site : apu->spc->pc) << 2 | (port & 3u);
   unsigned i;
-  for (i = 0; i < s_draft_seen_n; i++) if (s_draft_seen[i] == key) { g_apu_draft_unread = 0; return; }
+  for (i = 0; i < s_draft_seen_n; i++) if (s_draft_seen[i] == key) { apu_draftRest(); return; }
   if (s_draft_seen_n < 32) s_draft_seen[s_draft_seen_n++] = key;
 }
 #endif
@@ -1605,6 +1605,7 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
 #endif
 #if SNESRECOMP_HLE_DRAFT
       g_apu_draft_answered = 1;
+      if (g_apu_draft_arm == 2) g_apu_draft_stop = 1;
 #endif
       apu->outPorts[adr - 0xf4] = val;
       break;

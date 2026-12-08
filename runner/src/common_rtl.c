@@ -2041,13 +2041,15 @@ double apuw_prof_ms = 0.0;
  * written and not taken in, [4] cycles for those, [5] other reads, [6]
  * cycles run at frame ends, [7] frames the SPC700 was already past. */
 uint32_t g_hle_draft_sound[8];
-enum { kDraftHoldMax = 200000, kDraftSlice = 64, kDraftReadSlice = 16, kDraftPoll = 128, kDraftRereads = 4 };
+enum { kDraftHoldMax = 200000, kDraftSlice = 4096, kDraftPoll = 128, kDraftRereads = 4 };
 static uint8_t s_draft_reads;
 static uint64_t s_draft_sound_target;
 static uint32_t rtl_draft_settle_locked(void) {
   const uint64_t from = g_snes->apu->portClock;
+  g_apu_draft_arm = 1; g_apu_draft_stop = 0;
   while (g_apu_draft_unread && g_snes->apu->portClock - from < kDraftHoldMax)
     apu_runCycles(g_snes->apu, kDraftSlice);
+  g_apu_draft_arm = 0; g_apu_draft_stop = 0;
   if (g_apu_draft_unread) { g_hle_draft_sound[2]++; g_apu_draft_unread = 0; }
   return (uint32_t)(g_snes->apu->portClock - from);
 }
@@ -2171,8 +2173,10 @@ void rtl_sync_apu_to_cpu_locked(void) {
     if (g_apu_draft_answered && s_draft_reads < kDraftRereads) { s_draft_reads++; return; }
     const uint64_t from = g_snes->apu->portClock;
     g_apu_draft_answered = 0; s_draft_reads = 0;
+    g_apu_draft_arm = 2; g_apu_draft_stop = 0;
     while (g_apu_draft_unread && !g_apu_draft_answered && g_snes->apu->portClock - from < kDraftHoldMax)
-      apu_runCycles(g_snes->apu, kDraftReadSlice);
+      apu_runCycles(g_snes->apu, kDraftSlice);
+    g_apu_draft_arm = 0; g_apu_draft_stop = 0;
     g_hle_draft_sound[3]++;
     g_hle_draft_sound[4] += (uint32_t)(g_snes->apu->portClock - from);
   } else {

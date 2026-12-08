@@ -223,6 +223,29 @@ double apu_prof_ms = 0.0;
 uint64_t bridgeq_prof_calls = 0;
 double bridgeq_prof_ms = 0.0;
 #endif
+/* SNESRECOMP_HLE_DRAFT=1 (docs/n64/HLE_DRAFT.md): the CPU's work costs no
+ * clock. Device time (the beam) moves only when the frame driver moves it,
+ * when a parked game is taken to its deadline, and a little each time the
+ * game looks at a timed register -- so a loop waiting on one always ends.
+ * The SPC700 is not on this clock at all. 0 is the exact reference. */
+#ifndef SNESRECOMP_HLE_DRAFT
+#define SNESRECOMP_HLE_DRAFT 0
+#endif
+#define BRIDGE_CPU_CLOCKS(x_) (SNESRECOMP_HLE_DRAFT ? (uint64_t)0 : (uint64_t)(x_))
+enum { kDraftPollClocks = 136 };   /* a tenth of a line, shorter than an H-blank */
+uint32_t g_hle_draft_polls;        /* (statistics) timed-register reads that moved device time */
+static inline void bridge_draft_advance(uint64_t clocks) {
+    g_master_cycles += clocks;
+    g_refresh_charged_upto = g_master_cycles;
+    g_coprocessor_master_cycles = g_master_cycles;
+}
+static inline void bridge_draft_poll(uint32_t adr) {
+    if (!SNESRECOMP_HLE_DRAFT) return;
+    const uint32_t a = adr & 0xFFFFu;
+    if (a == 0x4210u || a == 0x4211u || a == 0x4212u || a == 0x2137u || a == 0x213Cu || a == 0x213Du || a == 0x213Fu) {
+        bridge_draft_advance(kDraftPollClocks); g_hle_draft_polls++;
+    }
+}
 static void bridge_apu_flush(CpuState *cpu) {
 #if SNESRECOMP_HLE_DRAFT
     /* The HLE draft: the 65816's clock does not move the SPC700. It runs at
@@ -673,6 +696,7 @@ static inline __attribute__((always_inline)) uint8_t bridge_bus_read_slow_body(C
      * the beam (another register, or bridge_beam_after_step when the event
      * is due). The lean loop's own event time is still dropped, so a
      * translated block leaves after the read as before. */
+    bridge_draft_poll(adr);
     if (SNESRECOMP_PORT_READ_NO_WALK && is_port && bridge_beam_event_ahead()) BRIDGE_LEAN_EVENT_RESET();
     else bridge_beam_catchup(cpu);
 #if SNESRECOMP_INTERP_FUSED_ROM_READ
@@ -843,6 +867,7 @@ static int bridge_hw_word(uint32_t adrl, uint32_t adrh) {
 static bool bridge_bus_read_word(void *mem, uint32_t adrl, uint32_t adrh,
                                  uint16_t *out) {
     if (!bridge_hw_word(adrl, adrh)) return false;
+    bridge_draft_poll(adrl);
     bridge_beam_catchup((const CpuState *)mem);
     bridge_timing_bus(adrl);
     bridge_timing_bus(adrh);
@@ -2750,6 +2775,25 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
             if (port_changed) break;
         }
 #endif
+#if SNESRECOMP_HLE_DRAFT
+        /* The HLE draft: laps cost no clock. A stable wait is the game
+         * parked: device time goes straight to the deadline, or to where
+         * the H/V comparator latches if that is sooner. */
+        if (e == 0 && !port_lap) {
+            bridge_beam_catchup(cpu);
+            if (!at->i && g_snes->inIrq) { site = INTERP_RESUME_SITE_IRQ_PENDING; break; }
+            uint64_t bound = s_lle_master_deadline;
+            if (g_snes->hIrqEnabled || g_snes->vIrqEnabled) {
+                const uint32_t to = snes_master_clocks_until_irq(g_snes);
+                if (to && g_snes->beamMasterLast + to < bound) bound = g_snes->beamMasterLast + to;
+            }
+            if (bound <= g_master_cycles) bound = s_lle_master_deadline;
+            if (bound > g_master_cycles) bridge_draft_advance(bound - g_master_cycles);
+            bridge_beam_catchup(cpu);
+            j += n - 1;
+            continue;
+        }
+#endif
 #if SNESRECOMP_LAZY_BEAM
         /* Whole laps in one go, as many as end before the deadline and
          * before the H/V comparator can latch; stepping them one by one
@@ -3506,7 +3550,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
         {
             const unsigned internal = (unsigned)bcyc > s_interp_bus_cycles
                                           ? (unsigned)bcyc - s_interp_bus_cycles : 0;
-            const uint64_t master = s_interp_bus_master + (uint64_t)internal * 6u;
+            const uint64_t master = BRIDGE_CPU_CLOCKS(s_interp_bus_master + (uint64_t)internal * 6u);
             g_interp_bridge_steps++;
             g_master_cycles += master;
             s_apu_pending_master += master;
@@ -4596,7 +4640,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         {
             unsigned _internal = (unsigned)_cyc > s_interp_bus_cycles
                                ? (unsigned)_cyc - s_interp_bus_cycles : 0;
-            uint64_t _master = s_interp_bus_master + (uint64_t)_internal * 6u;
+            uint64_t _master = BRIDGE_CPU_CLOCKS(s_interp_bus_master + (uint64_t)_internal * 6u);
             g_interp_bridge_steps++;
             g_master_cycles += _master;
             /* DRAM refresh tax — shared watermark with the AOT tier's
@@ -5122,7 +5166,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                 {
                     const unsigned internal = (unsigned)bcyc > s_interp_bus_cycles
                                                   ? (unsigned)bcyc - s_interp_bus_cycles : 0;
-                    const uint64_t master = s_interp_bus_master + (uint64_t)internal * 6u;
+                    const uint64_t master = BRIDGE_CPU_CLOCKS(s_interp_bus_master + (uint64_t)internal * 6u);
                     g_interp_bridge_steps++;
                     g_master_cycles += master;
                     snes_refresh_charge_inline(g_master_cycles);

@@ -206,3 +206,38 @@ Three things found on the way:
 
 Not validated: sound output (not listened to, not compared), any other
 game, input, the C driver, the console.
+
+### Step 1 of that order on the N64 (done, 2026-12-08)
+
+The 65816's work costs no SNES clock: translated code charges nothing
+(`jit816.inc`, four places) and the interpreter's steps add nothing
+(`BRIDGE_CPU_CLOCKS`). Device time, which now only the beam uses, moves
+when the game parks (straight to the frame's end, or to the H/V
+comparator's latch if that is sooner), by a tenth of a line at each read
+of a timed register ($4210-$4212, $2137, $213C/D/F) so that a loop on one
+ends, and by what a DMA costs. This is the trial of step 2 above again;
+it hung then only because the SPC700 was on that clock.
+
+A requested SPC700 run now ends where the awaited thing happens
+(`g_apu_draft_arm`, `g_apu_draft_stop`), not a slice later, and a wait
+loop on a port is skipped one pass at a time during it.
+
+SMW in ares, no input, 60 s, per-frame game-RAM hashes against the exact
+build: 345 of the 347 draft frames the exact log reaches are equal to an
+exact frame, in order. Draft frame 346 is exact frame 551: boot and
+loading take 205 fewer frames, each load being one frame however long it
+runs. No frame ran past its end without parking. Title screen and attract
+demo look right. The exact build from this tree gives the same 14 state
+hashes as before (game RAM, sound RAM, S-DSP output).
+
+Known gaps:
+
+- A frame that never parks and never reads a timed register has no end
+  but the interpreter's step cap; translated code looping without either
+  would not return. No such frame in SMW's boot or attract demo.
+- A line interrupt is serviced when the parked game's device time reaches
+  it and again when the field is drawn (the wart from step 1).
+- With NMI off a frame ends only by the game's own polling, so sound gets
+  no frame share during a long load.
+- Not validated: sound output, input, any other game, the C driver, the
+  console. Speed was not measured (owner: not yet).

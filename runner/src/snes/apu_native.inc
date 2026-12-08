@@ -234,6 +234,11 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
   }
   if (passes > room / pass) passes = room / pass;
   if (!passes) return 0;
+#if SNESRECOMP_HLE_DRAFT
+  /* (a run that ends at "polling again": one pass shows it, and the rest
+   * of the run's room is not time that has to go by) */
+  if (g_apu_draft_arm && !timer) passes = 1;
+#endif
   const uint32_t skip = (uint32_t)passes * pass;
 #if SNESRECOMP_HLE_DRAFT
   if (!timer) apu_draftRest();   /* a wait loop on a port: it is polling */
@@ -1073,6 +1078,9 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #endif
 #endif
   while (clocks) {
+#if SNESRECOMP_HLE_DRAFT
+    if (g_apu_draft_stop) break;   /* what the 65816 side waited for has happened */
+#endif
     apu_drainPortQueue(apu);
 #if SNESRECOMP_SPC_WAIT_SKIP
     if (wait_check && !apu->cpuCyclesLeft && clocks >= 7 && apu_native_waitCandidate(apu) &&
