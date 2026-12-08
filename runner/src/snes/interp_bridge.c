@@ -806,7 +806,10 @@ static inline __attribute__((always_inline)) void bridge_bus_write_body(void *me
      * again would be a no-op.  Instead advance the SPC directly so the
      * IPL loop can read the just-written port value (Star Ocean SPC700
      * upload handshake: writes to $2140-$2143, polls $2140 for $6B). */
-    if (is_apu_port && g_snes && g_snes->apu) {
+    /* (Not in the HLE draft: there this sync is a read of the game's, and
+     * runs the SPC700 until it answers -- on half of a message, when the
+     * game is writing several ports.) */
+    if (!SNESRECOMP_HLE_DRAFT && is_apu_port && g_snes && g_snes->apu) {
         RtlApuLock();
         rtl_sync_apu_to_cpu_locked();
         RtlApuUnlock();
@@ -926,7 +929,10 @@ static bool bridge_bus_write_word(void *mem, uint32_t adrl, uint32_t adrh,
     cpu_write16(cpu, (uint8)((adrl >> 16) & 0xFF), (uint16)(adrl & 0xFFFF), val);
     /* Re-sync SPC after port write so it can see the new data (same as
      * bridge_bus_write byte path). */
-    if (is_apu_port && g_snes && g_snes->apu) {
+    /* (Not in the HLE draft: there this sync is a read of the game's, and
+     * runs the SPC700 until it answers -- on half of a message, when the
+     * game is writing several ports.) */
+    if (!SNESRECOMP_HLE_DRAFT && is_apu_port && g_snes && g_snes->apu) {
         RtlApuLock();
         rtl_sync_apu_to_cpu_locked();
         RtlApuUnlock();
