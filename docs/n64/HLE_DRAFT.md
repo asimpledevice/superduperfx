@@ -70,23 +70,43 @@ each time. Not looked at one by one.
 The clock is still counted underneath and still drives the beam, the
 polls and the SPC. Nothing is faster.
 
-**What the code showed (why the next steps are in this order).** The
-65816 translator and the bridge are built on the clock: a block counts
-down to the next event, waits are replayed in clock laps, the beam and the
-SPC are walked to the clock at every register access. "No clock" is not a
-switch there. The order that keeps a working game at each step:
+**2. Tried and taken back: the CPU's work costing no time (2026-12-08).**
+Built: no clock charged by translated code or the interpreter; device time
+moved only by the frame driver, by a parked game going to its deadline,
+and a little at each read of a timed register or a sound port (so a loop
+waiting on one ends). SMW hung in boot, at its second sound upload
+($00:8085, waiting for $BBAA).
 
-2. **Devices off the CPU's clock.** The driver moves device time (beam,
-   SPC) once a frame; the status polls are answered by rule (table below);
-   a line interrupt runs when the field is drawn (the generic driver does
-   this already). After this nothing reads the CPU's clock.
-3. **Then the clock comes out** of what the translator emits and of the
-   loop around it (time tests, charges, bus latch, bus address, write
-   count where nothing needs it), with a small dispatch loop for draft
-   mode in place of the lean loop's event handling. This is where the
-   time is.
-4. **Sound by tick.** 5. **RAM without the bus** where the translator does
-   not already do it.
+Cause, shown on the host by replaying the build's port writes into the
+SPC700: the game ends the first upload, clears the four ports and writes
+$FF to port 1 to ask the driver for another transfer. On the SNES about
+31,000 SPC cycles of CPU work lie between the driver's start and that $FF
+(the exact build: 4a627 to 5227c). With the CPU's work costing nothing
+they were 65 cycles apart. The driver takes the ports it finds at its
+start as old values and acts on changes, so a $FF already there is never
+seen. Giving each port write a line of device time did not help: what the
+driver needs is the time the game's own work took.
+
+So the amount of work the CPU does between two things it says to the SPC
+is information the SPC side depends on, and it cannot be thrown away. The
+draft keeps a clock that moves with the CPU's work. What it may drop is
+exactness: the clock can be coarse (a block's cost at its end, one access
+speed, no refresh pauses), nothing needs to be scheduled against it inside
+a frame, and the bookkeeping that exists only so that a later exact event
+sees the right state (bus latch, bus address, write counts where nothing
+reads them) can go. The code of this trial was reverted; step 1 stands.
+
+**The order from here.**
+
+3. **A coarse clock.** Charges by block, not by instruction and access;
+   no refresh pause; the exactness bookkeeping out of the emitted code.
+   Checked by frame alignment against the exact build, as step 1 was.
+4. **Nothing scheduled inside a frame**: no beam events, the SPC caught
+   up at port accesses and at the frame's end only; status polls answered
+   by rule where that saves a walk of the beam.
+5. **Sound by tick** (with the C driver: passes per frame, port writes in
+   order between them, each write left long enough to be seen).
+6. **RAM without the bus** where the translator does not already do it.
 
 | What the game asks | The draft's answer |
 |---|---|
