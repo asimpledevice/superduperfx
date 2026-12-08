@@ -1,5 +1,12 @@
 # How far ares's clock can be trusted (2026-12-07)
 
+**Where this ended (2026-12-08):** the full console run is at the bottom.
+Stock ares overstates this project's CPU time by 7 to 11 per cent and counts
+no time at all for the RDP's pixels. `ares-console-timing.patch` adds a switch
+that makes ares match the console on the CPU side. The sections in between
+are the path there, kept as written; the `ARES_DCACHE_HIT_FREE` switch they
+mention was replaced by `ARES_CONSOLE_TIMING`.
+
 Every time in these documents was measured in ares. This note records a check
 of ares itself against a test ROM written for real hardware.
 
@@ -158,3 +165,123 @@ the ares used here prints, for comparison with a console. Two things in them
 are already known to be emulator shortcuts: every RDP time is the same
 whatever the area drawn, and in the recompiler invalidating an
 instruction-cache line takes no time.
+
+## The full console run (owner's console and EverDrive, 2026-12-08)
+
+`n64/profile/looptime/console.txt` is the file the ROM wrote to the SD card.
+Beside it: stock ares (`ares_recompiler.txt`, `ares_interpreter.txt`) and
+ares with the switch below (`ares_console_*.txt`).
+
+### CPU: what the console does
+
+Integer operations, shifts, multiply, divide, taken and untaken branches and
+jumps: as ares has them. The differences:
+
+- **A cached load or store takes one cycle**, not two.
+- **A load stalls the next instruction one cycle if that instruction names
+  the loaded register in its rs or rt field**, whether or not it reads it:
+  eight `lw` into the same register cost 15, into alternating registers 8.
+  A load whose result is used two instructions later costs nothing extra.
+- **A store stalls a load or store that follows it at once** by one cycle. A
+  load followed by a store that does not name its register does not stall.
+- **The same holds for floating-point registers**: an instruction naming, in
+  its fs or ft field, the register just written by an FPU load or an FPU
+  operation stalls one cycle (so do one-operand operations whose unused ft
+  field happens to be that register's number).
+- **An untaken likely branch pays for its skipped delay slot** (ares: free).
+- A data-cache read miss costs 37 cycles (ares 40), with a dirty line to
+  write back 70 (ares 80). An instruction-cache miss costs 46 (ares 48).
+- Moves between integer and FPU registers (`mtc1`, `mfc1` and the 64-bit
+  forms) are one cycle with no stall, as in ares. The project's use of FPU
+  registers as storage rests on that.
+- Code stored without a flush ran in its old form, as expected.
+
+Every one of the 25 load and store patterns fits those rules exactly.
+
+Not as ares has them, and left alone because our hot code does not lean on
+them: an uncached load is about 35 cycles and an uncached store 15 to 18
+(ares: 2 to 9); writing back a data-cache line 23 cycles (ares 40 to 48);
+invalidating an instruction-cache line 10 (ares recompiler 0, interpreter
+6); and the ares recompiler charges 5 cycles for `add.s` and 3 for a compare
+where the console and the ares interpreter take 3 and 1.
+
+### RSP: ares is right
+
+All thirteen RSP loops read the same on the console as in ares, to the
+hundredth of a cycle: one instruction a cycle, a taken branch one extra, a
+vector result used by the next instruction three extra, a scalar load used at
+once two extra, a vector and a scalar instruction alternating no faster than
+one a cycle in this test. The timing notes in `n64/rspcmp/rsp_cmp.S` stand.
+RSP DMA is slightly slower on the console (4 KB: 13.0 against 10.9 us).
+
+### RDP: ares counts nothing for pixels
+
+Microseconds for a 320x224 picture, command building included:
+
+| | console | ares | the RDP's own time |
+|---|---|---|---|
+| fill mode, one rectangle | 776 | 72 | 0.70 ms |
+| fill mode, 1120 8x8 | 3397 | 2388 | 1.0 ms |
+| copy mode, 1120 8x8 tiles | 4847 | 2461 | 2.4 ms |
+| copy mode, 70 32x32 tiles | 1281 | 346 | 0.9 ms |
+| one-cycle textured, 1120 8x8 | 5033 | 2536 | 2.5 ms |
+| one-cycle textured, 70 32x32 | 2012 | 365 | 1.6 ms |
+| one-cycle textured, 224 lines | 1856 | 731 | 1.1 ms |
+| one-cycle flat, one rectangle | 1331 | 78 | 1.25 ms |
+| one-cycle flat, blended | 2601 | 82 | 2.5 ms |
+| one-cycle textured and blended, 8x8 | 9374 | 2520 | 6.9 ms |
+
+In ares a full-screen rectangle costs the same as none. On the console one
+layer of 8x8 tiles is about 2.5 ms of RDP time, small tiles cost more than
+large ones over the same area, and blending (which reads the framebuffer)
+doubles or nearly triples the cost. The RDP works while the CPU does other
+things, so this is not CPU time; but a frame of several layers with colour
+math is some 10 ms or more of RDP work that no ares measurement has ever
+shown, and a frame that waits for the RDP waits that long. This is the
+largest unknown left for 60 frames a second, and only a console can measure
+it.
+
+### The switch: ARES_CONSOLE_TIMING=1
+
+`n64/profile/ares-console-timing.patch` (apply to the ares checkout, rebuild;
+without the variable set ares behaves as before) puts the CPU rules above
+into the interpreter and the recompiler: no flat cycle on a cache hit, the
+load, store and FPU-register stalls, the likely-branch slot, and the two
+data-cache miss costs. In the recompiler the stall is decided between
+neighbouring instructions of a block, so the first instruction of a block is
+never stalled; the interpreter applies it everywhere.
+
+With it, 85 of the ROM's 104 lines outside the RDP read as on the console in
+both modes (stock ares: about 40); the other 19 are the items listed as left
+alone, memcpy and memset (within 8 and 18 per cent), and DMA.
+
+### What it does to our numbers
+
+The Terrific Audio Driver ROM, same ROM, the same frames (400 to 950), per
+frame:
+
+| | sound | CPU run | PPU |
+|---|---|---|---|
+| stock ares, recompiler | 7.83 ms | 14.67 ms | 4.75 ms |
+| console timing, recompiler | 6.96 ms | 13.45 ms | 4.39 ms |
+| stock ares, interpreter | 7.93 ms | 15.52 ms | 4.99 ms |
+| console timing, interpreter | 7.18 ms | 14.38 ms | 4.60 ms |
+
+Stock ares overstates CPU time by 7 to 11 per cent. Earlier figures in these
+documents were all taken with stock ares and are high by about that much;
+comparisons between two builds keep their direction, except that a change
+trading instructions for spaced-out loads or stores looked worse than it is.
+
+### What this changes in how we write code
+
+- Two loads in a row into different registers are free of stalls; a load
+  into the register the next instruction names is not. Generated code
+  (the 65816 and SPC translators) can order loads and uses accordingly.
+- Back-to-back stores cost two cycles each after the first. Interleaving a
+  store with a register operation costs nothing.
+- Likely branches are no cheaper than ordinary ones when not taken.
+- Avoid uncached accesses in loops: 35 cycles a load.
+
+Not done: none of the three games has been timed with the switch (no ROMs
+here), the switch is not yet the default of `ares_run.sh`, and the RDP's time
+is not modelled in ares at all.
