@@ -407,8 +407,10 @@ def emit(gen, done, out, name):
             n, text, succ, falls, nxt = body[a]
             if n == 0: head = None; continue
             contiguous = i > 0 and body[pcs[i - 1]][0] and body[pcs[i - 1]][4] == a
-            if 'IOR(' in text or 'IOW(' in text:
-                # an I/O register: SPC time must be right at the access. The
+            if 'IOR(' in text or 'IOW(' in text or re.search(r'\(uint16_t\)\(0x00[0-9a-f]{2} \+ [XY]\)', text):
+                # an I/O register (or an indexed access from an address in page 0,
+                # which is how a driver reaches the ports by number): SPC time
+                # must be right at the access. The
                 # SPC core this stands in for (runner/src/snes/spc.c) does an
                 # instruction's accesses when it starts, so its cycles come after.
                 after[a] = CYCLES[gen.m[a & 0xffff]]; head = None

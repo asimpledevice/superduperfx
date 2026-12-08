@@ -240,12 +240,53 @@ with fallback give the same 1211 S-DSP writes and port replies; 48
 hand-overs, 48 takes back. `PLANT=18` (take back without the hash) makes
 it differ.
 
-Not checked: any game (the SMW session has not been run again with the
-fallback in), any N64 run, timing. Both N64 builds compile.
+## SMW on the N64 build, with the fallback (2026-12-08)
+
+The N64 build does not upload the driver from the host: the game's own
+boot transfer runs on the SPC700. Three faults kept the C driver from
+working there, all fixed:
+
+- It never engaged. Reset now starts on the SPC700 (`fell`), and the C
+  takes over at the main loop when the code hash matches. `spc_hle_boot`
+  (host upload) still engages at once and sets `g_spc_hle_host_transfer`.
+- The game hung at its first mid-game transfer: the description replaced
+  the driver's transfer routine with a host-only hook. The hook is now
+  taken only when the host did the upload; otherwise the routine is handed
+  to the SPC700 and the C takes back at the main loop.
+- Cycle offsets: a timer pass is dated after the timer read and its
+  branch (`at + kHleRead`), and an indexed access from a page-0 address
+  (`mov $00f1+x,a`) is charged after the access like any other I/O.
+
+Host (`tools/n64/spc_hle/check.sh`, a port trace of the N64 run, 95,306
+port writes to frame 600): the same 74,223 S-DSP writes and port replies,
+each at the same SPC cycle; 7693 passes, 2 hand-overs, 3 takes back. At
+the end one byte of sound RAM differs ($48, driver scratch). `PLANT=20`
+(a pass dated at the read) differs. The TAD traces and the made-up driver
+still give "same".
+
+ares, state hashes every 60 frames to frame 540, C driver against the
+SPC700 translator: WRAM and S-DSP output equal at all 10; sound RAM
+differs at 5 (the scratch byte). Frames 300 to 540, ms per frame:
+
+| | sound | run |
+|---|---|---|
+| SPC700 translator | 7.99 | |
+| C driver, ares clock | 5.32 | 33.39 |
+| C driver, console clock | 4.71 | 31.03 |
+
+(These frames include the heavy boot frames; they compare builds, they
+are not a gameplay figure.)
+
+Not checked: the console; play past frame 600; SMW with the host upload
+path on N64.
 
 ## Use
 
     make ROM=... SPCHLE=../tools/n64/spc_hle/smw.json APUTIME=1
+
+Host check of a description against the SPC700 on a recorded trace:
+
+    tools/n64/spc_hle/check.sh ROM JSON DRIVERNAME TRACE WORKDIR
 
 `[spchle]` every 300 frames: on or off, passes, transfers, counts above
 1, hand-overs, takes back, code stores.

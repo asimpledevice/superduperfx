@@ -157,6 +157,11 @@ static void spc_hle_co_init(void) {
  * run), [3] hand-overs to the
  * SPC700, [4] times the C took over again, [5] stores into driver code. */
 uint32_t g_spc_hle_stats[6];
+/* Set once the host has done a boot upload for the driver (spc_hle_boot):
+ * it then does the driver's later block transfers too, and a description's
+ * hook may stand in for the driver's transfer routine. In a build where the
+ * game's own upload code runs against the SPC, the routine has to run. */
+uint8_t g_spc_hle_host_transfer;
 enum { kHleSpin = 8, kHleRead = 6 };   /* a turn of the timer wait; the read that ends it and the branch */
 /* After a hand-over the SPC700 is stepped an instruction at a time for this
  * many cycles, so that it is caught at the main loop's `wait`; after that
@@ -265,9 +270,12 @@ void spc_hle_reset(void) {
   s_hle.seek = 0;
   g_spc_hle_dirty = 0;
   g_spc_hle_lines = s_hle_no_lines;
-  /* A driver with no start-up of its own in C starts on the SPC700 (its
-   * loader, its start-up) and is taken over at its main loop. */
-  if (!SNESRECOMP_SPC_HLE_DRIVER.boot) s_hle.fell = true;
+  /* The driver starts on the SPC700 (the boot loader, a loader of its own,
+   * its start-up) and is taken over at its main loop, unless spc_hle_boot
+   * is called for it first: only an upload done by the host calls that, and
+   * an emulated boot (the game's own upload code running against the IPL
+   * ROM) never does. */
+  s_hle.fell = true;
 }
 /* Cycles SPC time is ahead, off a run that is asked for (apu_runCycles). */
 uint32_t spc_hle_owed(uint32_t clocks) {
@@ -341,8 +349,7 @@ static void spc_hle_pass_done(Apu *apu) {
     apu->outPorts[1] = 0xbb;
     s_hle.in_transfer = true;
   }
-  if (s_hle.job_kind == kJobTimerPass) s_hle.ready += kHleRead;
-  else if (s_hle.job_kind == kJobPollTurn) {
+  if (s_hle.job_kind == kJobPollTurn) {
     s_hle.period = (uint32_t)(s_hle.ready - s_hle.base);
     s_hle.quiet = !g_spc_hle_changed && !memcmp(&s_hle.before, &g_spc_hle_regs, sizeof s_hle.before) && s_hle.period;
   }
@@ -376,6 +383,8 @@ bool spc_hle_boot(Apu *apu, uint16_t entry) {
   g_spc_hle_regs.sp = apu->spc->sp;
   g_spc_hle_regs.z = 1;
   s_hle.active = true;
+  s_hle.fell = false;
+  g_spc_hle_host_transfer = 1;
   s_hle.run_end = UINT64_MAX;
   const uint64_t c0 = apu->cycles;
   spc_hle_pass(apu, d->boot, NULL, 0, kJobPlain);   /* (run_end: all of it now) */
@@ -551,6 +560,11 @@ void spc_hle_run(Apu *apu, uint32_t clocks) {
         if (count > 1) g_spc_hle_stats[2]++;
         g_spc_hle_regs.y = g_spc_hle_regs.z = g_spc_hle_regs.n = count;
         g_spc_hle_stats[0]++;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 20   /* (a deliberate error, never in a real build: the pass dated at the read) */
+        s_hle.base_at = at;
+#else
+        s_hle.base_at = at + kHleRead;   /* the pass starts after the read and its branch */
+#endif
         spc_hle_pass(apu, d->iter, NULL, 0, kJobTimerPass);
         if (s_hle.suspended) return;
         continue;

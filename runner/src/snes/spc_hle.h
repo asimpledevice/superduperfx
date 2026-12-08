@@ -61,6 +61,7 @@ typedef struct SpcHleDriver {
 /* (Polling loops.) Whether the turn of the loop being run has changed
  * anything: a byte of sound RAM, an I/O register. */
 extern uint8_t g_spc_hle_changed;
+extern uint8_t g_spc_hle_host_transfer;   /* the host does the driver's block transfers (spc_hle.inc) */
 
 #ifdef SPC_HLE_GENERATED
 #define A g_spc_hle_regs.a
