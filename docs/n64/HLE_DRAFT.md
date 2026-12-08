@@ -241,3 +241,44 @@ Known gaps:
   no frame share during a long load.
 - Not validated: sound output, input, any other game, the C driver, the
   console. Speed was not measured (owner: not yet).
+
+### Joe & Mac 2 and Pitfall in the draft (2026-12-08)
+
+Both built with `HLEDRAFT=1 ROMPAGING=1`, ares, no input, 90 s.
+
+**Pitfall** boots and reaches its attract demo; the picture looks right at
+30, 60 and 90 s. 1,228 frames in the time the exact build ran 342 (its
+loading is about 300 ms a frame in the exact build). 10 frames in 1,200
+ran past their end and 5 of those never parked.
+
+**Joe & Mac 2** shows its first logo and its sound driver then crashes
+(the SPC700 ends up running page 0), after which every frame waits out
+two 200,000-cycle limits: about 380 ms a frame. Two causes found, one
+fixed:
+
+1. Fixed: the bridge re-synced the SPC700 after every port write, and in
+   the draft that sync ran a driver pass. SMW's "four re-reads" allowance
+   was a patch over the same thing and is gone.
+2. Not fixed: holding an overwrite until the earlier write is taken in is
+   wrong for this game twice over. It clears port 0, writes three
+   parameter ports and then the command to port 0 within 29 SPC cycles:
+   one message. (Handled: no hold when the SPC700 has not run since the
+   earlier write.) And its loader echoes $DD and reads the game's reply 9
+   cycles later; the game reads the echo and writes at once, the write is
+   held, and the loader reads the old value and falls out of step.
+
+Tried and taken back: no hold once the SPC700 has answered. Joe & Mac 2
+still crashed and SMW no longer booted, which shows SMW needs the hold
+(its driver must run between the end of the first upload and the $FF that
+asks for the second) where Joe & Mac 2 must not have it. What tells the
+two apart on the SNES is how much work the game did between the two
+writes: 31,000 SPC cycles' worth in SMW, 9 in Joe & Mac 2. Order alone
+does not carry that.
+
+**Game RAM against the exact build:** neither game has a frame equal to an
+exact frame after frame 1 (SMW: 346 of 347). Not looked into.
+
+Open (owner's call): give the SPC700, at each port access, running time
+for the work the 65816 has done since the last one. That needs a count of
+that work; it need not be exact and nothing has to be scheduled against
+it.

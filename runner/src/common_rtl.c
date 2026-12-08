@@ -2062,10 +2062,16 @@ void RtlApuWrite(uint16 adr, uint8 val) {
   RtlApuLock();
   audio_trace_on_cpu_port_write(port, val);
   /* A port already written and not yet taken in: the SPC700 first. */
-  if (g_apu_draft_unread >> port & 1) {
+  /* ...unless it has not run at all since that write: then the two are
+   * one message to it (Joe & Mac 2 clears port 0, writes three
+   * parameters and then the command to port 0, in 29 SPC cycles; held
+   * apart, its driver acted on the parameters without the command). */
+  static uint64_t s_written_at[4];
+  if ((g_apu_draft_unread >> port & 1) && s_written_at[port] != g_snes->apu->portClock) {
     g_hle_draft_sound[0]++;
     g_hle_draft_sound[1] += rtl_draft_settle_locked();
   }
+  s_written_at[port] = g_snes->apu->portClock;
   apu_writePortNow(g_snes->apu, port, val);
   apu_draftWritten(port);
 #ifdef SNESRECOMP_APU_PORT_TRACE
