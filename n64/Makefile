@@ -193,6 +193,9 @@ endif
 HLEDRAFT ?= 0
 ifeq ($(HLEDRAFT),1)
 N64_CFLAGS += -DSNESRECOMP_HLE_DRAFT=1
+# (translated SPC code's port reads go through the runtime, which is where
+# the draft sees the SPC700 polling)
+SPCPORT = 0
 endif
 SPCHLE ?=
 ifneq ($(SPCHLE),)

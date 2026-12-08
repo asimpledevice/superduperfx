@@ -182,6 +182,9 @@ int interp816m_runOpcode(Interp816 *cpu);
 /* Guest time exists for the SPC: the frame timeline runs and the APU's port
  * clock is anchored to it. Before that (boot), catch-up is relative. */
 SDFX_HOT_INLINE bool bridge_apu_guest_time_ready(void) {
+#if SNESRECOMP_HLE_DRAFT
+    return rtl_apu_frame_timeline_active();   /* (the SPC700 is not on the 65816's clock: bridge_apu_flush) */
+#endif
     return rtl_apu_frame_timeline_active() && g_snes && g_snes->apu &&
            g_snes->apu->portTimeValid;
 }
@@ -221,6 +224,11 @@ uint64_t bridgeq_prof_calls = 0;
 double bridgeq_prof_ms = 0.0;
 #endif
 static void bridge_apu_flush(CpuState *cpu) {
+#if SNESRECOMP_HLE_DRAFT
+    /* The HLE draft: the 65816's clock does not move the SPC700. It runs at
+     * port accesses and at the frame's end (common_rtl.c). */
+    (void)cpu; s_apu_pending_master = 0; return;
+#endif
     /* SNESRECOMP_INTERP_NOAPU=1: skip the bridge's APU catch-up entirely.
      * Bisection aid for hosts that drive the SPC themselves -- if a run that
      * hangs inside a single interpreted step completes with this set, the APU
@@ -300,6 +308,9 @@ static void bridge_apu_flush(CpuState *cpu) {
  * so the SPC's position there depends only on guest time, not on how often
  * the bridge flushed. */
 void interp_bridge_flush_apu_pending(void) {
+#if SNESRECOMP_HLE_DRAFT
+    s_apu_pending_master = 0; return;
+#endif
 #if SNESRECOMP_LLE_APU_GUEST_TARGET
     if (bridge_apu_guest_time_ready()) {
         /* Also when nothing is pending: compiled code may have run since the

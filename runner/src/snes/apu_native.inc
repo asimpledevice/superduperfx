@@ -235,6 +235,9 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
   if (passes > room / pass) passes = room / pass;
   if (!passes) return 0;
   const uint32_t skip = (uint32_t)passes * pass;
+#if SNESRECOMP_HLE_DRAFT
+  if (!timer) apu_draftRest();   /* a wait loop on a port: it is polling */
+#endif
   if (!cmp) {
     if (reg == 0) spc->a = v;
     else if (reg == 1) spc->x = v;
@@ -823,6 +826,9 @@ static __attribute__((noinline)) uint32_t apu_native_idle(Apu *apu, uint32_t clo
      * may be worth a recording): the run loop comes straight back here. */
     if (!tight && !more) s_idle_head[h].hold = apu->cycles;
     s_idle_head[h].stale = 0;
+#if SNESRECOMP_HLE_DRAFT
+    apu_draftRest();               /* a whole pass that found nothing new */
+#endif
     g_spc_idle_stats[0] += total;
     g_spc_idle_stats[1]++;
     g_spc_idle_stats[4] += passes;
@@ -995,7 +1001,15 @@ uint32_t spc_dbt_read_any(Apu *apu, uint32_t adr, uint32_t cycle) {
 }
 uint32_t spc_dbt_io_read(Apu *apu, uint32_t adr, uint32_t cycle) {
   apu->cycles = cycle;   /* (a sync it causes starts a new epoch itself) */
+#if SNESRECOMP_HLE_DRAFT
+  /* (translated code does not keep the SPC's pc: the call's place stands for it) */
+  g_apu_draft_site = (uint32_t)(uintptr_t)__builtin_return_address(0);
+  const uint32_t v = apu_cpuRead(apu, (uint16_t)adr);
+  g_apu_draft_site = 0;
+  return v;
+#else
   return apu_cpuRead(apu, (uint16_t)adr);
+#endif
 }
 void spc_dbt_io_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
   apu->cycles = cycle;

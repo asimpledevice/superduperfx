@@ -136,6 +136,25 @@ void apu_clearPortQueue(Apu* apu) {
   apu->portTimeValid = false;
 }
 
+#if SNESRECOMP_HLE_DRAFT
+uint8_t g_apu_draft_unread, g_apu_draft_answered;
+uint32_t g_apu_draft_site;
+static uint32_t s_draft_seen[32];
+static uint8_t s_draft_seen_n;
+void apu_draftWritten(uint8_t port) {
+  g_apu_draft_unread |= (uint8_t)(1u << (port & 3));
+  s_draft_seen_n = 0;
+}
+void apu_draftRead(Apu* apu, uint8_t port) {
+  if (!g_apu_draft_unread) return;
+  /* One read is not enough: the boot ROM reads port 0 three times, at
+   * three places, before it acts on a block's end. */
+  const uint32_t key = (g_apu_draft_site ? g_apu_draft_site : apu->spc->pc) << 2 | (port & 3u);
+  unsigned i;
+  for (i = 0; i < s_draft_seen_n; i++) if (s_draft_seen[i] == key) { g_apu_draft_unread = 0; return; }
+  if (s_draft_seen_n < 32) s_draft_seen[s_draft_seen_n++] = key;
+}
+#endif
 void apu_writePortNow(Apu* apu, uint8_t port, uint8_t val) {
   port &= 3;
   apu->inPorts[port] = val;
@@ -1417,6 +1436,9 @@ uint8_t apu_cpuRead(Apu* apu, uint16_t adr) {
       { extern uint32_t g_apu_portstat[6]; g_apu_portstat[0]++; }
 #endif
       audio_trace_on_spc_port_read((uint8_t)(adr - 0xf4), v);
+#if SNESRECOMP_HLE_DRAFT
+      apu_draftRead(apu, (uint8_t)(adr - 0xf4));
+#endif
 #if defined(SNESRECOMP_TRACE) && SNESRECOMP_TRACE
       if (getenv("SNESRECOMP_SPC_PORT_TRACE")) {
         static unsigned long n;
@@ -1580,6 +1602,9 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
 #endif
 #ifdef N64_PHASE0
       { extern uint32_t g_apu_outport_changes; if (apu->outPorts[adr - 0xf4] != val) g_apu_outport_changes++; }
+#endif
+#if SNESRECOMP_HLE_DRAFT
+      g_apu_draft_answered = 1;
 #endif
       apu->outPorts[adr - 0xf4] = val;
       break;

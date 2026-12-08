@@ -150,3 +150,59 @@ of running time per frame. Super Mario World, SPC700 interpreter, host only:
   20,500 S-DSP writes differ, mostly pitch and volume written a tick apart.
 
 Not tried: the C driver, the N64, any other game, and what it sounds like.
+
+## The frame's order (owner direction, 2026-12-08)
+
+1. Blue runs the 65816's logic for the whole frame.
+2. The SPC700's logic for the whole frame.
+3. Green hands the frame's work to the RSP and Blue begins frame N+1.
+4. The RSP runs the S-DSP's work for frame N.
+5. The RSP runs the PPU's work for frame N.
+
+So the CPU is on N+1 while the RSP is on N and the RDP follows it. For 3 to
+5 the picture's memory (VRAM, OAM, CGRAM) needs two copies, swapped at the
+frame's end, so that frame N+1's writes do not reach what the RSP is
+drawing (owner's choice; the memory it costs is part of the deferred
+memory-budget work). Not started.
+
+Inside the game's run the SPC700 runs only when the game makes it:
+
+- the game reads a sound port with something written and not yet taken in:
+  the SPC700 runs until it writes one of its own ports (it has answered);
+- the game writes a port it has already written and the SPC700 has not
+  taken in: the SPC700 runs until it is polling again;
+- otherwise at the frame's end, for the frame's share (17,088 cycles) less
+  what the above already took.
+
+"Polling again": a port read repeated at the same place since the last
+write went in, a wait loop on a port, or an idle pass skipped.
+
+### Step 2 of that order on the N64 (done, 2026-12-08)
+
+`HLEDRAFT=1`: `RtlApuWrite`, `rtl_sync_apu_to_cpu_locked` and the frame
+boundary in `runner/src/common_rtl.c`; the signals in `runner/src/snes/
+apu.c` and `apu_native.inc`. The 65816's clock no longer moves the SPC700
+(`bridge_apu_flush` does nothing). The clock is still counted for the
+65816 itself and the beam: step 1 of the order is next.
+
+SMW in ares, no input, 75 s: both uploads complete, no hold ran out, title
+screen and attract demo look right. Frame alignment against the exact
+build: 396 of the 474 draft frames the exact log reaches are equal to an
+exact frame, in order (step 1 alone: 432 of 513); draft frame 473 is exact
+frame 551, the boot being 78 frames of clock shorter because the SPC700
+answers at once. The frames with no equal were not looked at.
+
+Three things found on the way:
+
+- A read must stop at the answer, not at "polling again". SMW waits for the
+  boot ROM's echo of the last block; run on, the driver starts and clears
+  the port, and the game waits for ever.
+- The engine can come to the port-read sync more than once for one read of
+  the game's, so an answer stands until the game writes, or has read it
+  four more times (`kDraftRereads`). That number is a guess that works for
+  SMW.
+- Translated SPC code reads ports with an inline load by default
+  (`SPCPORT=1`); the draft turns that off so the runtime sees the reads.
+
+Not validated: sound output (not listened to, not compared), any other
+game, input, the C driver, the console.

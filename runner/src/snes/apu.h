@@ -376,6 +376,19 @@ void apu_saveload(Apu *apu, SaveLoadInfo *sli);
 /* Immediate visibility is reserved for boot and synchronous protocol code
  * which advances the SPC itself. Caller holds RtlApuLock. */
 void apu_writePortNow(Apu* apu, uint8_t port, uint8_t val);
+#if SNESRECOMP_HLE_DRAFT
+/* The HLE draft: sound-port writes are delivered by order, not by time
+ * (docs/n64/HLE_DRAFT.md). g_apu_draft_unread: the ports the 65816 has
+ * written that the SPC700 has not been seen to take in. It has taken them
+ * in when it is polling again: a port read repeated at the same place since
+ * the last write went in, a wait loop on a port, or an idle pass skipped. */
+extern uint8_t g_apu_draft_unread;
+extern uint8_t g_apu_draft_answered;   /* the SPC700 wrote one of its ports (set there, cleared by the reader) */
+extern uint32_t g_apu_draft_site;      /* translated code's read: where from (0: the SPC's pc says) */
+void apu_draftWritten(uint8_t port);   /* the 65816 wrote a port */
+void apu_draftRead(Apu* apu, uint8_t port);
+static inline void apu_draftRest(void) { g_apu_draft_unread = 0; }
+#endif
 /* Map a monotonic guest APU-cycle timestamp onto the live SPC timeline and
  * enqueue the write. False means the caller must advance the APU and retry. */
 bool apu_schedulePortWrite(Apu* apu, uint8_t port, uint8_t val,

@@ -2032,11 +2032,50 @@ void rtl_accumulate_apu_catchup(void) {
 uint64_t apuw_prof_calls = 0;
 double apuw_prof_ms = 0.0;
 #endif
+#if SNESRECOMP_HLE_DRAFT
+/* The HLE draft: the SPC700 runs when the game speaks to it or asks it
+ * something, and for a frame's share at each frame's end; the 65816's clock
+ * says nothing to it (docs/n64/HLE_DRAFT.md).
+ * [0] writes held for the SPC700 to take the last one in, [1] the SPC
+ * cycles that took, [2] holds that ran out, [3] reads that found something
+ * written and not taken in, [4] cycles for those, [5] other reads, [6]
+ * cycles run at frame ends, [7] frames the SPC700 was already past. */
+uint32_t g_hle_draft_sound[8];
+enum { kDraftHoldMax = 200000, kDraftSlice = 64, kDraftReadSlice = 16, kDraftPoll = 128, kDraftRereads = 4 };
+static uint8_t s_draft_reads;
+static uint64_t s_draft_sound_target;
+static uint32_t rtl_draft_settle_locked(void) {
+  const uint64_t from = g_snes->apu->portClock;
+  while (g_apu_draft_unread && g_snes->apu->portClock - from < kDraftHoldMax)
+    apu_runCycles(g_snes->apu, kDraftSlice);
+  if (g_apu_draft_unread) { g_hle_draft_sound[2]++; g_apu_draft_unread = 0; }
+  return (uint32_t)(g_snes->apu->portClock - from);
+}
+#endif
 void RtlApuWrite(uint16 adr, uint8 val) {
   if (s_guest_scope_active) return;
   assert(adr >= 0x2140 && adr <= 0x217f);
   if (rtl_apu_port_observers_filter(adr, val)) return;
   uint8_t port = (uint8_t)(adr & 3);
+#if SNESRECOMP_HLE_DRAFT
+  RtlApuLock();
+  audio_trace_on_cpu_port_write(port, val);
+  /* A port already written and not yet taken in: the SPC700 first. */
+  if (g_apu_draft_unread >> port & 1) {
+    g_hle_draft_sound[0]++;
+    g_hle_draft_sound[1] += rtl_draft_settle_locked();
+  }
+  apu_writePortNow(g_snes->apu, port, val);
+  apu_draftWritten(port);
+  g_apu_draft_answered = 0; s_draft_reads = 0;
+#ifdef SNESRECOMP_APU_PORT_TRACE
+  /* (as apu_schedulePortWrite's line: the SPC cycle the write went in at) */
+  { extern void n64_platform_log(const char *fmt, ...);
+    n64_platform_log("PW %lx %x %x\n", (unsigned long)g_snes->apu->portClock, port, val); }
+#endif
+  RtlApuUnlock();
+  return;
+#endif
 #ifdef SNESRECOMP_INTERP_PROFILE
   { extern uint64_t apuw_prof_calls; extern double apuw_prof_ms;
     clock_t _t0 = clock();
@@ -2099,6 +2138,12 @@ static bool rtl_run_apu_to_guest_cycle_locked(uint64_t target) {
  * more than the ports' values: a port observer is registered, or there is
  * no guest time to catch up to. */
 int rtl_apu_ports_peek(uint8_t out[4]) {
+#if SNESRECOMP_HLE_DRAFT
+  /* Never: in the draft a read runs the SPC700 until it answers, so a look
+   * that is not the game's read would use up the answer. Port polls are
+   * stepped, each a read. */
+  (void)out; return 0;
+#endif
   if (s_apu_port_observer_count || !g_snes || !g_snes->apu || !g_apu_frame_time_valid ||
       !g_snes->apu->portTimeValid)
     return 0;
@@ -2110,6 +2155,32 @@ int rtl_apu_ports_peek(uint8_t out[4]) {
 }
 
 void rtl_sync_apu_to_cpu_locked(void) {
+#if SNESRECOMP_HLE_DRAFT
+  /* The game is about to read a port. With something written and not taken
+   * in, the SPC700 runs until it is polling again; with nothing, a little,
+   * so that a loop waiting on the SPC700's own progress ends. */
+  if (g_apu_draft_unread) {
+    /* Until it answers, not until it is polling again: the answer the game
+     * waits for may not last (the boot ROM's echo of a block's end is gone
+     * once the driver it starts sets up its ports). Not what the game
+     * wanted: it reads again and this goes on. */
+    /* An answer the game has not replied to stands: the engine may come
+     * here more than once for one read of the game's (a block left at the
+     * access and stepped again, a poll looked at before it is replayed).
+     * Only a game that keeps reading it is waiting for the next one. */
+    if (g_apu_draft_answered && s_draft_reads < kDraftRereads) { s_draft_reads++; return; }
+    const uint64_t from = g_snes->apu->portClock;
+    g_apu_draft_answered = 0; s_draft_reads = 0;
+    while (g_apu_draft_unread && !g_apu_draft_answered && g_snes->apu->portClock - from < kDraftHoldMax)
+      apu_runCycles(g_snes->apu, kDraftReadSlice);
+    g_hle_draft_sound[3]++;
+    g_hle_draft_sound[4] += (uint32_t)(g_snes->apu->portClock - from);
+  } else {
+    g_hle_draft_sound[5]++;
+    apu_runCycles(g_snes->apu, kDraftPoll);
+  }
+  return;
+#endif
 #ifdef SNESRECOMP_INTERP_PROFILE
   { extern uint64_t apus_prof_calls; extern double apus_prof_ms;
     clock_t _t0 = clock();
@@ -2327,6 +2398,25 @@ static void rtl_sync_apu_frame_boundary(void) {
     _t0 = snesrecomp_host_now_ns();
   }
   RtlApuLock();
+#if SNESRECOMP_HLE_DRAFT
+  /* The frame's share of sound time, less what the game's own talking to
+   * the SPC700 already took. (Owner note: by real time later.) */
+  s_draft_sound_target += RTL_APU_CYCLES_PER_FRAME;
+  if (g_snes->apu->portClock >= s_draft_sound_target) {
+    s_draft_sound_target = g_snes->apu->portClock;
+    g_hle_draft_sound[7]++;
+  } else {
+    const uint32_t n = (uint32_t)(s_draft_sound_target - g_snes->apu->portClock);
+    g_hle_draft_sound[6] += n;
+    apu_runCycles(g_snes->apu, n);
+  }
+  if (!(snes_frame_counter % 300u))
+    fprintf(stderr, "[hle-draft] sound: %u writes held (%u cycles, %u ran out), %u reads settled (%u cycles), %u other reads, %u cycles at frame ends, %u frames already past\n",
+            (unsigned)g_hle_draft_sound[0], (unsigned)g_hle_draft_sound[1], (unsigned)g_hle_draft_sound[2], (unsigned)g_hle_draft_sound[3],
+            (unsigned)g_hle_draft_sound[4], (unsigned)g_hle_draft_sound[5], (unsigned)g_hle_draft_sound[6], (unsigned)g_hle_draft_sound[7]);
+  RtlApuUnlock();
+  return;
+#endif
   audio_trace_set_producer(AUDIO_TRACE_PRODUCER_CPU);
   uint64_t before = g_snes->apu->portClock;
   /* RtlRunFrame has already incremented snes_frame_counter. This is the exact
