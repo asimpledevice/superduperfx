@@ -82,7 +82,7 @@ or stores looks worse in stock ares than it is.
 
 ## Not settled
 
-None of this has been run on a console. The table's last column is the test
+When this was written nothing had been run on a console (see the console run below). The table's last column is the test
 suite's claim, not a measurement made here. Running `looptime` from the
 EverDrive settles it: 8 loads reading 8 means the suite is right, 16 means
 ares is. Until then the default stays stock ares, the more pessimistic clock.
@@ -91,3 +91,38 @@ Also not modelled by either: the cost of instruction-cache misses and of
 data-cache misses was not compared here beyond the suite's own result (a
 data-cache miss: 43 against 41 expected in the recompiler, 41 against about
 43 in the interpreter; close either way).
+
+## First console run (owner's EverDrive, 2026-12-08)
+
+The first version of `looptime`, read from a photo of a CRT. Overhead of 3
+removed:
+
+| loop body | console | stock ares | hit cycle removed |
+|---|---|---|---|
+| 8 adds | 8 | 8 | 8 |
+| divu, mflo | 38 | 38 | 38 |
+| multu | 5 | 5 | 5 |
+| 8 loads back to back | 15 | 16 | 8 |
+| 8 stores back to back | 15 | 16 | 8 |
+| 4 × (lw, add using it) | 12 | 12 | 8 |
+| 4 × (lw, nop, add using it) | 12 | 16 | 12 |
+
+The back-to-back lines were read as 18.06 on a screen where 0 and 8 look
+alike; 10.06 is the other reading and is impossible for a loop of eleven
+instructions.
+
+Neither clock matches. A rule that fits these lines (an inference from four
+numbers, not yet tested): a cached load or store takes one cycle; one more if
+the instruction before it also accessed the data cache; one more if the next
+instruction uses a loaded value. The test suite's "a warm load is one cycle"
+holds only for a load standing alone.
+
+Stock ares is right or one cycle in sixteen high for dense memory code and
+a third high where accesses are spaced out. The switched build is right for
+spaced-out accesses and far too low for dense ones. Stock ares stays the
+default clock; it errs on the slow side.
+
+`looptime` now separates the cases (spaced loads, spaced stores, load then
+store, pairs of loads) and prints a bar of marks beside each number. When its
+console readings are in, the rule can be put into ares in place of the flat
+hit cycle, and the whole-title times measured again.
