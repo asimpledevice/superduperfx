@@ -226,6 +226,7 @@ void   interp_bridge_rb_state_load(const void *in);
  * should deliver NMI/IRQ before resuming at interp_bridge_lle_resume_pc().
  * Sticky until read (then cleared). */
 int interp_bridge_lle_took_wai(void);
+extern int g_interp_bridge_parked;   /* see interp_bridge.c */
 
 /* True if the most recent auto-quiescent yield was a read-only spin (stable
  * CPU/memory state, no WAI) — e.g. a game polling $4210 for the NMI flag.

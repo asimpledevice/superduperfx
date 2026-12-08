@@ -1434,6 +1434,9 @@ void interp_bridge_rb_state_load(const void *in) {
            sizeof(s_bridge_dynamic_values));
 }
 
+/* Set when a run ends in a stable wait replayed to the deadline (the game
+ * has parked on its wait for an interrupt); the caller clears it. */
+int g_interp_bridge_parked;
 int interp_bridge_lle_took_wai(void) {
     const int v = s_lle_wai_yield;
     s_lle_wai_yield = 0;
@@ -2840,6 +2843,8 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
 #endif
     if (capped)
         return BRIDGE_COLD_STEP_CAP;
+    /* (The HLE draft's frame driver: the game is waiting, not out of time.) */
+    if (site == INTERP_RESUME_SITE_DEADLINE && !port_lap) g_interp_bridge_parked = 1;
     lle_resume_set(at->pc, site, BINP_R(sp));
     sync_interp_to_cpu(in, cpu);
     bridge_apu_flush(cpu);

@@ -24,6 +24,9 @@ static uint32_t s_resume_pc;
 static SnesGenericBootPolicy s_boot;
 static RtlGameInfo s_game_info;
 static char s_title[64] = "variant";
+#if SNESRECOMP_HLE_DRAFT
+uint32_t g_hle_draft_stats[4];   /* frames; extra frames of clock; frames that never parked; frames that ran past */
+#endif
 
 void snes_generic_frame_driver_set_boot_policy(const SnesGenericBootPolicy *policy) {
     if (policy) s_boot = *policy;
@@ -99,8 +102,28 @@ void snes_generic_frame_driver_run_frame(void) {
      * the frame's clock runs out. The guest typically parks several times per
      * frame -- on HVBJOY, on a DMA-complete flag, on its own state machine --
      * and each park needs either an interrupt or simply more time. */
+#if SNESRECOMP_HLE_DRAFT
+    /* The HLE draft: a frame is a step of the game's logic. The run goes on
+     * until the game parks on its wait, however much of the SNES's clock
+     * that takes; a frame's worth of clock running out only moves the
+     * deadline on (on the SNES the game would have lagged a frame here). */
+    uint64_t frame_end_d = frame_end;
+    int extended = 0;
+    g_interp_bridge_parked = 0;
+    #define frame_end frame_end_d
+#endif
     for (slice = 0; slice < GFD_MAX_SLICES_PER_FRAME; slice++) {
+#if SNESRECOMP_HLE_DRAFT
+        if (g_master_cycles >= frame_end) {
+            /* (With NMI off -- boot, loading -- the game is not waiting for
+             * a vblank and a frame stays a frame of clock.) */
+            if (g_interp_bridge_parked || !g_snes->nmiEnabled || extended >= 8) break;
+            frame_end += GFD_MASTER_CYCLES_PER_FRAME; extended++;
+        }
+        g_interp_bridge_parked = 0;
+#else
         if (g_master_cycles >= frame_end) break;
+#endif
         interp_bridge_set_master_deadline(frame_end);
         interp_bridge_run_until_quiescent(&g_cpu, s_resume_pc);
         interp_bridge_set_master_deadline(0);
@@ -118,6 +141,16 @@ void snes_generic_frame_driver_run_frame(void) {
          * waiting for the next vblank. Nothing more happens this frame. */
         if (interp_bridge_lle_took_wai()) break;
     }
+#if SNESRECOMP_HLE_DRAFT
+    #undef frame_end
+    g_hle_draft_stats[0]++;
+    g_hle_draft_stats[1] += (uint32_t)extended;
+    if (extended >= 8) g_hle_draft_stats[2]++;
+    if (!(g_hle_draft_stats[0] % 300u))
+        fprintf(stderr, "[hle-draft] %u frames: %u ran past a frame of SNES clock (%u more frames of it in all), %u never parked\n",
+                (unsigned)g_hle_draft_stats[0], (unsigned)g_hle_draft_stats[3], (unsigned)g_hle_draft_stats[1], (unsigned)g_hle_draft_stats[2]);
+    if (extended) g_hle_draft_stats[3]++;
+#endif
 }
 
 void snes_generic_frame_driver_draw_ppu_frame(void) {

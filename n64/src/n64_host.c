@@ -1196,20 +1196,21 @@ static int host_main(void) {
 #endif
 #ifdef N64_STATE_PAGES_FROM
       /* Localise a difference between two builds: for each frame in the
-       * window, a 16-bit hash of every 256-byte WRAM page (64 per line) and
+       * window, a 16-bit hash of every 256-byte WRAM page (32 per line: the
+       * log cuts a longer line) and
        * the registers. -DN64_STATE_PAGES_FROM=a -DN64_STATE_PAGES_TO=b. */
       if (frame >= N64_STATE_PAGES_FROM && frame <= N64_STATE_PAGES_TO) {
         static const char hex[] = "0123456789abcdef";
-        char line[64 * 4 + 1];
-        for (int row = 0; row < 8; ++row) {
-          for (int pg = 0; pg < 64; ++pg) {
+        char line[32 * 4 + 1];
+        for (int row = 0; row < 16; ++row) {
+          for (int pg = 0; pg < 32; ++pg) {
             uint32_t ph = 2166136261u;
-            const uint8_t *p = g_snes->ram + (row * 64 + pg) * 256;
+            const uint8_t *p = g_snes->ram + (row * 32 + pg) * 256;
             for (int i = 0; i < 256; ++i) ph = (ph ^ p[i]) * 16777619u;
             ph ^= ph >> 16;
             for (int k = 0; k < 4; ++k) line[pg * 4 + k] = hex[(ph >> (12 - 4 * k)) & 15];
           }
-          line[64 * 4] = 0;
+          line[32 * 4] = 0;
           n64_platform_log("[pages] %lu %d %s\n", (unsigned long)frame, row, line);
         }
         n64_platform_log("[regs] %lu a %04x x %04x y %04x s %04x d %04x db %02x p %02x master %llu\n",
