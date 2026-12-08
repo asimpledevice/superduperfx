@@ -130,3 +130,23 @@ reads them) can go. The code of this trial was reverted; step 1 stands.
 The console. Any game but SMW. Input (every run so far is the attract
 sequence). The picture has not been compared with the exact build's.
 Sound was not compared (it is expected to differ once frames differ).
+
+## Sound messages by order, not by time (host trial)
+
+`tools/n64/spc_hle/harness.c --ordered N [--frame C]` replays a port trace
+with its times ignored. A write goes in at once, unless that port was already
+written: then the SPC700 first runs until it is polling again (a port read
+repeated at the same place). With `--frame C` the SPC700 also gets C cycles
+of running time per frame. Super Mario World, SPC700 interpreter, host only:
+
+- The trace of the build that hung (step 2) now boots: all 11,988 boot-ROM
+  replies equal the exact run's and the driver starts.
+- "Hold until the port is read once" is not enough: the boot ROM reads port 0
+  three times before acting on a block's end. This hung the same way.
+- A 95,306-write play trace with `--frame 17066`: both uploads complete, no
+  hold ran out, 46,229 writes were held for 2.16 M SPC cycles in all (47 per
+  write). Notes started: 1,761 against 1,741 by time (the ordered run ran 1%
+  longer); instruments chosen equal but for 2 of 47 writes; 3,815 of about
+  20,500 S-DSP writes differ, mostly pitch and volume written a tick apart.
+
+Not tried: the C driver, the N64, any other game, and what it sounds like.
