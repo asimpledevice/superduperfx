@@ -243,6 +243,12 @@ it.
 
 ### The switch: ARES_CONSOLE_TIMING=1
 
+Owner decision 2026-12-08: this is the default in `n64/profile/ares_run.sh`.
+`ARES_STOCK_TIMING=1` gives ares's own clock; each run records which clock it
+used in `timing.txt`, and the script warns when the ares binary lacks the
+patch. Figures recorded before this date are on the stock clock unless they
+say otherwise.
+
 `n64/profile/ares-console-timing.patch` (apply to the ares checkout, rebuild;
 without the variable set ares behaves as before) puts the CPU rules above
 into the interpreter and the recompiler: no flat cycle on a cache hit, the
