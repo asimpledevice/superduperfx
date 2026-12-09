@@ -22,6 +22,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifndef SNESRECOMP_HLE_DRAFT
+#define SNESRECOMP_HLE_DRAFT 0
+#endif
+
 /* The PPU register block (the head of struct Ppu). */
 typedef struct N64PpuRegs {
 #define SNESRECOMP_PPU_REGISTER(type, name, array) type name array;
@@ -39,7 +43,7 @@ enum {
 typedef struct N64PpuBand {
   uint8_t y0, y1;
   uint8_t cgram;                 /* index into N64PpuDesc.cgram */
-  uint8_t pad_;
+  uint8_t mosaic_start;          /* the closed frame: Ppu.mosaicStartLine on these lines; else 0 */
   N64PpuRegs regs;
 } N64PpuBand;
 
@@ -61,8 +65,24 @@ typedef struct N64PpuDesc {
   const uint16_t *oam;
   const uint8_t *high_oam;
   uint32_t flags;
+#if SNESRECOMP_HLE_DRAFT
+  /* The closed frame (docs/n64/HLE_DRAFT.md): the description is made at
+   * the hand-over and is all that drawing reads, so it holds the sprite
+   * table itself (oam and high_oam point here) and the RDRAM address of
+   * the frame's VRAM copy. Offsets for RSP code: n64_ppu_desc_layout.h. */
+  uint32_t vram_phys;
+  uint16_t oam_copy[256];
+  uint8_t high_oam_copy[32];
+#endif
 } N64PpuDesc;
 
+#if SNESRECOMP_HLE_DRAFT
+/* Two descriptions alternate: the one a hand-over writes is never the one
+ * being drawn. n64_ppu_desc_take makes the latest the one to draw (and what
+ * n64_ppu_desc returns); n64_ppu_desc_set_vram names its VRAM copy. */
+const N64PpuDesc *n64_ppu_desc_take(void);
+void n64_ppu_desc_set_vram(const uint16_t *vram, uint32_t phys);
+#endif
 /* The last frame's description (n64_ppu_desc.c). */
 const N64PpuDesc *n64_ppu_desc(void);
 int n64_ppu_desc_bands(void);

@@ -3739,20 +3739,15 @@ void ppu_rasterRenderEnd(Ppu *ppu) {
 #endif
 #if SNESRECOMP_HLE_DRAFT
 /* The closed frame (docs/n64/HLE_DRAFT.md, "The hand-over"). What drawing a
- * field needs, taken out of the live PPU when the game's frame ends, so
- * that the game can go on to its next frame while this one is drawn:
- *   - the PPU's registers and port state as the field starts,
- *   - sprite and colour memory at that moment,
- *   - every register write that follows, in order, with the line it comes
- *     before: the journal's and HDMA's alike (the tap in ppu_write_raw).
- * VRAM is the host's to copy (it is large and the host tracks what changed).
- * The host walks the field once on the live PPU (ppu_rasterRenderBegin,
- * ppu_closeBegin, then journal and HDMA line by line with ppu_closeSlot
- * between, ppu_closeEnd, ppu_rasterRenderEnd): that leaves the live PPU as
- * drawing used to leave it. Drawing then goes ppu_closedDrawBegin,
- * ppu_closedApply before each line, ppu_closedDrawEnd, and reads nothing
- * the game can change meanwhile. */
-#define PPU_CLOSED_MAX 6144
+ * field needs is taken out of the live PPU when the game's frame ends, so
+ * that the game can go on to its next frame while this one is drawn. Here:
+ * the PPU's registers and port state, sprite and colour memory and the
+ * write counters as the field starts (ppu_closeBegin, called once
+ * ppu_rasterRenderBegin has put the field's registers in place). The host
+ * then walks the field on the live PPU, journal and HDMA line by line, and
+ * keeps each line's registers itself (bands: n64_ppu_desc.c) and its copy
+ * of VRAM. Drawing goes ppu_closedDrawBegin, ppu_closedBand where a band
+ * starts, ppu_closedDrawEnd, and reads nothing the game can change. */
 #define PPU_CLOSED_HEAD offsetof(Ppu, extraLeftCur)
 typedef struct {
   uint8_t head[PPU_CLOSED_HEAD];
@@ -3761,14 +3756,9 @@ typedef struct {
   uint8_t highOam[0x20];
   uint32_t vramWriteCount, oamWriteCount, cgramWriteCount;
 } PpuPictureState;
-static struct {
-  PpuPictureState at_start;
-  int count, valid;
-  uint8_t slot[PPU_CLOSED_MAX], reg[PPU_CLOSED_MAX], val[PPU_CLOSED_MAX];
-} s_closed;
+static PpuPictureState s_closed_start;  /* the field's start */
 static PpuPictureState s_closed_live;   /* the live PPU, set aside while a closed frame is drawn */
-static int s_close_tap, s_close_slot, s_closed_next, s_closed_drawing;
-uint32_t g_ppu_closed_stats[3];         /* frames closed, writes carried, writes dropped (list full) */
+static int s_closed_valid, s_closed_drawing, s_closed_cgram;
 
 static void closed_take(PpuPictureState *st, const Ppu *ppu) {
   memcpy(st->head, ppu, PPU_CLOSED_HEAD);
@@ -3791,55 +3781,40 @@ static void closed_put(Ppu *ppu, const PpuPictureState *st) {
 }
 
 void ppu_closeBegin(Ppu *ppu) {
-  closed_take(&s_closed.at_start, ppu);
-  s_closed.count = 0;
-  s_closed.valid = 1;
-  s_close_slot = 0;
-  s_close_tap = 1;
-  g_ppu_closed_stats[0]++;
-}
-void ppu_closeSlot(int slot) { s_close_slot = slot; }
-void ppu_closeEnd(void) { s_close_tap = 0; }
-int ppu_closedValid(void) { return s_closed.valid; }
-uint32_t ppu_closedVramCount(void) { return s_closed.at_start.vramWriteCount; }
-
-static inline void closed_tap(uint8_t adr, uint8_t val) {
-  if (s_closed.count >= PPU_CLOSED_MAX) { g_ppu_closed_stats[2]++; return; }
-  s_closed.slot[s_closed.count] = (uint8_t)s_close_slot;
-  s_closed.reg[s_closed.count] = adr;
-  s_closed.val[s_closed.count] = val;
-  s_closed.count++;
-  g_ppu_closed_stats[1]++;
+  closed_take(&s_closed_start, ppu);
+  s_closed_valid = 1;
 }
 
 void ppu_closedDrawBegin(Ppu *ppu) {
-  if (!s_closed.valid || s_closed_drawing) return;
+  if (!s_closed_valid || s_closed_drawing) return;
   closed_take(&s_closed_live, ppu);
 #ifndef PPU_CLOSED_BREAK_OAM   /* (planted error for the check: this frame drawn with the live sprite table) */
-  closed_put(ppu, &s_closed.at_start);
+  closed_put(ppu, &s_closed_start);
 #else
-  { PpuPictureState t = s_closed.at_start;
+  { PpuPictureState t = s_closed_start;
     memcpy(t.oam, s_closed_live.oam, sizeof t.oam); memcpy(t.highOam, s_closed_live.highOam, sizeof t.highOam);
     closed_put(ppu, &t); }
 #endif
-  s_closed_next = 0;
+  s_closed_cgram = 0;
   s_closed_drawing = 1;
 }
 
-/* The writes that come before `line` is drawn (1 to 224). */
-void ppu_closedApply(Ppu *ppu, int line) {
+/* A band starts: its registers (the register block, nregs bytes), its
+ * colour memory (version cgram_version of the frame; version 0 is the
+ * field's start) and the mosaic's start line. The colour write counter
+ * moves with each new version, as it did when HDMA wrote it: what caches
+ * on it sees a new count for new contents, and no count twice. */
+void ppu_closedBand(Ppu *ppu, const void *regs, size_t nregs, const uint16_t *cgram,
+                    int cgram_version, uint8_t mosaic_start) {
   if (!s_closed_drawing) return;
-  const uint8_t saved_src = g_ppu_wlog_src;
-  g_ppu_wlog_src = kPpuWlogReplay;
-  while (s_closed_next < s_closed.count && s_closed.slot[s_closed_next] < line) {
-    const uint8_t reg = s_closed.reg[s_closed_next];
-    /* (VRAM data: the walk stored it in the live VRAM, which the host
-     * copied after; here it would land in the game's next frame.) */
-    if (reg != 0x18 && reg != 0x19)
-      ppu_write(ppu, reg, s_closed.val[s_closed_next]);
-    s_closed_next++;
+  memcpy(ppu, regs, nregs);
+  ppu->mosaicStartLine = mosaic_start;
+  if (cgram_version != s_closed_cgram) {
+    memcpy(ppu->cgram, cgram, sizeof ppu->cgram);
+    ppu->cgramWriteCount++;
+    s_closed_cgram = cgram_version;
   }
-  g_ppu_wlog_src = saved_src;
+  ppu_regs_replaced();
 }
 
 void ppu_closedDrawEnd(Ppu *ppu) {
@@ -4134,9 +4109,6 @@ void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
    * what makes that true. */
   if (ppu == raster_machine_ppu())
     ppu_rasterRecord((uint16_t)(0x2100u | adr), g_snes->vPos, val);
-#if SNESRECOMP_HLE_DRAFT
-  if (s_close_tap && ppu == raster_machine_ppu()) closed_tap(adr, val);
-#endif
 //  if (adr != 24 && adr != 25)
 //    printf("ppu_write(%d, %d)\n", adr, val);
   switch(adr) {

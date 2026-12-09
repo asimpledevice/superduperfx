@@ -15,12 +15,32 @@ _Static_assert(offsetof(N64PpuRegs, cgwsel) == offsetof(Ppu, cgwsel),
 _Static_assert(sizeof(N64PpuRegs) <= offsetof(Ppu, vramPointer),
                "N64PpuRegs must be the PPU's register block");
 
+#if SNESRECOMP_HLE_DRAFT
+#include "n64_ppu_desc_layout.h"
+_Static_assert(offsetof(N64PpuDesc, nbands) == PPD_NBANDS && offsetof(N64PpuDesc, band) == PPD_BAND &&
+               offsetof(N64PpuDesc, ncgram) == PPD_NCGRAM && offsetof(N64PpuDesc, cgram) == PPD_CGRAM &&
+               offsetof(N64PpuDesc, flags) == PPD_FLAGS && offsetof(N64PpuDesc, vram_phys) == PPD_VRAM_PHYS &&
+               offsetof(N64PpuDesc, oam_copy) == PPD_OAM && offsetof(N64PpuDesc, high_oam_copy) == PPD_HIGH_OAM,
+               "n64_ppu_desc_layout.h must match N64PpuDesc");
+_Static_assert(sizeof(N64PpuBand) == PPB_SIZE && offsetof(N64PpuBand, regs) == PPB_REGS &&
+               offsetof(N64PpuBand, mosaic_start) == PPB_MOSAIC_START && sizeof(N64PpuRegs) == 64,
+               "n64_ppu_desc_layout.h must match N64PpuBand");
+/* Two, alternating: a hand-over never writes the one being drawn. */
+static N64PpuDesc s_descs[2] __attribute__((aligned(16)));
+static N64PpuDesc *s_w = &s_descs[0];
+static const N64PpuDesc *s_r = &s_descs[0];
+#define s_desc (*s_w)
+const N64PpuDesc *n64_ppu_desc(void) { return s_r; }
+int n64_ppu_desc_bands(void) { return s_r->nbands; }
+const N64PpuDesc *n64_ppu_desc_take(void) { return s_r = s_w; }
+void n64_ppu_desc_set_vram(const uint16_t *vram, uint32_t phys) { s_w->vram = vram; s_w->vram_phys = phys; }
+#else
 static N64PpuDesc s_desc;
-static uint32_t s_vram_count, s_oam_count, s_cgram_count;
-static bool s_open;
-
 const N64PpuDesc *n64_ppu_desc(void) { return &s_desc; }
 int n64_ppu_desc_bands(void) { return s_desc.nbands; }
+#endif
+static uint32_t s_vram_count, s_oam_count, s_cgram_count;
+static bool s_open;
 
 static void new_cgram(const Ppu *ppu) {
   s_cgram_count = ppu->cgramWriteCount;
@@ -37,12 +57,22 @@ static void check_end(const Ppu *ppu);
 #endif
 
 void n64_ppu_desc_begin(const Ppu *ppu) {
+#if SNESRECOMP_HLE_DRAFT
+  s_w = &s_descs[s_w == &s_descs[0]];
+#endif
   s_desc.nbands = 0;
   s_desc.ncgram = 0;
   s_desc.flags = 0;
   s_desc.vram = PpuRenderVram(ppu);
+#if SNESRECOMP_HLE_DRAFT
+  memcpy(s_desc.oam_copy, ppu->oam, sizeof s_desc.oam_copy);
+  memcpy(s_desc.high_oam_copy, ppu->highOam, sizeof s_desc.high_oam_copy);
+  s_desc.oam = s_desc.oam_copy;
+  s_desc.high_oam = s_desc.high_oam_copy;
+#else
   s_desc.oam = ppu->oam;
   s_desc.high_oam = ppu->highOam;
+#endif
   s_vram_count = ppu->vramWriteCount;
   s_oam_count = ppu->oamWriteCount;
   new_cgram(ppu);
@@ -81,7 +111,11 @@ bool n64_ppu_desc_line(const Ppu *ppu, int line) {
   const uint8_t cg = (uint8_t)(s_desc.ncgram - 1);
   if (s_desc.nbands) {
     N64PpuBand *b = &s_desc.band[s_desc.nbands - 1];
-    if (b->y1 == line - 1 && b->cgram == cg && n64_mem_eq(&b->regs, ppu, sizeof b->regs)) {
+    if (b->y1 == line - 1 && b->cgram == cg &&
+#if SNESRECOMP_HLE_DRAFT
+        b->mosaic_start == ppu->mosaicStartLine &&
+#endif
+        n64_mem_eq(&b->regs, ppu, sizeof b->regs)) {
       b->y1 = (uint8_t)line;
       return true;
     }
@@ -90,7 +124,7 @@ bool n64_ppu_desc_line(const Ppu *ppu, int line) {
   N64PpuBand *b = &s_desc.band[s_desc.nbands++];
   b->y0 = b->y1 = (uint8_t)line;
   b->cgram = cg;
-  b->pad_ = 0;
+  b->mosaic_start = SNESRECOMP_HLE_DRAFT ? ppu->mosaicStartLine : 0;
   memcpy(&b->regs, ppu, sizeof b->regs);
   return false;
 }

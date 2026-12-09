@@ -635,12 +635,9 @@ void ppu_rasterApplyLine(Ppu *ppu, int line);
 /* The closed frame (the HLE draft; see ppu.c): a field's picture state taken
  * out of the live PPU, and drawing from it. */
 void ppu_closeBegin(Ppu *ppu);
-void ppu_closeSlot(int slot);
-void ppu_closeEnd(void);
-int ppu_closedValid(void);
-uint32_t ppu_closedVramCount(void);
 void ppu_closedDrawBegin(Ppu *ppu);
-void ppu_closedApply(Ppu *ppu, int line);
+void ppu_closedBand(Ppu *ppu, const void *regs, size_t nregs, const uint16_t *cgram,
+                    int cgram_version, uint8_t mosaic_start);
 void ppu_closedDrawEnd(Ppu *ppu);
 /* Called by the beam walk when it reaches V=225. */
 void ppu_rasterFieldBoundary(void);

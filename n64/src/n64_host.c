@@ -86,10 +86,15 @@ void n64_ppu_desc_end(const struct Ppu *ppu);
 #ifdef N64_PPUSTAGE_PROF
 static inline uint32_t ps_count(void) { uint32_t v; __asm__ volatile("mfc0 %0, $9" : "=r"(v)); return v; }
 #endif
+#if SNESRECOMP_HLE_DRAFT && !N64PPU_DESC && !defined(N64_CLOSED_FRAME)
+#define N64_CLOSED_FRAME 0   /* (the closed frame is the description: builds without one draw live) */
+#endif
 #ifndef N64_CLOSED_FRAME
 #define N64_CLOSED_FRAME SNESRECOMP_HLE_DRAFT   /* 0: the draft draws from the live PPU, as the exact build does */
 #endif
+uint32_t g_close_us;   /* the hand-over's time, summed over the frames of a [timing] line */
 #if N64_CLOSED_FRAME
+#include "n64_ppu_desc.h"
 /* The hand-over (docs/n64/HLE_DRAFT.md): the game's frame has ended. Walk
  * the field once on the live PPU, journal and HDMA line by line, as drawing
  * used to, with every register write noted under its line; copy the VRAM
@@ -100,6 +105,7 @@ static void close_frame(void) {
   snes_set_hdma_beam_enabled(g_snes, false);
   ppu_rasterRenderBegin(g_ppu);
   ppu_closeBegin(g_ppu);
+  n64_ppu_desc_begin(g_ppu);
   dma_initHdma(g_snes->dma);
   dma_doHdma(g_snes->dma);
   for (int line = 1; line <= 224; line++) {
@@ -107,18 +113,21 @@ static void close_frame(void) {
     ppu_rasterApplyLine(g_ppu, line - 1);
     if (ppu_rasterTakeHdmaen(&hdmaen))
       dma_startDma(g_snes->dma, hdmaen, true);
-    ppu_closeSlot(line);   /* (what follows comes after this line is drawn) */
+    n64_ppu_desc_line(g_ppu, line);   /* this line's registers: a band goes on or begins */
     dma_doHdma(g_snes->dma);
   }
-  ppu_closeEnd();
+  n64_ppu_desc_end(g_ppu);
   ppu_rasterRenderEnd(g_ppu);
   s_closed_vram = n64_ppu_build_close_vram(g_ppu);
+  n64_ppu_desc_set_vram(s_closed_vram, (uint32_t)((uintptr_t)s_closed_vram & 0x1fffffffu));
 }
 #endif
 static void draw_frame_rdp(bool software_every_line) {
 #if N64_CLOSED_FRAME
   ppu_closedDrawBegin(g_ppu);
   g_ppu->renderVram = s_closed_vram;
+  const N64PpuDesc *const cd = n64_ppu_desc_take();
+  int cb = 0;
 #else
   snes_set_hdma_beam_enabled(g_snes, false);
   ppu_rasterRenderBegin(g_ppu);
@@ -131,7 +140,9 @@ static void draw_frame_rdp(bool software_every_line) {
     g_n64ppu_desc_live_pixels = software_every_line ? g_ppu->renderBuffer : NULL;
     g_n64ppu_desc_live_pitch = g_ppu->renderPitch; }
 #endif
+#if !N64_CLOSED_FRAME
   n64_ppu_desc_begin(g_ppu);
+#endif
 #ifdef N64_PPUSTAGE_PROF   /* where the stage's time goes, a part: us a frame, logged every 60 frames */
 #define PS_T() ps_count()
 #define PS_ADD(i, t0) (s_ps[i] += ps_count() - (t0))
@@ -146,14 +157,21 @@ static void draw_frame_rdp(bool software_every_line) {
     uint32_t pt = PS_T();
 #if N64_CLOSED_FRAME
     (void)hdmaen;
-    ppu_closedApply(g_ppu, line);
+    bool same = true;
+    if (cb < cd->nbands && cd->band[cb].y0 == line) {
+      const N64PpuBand *const b = &cd->band[cb++];
+      ppu_closedBand(g_ppu, &b->regs, sizeof b->regs, cd->cgram[b->cgram], b->cgram, b->mosaic_start);
+      same = false;
+    }
 #else
     ppu_rasterApplyLine(g_ppu, line - 1);
     if (ppu_rasterTakeHdmaen(&hdmaen))
       dma_startDma(g_snes->dma, hdmaen, true);
 #endif
     PS_ADD(0, pt); pt = PS_T();
+#if !N64_CLOSED_FRAME
     const bool same = n64_ppu_desc_line(g_ppu, line);
+#endif
     PS_ADD(1, pt); pt = PS_T();
     const bool rdp_ok = n64_ppu_build_line(g_ppu, line, same);
 #ifdef N64_PPUSTAGE_PROF
@@ -190,7 +208,9 @@ static void draw_frame_rdp(bool software_every_line) {
   }
 #endif
   n64_ppu_build_end(g_ppu);
+#if !N64_CLOSED_FRAME
   n64_ppu_desc_end(g_ppu);
+#endif
 #if N64_CLOSED_FRAME
   g_ppu->renderVram = NULL;
   ppu_closedDrawEnd(g_ppu);
@@ -813,7 +833,9 @@ static int host_main(void) {
 #if N64_RENDER
     n64_ppu_present_sync();   /* the last frame's commands read what this builds */
 #if N64_CLOSED_FRAME && !defined(N64_CLOSED_DEFER)
-    close_frame();
+    { const uint64_t c0 = n64_platform_time_us();
+      close_frame();
+      g_close_us += (uint32_t)(n64_platform_time_us() - c0); }
 #endif
     draw_frame_rdp(N64_RENDER == 2);
 #ifdef N64_PICTURE_HASH   /* (RENDER=2: the software PPU's picture of each frame, to compare builds) */
@@ -1745,6 +1767,10 @@ static int host_main(void) {
                        (unsigned long)frame, (unsigned long)(acc_run / 60),
                        (unsigned long)(acc_draw / 60), (unsigned long)(acc_present / 60));
       acc_run = acc_draw = acc_present = 0;
+#if N64_CLOSED_FRAME
+      n64_platform_log("[n64] of the ppu figure, the hand-over: %lu us a frame\n", (unsigned long)(g_close_us / 60));
+      g_close_us = 0;
+#endif
 #if N64_CODE_CACHE
       if (frame % 600 == 0) {
         RecompCacheStats st;
