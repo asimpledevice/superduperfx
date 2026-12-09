@@ -701,7 +701,8 @@ Cost (attract, medians, us a frame; OBJRSP=0 -> OBJRSP=1 at 4e43d3e):
 | Pitfall | 5,523 -> 5,228 | 2,994 -> 3,166 | -123 |
 
 One game is slower, so the default is `OBJRSP=0`. The cause in Super Mario
-World is not established. The slice removes only the strip building; the
+World is not established: it issues only about 6 sprite commands and 2-4
+palette loads a frame, so the number of commands is not it. The slice removes only the strip building; the
 verdict, the line lists and the command issuing stay on the CPU, and the RSP
 scans the 128 sprites once per command. The gain is expected when those go
 too, which is the rest of this step. Not measured on hardware.
