@@ -15,6 +15,7 @@
 #include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
+#include <n64sys.h>
 
 #include "snes/ppu.h"
 #include "snes/ppu_brightness.h"
@@ -2282,6 +2283,11 @@ void n64_ppu_build_end(struct Ppu *ppu) {
   flush_all(s_state.frame);
 #if N64_RSPBG
 #if N64PPU_SCENE   /* the scene draws from this frame's VRAM: snapshot it */
+#if SNESRECOMP_HLE_DRAFT
+  if (ppu->renderVram)   /* the closed frame's copy, already written back: used as it is */
+    n64_bgrsp_use_vram(ppu->renderVram, ppu->vramWriteCount);
+  else
+#endif
   n64_bgrsp_sync_vram(PpuRenderVram(ppu), ppu->vramWriteCount);
   /* The snapshot holds every store marked so far: hand the marks on.
    * (Drawing a closed frame: n64_ppu_build_close_vram did, with its copy.) */
@@ -2309,39 +2315,54 @@ void n64_ppu_build_finish(void) {
 }
 
 #if SNESRECOMP_HLE_DRAFT
-/* The hand-over's second copy of VRAM (docs/n64/HLE_DRAFT.md): the blocks
- * stored to since the last frame closed are copied, and drawing reads the
- * copy (Ppu.renderVram), so the game's next frame may write VRAM at once. */
-static uint16_t *s_vram_copy;
+/* The hand-over's copies of VRAM (docs/n64/HLE_DRAFT.md): two, taken in
+ * turn, so drawing (Ppu.renderVram) and the RSP and RDP read one while the
+ * next frame closes into the other; the work queued with a copy is done
+ * before it is written again (the frame before last has been presented).
+ * A copy is brought up to date with the blocks stored to in this frame and
+ * the frame before (its last update), each written back from the data
+ * cache as it is copied, so the RSP reads it as it is: no snapshot copy of
+ * all 64 KB and no write-back of all of it. */
+static uint16_t *s_vram_copies[2];
+static unsigned s_vram_which;
+static uint32_t s_vram_prev_dirty[8];
+static int s_vram_full = 2;   /* copies still to be filled whole */
 uint32_t g_vram_copy_blocks;
 const uint16_t *n64_ppu_build_close_vram(struct Ppu *ppu) {
-  bool first = false;
-  if (!s_vram_copy) {
-    s_vram_copy = memalign(16, 0x10000);
-    if (!s_vram_copy) abort();
-    first = true;
+  if (!s_vram_copies[0]) {
+    s_vram_copies[0] = memalign(16, 0x10000);
+    s_vram_copies[1] = memalign(16, 0x10000);
+    if (!s_vram_copies[0] || !s_vram_copies[1]) abort();
   }
 #if N64_RSPBG
-  n64_bgrsp_release_vram();   /* the RSP's own snapshot is taken from this copy */
+  n64_bgrsp_release_vram();   /* (a snapshot of the RSP's own, if one was taken: none in the draft) */
 #endif
+  uint16_t *const copy = s_vram_copies[s_vram_which];
+  s_vram_which ^= 1;
+  const bool full = s_vram_full > 0;
+  if (full) s_vram_full--;
   for (int i = 0; i < 8; ++i) {
-    uint32_t d = first ? 0xffffffffu : ppu->vramDirty[i];
-#ifdef N64_CLOSE_BREAK_VRAM   /* (planted error for the check: no block copied after the first frame) */
-    if (!first) d = 0;
+    const uint32_t now = ppu->vramDirty[i];
+    uint32_t d = full ? 0xffffffffu : now | s_vram_prev_dirty[i];
+#ifdef N64_CLOSE_BREAK_VRAM   /* (planted error for the check: no block copied after the first frames) */
+    if (!full) d = 0;
 #endif
     for (int b = 0; d; ++b, d >>= 1)
       if (d & 1) {
         const unsigned w = ((unsigned)i << 12) | ((unsigned)b << 7);
-        memcpy(s_vram_copy + w, ppu->vram + w, 256);
+        memcpy(copy + w, ppu->vram + w, 256);
+        data_cache_hit_writeback(copy + w, 256);
         g_vram_copy_blocks++;
       }
-    /* (handed to the tile cache with the RSP's next snapshot of the copy,
-     * in n64_ppu_build_end: the marks belong to the snapshot that shows
-     * them, whenever that frame is presented) */
-    s_copy_dirty[i] |= first ? 0xffffffffu : ppu->vramDirty[i];
+    s_vram_prev_dirty[i] = now;
+    /* (handed to the tile cache with the frame's snapshot, in
+     * n64_ppu_build_end: the marks belong to the frame that shows them,
+     * whenever it is presented; the cache is synced from each frame's copy
+     * in turn, so this frame's stores are the change) */
+    s_copy_dirty[i] |= full ? 0xffffffffu : now;
     ppu->vramDirty[i] = 0;
   }
-  return s_vram_copy;
+  return copy;
 }
 #endif
 

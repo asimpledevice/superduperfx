@@ -33,13 +33,13 @@ static const uint16_t *s_snap;
 uint32_t g_bgrsp_cmds;   /* commands queued (Red sizing counters) */
 static rspq_syncpoint_t s_snap_sync;
 static bool s_snap_pending;
+static bool s_snap_cpu;   /* the snapshot is a CPU-made copy (n64_bgrsp_use_vram) */
 
 void n64_bgrsp_init(void) {
   s_ovl = rspq_overlay_register(&rsp_bg);
   s_jobs = memalign(16, sizeof(BgJob) * kMaxJobs);
   s_flags = memalign(16, BGJ_MAX_ROWS * kMaxJobs);
-  s_snap_base = memalign(16, 0x10000 + 32);
-  if (!s_jobs || !s_flags || !s_snap_base) abort();
+  if (!s_jobs || !s_flags) abort();   /* (the snapshot buffer: on first use, n64_bgrsp_sync_vram) */
   /* The RSP writes the flags: no dirty CPU line may cover them. */
   data_cache_hit_writeback_invalidate(s_flags, BGJ_MAX_ROWS * kMaxJobs);
 }
@@ -47,8 +47,10 @@ void n64_bgrsp_init(void) {
 void n64_bgrsp_frame_begin(void) { s_njobs = 0; }
 
 void n64_bgrsp_sync_vram(const uint16_t *vram, uint32_t vram_count) {
-  if (s_vram_valid && vram_count == s_vram_count) return;
+  if (s_vram_valid && !s_snap_cpu && vram_count == s_vram_count) return;
   if (s_njobs) rspq_wait();   /* queued jobs read the old snapshot */
+  if (!s_snap_base && !(s_snap_base = memalign(16, 0x10000 + 32))) abort();
+  s_snap_cpu = false;
   data_cache_hit_writeback(vram, 0x10000);
   const uintptr_t mis = (uintptr_t)vram & 7;
   s_snap = (const uint16_t *)(s_snap_base + mis);
@@ -61,6 +63,18 @@ void n64_bgrsp_sync_vram(const uint16_t *vram, uint32_t vram_count) {
   s_vram_count = vram_count;
   s_vram_valid = true;
 }
+
+/* A VRAM image the CPU made and wrote back, kept unchanged until the work
+ * queued with it is done (the HLE draft's closed frame, two copies taken in
+ * turn): used as it is, no snapshot copy. */
+void n64_bgrsp_use_vram(const uint16_t *vram, uint32_t vram_count) {
+  s_snap = vram;
+  s_vram_count = vram_count;
+  s_vram_valid = true;
+  s_snap_cpu = true;
+}
+
+bool n64_bgrsp_snapshot_is_cpu(void) { return s_snap_cpu; }
 
 void n64_bgrsp_release_vram(void) {
   if (!s_snap_pending) return;

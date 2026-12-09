@@ -16,6 +16,10 @@ void n64_bgrsp_frame_begin(void);
 void n64_bgrsp_sync_vram(const uint16_t *vram, uint32_t vram_count);
 /* Wait until the latest snapshot is taken (before VRAM may change). */
 void n64_bgrsp_release_vram(void);
+/* Use a CPU-made VRAM image as the snapshot, without copying it (it must
+ * stay unchanged until the work queued with it is done). */
+void n64_bgrsp_use_vram(const uint16_t *vram, uint32_t vram_count);
+bool n64_bgrsp_snapshot_is_cpu(void);
 /* The latest VRAM snapshot (RDRAM written by the RSP) and its write count. */
 const uint16_t *n64_bgrsp_snapshot(uint32_t *vram_count);
 /* Start the queued jobs now (they otherwise wait for the next flush). */

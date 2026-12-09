@@ -181,7 +181,10 @@ static void scene_frame_begin(void) {
   if (!s_synced) memset(dirty, 0xff, sizeof dirty);
   s_synced = true;
   g_scene_sync_blocks += n64_tile_cache_sync_dirty(snap, dirty); LS_DIRTY();
-  data_cache_hit_invalidate((void *)((uintptr_t)snap & ~15u), 0x10000 + 16);
+  /* (a snapshot the RSP wrote: drop the CPU's stale lines; a copy the CPU
+   * made and wrote back needs nothing) */
+  if (!n64_bgrsp_snapshot_is_cpu())
+    data_cache_hit_invalidate((void *)((uintptr_t)snap & ~15u), 0x10000 + 16);
   g_scene_sync_ticks += TICKS_READ() - t0;
 }
 
