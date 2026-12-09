@@ -86,3 +86,27 @@ void n64_scene_rsp_tiles(const void *records, int n, const uint8_t *cache, const
   *(uint32_t *)(b + STJ_EMPTY) = empty ? PhysicalAddr(empty) : 0;
   rspq_write(s_ovl, 1, PhysicalAddr(j));
 }
+
+void n64_scene_rsp_obj(const void *oam, const uint8_t *cache, const uint8_t *empty,
+                       unsigned adr1, unsigned adr2, int small, int large, int prio, unsigned first,
+                       int r0, int r1, int sx0, int sx1, int ox, int oy) {
+  SceneJob *j = UncachedAddr(&s_jobs[s_next++ % kJobs]);
+  uint8_t *b = (uint8_t *)j;
+  memset(b, 0, sizeof *j);
+  *(uint32_t *)(b + SOJ_OAM) = PhysicalAddr(oam);
+  *(uint32_t *)(b + STJ_CACHE) = PhysicalAddr(cache);
+  *(uint16_t *)(b + STJ_OX) = (uint16_t)ox;
+  *(uint16_t *)(b + STJ_OY) = (uint16_t)oy;
+  *(uint32_t *)(b + STJ_EMPTY) = empty ? PhysicalAddr(empty) : 0;
+  *(uint16_t *)(b + SOJ_ADR1) = (uint16_t)adr1;
+  *(uint16_t *)(b + SOJ_ADR2) = (uint16_t)adr2;
+  b[SOJ_R0] = (uint8_t)r0;
+  b[SOJ_R1] = (uint8_t)r1;
+  b[SOJ_PRIO] = (uint8_t)prio;
+  b[SOJ_FIRST] = (uint8_t)first;
+  *(uint16_t *)(b + SOJ_SX0) = (uint16_t)sx0;
+  *(uint16_t *)(b + SOJ_SX1) = (uint16_t)sx1;
+  b[SOJ_SIZES] = (uint8_t)small;
+  b[SOJ_SIZES + 1] = (uint8_t)large;
+  rspq_write(s_ovl, 2, PhysicalAddr(j));
+}

@@ -891,6 +891,7 @@ static struct {
   /* The last line's verdict, reused while its sprites and rotation repeat. */
   uint32_t last_mask[4];
   uint8_t last_first, last_valid, last_ok;
+  uint32_t prio_mask[4][4];  /* the sprites of each priority */
 } s_objscene;
 uint32_t g_scene_obj_lines, g_scene_obj_plane_lines;
 
@@ -898,6 +899,7 @@ static void obj_scene_frame_begin(void) { s_objscene.built = 0; }
 
 static bool obj_strips_build(N64PpuFrame *f, const Ppu *ppu) {
   int n = 0;
+  memset(s_objscene.prio_mask, 0, sizeof s_objscene.prio_mask);
   for (unsigned spr = 0; spr < 128; ++spr) {
     f->obj_start[spr] = (uint16_t)n;
     const unsigned index = spr * 2;
@@ -905,6 +907,7 @@ static bool obj_strips_build(N64PpuFrame *f, const Ppu *ppu) {
     const int sx = obj_x_of(ppu, index);
     const unsigned oam1 = ppu->oam[index + 1];
     f->obj_prio[spr] = (uint8_t)((oam1 >> 12) & 3);
+    s_objscene.prio_mask[(oam1 >> 12) & 3][spr >> 5] |= 1u << (spr & 31);
     s_objscene.vis[spr] = 0;
     s_objscene.x0[spr] = (int16_t)(sx < 0 ? 0 : sx);
     s_objscene.x1[spr] = (int16_t)(sx + size > 256 ? 256 : sx + size);
@@ -913,6 +916,9 @@ static bool obj_strips_build(N64PpuFrame *f, const Ppu *ppu) {
     if (y >= N64PPU_LINES && y + (unsigned)size <= 256) continue;   /* (the same: on no line, so no strip) */
     for (int col = 0; col < size; col += 8)
       if (col + sx > -8 && col + sx < 256) s_objscene.vis[spr]++;
+#if N64PPU_OBJ_RSP
+    continue;   /* (the RSP makes the strips from the sprite table: SceneCmd_Obj) */
+#endif
     const int obj_adr = (oam1 & 0x100) ? PPU_objTileAdr2(ppu) : PPU_objTileAdr1(ppu);
     const bool hflip = (oam1 & 0x4000) != 0, vflip = (oam1 & 0x8000) != 0;
     const uint8_t flags = (uint8_t)(((oam1 >> 9) & 7) | (hflip ? N64PPU_OBJ_HFLIP : 0) |
@@ -946,6 +952,18 @@ static bool obj_strips_build(N64PpuFrame *f, const Ppu *ppu) {
   }
   f->obj_start[128] = (uint16_t)n;
   return true;
+}
+
+/* Whether a sprite of priority prio is in range on one of the rows
+ * [r0, r1) (the frame's sprite table, as of its last built line). */
+bool n64_ppu_build_obj_rows(int prio, int r0, int r1) {
+  uint32_t any = 0;
+  const uint32_t *pm = s_objscene.prio_mask[prio & 3];
+  for (int r = r0; r < r1; ++r) {
+    const uint32_t *m = s_obj_lines.mask[r];
+    any |= (m[0] & pm[0]) | (m[1] & pm[1]) | (m[2] & pm[2]) | (m[3] & pm[3]);
+  }
+  return any != 0;
 }
 
 /* The verdict for the sprites m in range on a line, rotation from `first`. */

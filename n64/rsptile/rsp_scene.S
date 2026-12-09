@@ -37,6 +37,7 @@
 RSPQ_BeginOverlayHeader
     RSPQ_DefineCommand SceneCmd_Bg, 4
     RSPQ_DefineCommand SceneCmd_Tiles, 4
+    RSPQ_DefineCommand SceneCmd_Obj, 4
 RSPQ_EndOverlayHeader
 
 RSPQ_BeginSavedState
@@ -74,6 +75,16 @@ RECB:    .ds.b 512                  # tile records (SceneCmd_Tiles), 64 at a tim
 SLOT_GRP:   .ds.b 8
 SLOT_AGE:   .ds.b 8
 SLOT_CLOCK: .ds.b 4
+# SceneCmd_Obj: the sprite table image, and the sprite being drawn.
+    .align 3
+OAMB:    .ds.b 544
+O_SX:    .ds.b 2                    # its x (signed)
+O_NT:    .ds.b 1                    # its size in tiles
+O_Y:     .ds.b 1
+O_ATTR:  .ds.b 1                    # vhoopppN
+O_TILE:  .ds.b 1
+O_PAL:   .ds.b 1                    # (8 + palette) << 4: the record's high nibble
+         .ds.b 1
 
     .text
 
@@ -579,6 +590,19 @@ Rec_loop:
     li s5, 64
     li t8, %lo(RECB)
 Rec_have:
+    jal Rec_draw
+    nop
+    addiu t8, t8, ST_REC
+    addiu s5, s5, -1
+    b Rec_loop
+    addiu s1, s1, -1
+    .endfunc
+
+# Draw the tile record at t8 (see the registers of SceneCmd_Tiles; s7 holds
+# the return address). Clobbers what Tile_slot and RDPQ_Send do.
+    .func Rec_draw
+Rec_draw:
+    move s7, ra
     lhu t3, 0(t8)                   # tile
     lw t4, %lo(JOB + STJ_EMPTY)
     beqz t4, 1f
@@ -587,7 +611,7 @@ Rec_have:
     andi t6, t3, 7
     srlv t4, t4, t6
     andi t4, t4, 1
-    bnez t4, Rec_next
+    bnez t4, Rec_ret
     nop
 1:  jal Tile_slot                   # t9 = the tile's first row in TMEM
     lw t9, %lo(JOB + STJ_CACHE)
@@ -642,17 +666,229 @@ Rec_have:
     addiu k1, k1, 1
     li t3, %lo(OUTB) + OUTB_SIZE - 64
     slt t3, v1, t3
-    bnez t3, Rec_next
+    bnez t3, Rec_ret
     nop
     li s4, %lo(OUTB)
     jal RDPQ_Send
     move s3, v1
     li v1, %lo(OUTB)
-Rec_next:
-    addiu t8, t8, ST_REC
-    addiu s5, s5, -1
-    b Rec_loop
+Rec_ret:
+    jr s7
+    nop
+    .endfunc
+
+# SceneCmd_Obj: the sprites of one priority on a run of rows and a span,
+# from the sprite table image (scene_layout.h, SOJ_*). The C reference is
+# obj_strips_build (n64_ppu_build.c) followed by scene_draw_obj's clipping
+# (n64_ppu_draw.c): a sprite is rows of 8x8 tiles; a row of tiles that
+# wraps past line 255 has a second part at the top; each tile is clipped to
+# the rows and the span and drawn as one record, built in RECB.
+#   s1 sprites left (the rotation's position, back to front)
+#   s2 the sprite's row of tiles   s5 the part (0, 1)   s6 the tile's column
+#   t8 the record   a3, k1, v1 as in SceneCmd_Tiles
+    .func SceneCmd_Obj
+SceneCmd_Obj:
+    ROOM_CHECK Obj_go
+Obj_go:
+    li t0, 0xffffff
+    and s0, a0, t0
+    sw s0, %lo(JOBADR)
+    li s4, %lo(JOB)
+    jal DMAIn
+    li t0, DMA_SIZE(SCJ_SIZE, 1)
+    lw s0, %lo(JOB + STJ_EMPTY)
+    beqz s0, 1f
+    li s4, %lo(ZB)
+    jal DMAIn
+    li t0, DMA_SIZE(256, 1)
+1:  lw s0, %lo(JOB + SOJ_OAM)
+    li s4, %lo(OAMB)
+    jal DMAIn
+    li t0, DMA_SIZE(544, 1)
+    li v1, %lo(OUTB)
+    lui t0, 0x2600                  # SYNC_LOAD
+    EMIT t0, zero
+    lui t0, 0x2800                  # SYNC_TILE
+    EMIT t0, zero
+    jal Slots_begin
+    nop
+    li a3, -1
+    move k1, zero
+    li t8, %lo(RECB)
+    li s1, 127
+Obj_spr:
+    lbu t0, %lo(JOB + SOJ_FIRST)
+    addu t0, t0, s1
+    andi t0, t0, 127                # the sprite
+    sll t1, t0, 2
+    addiu t1, t1, %lo(OAMB)         # its entry: y, x, attributes, tile
+    lbu t2, 2(t1)
+    lbu t3, %lo(JOB + SOJ_PRIO)
+    srl t4, t2, 4
+    andi t4, t4, 3
+    bne t4, t3, Obj_next
+    srl t4, t0, 2
+    lbu t4, %lo(OAMB) + 512(t4)
+    andi t5, t0, 3
+    sll t5, t5, 1
+    srlv t4, t4, t5                 # bit 0: x's bit 8, bit 1: large
+    andi t5, t4, 2
+    srl t5, t5, 1
+    lbu t5, %lo(JOB + SOJ_SIZES)(t5)
+    lbu t6, 1(t1)
+    andi t4, t4, 1
+    sll t4, t4, 8
+    or t6, t6, t4
+    slti t4, t6, 256
+    bnez t4, 1f
+    nop
+    addiu t6, t6, -512
+1:  addu t4, t6, t5
+    blez t4, Obj_next               # entirely left of the screen
+    lbu t7, 0(t1)
+    slti t4, t7, 224
+    bnez t4, 1f
+    addu t4, t7, t5
+    slti t4, t4, 257
+    bnez t4, Obj_next               # below the picture, not wrapping: on no line
+    nop
+1:  sh t6, %lo(O_SX)
+    srl t5, t5, 3
+    sb t5, %lo(O_NT)
+    sb t7, %lo(O_Y)
+    sb t2, %lo(O_ATTR)
+    lbu t3, 3(t1)
+    sb t3, %lo(O_TILE)
+    srl t3, t2, 1
+    andi t3, t3, 7
+    addiu t3, t3, 8
+    sll t3, t3, 4
+    sb t3, %lo(O_PAL)
+    move s2, zero
+Obj_row:
+    lbu t0, %lo(O_NT)
+    beq s2, t0, Obj_next
+    move s5, zero
+Obj_part:
+    lbu t0, %lo(O_Y)
+    sll t1, s2, 3
+    addu t0, t0, t1
+    andi t0, t0, 255                # the row of tiles' first line
+    bnez s5, 1f
+    addiu t1, t0, 8
+    # Part 0: lines [start, min(start + 8, 256)), from the tile's row 0.
+    move t2, t0
+    slti t3, t1, 257
+    bnez t3, 2f
+    move t4, zero
+    b 2f
+    li t1, 256
+1:  # Part 1, when the tiles wrap: lines [0, start + 8 - 256), from row 256 - start.
+    slti t3, t1, 257
+    bnez t3, Obj_row_next
+    li t4, 256
+    subu t4, t4, t0
+    move t2, zero
+    addiu t1, t1, -256
+2:  # t2 first line, t1 end line, t4 the tile row at the first line: clip to the rows.
+    lbu t3, %lo(JOB + SOJ_R1)
+    slt t5, t3, t1
+    beqz t5, 3f
+    lbu t5, %lo(JOB + SOJ_R0)
+    move t1, t3
+3:  slt t3, t2, t5
+    beqz t3, 4f
+    move t6, t2
+    move t6, t5
+4:  slt t3, t6, t1
+    beqz t3, Obj_part_next
+    subu t3, t6, t2
+    addu t4, t4, t3                 # the tile row at the first line drawn
+    sb t6, 4(t8)
+    addiu t1, t1, -1
+    sb t1, 5(t8)
+    lbu t3, %lo(O_ATTR)
+    andi t3, t3, 0x80
+    beqz t3, 5f
+    lbu t5, %lo(O_PAL)
+    li t3, 7
+    subu t4, t3, t4                 # (flipped vertically: from the other end, DtDy -1)
+5:  or t4, t4, t5
+    sb t4, 7(t8)
+    move s6, zero
+Obj_col:
+    lbu t0, %lo(O_NT)
+    beq s6, t0, Obj_part_next
+    lh t1, %lo(O_SX)
+    sll t2, s6, 3
+    addu t1, t1, t2                 # the tile's x
+    slti t2, t1, -7
+    bnez t2, Obj_col_next
+    slti t2, t1, 256
+    beqz t2, Obj_col_next
+    lbu t3, %lo(O_ATTR)
+    lhu t4, %lo(JOB + SOJ_SX0)      # clip to the span
+    slt t5, t1, t4
+    beqz t5, 1f
+    move t6, t1
+    move t6, t4
+1:  lhu t4, %lo(JOB + SOJ_SX1)
+    addiu t7, t1, 8
+    slt t5, t4, t7
+    beqz t5, 1f
+    nop
+    move t7, t4
+1:  slt t5, t6, t7
+    beqz t5, Obj_col_next
+    sb t6, 2(t8)
+    addiu t7, t7, -1
+    sb t7, 3(t8)
+    subu t5, t6, t1                 # s: the flipped half from 8, and the vertical flip's bit
+    andi t4, t3, 0x40
+    srl t4, t4, 3
+    addu t5, t5, t4
+    andi t4, t3, 0x80
+    or t5, t5, t4
+    sb t5, 6(t8)
+    addiu t0, t0, -1                # the character: row and column counted from the flipped end
+    andi t4, t3, 0x80
+    beqz t4, 1f
+    move t5, s2
+    subu t5, t0, s2
+1:  andi t4, t3, 0x40
+    beqz t4, 1f
+    move t6, s6
+    subu t6, t0, s6
+1:  lbu t7, %lo(O_TILE)
+    srl t4, t7, 4
+    addu t4, t4, t5
+    sll t4, t4, 4
+    addu t6, t7, t6
+    andi t6, t6, 0xf
+    or t4, t4, t6
+    andi t3, t3, 1
+    sll t3, t3, 1
+    lhu t3, %lo(JOB + SOJ_ADR1)(t3)
+    sll t4, t4, 4
+    addu t4, t4, t3
+    andi t4, t4, 0x7fff
+    srl t4, t4, 4                   # the tile cache's index
+    jal Rec_draw
+    sh t4, 0(t8)
+Obj_col_next:
+    b Obj_col
+    addiu s6, s6, 1
+Obj_part_next:
+    beqz s5, Obj_part
+    li s5, 1
+Obj_row_next:
+    b Obj_row
+    addiu s2, s2, 1
+Obj_next:
+    bnez s1, Obj_spr
     addiu s1, s1, -1
+    j Done
+    nop
     .endfunc
 
 #include <rsp_rdpq.inc>

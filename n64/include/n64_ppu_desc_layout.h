@@ -10,8 +10,8 @@
 #define PPD_CGRAM         15240   /* the versions, 512 bytes each (256 x u16) */
 #define PPD_FLAGS         31636   /* u32 N64PPU_DESC_* */
 #define PPD_VRAM_PHYS     31640   /* u32 RDRAM address of the frame's VRAM (64 KB) */
-#define PPD_OAM           31644   /* 256 x u16: the low table */
-#define PPD_HIGH_OAM      32156   /* 32 x u8: the high table */
+#define PPD_OAM           31648   /* 256 x u16: the low table (8-aligned) */
+#define PPD_HIGH_OAM      32160   /* 32 x u8: the high table */
 
 #define PPB_Y0            0       /* u8 first line (1-based) */
 #define PPB_Y1            1       /* u8 last line */

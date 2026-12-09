@@ -33,6 +33,23 @@
 #define STJ_EMPTY   16   /* u32 the cache's empty-tile bitmap (256 bytes read), 0: none */
 #define STJ_RESULT  28   /* u32 written by the RSP: rectangles emitted (= SCJ_RESULT) */
 
+/* Sprite job (SceneCmd_Obj), in the same job slots: the sprites of one
+ * priority on rows [r0, r1) (at most 32) and one span, read from a sprite
+ * table image (the closed frame's: 512 bytes of OAM then the 32 of the high
+ * table, 8-aligned) and drawn back to front in the rotation's order, as
+ * SceneCmd_Tiles draws the records the CPU would have made of them. Cache,
+ * OX, OY, EMPTY and RESULT are where the tile list job has them. */
+#define SOJ_OAM      0   /* u32 RDRAM address of the sprite table image */
+#define SOJ_ADR1    20   /* u16 character base of name table 0 (VRAM word address) */
+#define SOJ_ADR2    22   /* u16 character base of name table 1 */
+#define SOJ_R0      24   /* u8 first screen row */
+#define SOJ_R1      25   /* u8 end row (exclusive) */
+#define SOJ_PRIO    26   /* u8 0-3 */
+#define SOJ_FIRST   27   /* u8 the rotation's first sprite */
+#define SOJ_SX0     32   /* u16 span [sx0, sx1) */
+#define SOJ_SX1     34
+#define SOJ_SIZES   36   /* u8 x 2: the small and the large sprite's size in pixels */
+
 /* A tile record (8 bytes), already clipped to its span and rows:
  *   u16 tile    cache index
  *   u8  x0      first screen x (0-255)

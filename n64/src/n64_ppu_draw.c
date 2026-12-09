@@ -435,6 +435,43 @@ static bool scene_draw_obj(const N64PpuFrame *f, int prio, unsigned first, int a
     const int r0 = band->y0 - 1 > a ? band->y0 - 1 : a;
     const int r1 = band->y1 < b ? band->y1 : b;
     if (r0 >= r1) continue;
+#if N64PPU_OBJ_RSP
+    /* The RSP reads the closed frame's sprite table and makes the tile
+     * rectangles itself (SceneCmd_Obj), 32 rows a command. Here only: is
+     * there a sprite of this priority on these rows at all (a palette load
+     * otherwise for nothing). */
+    { (void)f;
+      static const uint8_t kSizes[8][2] = {{8, 16}, {8, 32}, {8, 64}, {16, 32}, {16, 64}, {32, 64}, {16, 32}, {16, 32}};
+      const Ppu *regs = (const Ppu *)&band->regs;
+      static const N64PpuDesc *s_flushed;
+      static uint32_t s_flushed_frame;
+      for (int c0 = r0; c0 < r1; c0 += 32) {
+        const int c1 = c0 + 32 < r1 ? c0 + 32 : r1;
+        if (!n64_ppu_build_obj_rows(prio, c0, c1)) continue;
+        const uint16_t *tl = scene_tlut(band, TC_TLUT_16, 0, mode);
+        if (!tl) { ok = false; break; }
+        if (s_flushed != d || s_flushed_frame != s_scene_frame) {   /* once a frame: the table, for the RSP */
+          data_cache_hit_writeback(d->oam_copy, 544);
+          s_flushed = d; s_flushed_frame = s_scene_frame;
+        }
+        if (!copy_mode) {
+          rdpq_set_mode_copy(true);
+          rdpq_mode_tlut(TLUT_RGBA16);
+          copy_mode = true;
+        }
+        rdpq_tex_upload_tlut((uint16_t *)tl, 0, 256);
+        s_loaded_tlut = -1;
+        n64_scene_rsp_obj(d->oam_copy, n64_tile_cache_c4(), n64_tile_cache_empty4(),
+                          (unsigned)PPU_objTileAdr1(regs), (unsigned)PPU_objTileAdr2(regs) & 0x7fff,
+#ifdef N64_OBJ_RSP_BREAK   /* (planted error for the check: the two sizes swapped) */
+                          kSizes[PPU_objSize(regs)][1], kSizes[PPU_objSize(regs)][0], prio, first,
+#else
+                          kSizes[PPU_objSize(regs)][0], kSizes[PPU_objSize(regs)][1], prio, first,
+#endif
+                          c0, c1, sx0, sx1, kOx, kOy);
+      }
+      continue; }
+#endif
     const uint16_t *tl = scene_tlut(band, TC_TLUT_16, 0, mode);
     if (!tl) { ok = false; break; }
     int n = 0;

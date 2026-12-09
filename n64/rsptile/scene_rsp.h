@@ -23,4 +23,14 @@ void n64_scene_rsp_bg(const uint16_t *vram, const uint8_t *cache, const uint8_t 
 void n64_scene_rsp_tiles(const void *records, int n, const uint8_t *cache, const uint8_t *empty,
                          int ox, int oy);
 
+/* Queue the sprites of priority `prio` on rows [r0, r1) (at most 32) and
+ * the span [sx0, sx1), read by the RSP from the sprite table image `oam`
+ * (544 bytes, 8-aligned, written back from the data cache), under the same
+ * conditions as n64_scene_rsp_bg. adr1 and adr2 are the two name tables'
+ * character bases (VRAM word addresses), small and large the sprite sizes
+ * in pixels, first the rotation's first sprite. */
+void n64_scene_rsp_obj(const void *oam, const uint8_t *cache, const uint8_t *empty,
+                       unsigned adr1, unsigned adr2, int small, int large, int prio, unsigned first,
+                       int r0, int r1, int sx0, int sx1, int ox, int oy);
+
 #endif

@@ -22,6 +22,7 @@ _Static_assert(offsetof(N64PpuDesc, nbands) == PPD_NBANDS && offsetof(N64PpuDesc
                offsetof(N64PpuDesc, flags) == PPD_FLAGS && offsetof(N64PpuDesc, vram_phys) == PPD_VRAM_PHYS &&
                offsetof(N64PpuDesc, oam_copy) == PPD_OAM && offsetof(N64PpuDesc, high_oam_copy) == PPD_HIGH_OAM,
                "n64_ppu_desc_layout.h must match N64PpuDesc");
+_Static_assert(PPD_OAM % 8 == 0 && PPD_HIGH_OAM == PPD_OAM + 512, "the sprite table image: 8-aligned, the high table after the low");
 _Static_assert(sizeof(N64PpuBand) == PPB_SIZE && offsetof(N64PpuBand, regs) == PPB_REGS &&
                offsetof(N64PpuBand, mosaic_start) == PPB_MOSAIC_START && sizeof(N64PpuRegs) == 64,
                "n64_ppu_desc_layout.h must match N64PpuBand");

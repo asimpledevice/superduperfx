@@ -71,6 +71,7 @@ typedef struct N64PpuDesc {
    * table itself (oam and high_oam point here) and the RDRAM address of
    * the frame's VRAM copy. Offsets for RSP code: n64_ppu_desc_layout.h. */
   uint32_t vram_phys;
+  uint32_t pad_oam_;             /* (the sprite table 8-aligned: the RSP reads it by DMA) */
   uint16_t oam_copy[256];
   uint8_t high_oam_copy[32];
 #endif
