@@ -21,6 +21,41 @@ into 65816, SPC700 and I/O in these builds: that split is an open
 measurement. Moving all audio and video off the CPU does not reach 60 fps
 by itself.
 
+## Direction (owner, 2026-12-09)
+
+Graphics and audio processing belong on the RCP (RSP, RDP, AI, VI). Doing
+any of it on the CPU is the exception. Milestone: every entry of "Video:
+leaves the CPU" below is off the CPU. Only then is it worth asking again
+why there is no speed benefit. V12 (the fallback rows) is "CPU for now",
+not for good.
+
+### How the milestone is built: the RSP plans the frame
+
+A new RSP overlay, the planner, gets one command a frame from Green. It
+reads the frame description and writes a list of RSP queue commands into
+RDRAM: the same scissors, fills, modes, palette loads, background and
+sprite commands that `draw_rdp_band` issues from the CPU today. Green
+queues that list behind the planner with the queue's own call command
+(an `rspq` block whose contents the RSP wrote), so the queue then runs
+what the RSP planned. Fixed mode sequences are ordinary blocks recorded
+once at start, which the list calls.
+
+A frame with anything the planner cannot do (a fallback row of V12) is
+issued by the CPU as before, whole: the exception.
+
+Stages, each checked by picture hashes against the software picture and
+a planted error before the next starts:
+
+| Stage | Moves | The CPU still hands over |
+|---|---|---|
+| S1 | V7, V8 and the rest of command issuing (the whole "RDP commands" figure, ~2,650) | The per-band line records (spans, order, layers, palettes) |
+| S2 | V4, V11, and with them V2 | The sprite verdict per band |
+| S3 | V5, V6 | Nothing but the frame description |
+
+S3 needs an answer for a line whose sprites the RDP cannot order (the
+verdict fails): the planner cannot fall back to CPU sprite planes in the
+same frame. Open until S3.
+
 ## Video: stays on the CPU
 
 | # | Job | Time | Why it stays | What can still shrink |
