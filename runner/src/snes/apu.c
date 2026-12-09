@@ -62,6 +62,9 @@ void apu_free(Apu* apu) {
 }
 
 void apu_reset(Apu* apu) {
+#if SNESRECOMP_HLE_DRAFT
+  apu_draftReset();
+#endif
 #if SNESRECOMP_APU_DEFER_DSP
   apu_dspJoin(apu);
 #endif
@@ -138,14 +141,58 @@ void apu_clearPortQueue(Apu* apu) {
 
 #if SNESRECOMP_HLE_DRAFT
 uint8_t g_apu_draft_unread, g_apu_draft_answered, g_apu_draft_arm, g_apu_draft_stop;
-uint32_t g_apu_draft_site;
+uint32_t g_apu_draft_site, g_apu_draft_qstat[4];
 static uint32_t s_draft_seen[32];
 static uint8_t s_draft_seen_n;
-void apu_draftWritten(uint8_t port) {
-  g_apu_draft_unread |= (uint8_t)(1u << (port & 3));
-  s_draft_seen_n = 0;
+typedef struct { uint8_t val[4], mask; } ApuDraftMsg;
+static ApuDraftMsg s_draft_q[kApuDraftQueue];
+static uint8_t s_draft_qh, s_draft_qn;
+static uint8_t s_draft_readmask = 0xf;   /* ports read since the current message came */
+static uint32_t s_draft_cur_at;          /* apu->cycles when it came */
+void apu_draftReset(void) {
+  s_draft_qh = s_draft_qn = 0; s_draft_readmask = 0xf; s_draft_seen_n = 0;
+  g_apu_draft_unread = g_apu_draft_answered = 0;
+}
+unsigned apu_draftQueued(void) { return s_draft_qn; }
+bool apu_draftAppend(uint8_t port, uint8_t val) {
+  port &= 3;
+  if (s_draft_qn) {
+    ApuDraftMsg *m = &s_draft_q[(s_draft_qh + s_draft_qn - 1u) % kApuDraftQueue];
+    if (!(m->mask >> port & 1)) { m->val[port] = val; m->mask |= (uint8_t)(1u << port); return true; }
+  }
+  if (s_draft_qn == kApuDraftQueue) { g_apu_draft_qstat[3]++; return false; }
+  ApuDraftMsg *m = &s_draft_q[(s_draft_qh + s_draft_qn) % kApuDraftQueue];
+  s_draft_qn++;
+  m->mask = (uint8_t)(1u << port); m->val[port] = val;
+  g_apu_draft_qstat[0]++;
+  if (s_draft_qn > g_apu_draft_qstat[2]) g_apu_draft_qstat[2] = s_draft_qn;
+  return true;
+}
+void apu_draftRest(void) {
+  g_apu_draft_unread = 0;
+  if (g_apu_draft_arm && !s_draft_qn) g_apu_draft_stop = 1;
+}
+void apu_draftLook(Apu* apu, uint8_t port) {
+  const uint8_t bit = (uint8_t)(1u << (port & 3));
+  if (s_draft_qn && (s_draft_readmask & bit) && (uint32_t)(apu->cycles - s_draft_cur_at) >= kApuDraftDwell) {
+    const ApuDraftMsg *m = &s_draft_q[s_draft_qh];
+    for (unsigned p = 0; p < 4; p++) if (m->mask >> p & 1) {
+      apu_writePortNow(apu, (uint8_t)p, m->val[p]);
+#ifdef SNESRECOMP_APU_PORT_TRACE
+      /* (the SPC cycle the write reached the SPC700 at: tools/n64/spc_hle/harness.c replays these) */
+      { extern void n64_platform_log(const char *fmt, ...);
+        n64_platform_log("PW %lx %x %x\n", (unsigned long)(apu->portClock + (uint32_t)(apu->cycles - (uint32_t)apu->portClock)), p, m->val[p]); }
+#endif
+    }
+    g_apu_draft_unread |= m->mask;
+    s_draft_qh = (uint8_t)((s_draft_qh + 1u) % kApuDraftQueue); s_draft_qn--;
+    s_draft_readmask = 0; s_draft_cur_at = apu->cycles; s_draft_seen_n = 0;
+    g_apu_draft_qstat[1]++;
+  }
+  s_draft_readmask |= bit;
 }
 void apu_draftRead(Apu* apu, uint8_t port) {
+  apu_draftLook(apu, port);
   if (!g_apu_draft_unread) return;
   /* One read is not enough: the boot ROM reads port 0 three times, at
    * three places, before it acts on a block's end. */
@@ -1431,14 +1478,14 @@ uint8_t apu_cpuRead(Apu* apu, uint16_t adr) {
     case 0xf5:
     case 0xf6:
     case 0xf7: {
+#if SNESRECOMP_HLE_DRAFT
+      apu_draftRead(apu, (uint8_t)(adr - 0xf4));   /* (may bring the next message in) */
+#endif
       uint8_t v = apu->inPorts[adr - 0xf4];
 #ifdef N64_APU_PORTSTAT
       { extern uint32_t g_apu_portstat[6]; g_apu_portstat[0]++; }
 #endif
       audio_trace_on_spc_port_read((uint8_t)(adr - 0xf4), v);
-#if SNESRECOMP_HLE_DRAFT
-      apu_draftRead(apu, (uint8_t)(adr - 0xf4));
-#endif
 #if defined(SNESRECOMP_TRACE) && SNESRECOMP_TRACE
       if (getenv("SNESRECOMP_SPC_PORT_TRACE")) {
         static unsigned long n;

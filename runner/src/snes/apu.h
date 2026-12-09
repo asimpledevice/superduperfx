@@ -377,21 +377,32 @@ void apu_saveload(Apu *apu, SaveLoadInfo *sli);
  * which advances the SPC itself. Caller holds RtlApuLock. */
 void apu_writePortNow(Apu* apu, uint8_t port, uint8_t val);
 #if SNESRECOMP_HLE_DRAFT
-/* The HLE draft: sound-port writes are delivered by order, not by time
- * (docs/n64/HLE_DRAFT.md). g_apu_draft_unread: the ports the 65816 has
- * written that the SPC700 has not been seen to take in. It has taken them
- * in when it is polling again: a port read repeated at the same place since
- * the last write went in, a wait loop on a port, or an idle pass skipped. */
+/* The HLE draft (docs/n64/HLE_DRAFT.md): the 65816's writes to the sound
+ * ports are a list of messages, not four cells it overwrites. The writer
+ * always appends (a write to a port the newest message has not written
+ * joins it; a second write to the same port starts the next). The SPC700
+ * reads the current message as often as it likes and moves to the next
+ * only when it comes back to a port it has already read in this one, the
+ * message having been current for kApuDraftDwell SPC cycles.
+ * g_apu_draft_unread: ports of the current message the SPC700 has not
+ * been seen to take in; it has when it is polling again (a port read
+ * repeated at the same place, a wait loop on a port, an idle pass). */
+enum { kApuDraftQueue = 64, kApuDraftDwell = 24 };
 extern uint8_t g_apu_draft_unread;
 extern uint8_t g_apu_draft_answered;   /* the SPC700 wrote one of its ports (set there, cleared by the reader) */
 extern uint32_t g_apu_draft_site;      /* translated code's read: where from (0: the SPC's pc says) */
-void apu_draftWritten(uint8_t port);   /* the 65816 wrote a port */
-void apu_draftRead(Apu* apu, uint8_t port);
+extern uint32_t g_apu_draft_qstat[4];  /* messages appended, taken, the longest the list has been, writes that found it full */
+bool apu_draftAppend(uint8_t port, uint8_t val);   /* false: the list is full */
+unsigned apu_draftQueued(void);
+void apu_draftLook(Apu* apu, uint8_t port);        /* the SPC700 is about to read a port */
+void apu_draftRead(Apu* apu, uint8_t port);        /* the same, at an instruction's own read */
+void apu_draftReset(void);
 /* A run the 65816 side asked for ends where what it waits for happens
- * (g_apu_draft_arm: 1 the SPC700 polling again, 2 that or an answer), not
- * a slice later: apu_runCycles_native leaves when g_apu_draft_stop is set. */
+ * (g_apu_draft_arm: 1 the SPC700 polling again with nothing left to take,
+ * 2 that or an answer), not a slice later: apu_runCycles_native leaves
+ * when g_apu_draft_stop is set. */
 extern uint8_t g_apu_draft_arm, g_apu_draft_stop;
-static inline void apu_draftRest(void) { g_apu_draft_unread = 0; if (g_apu_draft_arm) g_apu_draft_stop = 1; }
+void apu_draftRest(void);
 #endif
 /* Map a monotonic guest APU-cycle timestamp onto the live SPC timeline and
  * enqueue the write. False means the caller must advance the APU and retry. */

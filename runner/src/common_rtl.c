@@ -2036,22 +2036,16 @@ double apuw_prof_ms = 0.0;
 /* The HLE draft: the SPC700 runs when the game speaks to it or asks it
  * something, and for a frame's share at each frame's end; the 65816's clock
  * says nothing to it (docs/n64/HLE_DRAFT.md).
- * [0] writes held for the SPC700 to take the last one in, [1] the SPC
- * cycles that took, [2] holds that ran out, [3] reads that found something
- * written and not taken in, [4] cycles for those, [5] other reads, [6]
- * cycles run at frame ends, [7] frames the SPC700 was already past. */
+ * The game's writes are a list the SPC700 takes from (snes/apu.h).
+ * [0] writes that found the list full, [1] the SPC cycles run to make
+ * room, [2] reads or full lists that ran to the limit, [3] reads that found
+ * something written and not taken in, [4] cycles for those, [5] other
+ * reads, [6] cycles run at frame ends, [7] frames the SPC700 was already
+ * past. */
 uint32_t g_hle_draft_sound[8];
-enum { kDraftHoldMax = 200000, kDraftSlice = 4096, kDraftPoll = 128 };
+uint32_t g_hle_draft_rdh[6];           /* (debug) reads by SPC cycles run: <64 <256 <1024 <4096 <16384 more */
+enum { kDraftHoldMax = 200000, kDraftReadSlice = 256, kDraftPoll = 128 };
 static uint64_t s_draft_sound_target;
-static uint32_t rtl_draft_settle_locked(void) {
-  const uint64_t from = g_snes->apu->portClock;
-  g_apu_draft_arm = 1; g_apu_draft_stop = 0;
-  while (g_apu_draft_unread && g_snes->apu->portClock - from < kDraftHoldMax)
-    apu_runCycles(g_snes->apu, kDraftSlice);
-  g_apu_draft_arm = 0; g_apu_draft_stop = 0;
-  if (g_apu_draft_unread) { g_hle_draft_sound[2]++; g_apu_draft_unread = 0; }
-  return (uint32_t)(g_snes->apu->portClock - from);
-}
 #endif
 void RtlApuWrite(uint16 adr, uint8 val) {
   if (s_guest_scope_active) return;
@@ -2061,23 +2055,18 @@ void RtlApuWrite(uint16 adr, uint8 val) {
 #if SNESRECOMP_HLE_DRAFT
   RtlApuLock();
   audio_trace_on_cpu_port_write(port, val);
-  /* A port already written and not yet taken in: the SPC700 first. */
-  /* ...unless it has not run at all since that write: then the two are
-   * one message to it (Joe & Mac 2 clears port 0, writes three
-   * parameters and then the command to port 0, in 29 SPC cycles; held
-   * apart, its driver acted on the parameters without the command). */
-  static uint64_t s_written_at[4];
-  if ((g_apu_draft_unread >> port & 1) && s_written_at[port] != g_snes->apu->portClock) {
+  /* The writer always appends. Only a full list makes it wait. */
+  if (!apu_draftAppend(port, val)) {
+    const uint64_t from = g_snes->apu->portClock;
     g_hle_draft_sound[0]++;
-    g_hle_draft_sound[1] += rtl_draft_settle_locked();
+    while (apu_draftQueued() >= kApuDraftQueue && g_snes->apu->portClock - from < kDraftHoldMax)
+      apu_runCycles(g_snes->apu, kDraftPoll);
+    g_hle_draft_sound[1] += (uint32_t)(g_snes->apu->portClock - from);
+    if (!apu_draftAppend(port, val)) { g_hle_draft_sound[2]++; apu_draftReset(); apu_writePortNow(g_snes->apu, port, val); }
   }
-  s_written_at[port] = g_snes->apu->portClock;
-  apu_writePortNow(g_snes->apu, port, val);
-  apu_draftWritten(port);
 #ifdef SNESRECOMP_APU_PORT_TRACE
-  /* (as apu_schedulePortWrite's line: the SPC cycle the write went in at) */
   { extern void n64_platform_log(const char *fmt, ...);
-    n64_platform_log("PW %lx %x %x\n", (unsigned long)g_snes->apu->portClock, port, val); }
+    n64_platform_log("GW %lx %x %x\n", (unsigned long)g_snes->apu->portClock, port, val); }
 #endif
   RtlApuUnlock();
   return;
@@ -2165,7 +2154,7 @@ void rtl_sync_apu_to_cpu_locked(void) {
   /* The game is about to read a port. With something written and not taken
    * in, the SPC700 runs until it is polling again; with nothing, a little,
    * so that a loop waiting on the SPC700's own progress ends. */
-  if (g_apu_draft_unread) {
+  if (g_apu_draft_unread || apu_draftQueued()) {
     /* Until it answers, not until it is polling again: the answer the game
      * waits for may not last (the boot ROM's echo of a block's end is gone
      * once the driver it starts sets up its ports). Not what the game
@@ -2173,11 +2162,17 @@ void rtl_sync_apu_to_cpu_locked(void) {
     const uint64_t from = g_snes->apu->portClock;
     g_apu_draft_answered = 0;
     g_apu_draft_arm = 2; g_apu_draft_stop = 0;
-    while (g_apu_draft_unread && !g_apu_draft_answered && g_snes->apu->portClock - from < kDraftHoldMax)
-      apu_runCycles(g_snes->apu, kDraftSlice);
+    while ((g_apu_draft_unread || apu_draftQueued()) && !g_apu_draft_answered &&
+           g_snes->apu->portClock - from < kDraftHoldMax)
+      apu_runCycles(g_snes->apu, kDraftReadSlice);   /* (short: an answer written at a computed address does not end a translated block) */
     g_apu_draft_arm = 0; g_apu_draft_stop = 0;
+    if (g_snes->apu->portClock - from >= kDraftHoldMax) g_hle_draft_sound[2]++;
     g_hle_draft_sound[3]++;
     g_hle_draft_sound[4] += (uint32_t)(g_snes->apu->portClock - from);
+#ifdef HLE_DRAFT_DBG
+    { extern uint32_t g_hle_draft_rdh[6]; const uint32_t n = (uint32_t)(g_snes->apu->portClock - from);
+      g_hle_draft_rdh[n < 64 ? 0 : n < 256 ? 1 : n < 1024 ? 2 : n < 4096 ? 3 : n < 16384 ? 4 : 5]++; }
+#endif
   } else {
     g_hle_draft_sound[5]++;
     apu_runCycles(g_snes->apu, kDraftPoll);
@@ -2414,9 +2409,9 @@ static void rtl_sync_apu_frame_boundary(void) {
     apu_runCycles(g_snes->apu, n);
   }
   if (!(snes_frame_counter % 300u))
-    fprintf(stderr, "[hle-draft] sound: %u writes held (%u cycles, %u ran out), %u reads settled (%u cycles), %u other reads, %u cycles at frame ends, %u frames already past\n",
-            (unsigned)g_hle_draft_sound[0], (unsigned)g_hle_draft_sound[1], (unsigned)g_hle_draft_sound[2], (unsigned)g_hle_draft_sound[3],
-            (unsigned)g_hle_draft_sound[4], (unsigned)g_hle_draft_sound[5], (unsigned)g_hle_draft_sound[6], (unsigned)g_hle_draft_sound[7]);
+    fprintf(stderr, "[hle-draft] sound: %u messages, %u taken, list at most %u, full %u times (%u cycles); %u reads ran the SPC700 (%u cycles, %u to the limit), %u other reads, %u cycles at frame ends, %u frames already past\n",
+            (unsigned)g_apu_draft_qstat[0], (unsigned)g_apu_draft_qstat[1], (unsigned)g_apu_draft_qstat[2], (unsigned)g_hle_draft_sound[0], (unsigned)g_hle_draft_sound[1],
+            (unsigned)g_hle_draft_sound[3], (unsigned)g_hle_draft_sound[4], (unsigned)g_hle_draft_sound[2], (unsigned)g_hle_draft_sound[5], (unsigned)g_hle_draft_sound[6], (unsigned)g_hle_draft_sound[7]);
   RtlApuUnlock();
   return;
 #endif

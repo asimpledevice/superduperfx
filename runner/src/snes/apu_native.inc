@@ -173,6 +173,9 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
     if (apu->timer[adr - 0xfd].counter) return 0;   /* this read sees a count */
     v = 0;
   } else {
+#if SNESRECOMP_HLE_DRAFT
+    apu_draftLook(apu, (uint8_t)(adr - 0xf4));
+#endif
     v = apu->inPorts[adr - 0xf4];
   }
   uint8_t r8 = spc->a, nz;
@@ -916,6 +919,9 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
   if (skipped) return skipped;
   const uint16_t pc = apu->spc->pc;
   if (!apu_idleReadAt(apu->ram, pc, apu->spc->p)) return 0;
+#if SNESRECOMP_HLE_DRAFT
+  if (apu_draftQueued()) return 0;   /* a message waits: the pass is run, and its reads bring it in */
+#endif
   int h = 0;
   while (h < kIdleHeads && s_idle_q.pc[h] != pc) h++;
   if (h < kIdleHeads && (s_idle_q.dorm >> h & 1)) {   /* a read that leads nowhere: left alone for a while */

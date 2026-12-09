@@ -1121,6 +1121,11 @@ static void wr_dummy(Ctx *c, const Addr *a, int src, bool dummy) {
     c->io = true;
     call_cycle(c, (void *)spc_dbt_io_write, A3);
     if (a->adr >= 0xf1 && a->adr <= 0xf3) c->exit_after = true;
+#if SNESRECOMP_HLE_DRAFT
+    /* (a write to one of its ports may be the answer the 65816 side is
+     * waiting for: the run loop must get to see g_apu_draft_stop) */
+    if (a->adr >= 0xf4 && a->adr <= 0xf7) c->exit_after = true;
+#endif
   } else {
     st(c, 0, a->adr, src);
   }

@@ -282,3 +282,45 @@ Open (owner's call): give the SPC700, at each port access, running time
 for the work the 65816 has done since the last one. That needs a count of
 that work; it need not be exact and nothing has to be scheduled against
 it.
+
+### The game's port writes as a list (owner's idea, done 2026-12-09)
+
+The hold rule is gone. The 65816's writes to the four sound ports are a
+list of messages (`runner/src/snes/apu.c`, `apu_draft*`):
+
+- **The writer always appends.** A write to a port the newest message has
+  not written joins that message; a second write to the same port starts
+  the next. So several ports written together travel together. Only a
+  full list (64) makes the writer wait.
+- **The reader does not always remove.** Every read of a port returns the
+  current message's value. The SPC700 moves to the next message only when
+  it comes back to a port it has already read in the current one and that
+  one has been current for 24 SPC cycles (`kApuDraftDwell`). A wait loop on
+  a port looks each pass; an idle pass is not skipped while a message
+  waits.
+- The SPC700 still runs when the game reads a port (until it answers, or
+  is polling with nothing left to take) and for the frame's share.
+- The SPC700's own ports are as they were: one value each.
+
+Also needed: translated SPC code ends its block after a write to one of
+its ports, so a read-driven run stops at the answer (it ran a 4,096-cycle
+slice on per byte of an upload before).
+
+ares, no input, `HLEDRAFT=1`:
+
+| | frames | list at most | list full | reads run to the limit |
+|---|---|---|---|---|
+| SMW, 60 s | 584 | 3 | 0 | 0 |
+| Joe & Mac 2, 90 s | 1,639 | 2 | 0 | 0 |
+| Pitfall, 90 s | 1,696 | 1 | 0 | 15 |
+
+SMW: 346 of 347 comparable frames equal the exact build's, in order, as
+before. Joe & Mac 2 reaches its title screen with its driver running (it
+crashed under the hold rule); its loader's messages and replies are in the
+exact build's order. Pitfall reaches its attract demo.
+
+Not looked into: Pitfall's 15 reads that ran the SPC700 200,000 cycles
+without an answer; why neither Joe & Mac 2's nor Pitfall's game RAM equals
+an exact frame after frame 1. Not validated: sound output, input, the C
+driver, the console. The dwell of 24 cycles is a tuning value: the boot
+ROM re-reads a port over about 20 cycles.
