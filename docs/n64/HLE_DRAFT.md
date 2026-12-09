@@ -536,3 +536,63 @@ to an exact frame.
 Pitfall's zero-page differences: the frame counter at $90 in 454 frames
 (one off at the run's end), its high byte and scratch bytes $00 to $03 in
 the frames around loads.
+
+## The hand-over: the closed frame (step 3 of the frame's order, 2026-12-09)
+
+When the game's frame ends, Green takes out of the live PPU what drawing
+that field needs, and drawing reads only that (`close_frame` and
+`draw_frame_rdp` in `n64/src/n64_host.c`; `ppu_close*` and `ppu_closed*` in
+`runner/src/snes/ppu.c`; `n64_ppu_build_close_vram`):
+
+- the registers and port state as the field starts;
+- sprite and colour memory (OAM, CGRAM) at that moment;
+- every register write that follows, in order, under the line it comes
+  before. The field is walked once on the live PPU, journal and HDMA line
+  by line as drawing used to, and a tap in `ppu_write_raw` notes the writes
+  (6,144 at most; more are counted and dropped). HDMA is therefore resolved
+  at the hand-over: drawing needs neither the DMA unit nor work RAM;
+- VRAM: a second copy, brought up to date from the blocks stored to since
+  the last hand-over. Drawing reads the copy (`Ppu.renderVram`), and the
+  RSP's snapshot is taken from it. The marks of what changed go to the tile
+  cache with the snapshot that shows them.
+
+To draw, the closed state is put into the PPU object, the lines are drawn
+with the noted writes applied before each, and the live state is put back
+(about 1.3 KB each way; the sprite limits' flags, `$213E`, are carried
+back). The owner's "two copies, swapped at the frame's end" is done as a
+copy of what changed rather than a swap of pointers: a swap has to bring
+the other copy up to date with the same blocks, so the cost is the same
+and the game's side never moves. Memory: 64 KB for the VRAM copy and about
+22 KB for the closed frame.
+
+**Check** (`-DN64_CLOSED_DEFER`, with `RENDER=2 -DN64_PICTURE_HASH`): each
+frame is closed and then drawn only after the game has run its next frame.
+Equal pictures mean drawing read nothing the game could change. ares, no
+input, against a build drawing from the live PPU (`-DN64_CLOSED_FRAME=0`):
+
+| Game | Frames | Software picture | RDP picture against software | Game RAM |
+|---|---|---|---|---|
+| Super Mario World | 388 | equal | equal | equal |
+| Joe & Mac 2 | 745 | equal | equal | equal |
+| Pitfall | 785 | equal | equal | equal |
+
+Planted errors are caught: the frame drawn with the live sprite table
+(`-DPPU_CLOSED_BREAK_OAM`: 157, 149 and 2 frames differ) and the VRAM copy
+not brought up to date (`-DN64_CLOSE_BREAK_VRAM`, SMW: 382 frames). The
+deferred order is a check, not a way to run: it waits for the RSP.
+
+Found by the check: the VRAM change marks were handed to the tile cache at
+the hand-over, so a frame presented after the next hand-over took two
+frames' marks and the following one none (stale tiles on the RDP only).
+
+**What this does not do yet.** Nothing is faster. The CPU still does the
+drawing stage's work (bands, palettes, windows, sprite tables, the RDP
+command stream) right after the hand-over and before the game's next
+frame; only what was already on the RSP (background rows, tile cache,
+scene commands, the S-DSP) overlaps the game. The closed frame is what
+lets each of those CPU parts move to an RSP overlay without touching the
+game's side. One closed frame is kept, enough while the CPU draws it
+before the next hand-over; the RSP reading it across a hand-over needs
+two. Not checked: with input, a game that writes CGRAM, OAM or VRAM by
+HDMA, more than 6,144 writes in a field, time cost, hardware. Pacing on
+the N64's vertical interrupt is not added: no frame finishes early yet.
