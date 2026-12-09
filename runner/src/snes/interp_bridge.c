@@ -231,7 +231,19 @@ double bridgeq_prof_ms = 0.0;
 #ifndef SNESRECOMP_HLE_DRAFT
 #define SNESRECOMP_HLE_DRAFT 0
 #endif
-#define BRIDGE_CPU_CLOCKS(x_) (SNESRECOMP_HLE_DRAFT ? (uint64_t)0 : (uint64_t)(x_))
+/* The one place the draft's 65816 does cost clock: inside a line interrupt's
+ * handler (g_hle_draft_handler_time, set by the frame driver around it). A
+ * handler may reach the line it wants by spending instructions, not by
+ * polling; its writes must be filed under the line it got to. Its
+ * instructions are then interpreted, with their clocks: translated code
+ * keeps no time in the draft. -DSNESRECOMP_HLE_DRAFT_HANDLER_TIME=0: off. */
+#ifndef SNESRECOMP_HLE_DRAFT_HANDLER_TIME
+#define SNESRECOMP_HLE_DRAFT_HANDLER_TIME 1
+#endif
+int g_hle_draft_handler_time;
+uint32_t g_hle_draft_handler_steps;   /* (statistics) instructions run with their clocks */
+#define BRIDGE_DRAFT_FREE() (SNESRECOMP_HLE_DRAFT && !(SNESRECOMP_HLE_DRAFT_HANDLER_TIME && g_hle_draft_handler_time))
+#define BRIDGE_CPU_CLOCKS(x_) (BRIDGE_DRAFT_FREE() ? (uint64_t)0 : (uint64_t)(x_))
 #ifndef SNESRECOMP_HLE_DRAFT_HEDGE
 #define SNESRECOMP_HLE_DRAFT_HEDGE 1   /* a read of $4212 lands on the next change of its bits (0: a tenth of a line, as the others) */
 #endif
@@ -252,9 +264,17 @@ static inline void bridge_draft_poll(uint32_t adr) {
          * V-blank and the pad read by the line) and where H-blank begins.
          * The read lands just past the next of those, so a loop waiting on
          * any of its bits makes two reads a line and not ten. */
-        const uint32_t h = (uint32_t)((g_snes->hPos + (g_master_cycles - g_snes->beamMasterLast)) % 1364u);
-        const uint32_t to = (h < 1024u ? 1024u - h : 1364u - h) + 4u;
-        bridge_draft_advance(to); g_hle_draft_polls++;
+        /* The first look is answered where the beam stands; it is the look
+         * after one that moves it. (Moving first cost a line: a handler
+         * that asks "out of H-blank?" while it is, was taken into H-blank
+         * and had to wait for the next line.) */
+        static uint64_t s_looked_at = ~(uint64_t)0;
+        if (s_looked_at == g_master_cycles) {
+            const uint32_t h = (uint32_t)((g_snes->hPos + (g_master_cycles - g_snes->beamMasterLast)) % 1364u);
+            const uint32_t to = (h < 1024u ? 1024u - h : 1364u - h) + 4u;
+            bridge_draft_advance(to); g_hle_draft_polls++;
+        }
+        s_looked_at = g_master_cycles;
     } else if (a == 0x4210u || a == 0x4211u || a == 0x4212u || a == 0x2137u || a == 0x213Cu || a == 0x213Du || a == 0x213Fu) {
         bridge_draft_advance(kDraftPollClocks); g_hle_draft_polls++;
     } else if (a >= 0x2140u && a <= 0x217Fu) {
@@ -3512,7 +3532,8 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
          * and nothing asks for the per-step forms: the SPC has guest time
          * (so a write needs no catch-up of its own), native mode, no guest
          * scope budget. What it leaves behind is what the steps below do. */
-        if (!s_guest_scope_active && !BINP_R(e) && bridge_apu_guest_time_ready()) {
+        if (!s_guest_scope_active && !BINP_R(e) && bridge_apu_guest_time_ready() &&
+            !(SNESRECOMP_HLE_DRAFT && !BRIDGE_DRAFT_FREE())) {   /* (the draft: a handler's instructions keep time, so are interpreted) */
             const uint32_t jtcat = tcat_enter(TCAT_OPCODE);
             /* (set for each run: a run nested in a settle -- an interrupt
              * handler's -- has its own) */
@@ -3594,6 +3615,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             g_interp_bridge_steps++;
             g_master_cycles += master;
             s_apu_pending_master += master;
+            if (SNESRECOMP_HLE_DRAFT && master) g_hle_draft_handler_steps++;
         }
 #if SNESRECOMP_JIT816
         if (ind_target != 0xFFFFFFFFu && pg[bpc & 0x1FFFu] == 0xFC) {

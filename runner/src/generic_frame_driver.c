@@ -171,7 +171,14 @@ void snes_generic_frame_driver_run_frame(void) {
               if (snes_frame_counter >= N64_RASTER_LOG_FROM && snes_frame_counter <= N64_RASTER_LOG_TO)
                 n64_platform_log("[rj] f %d line interrupt taken (v %u h %u)\n", snes_frame_counter, g_snes->vPos, g_snes->hPos); }
 #endif
+#if SNESRECOMP_HLE_DRAFT
+            { extern int g_hle_draft_handler_time;
+              g_hle_draft_handler_time = 1;
+              run_interrupt(irq_vector(), frame_end);
+              g_hle_draft_handler_time = 0; }
+#else
             run_interrupt(irq_vector(), frame_end);
+#endif
             continue;
         }
         /* Parked with no interrupt pending and clock left over: the guest is
@@ -197,8 +204,10 @@ void snes_generic_frame_driver_run_frame(void) {
     g_hle_draft_stats[1] += (uint32_t)extended;
     if (extended >= 8) g_hle_draft_stats[2]++;
     if (!(g_hle_draft_stats[0] % 300u))
-        fprintf(stderr, "[hle-draft] %u frames: %u ran past a frame of SNES clock (%u more frames of it in all), %u never parked\n",
-                (unsigned)g_hle_draft_stats[0], (unsigned)g_hle_draft_stats[3], (unsigned)g_hle_draft_stats[1], (unsigned)g_hle_draft_stats[2]);
+    { extern uint32_t g_hle_draft_polls, g_hle_draft_handler_steps;
+        fprintf(stderr, "[hle-draft] %u frames: %u ran past a frame of SNES clock (%u more frames of it in all), %u never parked; %u register polls moved device time, %u handler instructions kept time\n",
+                (unsigned)g_hle_draft_stats[0], (unsigned)g_hle_draft_stats[3], (unsigned)g_hle_draft_stats[1], (unsigned)g_hle_draft_stats[2],
+                (unsigned)g_hle_draft_polls, (unsigned)g_hle_draft_handler_steps); }
     if (extended) g_hle_draft_stats[3]++;
 #endif
 }
