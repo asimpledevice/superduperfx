@@ -41,6 +41,12 @@ reject concrete proposals that show no value; explicitly defer dedicated
 memory-budget work. Non-N64 platforms are out of scope (see Target). Games remain test consumers;
 new title-specific adoption is outside the engine queue. Publish at the end.
 
+## Orientation for the HLE draft
+
+When the HLE draft work gets lost in detail, re-read
+[what the CPU does for audio and video](docs/n64/CPU_INVENTORY.md): each job,
+its nearest N64 hardware, and whether it stays on the CPU.
+
 ## HLE/LLE policy
 
 For HLE/LLE replacements and accuracy/performance tradeoffs, follow the shared

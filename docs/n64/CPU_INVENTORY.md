@@ -1,0 +1,71 @@
+# What the CPU does for audio and video (HLE draft)
+
+A map to come back to when the work gets lost in detail. It lists every
+audio and video job the VR4300 does in the HLE draft (`HLEDRAFT=1`), the
+nearest N64 hardware for it, and whether it has to stay on the CPU.
+
+Figures: ares, attract mode, profiling builds, microseconds a frame, at
+5a29896 (2026-12-09). Item figures are Super Mario World. Not measured on
+hardware. Update the figures and the "state" column as items move.
+
+## The whole frame
+
+| Step | Super Mario World | JM2 | Pitfall |
+|---|---|---|---|
+| Game run (65816 + SPC700 + device I/O) | ~26,500 | ~16,700 | ~27,700 |
+| Green's stage | ~5,050 | ~3,400 | ~3,500 |
+| Present | ~4,300 | ~5,000 | ~3,200 |
+
+A 60 fps frame is 16,700. The game run alone exceeds it and is not split
+into 65816, SPC700 and I/O in these builds: that split is an open
+measurement. Moving all audio and video off the CPU does not reach 60 fps
+by itself.
+
+## Video: stays on the CPU
+
+| # | Job | Time | Why it stays | What can still shrink |
+|---|---|---|---|---|
+| V1 | Hand-over (`close_frame`): walk the field, replay the write journal and HDMA, record bands, copy changed VRAM and the sprite table | ~2,500 | The journal and HDMA read game state and bus memory | The VRAM copy (a pointer swap instead); why SMW costs 2.5 ms and the others under 1 ms is not known |
+| V3 | Sprite-limit flags, once a band (`ppu_closedSpriteFlags`) | ~330 | The game can read them ($213E): game state | Small already |
+| V13 | Frame buffer get, mode setup, RDP sync, show | ~325 + waits | libdragon calls to the VI and RDP | The waiting is not work |
+| V12 | Fallback rows: mode 7, mosaic, offset-per-tile, 8-bit layers, two-screen colour math, sprite planes | 0 in these runs | CPU pixel loops today | Stays for now. Later candidates: mode 7 as RDP triangles or RSP sampling; colour math on the RDP blender |
+
+## Video: leaves the CPU
+
+Target: Green queues one command a frame and the RSP walks the bands of
+the frame description itself.
+
+| # | Job | Time | Goes to | State |
+|---|---|---|---|---|
+| V2 | Load each band's registers and palette into the Ppu object for the builder (`ppu_closedBand`) | ~620 | Nowhere: it only feeds the CPU builder | Goes when V4-V8 go |
+| V4 | The line built in full per band: window spans, layer list, palette choice (`n64_ppu_build_line`) | ~380 | RSP; RDP scissor for windows | On the CPU |
+| V5 | Sprite table decode and line masks (`obj_lines_build`, `obj_strips_build`) | ~330 | RSP | Strips: RSP with `OBJRSP=1` (opt-in). Masks: CPU |
+| V6 | Sprite verdict: can the RDP draw a line's sprites (`obj_mask_scene`) | ~280 | RSP | On the CPU. Depends on V12: the verdict picks the CPU sprite-plane fallback, so either the RSP reports it back or that fallback moves too |
+| V7 | Background commands, one per layer, band and 32 rows (`scene_draw_bg`) | ~1,040 | RSP + RDP textured rectangles | Rectangles: RSP. Issuing: CPU |
+| V8 | Sprite commands and records (`scene_draw_obj`) | ~330 | RSP + RDP | As V7 |
+| V11 | Colour-math, fixed-colour and clipped palettes (`n64_ppu_scene_tlut`) | in V4 | RSP; RDP blender for true blending | On the CPU |
+
+About 3,000 a frame in total.
+
+## Video: already off the CPU
+
+| # | Job | Where |
+|---|---|---|
+| V9 | Tile conversion, SNES bitplanes to N64 texels | RSP (`rsp_tile`) |
+| V10 | Plain palettes with brightness | RSP (`TileCmd_Tlut`) |
+
+## Audio
+
+| # | Job | Time | Nearest N64 hardware | Must it be on the CPU? |
+|---|---|---|---|---|
+| A1 | SPC700 program (the game's sound driver), translated, run for the frame's share | in the game run, not split | None: a general program | Yes. The RSP has 4 KB of data memory, the driver needs 64 KB. It can go to the second thread, not off the CPU |
+| A2 | Port exchange between the 65816 and the SPC700 | in the game run | None | Yes: game logic |
+| A3 | S-DSP: sample decode, envelopes, pitch, mixing, echo | not measured | RSP vector unit | No. An RSP overlay exists (`n64/rspdsp`); how the draft queues it (the frame order's step 4) is not reviewed |
+| A4 | Audio pump: finished samples to the audio interface | ~930 | AI (DAC fed by DMA from RDRAM) | Mostly no. Why it costs 930 is not looked at |
+
+## Open measurements
+
+- The game run split into 65816, SPC700 and device I/O.
+- Why SMW's hand-over is 2.5 ms.
+- Why the audio pump is 930.
+- Everything on hardware (EverDrive).
