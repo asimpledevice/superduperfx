@@ -385,3 +385,75 @@ Pictures checked by eye only; these runs have no exact counterpart because
 the same frame number is a different moment of the game in the two builds.
 
 Not checked: sound output (not listened to, not compared).
+
+## Translated 65816 code without the timekeeping (83b8321)
+
+With no clock to charge, translated code in the draft no longer emits:
+
+| Was emitted | Per | Now |
+|---|---|---|
+| speed lookup and sum (3 instructions) | access to plain RAM or ROM | gone |
+| open-bus latch (1) | same | gone |
+| cartridge bus address (3) | same | gone unless the cartridge is an SA-1 |
+| fixed cost, page-cross penalty | instruction | gone |
+| time test | branch; instruction that cannot reach C | gone |
+
+Kept: the write count (the wait detector tells a loop that stores from one
+that waits by it), the step count, the countdown register and the test
+after an instruction that can call a C bus function, since that is the only
+place the clock moves.
+
+One documented difference: after a fast access the open-bus latch is not
+updated. A slow access still finds the instruction's last byte there, which
+is what an absolute read of an unmapped register returns on the SNES; after
+indirect addressing the value can differ.
+
+Check: every frame's game RAM, sound RAM and DSP output hash is the same
+before and after in Super Mario World (463 frames), Joe & Mac 2 (1,361) and
+Pitfall (1,606). Frame run time at the same frame, per-frame hashing on:
+SMW 24.1 to 22.5 ms and 35.4 to 31.1 ms; Joe & Mac 2 13.6 to 13.1 ms;
+Pitfall 14.9 to 14.5 ms. The exact build's 552 reference frames re-hashed
+identical after all of this section's and the next's changes.
+
+## Device time by rule (844f8b6)
+
+What the plan said: answer hardware polls by rule and drop the beam clock.
+What turned out: a poll cannot be answered without a time. `$4212` alone
+serves loops that wait for V-blank, for its end, for an H-blank edge, for
+the pad read to finish, and loops that count lines; telling them apart
+means decoding what the game does with the value. So one clock stays,
+device time, with these rules for when it moves:
+
+1. The 65816's work: never.
+2. A parked game (a stable wait): to the frame's end, or to where the H/V
+   comparator latches.
+3. A game waiting on a sound chip that is waiting for time: the same.
+4. A read of `$4212`: to just past the next change of its bits (a line's
+   start or its H-blank's). Two reads a line serve any of those loops.
+5. A read of `$4210`, `$4211`, `$2137`, `$213C/D/F`: a tenth of a line.
+   (Not to the next V-blank or latch: an interrupt handler's own
+   acknowledging read would then end the frame.)
+6. DMA: its bytes' time.
+
+And a frame is one pass of the beam: when the clock passes the frame's end
+the frame ends, parked or not. The first draft gave an unparked game up to
+8 more frames of clock, from when the 65816's work still cost clock; now
+the clock running out means the game spent it waiting, and the SNES would
+raise the next V-blank there too. One pass means each line's interrupt is
+taken once a frame, in line order, as the lines are drawn.
+
+Not done, and why: the beam walk itself is still how lines are drawn, HDMA
+applied and the comparator latched as device time moves. It does work only
+when time has moved, which is now a handful of times a frame.
+
+Results (ares, no input): no frame runs past its clock in any of the three
+games. Pitfall's H-blank-counted delay takes the exact build's 17 frames,
+one for one, and its first 180 frames average 10.7 ms of run time, was
+79.8. Super Mario World: the same 347 frames in order against the exact
+run. Joe & Mac 2: 250 of 250 comparable frames equal.
+
+Open:
+- With NMI off and no polls (a long decompression), a frame ends only when
+  the game next waits: no picture and no sound share until then.
+- A translated loop that neither polls nor parks leaves only by the step
+  cap.
