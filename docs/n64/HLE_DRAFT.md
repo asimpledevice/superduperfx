@@ -706,3 +706,44 @@ palette loads a frame, so the number of commands is not it. The slice removes on
 verdict, the line lists and the command issuing stay on the CPU, and the RSP
 scans the 128 sprites once per command. The gain is expected when those go
 too, which is the rest of this step. Not measured on hardware.
+
+## The rest of a band in one call (5a29896)
+
+Splitting the line builder's time showed where it goes: 99% of a frame's
+lines repeat the line above (about one line a frame is built in full), yet
+each of them still went through `n64_ppu_build_line`, about 8 us a line in
+ares. In the closed frame a band's registers, CGRAM and OAM are fixed, so
+`n64_ppu_build_same_lines` now takes the lines after a band's first in one
+call, and a row whose sprites in range are the row above's takes the row
+above's sprite answer without anything being worked out (a per-row
+"changed" bit, made with the sprite line masks). Mode 7, mosaic, sprite-only
+colour math and sprite plane rows keep the line-by-line path.
+`-DN64_BAND_LINE_BY_LINE` keeps the old loop for every line.
+
+Cost (ares, attract, medians, us a frame; before -> after):
+
+| Game | Green's stage | Present | Sum |
+|---|---|---|---|
+| Super Mario World | 6,442 -> 5,050 | 4,221 -> 4,264 | -1,349 |
+| JM2 | 5,729 -> 3,356 | 3,695 -> 4,995 | -1,073 |
+| Pitfall | 5,523 -> 3,523 | 2,994 -> 3,203 | -1,791 |
+
+JM2's present step grew by 1.3 ms while its stage fell by 2.4 ms; why is
+not established (the present step includes waiting, so work that used to
+overlap the stage may now show there).
+
+Checks (ares, `RENDER=2`, RDP picture against the software picture):
+
+| Check | Result |
+|---|---|
+| Super Mario World, 389 frames | pictures and game RAM equal |
+| JM2, 746 frames | pictures and game RAM equal |
+| Pitfall, 786 frames | pictures and game RAM equal |
+| PPU test ROM, all scenes | 0 frames differ (most scenes do not enter the band path) |
+| Crowd test ROM (`--crowd`), 60 s | 0 frames differ |
+| Planted error (`-DN64_SAME_LINES_BREAK`: every row taken as unchanged), crowd ROM, 60 s | 23 frames differ |
+
+The planted error does not show in the three games or in the PPU test
+ROM's standard scenes: there the sprite answer does not change inside a
+band. Only the crowd ROM exercises the "changed" bit. Not measured on
+hardware.
