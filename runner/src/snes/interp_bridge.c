@@ -239,11 +239,20 @@ static inline void bridge_draft_advance(uint64_t clocks) {
     g_refresh_charged_upto = g_master_cycles;
     g_coprocessor_master_cycles = g_master_cycles;
 }
+enum { kDraftTimeSpin = 16 };
+static void bridge_draft_sound_wait(void);
 static inline void bridge_draft_poll(uint32_t adr) {
     if (!SNESRECOMP_HLE_DRAFT) return;
     const uint32_t a = adr & 0xFFFFu;
     if (a == 0x4210u || a == 0x4211u || a == 0x4212u || a == 0x2137u || a == 0x213Cu || a == 0x213Du || a == 0x213Fu) {
         bridge_draft_advance(kDraftPollClocks); g_hle_draft_polls++;
+    } else if (a >= 0x2140u && a <= 0x217Fu) {
+        /* A sound port, and the reads before found the SPC700 waiting for
+         * time with the frame's share of it used (common_rtl.c). A run of
+         * those is the game waiting on the sound chip: parked, as on a
+         * vblank wait, and the frame ends. */
+        extern uint32_t g_hle_draft_timeblocked;
+        if (g_hle_draft_timeblocked >= kDraftTimeSpin) { g_hle_draft_timeblocked = 0; bridge_draft_sound_wait(); }
     }
 }
 static void bridge_apu_flush(CpuState *cpu) {
@@ -1479,6 +1488,20 @@ void interp_bridge_rb_state_load(const void *in) {
 /* Set when a run ends in a stable wait replayed to the deadline (the game
  * has parked on its wait for an interrupt); the caller clears it. */
 int g_interp_bridge_parked;
+static void bridge_draft_sound_wait(void) {
+    /* (as the park in bridge_wait_replay: to the deadline, or to where the
+     * H/V comparator latches if that is sooner) */
+    if (!SNESRECOMP_HLE_DRAFT || !s_lle_master_deadline) return;
+    uint64_t bound = s_lle_master_deadline;
+    if (g_snes->hIrqEnabled || g_snes->vIrqEnabled) {
+        const uint32_t to = snes_master_clocks_until_irq(g_snes);
+        if (to && g_snes->beamMasterLast + to < bound) bound = g_snes->beamMasterLast + to;
+    }
+    if (bound <= g_master_cycles) bound = s_lle_master_deadline;
+    if (bound > g_master_cycles) bridge_draft_advance(bound - g_master_cycles);
+    if (g_master_cycles >= s_lle_master_deadline) g_interp_bridge_parked = 1;
+    g_hle_draft_polls++;
+}
 int interp_bridge_lle_took_wai(void) {
     const int v = s_lle_wai_yield;
     s_lle_wai_yield = 0;

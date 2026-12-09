@@ -403,6 +403,12 @@ void apu_draftReset(void);
  * when g_apu_draft_stop is set. */
 extern uint8_t g_apu_draft_arm, g_apu_draft_stop;
 void apu_draftRest(void);
+/* Sound time belongs to the frame. A SPC700 found waiting on one of its
+ * timers during a game's read, with the frame's share already used, is
+ * waiting for time and not for the game: the read ends there. */
+extern uint64_t g_apu_draft_share_end;   /* SPC700 clock at which this frame's share ends */
+extern uint8_t g_apu_draft_timewait;
+void apu_draftTimeWait(Apu* apu);
 #endif
 /* Map a monotonic guest APU-cycle timestamp onto the live SPC timeline and
  * enqueue the write. False means the caller must advance the APU and retry. */

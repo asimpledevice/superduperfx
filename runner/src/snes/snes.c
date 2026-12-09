@@ -361,6 +361,10 @@ uint8_t snes_readBBus(Snes* snes, uint8_t adr) {
 #endif
     rtl_sync_apu_to_cpu_locked();
     uint8_t v = snes->apu->outPorts[adr & 0x3];
+#ifdef SNESRECOMP_APU_PORT_TRACE   /* (the game's reads, printed when the value seen at a port changes) */
+    { extern void n64_platform_log(const char *fmt, ...); static uint16_t s_gr[4] = {0x100, 0x100, 0x100, 0x100};
+      if (s_gr[adr & 3] != v) { s_gr[adr & 3] = v; n64_platform_log("GR %lx %x %x\n", (unsigned long)snes->apu->cycles, adr & 3, v); } }
+#endif
 #ifdef N64_PHASE0
     snes_p0_port_read(p0c, adr, v);
 #endif

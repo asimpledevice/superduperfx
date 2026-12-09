@@ -149,9 +149,10 @@ void snes_generic_frame_driver_run_frame(void) {
       if (!(g_hle_draft_stats[0] % 20u))
         fprintf(stderr, "[dd] f %u pc %06x slices %d parked %d ext %d nmi %d polls %u steps %lu virq %d vt %d\n", (unsigned)g_hle_draft_stats[0], (unsigned)s_resume_pc, slice, g_interp_bridge_parked, extended, (int)g_snes->nmiEnabled, (unsigned)(g_hle_draft_polls - lp), (unsigned long)(g_interp_bridge_steps - ls), (int)g_snes->vIrqEnabled, (int)g_snes->vTimer);
       lp = g_hle_draft_polls; ls = g_interp_bridge_steps;
-      { extern uint32_t g_hle_draft_sound[8]; extern uint8_t g_apu_draft_unread;
+      { extern uint32_t g_hle_draft_sound[9]; extern uint8_t g_apu_draft_unread;
         extern uint32_t g_apu_draft_qstat[4]; extern unsigned apu_draftQueued(void);
         { extern uint32_t g_hle_draft_rdh[6]; if (!(g_hle_draft_stats[0] % 20u)) fprintf(stderr, "[rh] %u %u %u %u %u %u\n", (unsigned)g_hle_draft_rdh[0], (unsigned)g_hle_draft_rdh[1], (unsigned)g_hle_draft_rdh[2], (unsigned)g_hle_draft_rdh[3], (unsigned)g_hle_draft_rdh[4], (unsigned)g_hle_draft_rdh[5]); }
+        if (!(g_hle_draft_stats[0] % 20u)) fprintf(stderr, "[tw] reads that passed time %u\n", (unsigned)g_hle_draft_sound[8]);
         if (!(g_hle_draft_stats[0] % 20u)) fprintf(stderr, "[ds] msgs %u taken %u maxq %u q %u full %u limit %u rd %u/%u other %u end %u past %u unread %x in %02x %02x %02x %02x out %02x %02x %02x %02x spc %04x\n",
           (unsigned)g_apu_draft_qstat[0], (unsigned)g_apu_draft_qstat[1], (unsigned)g_apu_draft_qstat[2], apu_draftQueued(), (unsigned)g_hle_draft_sound[0], (unsigned)g_hle_draft_sound[2], (unsigned)g_hle_draft_sound[3], (unsigned)g_hle_draft_sound[4], (unsigned)g_hle_draft_sound[5], (unsigned)g_hle_draft_sound[6], (unsigned)g_hle_draft_sound[7], g_apu_draft_unread,
           g_snes->apu->inPorts[0], g_snes->apu->inPorts[1], g_snes->apu->inPorts[2], g_snes->apu->inPorts[3], g_snes->apu->outPorts[0], g_snes->apu->outPorts[1], g_snes->apu->outPorts[2], g_snes->apu->outPorts[3], g_snes->apu->spc->pc); } }

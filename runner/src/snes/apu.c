@@ -168,6 +168,13 @@ bool apu_draftAppend(uint8_t port, uint8_t val) {
   if (s_draft_qn > g_apu_draft_qstat[2]) g_apu_draft_qstat[2] = s_draft_qn;
   return true;
 }
+uint64_t g_apu_draft_share_end;
+uint8_t g_apu_draft_timewait;
+void apu_draftTimeWait(Apu* apu) {
+  if (!g_apu_draft_arm) return;
+  const uint64_t now = apu->portClock + (uint32_t)(apu->cycles - (uint32_t)apu->portClock);
+  if (now >= g_apu_draft_share_end) { g_apu_draft_timewait = 1; g_apu_draft_stop = 1; }
+}
 void apu_draftRest(void) {
   g_apu_draft_unread = 0;
   if (g_apu_draft_arm && !s_draft_qn) g_apu_draft_stop = 1;
@@ -1510,6 +1517,9 @@ uint8_t apu_cpuRead(Apu* apu, uint16_t adr) {
 #endif
       uint8_t ret = apu->timer[adr - 0xfd].counter;
       apu->timer[adr - 0xfd].counter = 0;
+#if SNESRECOMP_HLE_DRAFT
+      if (!ret) apu_draftTimeWait(apu);
+#endif
       return ret;
     }
   }

@@ -171,6 +171,10 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
   if (timer) {
     apu_native_timers_sync(apu);
     if (apu->timer[adr - 0xfd].counter) return 0;   /* this read sees a count */
+#if SNESRECOMP_HLE_DRAFT
+    apu_draftTimeWait(apu);
+    if (g_apu_draft_stop) return 0;
+#endif
     v = 0;
   } else {
 #if SNESRECOMP_HLE_DRAFT

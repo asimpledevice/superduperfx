@@ -1861,6 +1861,11 @@ uint16 ReadRegWord(uint16 reg) {
     rtl_sync_apu_to_cpu_locked();
     uint8_t lo = g_snes->apu->outPorts[(reg & 0x3)];
     uint8_t hi = g_snes->apu->outPorts[((reg + 1) & 0x3)];
+#ifdef SNESRECOMP_APU_PORT_TRACE
+    { extern void n64_platform_log(const char *fmt, ...); static uint32_t s_gr2[4] = {0x10000, 0x10000, 0x10000, 0x10000};
+      uint32_t w = (uint32_t)(lo | hi << 8);
+      if (s_gr2[reg & 3] != w) { s_gr2[reg & 3] = w; n64_platform_log("GR2 %lx %x %04x\n", (unsigned long)g_snes->apu->cycles, (unsigned)(reg & 3), (unsigned)w); } }
+#endif
 #ifdef N64_PHASE0
     { void snes_p0_port_read(uint32_t, uint8_t, uint16_t);
       snes_p0_port_read(p0c, reg, (uint16_t)(lo | hi << 8)); }   /* one read of the pair */
@@ -2042,7 +2047,8 @@ double apuw_prof_ms = 0.0;
  * something written and not taken in, [4] cycles for those, [5] other
  * reads, [6] cycles run at frame ends, [7] frames the SPC700 was already
  * past. */
-uint32_t g_hle_draft_sound[8];
+uint32_t g_hle_draft_sound[9];
+uint32_t g_hle_draft_timeblocked;   /* port reads in a row that found the SPC700 waiting for time (interp_bridge.c ends the frame on a run of them) */
 uint32_t g_hle_draft_rdh[6];           /* (debug) reads by SPC cycles run: <64 <256 <1024 <4096 <16384 more */
 enum { kDraftHoldMax = 200000, kDraftReadSlice = 256, kDraftPoll = 128 };
 static uint64_t s_draft_sound_target;
@@ -2160,13 +2166,25 @@ void rtl_sync_apu_to_cpu_locked(void) {
      * once the driver it starts sets up its ports). Not what the game
      * wanted: it reads again and this goes on. */
     const uint64_t from = g_snes->apu->portClock;
-    g_apu_draft_answered = 0;
+    g_apu_draft_answered = 0; g_apu_draft_timewait = 0;
     g_apu_draft_arm = 2; g_apu_draft_stop = 0;
-    while ((g_apu_draft_unread || apu_draftQueued()) && !g_apu_draft_answered &&
+    while ((g_apu_draft_unread || apu_draftQueued()) && !g_apu_draft_answered && !g_apu_draft_timewait &&
            g_snes->apu->portClock - from < kDraftHoldMax)
       apu_runCycles(g_snes->apu, kDraftReadSlice);   /* (short: an answer written at a computed address does not end a translated block) */
     g_apu_draft_arm = 0; g_apu_draft_stop = 0;
-    if (g_snes->apu->portClock - from >= kDraftHoldMax) g_hle_draft_sound[2]++;
+    if (!g_apu_draft_timewait) g_hle_draft_timeblocked = 0;
+    else {   /* it waits for time, not for the game */
+      g_apu_draft_timewait = 0; g_hle_draft_sound[8]++; g_hle_draft_timeblocked++;
+    }
+    if (g_snes->apu->portClock - from >= kDraftHoldMax) {
+      g_hle_draft_sound[2]++;
+#ifdef HLE_DRAFT_DBG
+      { extern void n64_platform_log(const char *fmt, ...); const uint16_t pc = g_snes->apu->spc->pc; const uint8_t *m = g_snes->apu->ram;
+        n64_platform_log("[limit] spc pc %04x: %02x %02x %02x %02x %02x %02x %02x %02x  timers %02x %02x %02x ctl %02x unread %x q %u\n", pc,
+                         m[pc], m[(uint16_t)(pc + 1)], m[(uint16_t)(pc + 2)], m[(uint16_t)(pc + 3)], m[(uint16_t)(pc + 4)], m[(uint16_t)(pc + 5)],
+                         m[(uint16_t)(pc + 6)], m[(uint16_t)(pc + 7)], m[0xfa], m[0xfb], m[0xfc], m[0xf1], g_apu_draft_unread, apu_draftQueued()); }
+#endif
+    }
     g_hle_draft_sound[3]++;
     g_hle_draft_sound[4] += (uint32_t)(g_snes->apu->portClock - from);
 #ifdef HLE_DRAFT_DBG
@@ -2174,8 +2192,11 @@ void rtl_sync_apu_to_cpu_locked(void) {
       g_hle_draft_rdh[n < 64 ? 0 : n < 256 ? 1 : n < 1024 ? 2 : n < 4096 ? 3 : n < 16384 ? 4 : 5]++; }
 #endif
   } else {
+    /* (within the frame's share; past it the read passes device time
+     * instead, and the frame's end brings the next share) */
     g_hle_draft_sound[5]++;
-    apu_runCycles(g_snes->apu, kDraftPoll);
+    if (g_snes->apu->portClock < g_apu_draft_share_end) { g_hle_draft_timeblocked = 0; apu_runCycles(g_snes->apu, kDraftPoll); }
+    else { g_hle_draft_sound[8]++; g_hle_draft_timeblocked++; }
   }
   return;
 #endif
@@ -2408,6 +2429,8 @@ static void rtl_sync_apu_frame_boundary(void) {
     g_hle_draft_sound[6] += n;
     apu_runCycles(g_snes->apu, n);
   }
+  g_apu_draft_share_end = s_draft_sound_target + RTL_APU_CYCLES_PER_FRAME;
+  g_hle_draft_timeblocked = 0;
   if (!(snes_frame_counter % 300u))
     fprintf(stderr, "[hle-draft] sound: %u messages, %u taken, list at most %u, full %u times (%u cycles); %u reads ran the SPC700 (%u cycles, %u to the limit), %u other reads, %u cycles at frame ends, %u frames already past\n",
             (unsigned)g_apu_draft_qstat[0], (unsigned)g_apu_draft_qstat[1], (unsigned)g_apu_draft_qstat[2], (unsigned)g_hle_draft_sound[0], (unsigned)g_hle_draft_sound[1],
