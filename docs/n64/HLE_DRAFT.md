@@ -324,3 +324,64 @@ without an answer; why neither Joe & Mac 2's nor Pitfall's game RAM equals
 an exact frame after frame 1. Not validated: sound output, input, the C
 driver, the console. The dwell of 24 cycles is a tuning value: the boot
 ROM re-reads a port over about 20 cycles.
+
+## The CPU section checked against the exact build (bd9e8e0)
+
+Method: both builds print a hash of each of the 512 pages of game RAM every
+frame (`-DN64_STATE_PAGES_FROM/TO`, and `-DN64_STATE_DUMP_PAGE=n` for the
+bytes of one page); each draft frame is matched to the exact frame with the
+fewest differing pages, in order. ares, no input.
+
+| Game | Draft frames compared | Equal to an exact frame | What differs |
+|---|---|---|---|
+| Super Mario World | 566 | 347 of the 348 the exact run reaches | one frame during boot |
+| Joe & Mac 2 | 250 (the exact run's reach) | 250, the stack page set aside | bytes below the stack pointer |
+| Pitfall | 701 | 385, the stack page set aside; 311 more but for one counter | a 16-bit frame counter at $90 |
+
+- **Stack page.** Draft and exact interrupt the game at different points of
+  its idle loop, so the dead bytes below the stack pointer differ. Nothing
+  reads them.
+- **Pitfall's counter.** The game counts frames at $90/$91. Loads take fewer
+  frames in the draft (the 65816 costs no clock), so after a load the
+  counter is offset by the frames saved. After the last load in the run it
+  is the only byte of 128 KB that differs.
+- **During loads** a draft frame holds what the exact build spreads over
+  several, so those frames match no exact frame; the match resumes after.
+
+### Sound time belongs to the frame
+
+Pitfall found a hole. After a small first upload its sound program waits
+about 3 s on its own timer while the game spins reading a port. The draft
+ran the SPC700 200,000 cycles for each such read (15 reads, 3 s of sound
+time inside one frame), and the game then timed out and went another way.
+
+Rule now:
+
+1. During a game's read, a SPC700 found waiting on one of its timers, with
+   the frame's share of sound time (17,088 cycles) used, is waiting for
+   time and not for the game. The read ends there.
+2. A read with nothing pending runs the SPC700 only within the share.
+3. Sixteen such reads in a row are the game waiting on the sound chip. It
+   is parked: device time goes to the frame's end (or to where the H/V
+   comparator latches) and the frame ends.
+
+Handshakes (uploads) use no timer and are not bounded by this; they still
+complete inside the frame. After: Pitfall 0 reads to the limit (was 15).
+
+### Frames that never park
+
+Pitfall has frames that take 9 frames of SNES clock and do not park. They
+are a delay loop that counts H-blanks on $4212: about 44,000 reads of the
+register for 17 frames of delay, the same 17 frames the exact build takes.
+Correct, but each read moves device time a tenth of a line. Answering such
+polls by rule is the next step's subject.
+
+### With input
+
+Start pressed every 90 frames from frame 300 (`-DN64_INPUT_SCRIPT`), 120 s
+in ares: Super Mario World reaches the overworld, Joe & Mac 2 and Pitfall
+their first stages. No reads to the limit, the message list never above 3.
+Pictures checked by eye only; these runs have no exact counterpart because
+the same frame number is a different moment of the game in the two builds.
+
+Not checked: sound output (not listened to, not compared).

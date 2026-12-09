@@ -146,7 +146,7 @@ void snes_generic_frame_driver_run_frame(void) {
 #if SNESRECOMP_HLE_DRAFT
 #ifdef HLE_DRAFT_DBG
     { extern uint32_t g_hle_draft_polls; extern unsigned long g_interp_bridge_steps; static uint32_t lp; static unsigned long ls;
-      if (!(g_hle_draft_stats[0] % 20u))
+      if (!(g_hle_draft_stats[0] % 20u) || extended || !g_interp_bridge_parked)
         fprintf(stderr, "[dd] f %u pc %06x slices %d parked %d ext %d nmi %d polls %u steps %lu virq %d vt %d\n", (unsigned)g_hle_draft_stats[0], (unsigned)s_resume_pc, slice, g_interp_bridge_parked, extended, (int)g_snes->nmiEnabled, (unsigned)(g_hle_draft_polls - lp), (unsigned long)(g_interp_bridge_steps - ls), (int)g_snes->vIrqEnabled, (int)g_snes->vTimer);
       lp = g_hle_draft_polls; ls = g_interp_bridge_steps;
       { extern uint32_t g_hle_draft_sound[9]; extern uint8_t g_apu_draft_unread;
