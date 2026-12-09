@@ -481,3 +481,43 @@ After: the level's picture matches the exact build's (by eye, one scene).
 No-input runs of the three games as before; SMW the same 347 frames in
 order against the exact run. `-DN64_RASTER_LOG_FROM/TO=frame` prints the
 journaled writes of those frames.
+
+## Handler time, and how polls are answered (bd1079a)
+
+**Handler time.** Inside a line interrupt's handler the 65816's
+instructions cost their clocks again; they are interpreted, since
+translated code keeps no time in the draft. A handler that reaches the
+line it wants by spending instructions then has its writes filed under
+that line. Nowhere else does the 65816 cost clock
+(`-DSNESRECOMP_HLE_DRAFT_HANDLER_TIME=0` turns it off).
+
+**`$4212`.** The first read is answered where the beam stands; it is the
+read after one that moves the beam to the next edge.
+
+Check, Super Mario World inside a level, one frame's journal in each build:
+
+| | Line interrupt taken | Handler's six writes |
+|---|---|---|
+| Exact | line 36 | line 37, positions 932 to 1202, 54 clocks apart |
+| Draft | line 36 | line 37, positions 929 to 1199, 54 clocks apart |
+
+No game we have is known to need handler time for a cycle-counted delay;
+the table shows only that time is kept and lands where the exact build's
+does. Cost: Pitfall about 24 interpreted handler instructions a frame, SMW
+in a level about 235.
+
+**How waits are resolved, as built.** A loop that reads a beam register is
+never parked by the wait detector (such a read marks the lap as not
+stable); it runs lap by lap and each read moves the beam, so it always
+leaves at the right edge. Parking is for loops that read nothing volatile,
+such as a wait on a byte the V-blank handler sets.
+
+**Offer-and-test for pure waits: not built.** Polls that moved device
+time, per frame: SMW 1 (5 in a level), Joe & Mac 2 about 3, Pitfall about
+36 on average, nearly all in its H-blank-counted delays, which are waits
+with work and cannot be shortened. None of the three has a pure wait on a
+beam register to gain from it. The statistics line prints the count, so a
+game that does will show.
+
+**Controller-busy bit: left as it is.** Answering "ready" always would
+hang a game that first waits for the read to begin.
