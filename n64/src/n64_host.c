@@ -195,6 +195,18 @@ static void draw_frame_rdp(bool software_every_line) {
 #endif
     PS_ADD(2, pt); pt = PS_T();
     if (software_every_line || !rdp_ok) ppu_runLine(g_ppu, line);
+#if N64_CLOSED_FRAME && !defined(N64_BAND_LINE_BY_LINE)
+    /* The rest of the band in one call (the registers are the same). */
+    if (!same && rdp_ok && cd->band[cb - 1].y1 > line) {
+      const int n = n64_ppu_build_same_lines(g_ppu, line + 1, cd->band[cb - 1].y1);
+      if (software_every_line)
+        for (int l = line + 1; l <= line + n; l++) ppu_runLine(g_ppu, l);
+#ifdef N64_PPUSTAGE_PROF
+      s_ps_same += (uint32_t)n; s_ps_lines += (uint32_t)n;
+#endif
+      line += n;
+    }
+#endif
 #if !N64_CLOSED_FRAME   /* (the closed frame: ppu_closedSpriteFlags, once a band) */
     else ppu_runLineState(g_ppu, line);
 #endif

@@ -22,6 +22,9 @@ void n64_ppu_build_begin(N64PpuFrame *frame, const uint32_t *sw_rows);
 /* same_regs: the line's registers and CGRAM equal the previous line's
  * (n64_ppu_desc_line). */
 bool n64_ppu_build_line(const struct Ppu *ppu, int line, bool same_regs);
+/* The rest of a band (lines line0..line1) after its first line; returns the
+ * lines done (n64_ppu_build.c). */
+int n64_ppu_build_same_lines(const struct Ppu *ppu, int line0, int line1);
 
 /* End the frame's lines: expand (or queue on the RSP) the background runs
  * still deferred. */

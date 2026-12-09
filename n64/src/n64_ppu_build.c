@@ -733,6 +733,7 @@ static struct {
   uint8_t obj_size, valid;   /* obj_size: with bit 3 for OBJ interlace (half-height sprites) */
   uint32_t mask[N64PPU_LINES][4];
   uint32_t math_pal[4];   /* sprites of palettes 4-7: the ones colour math applies to */
+  uint32_t changed[(N64PPU_LINES + 31) / 32];   /* rows whose sprites in range differ from the row above's */
 } s_obj_lines;
 
 static inline int obj_size_of(const Ppu *ppu, unsigned index) {
@@ -758,6 +759,12 @@ static void obj_lines_build(const Ppu *ppu) {
       const unsigned l = (y + (unsigned)d) & 255;   /* row = (uint8)(line - y) < size */
       if (l < N64PPU_LINES) s_obj_lines.mask[l][spr >> 5] |= 1u << (spr & 31);
     }
+  }
+  memset(s_obj_lines.changed, 0, sizeof s_obj_lines.changed);
+  s_obj_lines.changed[0] = 1;
+  for (int l = 1; l < N64PPU_LINES; ++l) {
+    const uint32_t *m = s_obj_lines.mask[l], *q = s_obj_lines.mask[l - 1];
+    if ((m[0] ^ q[0]) | (m[1] ^ q[1]) | (m[2] ^ q[2]) | (m[3] ^ q[3])) s_obj_lines.changed[l >> 5] |= 1u << (l & 31);
   }
   s_obj_lines.ppu = ppu;
   s_obj_lines.oam_count = ppu->oamWriteCount;
@@ -2012,6 +2019,60 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
   line_sprites(f, ppu, L, line);
   f->rdp_lines++;
   return true;
+}
+
+/* The lines line0..line1 of a band whose first line (line0 - 1) was just
+ * built: n64_ppu_build_line's "same registers" case for each, in one call.
+ * Within a band the registers, CGRAM and (the closed frame) OAM are fixed,
+ * so a row whose sprites in range are the row above's has the row above's
+ * sprite answer: nothing is worked out for it. Returns the lines done; the
+ * caller builds the rest a line at a time (0: none, e.g. mode 7). */
+int n64_ppu_build_same_lines(const Ppu *ppu, int line0, int line1) {
+#if N64PPU_SCENE
+  N64PpuFrame *f = s_state.frame;
+  if (line0 < 2 || objmath_regs(ppu) || PPU_mode(ppu) > 1 ||
+      (PPU_mosaicSize(ppu) > 1 && (ppu->mosaic & (ppu->screenEnabled[0] | ppu->screenEnabled[1]) & 0xf)))
+    return 0;
+  s_state.ppu = ppu;
+  const bool obj_on = (ppu->screenEnabled[0] & 0x10) != 0;
+  bool have = false;   /* t is the row above's answer and holds for an unchanged row */
+  N64PpuLine t;
+  int line = line0;
+  for (; line <= line1; ++line) {
+    const int r = line - 1;
+    const N64PpuLine *P = &f->line[f->ref[r - 1]];
+    if (P->kind != N64PPU_LINE_RDP) break;
+#ifdef N64_SAME_LINES_BREAK   /* (planted error for the check: every row taken as unchanged) */
+    if (have) {
+#else
+    if (have && (!obj_on || !bit_get(s_obj_lines.changed, r))) {
+#endif
+      clear_line(f, r);
+      if (obj_on) g_scene_obj_lines++;
+    } else {
+      t.kind = N64PPU_LINE_RDP;
+      t.obj_scene = 0;
+      t.obj_first = 0;
+      t.main_layers = (uint8_t)(P->main_layers & ~0x10);
+      line_sprites(f, ppu, &t, line);
+      have = !obj_on || t.obj_scene;   /* (sprite planes are made a row at a time) */
+    }
+    if (t.obj_scene == P->obj_scene && t.obj_first == P->obj_first && t.main_layers == P->main_layers) {
+      f->ref[r] = f->ref[r - 1];
+    } else {
+      f->ref[r] = (uint8_t)r;
+      f->line[r] = *P;
+      f->line[r].obj_scene = t.obj_scene;
+      f->line[r].obj_first = t.obj_first;
+      f->line[r].main_layers = t.main_layers;
+    }
+    f->rdp_lines++;
+  }
+  return line - line0;
+#else
+  (void)ppu; (void)line0; (void)line1;
+  return 0;
+#endif
 }
 
 /* Sprites of an RDP line: per line (they read OAM and VRAM live). */
