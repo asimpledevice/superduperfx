@@ -596,3 +596,49 @@ before the next hand-over; the RSP reading it across a hand-over needs
 two. Not checked: with input, a game that writes CGRAM, OAM or VRAM by
 HDMA, more than 6,144 writes in a field, time cost, hardware. Pacing on
 the N64's vertical interrupt is not added: no frame finishes early yet.
+
+### The closed frame as bands, and what Green's stage costs (2026-12-09)
+
+The hand-over's walk now makes the frame description itself
+(`n64_ppu_desc.c`: bands of lines with identical registers, the CGRAM
+versions, the sprite table, the VRAM copy's RDRAM address), and drawing
+reads a band's registers where the band starts in place of replaying a
+write list (`ppu_closedBand`). Two descriptions alternate, so a hand-over
+never writes the one being drawn or presented.
+`n64/include/n64_ppu_desc_layout.h` gives the offsets for RSP code and is
+asserted against the C structures. Nothing on the RSP reads it yet, and it
+is not yet written back from the data cache for the RSP.
+
+Lost against the write list: OAM or VRAM written by HDMA while the picture
+is drawn is flagged in the description (`N64PPU_DESC_*_CHANGED`) and not
+drawn. CGRAM by HDMA is carried (versions).
+
+Check as above (`-DN64_CLOSED_DEFER`, `RENDER=2`): Super Mario World 388
+frames, Joe & Mac 2 731, Pitfall 738: software picture, RDP picture and
+game RAM equal; the planted sprite-table error is caught (156, 149 and 2
+frames). Memory: Super Mario World now starts with under 640 KB above the
+heap (the build's own warning line); it ran.
+
+Green's time a frame, ares, attract sequences, no input, medians in us,
+builds with `-DN64_PPUSTAGE_PROF -DN64_PRESENT_PROF -DN64PPU_WHY_LOG` (the
+timers themselves cost something on every line):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| Game's frame (Blue) | 27,700 | 13,800 | 19,750 |
+| Hand-over (walk, bands, VRAM copy) | 2,050 | 890 | 830 |
+| Band registers into the PPU | 320 | 200 | 180 |
+| Line builder | 3,490 | 3,810 | 3,880 |
+| Software PPU's state-only line | 1,870 | 2,050 | 1,890 |
+| Rest of the stage | 900 | 740 | 740 |
+| Issuing RDP commands | 2,670 | 1,770 | 1,790 |
+| Audio pump | 970 | 920 | 890 |
+| Rest of present | 580 | 690 | 260 |
+| Green in all | 12,860 | 11,070 | 10,460 |
+
+No line fell back to the software PPU in these runs. 98 to 99% of lines
+are like the line above; the builder still spends about 2.6 ms a frame on
+those, and about 1 ms on the one or two lines a frame it builds in full
+(sprite table and sprite verdicts most of it). Against the write-list
+version the stage is 0.2 to 0.4 ms shorter. Not looked into: why SMW's
+hand-over is 2 ms where the others' is under 1.
