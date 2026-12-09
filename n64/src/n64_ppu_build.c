@@ -474,9 +474,9 @@ static struct { BgRun run; } s_pend_run[64];
 static bool flush_run_rsp(N64PpuFrame *f, const BgRun *run, int plane) {
   const Ppu *ppu = s_state.ppu;
   if (s_npend == (int)(sizeof s_pend / sizeof s_pend[0])) return false;
-  n64_bgrsp_sync_vram(ppu->vram, ppu->vramWriteCount);
+  n64_bgrsp_sync_vram(PpuRenderVram(ppu), ppu->vramWriteCount);
   const int r0 = run->l0 - 1, n = run->l1 - run->l0;
-  const int job = n64_bgrsp_submit(ppu->vram, plane_row(f, plane, r0) + N64PPU_PAD, n,
+  const int job = n64_bgrsp_submit(PpuRenderVram(ppu), plane_row(f, plane, r0) + N64PPU_PAD, n,
                                    (uint16_t)(run->l0 + run->vs), run->hs, run->tileadr,
                                    run->xsc, run->bpp, run->pal_base);
   if (job < 0) return false;
@@ -499,7 +499,7 @@ extern void n64_platform_log(const char *, ...);
 static unsigned s_chk_bad, s_chk_rows, s_chk_frame;
 static void check_rsp_rows(N64PpuFrame *f, int k) {
   const BgRun *run = &s_pend_run[k].run;
-  const uint16_t *vram = s_state.ppu->vram;
+  const uint16_t *vram = PpuRenderVram(s_state.ppu);
   const bool wider = run->xsc & 1, higher = run->xsc & 2;
   const int tilemap = (run->xsc & 0xfc) << 8;
   for (int i = 0; i < s_pend[k].n; ++i) {
@@ -580,7 +580,7 @@ static void scene_check(N64PpuFrame *f, const BgRun *run, int plane) {
   const N64SceneBg bg = {.hs = run->hs, .vs = run->vs, .xsc = run->xsc, .bpp = run->bpp,
                          .tileadr = run->tileadr};
   const int r0 = run->l0 - 1, r1 = run->l1 - 1;
-  const uint16_t *vram = s_state.ppu->vram;
+  const uint16_t *vram = PpuRenderVram(s_state.ppu);
   const int n = n64_scene_bg(&bg, vram, r0, r1, q, (int)(sizeof q / sizeof q[0]));
   s_scn_quads += (uint32_t)n;
 #ifdef N64PPU_SCENE_CHECK_BREAK   /* the check must fail: one tile drawn unflipped */
@@ -630,7 +630,7 @@ static void flush_run(N64PpuFrame *f, int screen, int layer) {
   /* VRAM as of the flush. Only registers are journaled per line; VRAM
    * changes during the raster replay only through HDMA to $2118/9, which
    * would also end the run (vram_count) but after the write. */
-  const uint16_t *vram = s_state.ppu->vram;
+  const uint16_t *vram = PpuRenderVram(s_state.ppu);
   const bool wider = run->xsc & 1, higher = run->xsc & 2;
   const int tilemap = (run->xsc & 0xfc) << 8;
   const unsigned x = run->hs;
@@ -828,7 +828,7 @@ static void expand_obj(N64PpuFrame *f, const Ppu *ppu, int line) {
       const int tile = ((((oam1 & 0xff) >> 4) + (int)(row >> 3)) << 4) |
                        (((oam1 & 0xf) + (used_col >> 3)) & 0xf);
       const int a = obj_adr + tile * 16 + (int)(row & 7);
-      const uint16_t w0 = ppu->vram[a & 0x7fff], w1 = ppu->vram[(a + 8) & 0x7fff];
+      const uint16_t w0 = PpuRenderVram(ppu)[a & 0x7fff], w1 = PpuRenderVram(ppu)[(a + 8) & 0x7fff];
       const uint64_t c = tab[w0 & 0xff] | tab[w0 >> 8] << 1 | tab[w1 & 0xff] << 2 | tab[w1 >> 8] << 3;
       if (!c) continue;
       /* Byte mask of the opaque pixels (colour 1-15 in each byte). */
@@ -2196,16 +2196,28 @@ void n64_ppu_build_take_vram_dirty(uint32_t out[8]) {
 }
 #endif
 
+#if SNESRECOMP_HLE_DRAFT
+static uint32_t s_copy_dirty[8];   /* blocks copied since the RSP last took the copy */
+#endif
 void n64_ppu_build_end(struct Ppu *ppu) {
   flush_all(s_state.frame);
 #if N64_RSPBG
 #if N64PPU_SCENE   /* the scene draws from this frame's VRAM: snapshot it */
-  n64_bgrsp_sync_vram(ppu->vram, ppu->vramWriteCount);
-  /* The snapshot holds every store marked so far: hand the marks on. */
-  for (int i = 0; i < 8; ++i) {
-    s_vram_dirty[i] |= ppu->vramDirty[i];
-    ppu->vramDirty[i] = 0;
-  }
+  n64_bgrsp_sync_vram(PpuRenderVram(ppu), ppu->vramWriteCount);
+  /* The snapshot holds every store marked so far: hand the marks on.
+   * (Drawing a closed frame: n64_ppu_build_close_vram did, with its copy.) */
+  if (!ppu->renderVram)
+    for (int i = 0; i < 8; ++i) {
+      s_vram_dirty[i] |= ppu->vramDirty[i];
+      ppu->vramDirty[i] = 0;
+    }
+#if SNESRECOMP_HLE_DRAFT
+  else
+    for (int i = 0; i < 8; ++i) {
+      s_vram_dirty[i] |= s_copy_dirty[i];
+      s_copy_dirty[i] = 0;
+    }
+#endif
 #endif
   n64_bgrsp_kick();
 #endif
@@ -2216,6 +2228,43 @@ void n64_ppu_build_finish(void) {
   merge_rsp_flags(s_state.frame);
 #endif
 }
+
+#if SNESRECOMP_HLE_DRAFT
+/* The hand-over's second copy of VRAM (docs/n64/HLE_DRAFT.md): the blocks
+ * stored to since the last frame closed are copied, and drawing reads the
+ * copy (Ppu.renderVram), so the game's next frame may write VRAM at once. */
+static uint16_t *s_vram_copy;
+uint32_t g_vram_copy_blocks;
+const uint16_t *n64_ppu_build_close_vram(struct Ppu *ppu) {
+  bool first = false;
+  if (!s_vram_copy) {
+    s_vram_copy = memalign(16, 0x10000);
+    if (!s_vram_copy) abort();
+    first = true;
+  }
+#if N64_RSPBG
+  n64_bgrsp_release_vram();   /* the RSP's own snapshot is taken from this copy */
+#endif
+  for (int i = 0; i < 8; ++i) {
+    uint32_t d = first ? 0xffffffffu : ppu->vramDirty[i];
+#ifdef N64_CLOSE_BREAK_VRAM   /* (planted error for the check: no block copied after the first frame) */
+    if (!first) d = 0;
+#endif
+    for (int b = 0; d; ++b, d >>= 1)
+      if (d & 1) {
+        const unsigned w = ((unsigned)i << 12) | ((unsigned)b << 7);
+        memcpy(s_vram_copy + w, ppu->vram + w, 256);
+        g_vram_copy_blocks++;
+      }
+    /* (handed to the tile cache with the RSP's next snapshot of the copy,
+     * in n64_ppu_build_end: the marks belong to the snapshot that shows
+     * them, whenever that frame is presented) */
+    s_copy_dirty[i] |= first ? 0xffffffffu : ppu->vramDirty[i];
+    ppu->vramDirty[i] = 0;
+  }
+  return s_vram_copy;
+}
+#endif
 
 void n64_ppu_build_release_vram(void) {
 #if N64_RSPBG

@@ -38,6 +38,9 @@ void n64_ppu_compose_line(const N64PpuFrame *f, int r, uint16_t *out);
 /* Before VRAM may change again (the next frame's emulation): wait until
  * the RSP has its snapshot of it. */
 void n64_ppu_build_release_vram(void);
+/* The HLE draft's hand-over: copy the VRAM blocks stored to since the last
+ * call into the drawing copy and return it (for Ppu.renderVram). */
+const uint16_t *n64_ppu_build_close_vram(struct Ppu *ppu);
 
 /* Scene builder palettes (N64PPU_SCENE builds; see n64_ppu_build.c). */
 enum { N64PPU_SCENE_TL_PLAIN, N64PPU_SCENE_TL_BLACK, N64PPU_SCENE_TL_MATH, N64PPU_SCENE_TL_MATH_CLIP,

@@ -40,7 +40,7 @@ void n64_ppu_desc_begin(const Ppu *ppu) {
   s_desc.nbands = 0;
   s_desc.ncgram = 0;
   s_desc.flags = 0;
-  s_desc.vram = ppu->vram;
+  s_desc.vram = PpuRenderVram(ppu);
   s_desc.oam = ppu->oam;
   s_desc.high_oam = ppu->highOam;
   s_vram_count = ppu->vramWriteCount;

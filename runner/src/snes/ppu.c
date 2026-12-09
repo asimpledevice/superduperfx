@@ -3734,6 +3734,125 @@ void ppu_rasterRenderEnd(Ppu *ppu) {
   ppu->oamBuffer = s_raster_port.oamBuffer;
 }
 
+#ifndef SNESRECOMP_HLE_DRAFT
+#define SNESRECOMP_HLE_DRAFT 0
+#endif
+#if SNESRECOMP_HLE_DRAFT
+/* The closed frame (docs/n64/HLE_DRAFT.md, "The hand-over"). What drawing a
+ * field needs, taken out of the live PPU when the game's frame ends, so
+ * that the game can go on to its next frame while this one is drawn:
+ *   - the PPU's registers and port state as the field starts,
+ *   - sprite and colour memory at that moment,
+ *   - every register write that follows, in order, with the line it comes
+ *     before: the journal's and HDMA's alike (the tap in ppu_write_raw).
+ * VRAM is the host's to copy (it is large and the host tracks what changed).
+ * The host walks the field once on the live PPU (ppu_rasterRenderBegin,
+ * ppu_closeBegin, then journal and HDMA line by line with ppu_closeSlot
+ * between, ppu_closeEnd, ppu_rasterRenderEnd): that leaves the live PPU as
+ * drawing used to leave it. Drawing then goes ppu_closedDrawBegin,
+ * ppu_closedApply before each line, ppu_closedDrawEnd, and reads nothing
+ * the game can change meanwhile. */
+#define PPU_CLOSED_MAX 6144
+#define PPU_CLOSED_HEAD offsetof(Ppu, extraLeftCur)
+typedef struct {
+  uint8_t head[PPU_CLOSED_HEAD];
+  uint16_t cgram[0x100];
+  uint16_t oam[0x100];
+  uint8_t highOam[0x20];
+  uint32_t vramWriteCount, oamWriteCount, cgramWriteCount;
+} PpuPictureState;
+static struct {
+  PpuPictureState at_start;
+  int count, valid;
+  uint8_t slot[PPU_CLOSED_MAX], reg[PPU_CLOSED_MAX], val[PPU_CLOSED_MAX];
+} s_closed;
+static PpuPictureState s_closed_live;   /* the live PPU, set aside while a closed frame is drawn */
+static int s_close_tap, s_close_slot, s_closed_next, s_closed_drawing;
+uint32_t g_ppu_closed_stats[3];         /* frames closed, writes carried, writes dropped (list full) */
+
+static void closed_take(PpuPictureState *st, const Ppu *ppu) {
+  memcpy(st->head, ppu, PPU_CLOSED_HEAD);
+  memcpy(st->cgram, ppu->cgram, sizeof st->cgram);
+  memcpy(st->oam, ppu->oam, sizeof st->oam);
+  memcpy(st->highOam, ppu->highOam, sizeof st->highOam);
+  st->vramWriteCount = ppu->vramWriteCount;
+  st->oamWriteCount = ppu->oamWriteCount;
+  st->cgramWriteCount = ppu->cgramWriteCount;
+}
+static void closed_put(Ppu *ppu, const PpuPictureState *st) {
+  memcpy(ppu, st->head, PPU_CLOSED_HEAD);
+  memcpy(ppu->cgram, st->cgram, sizeof st->cgram);
+  memcpy(ppu->oam, st->oam, sizeof st->oam);
+  memcpy(ppu->highOam, st->highOam, sizeof st->highOam);
+  ppu->vramWriteCount = st->vramWriteCount;
+  ppu->oamWriteCount = st->oamWriteCount;
+  ppu->cgramWriteCount = st->cgramWriteCount;
+  ppu_regs_replaced();
+}
+
+void ppu_closeBegin(Ppu *ppu) {
+  closed_take(&s_closed.at_start, ppu);
+  s_closed.count = 0;
+  s_closed.valid = 1;
+  s_close_slot = 0;
+  s_close_tap = 1;
+  g_ppu_closed_stats[0]++;
+}
+void ppu_closeSlot(int slot) { s_close_slot = slot; }
+void ppu_closeEnd(void) { s_close_tap = 0; }
+int ppu_closedValid(void) { return s_closed.valid; }
+uint32_t ppu_closedVramCount(void) { return s_closed.at_start.vramWriteCount; }
+
+static inline void closed_tap(uint8_t adr, uint8_t val) {
+  if (s_closed.count >= PPU_CLOSED_MAX) { g_ppu_closed_stats[2]++; return; }
+  s_closed.slot[s_closed.count] = (uint8_t)s_close_slot;
+  s_closed.reg[s_closed.count] = adr;
+  s_closed.val[s_closed.count] = val;
+  s_closed.count++;
+  g_ppu_closed_stats[1]++;
+}
+
+void ppu_closedDrawBegin(Ppu *ppu) {
+  if (!s_closed.valid || s_closed_drawing) return;
+  closed_take(&s_closed_live, ppu);
+#ifndef PPU_CLOSED_BREAK_OAM   /* (planted error for the check: this frame drawn with the live sprite table) */
+  closed_put(ppu, &s_closed.at_start);
+#else
+  { PpuPictureState t = s_closed.at_start;
+    memcpy(t.oam, s_closed_live.oam, sizeof t.oam); memcpy(t.highOam, s_closed_live.highOam, sizeof t.highOam);
+    closed_put(ppu, &t); }
+#endif
+  s_closed_next = 0;
+  s_closed_drawing = 1;
+}
+
+/* The writes that come before `line` is drawn (1 to 224). */
+void ppu_closedApply(Ppu *ppu, int line) {
+  if (!s_closed_drawing) return;
+  const uint8_t saved_src = g_ppu_wlog_src;
+  g_ppu_wlog_src = kPpuWlogReplay;
+  while (s_closed_next < s_closed.count && s_closed.slot[s_closed_next] < line) {
+    const uint8_t reg = s_closed.reg[s_closed_next];
+    /* (VRAM data: the walk stored it in the live VRAM, which the host
+     * copied after; here it would land in the game's next frame.) */
+    if (reg != 0x18 && reg != 0x19)
+      ppu_write(ppu, reg, s_closed.val[s_closed_next]);
+    s_closed_next++;
+  }
+  g_ppu_wlog_src = saved_src;
+}
+
+void ppu_closedDrawEnd(Ppu *ppu) {
+  if (!s_closed_drawing) return;
+  /* What drawing tells the game: the sprite limits' flags ($213E). */
+  const bool time_over = ppu->timeOver, range_over = ppu->rangeOver;
+  closed_put(ppu, &s_closed_live);
+  ppu->timeOver |= time_over;
+  ppu->rangeOver |= range_over;
+  s_closed_drawing = 0;
+}
+#endif
+
 typedef struct {
   uint32_t magic, size, current, armed, completed;
   PpuRasterField field[2];
@@ -4015,6 +4134,9 @@ void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
    * what makes that true. */
   if (ppu == raster_machine_ppu())
     ppu_rasterRecord((uint16_t)(0x2100u | adr), g_snes->vPos, val);
+#if SNESRECOMP_HLE_DRAFT
+  if (s_close_tap && ppu == raster_machine_ppu()) closed_tap(adr, val);
+#endif
 //  if (adr != 24 && adr != 25)
 //    printf("ppu_write(%d, %d)\n", adr, val);
   switch(adr) {
