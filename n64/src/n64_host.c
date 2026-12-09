@@ -1213,6 +1213,15 @@ static int host_main(void) {
           line[32 * 4] = 0;
           n64_platform_log("[pages] %lu %d %s\n", (unsigned long)frame, row, line);
         }
+#ifdef N64_STATE_DUMP_PAGE   /* (the bytes of one page, 64 to a line) */
+        for (int row = 0; row < 4; ++row) {
+          char l2[129];
+          const uint8_t *p = g_snes->ram + (N64_STATE_DUMP_PAGE) * 256 + row * 64;
+          for (int i = 0; i < 64; ++i) { l2[i * 2] = hex[p[i] >> 4]; l2[i * 2 + 1] = hex[p[i] & 15]; }
+          l2[128] = 0;
+          n64_platform_log("[bytes] %lu %d %s\n", (unsigned long)frame, row, l2);
+        }
+#endif
         n64_platform_log("[regs] %lu a %04x x %04x y %04x s %04x d %04x db %02x p %02x master %llu\n",
                          (unsigned long)frame, cpu_A(), cpu_X(), cpu_Y(), cpu_S(), cpu_D(), cpu_DB(),
                          cpu_P(), (unsigned long long)g_master_cycles);
