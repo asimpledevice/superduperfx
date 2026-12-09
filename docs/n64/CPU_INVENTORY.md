@@ -98,6 +98,32 @@ About 3,000 a frame in total.
 | A3 | S-DSP: sample decode, envelopes, pitch, mixing, echo | not measured | RSP vector unit | No. An RSP overlay exists (`n64/rspdsp`); how the draft queues it (the frame order's step 4) is not reviewed |
 | A4 | Audio pump: finished samples to the audio interface | ~930 | AI (DAC fed by DMA from RDRAM) | Mostly no. Why it costs 930 is not looked at |
 
+## The game run: what emulation remains (2026-12-09)
+
+PC samples (`PROFILE=1`, 1 ms timer, game-run phase only), HLE draft at
+66cfa61, ares, 120 frames each: SMW frames 400-520, JM2 400-520, Pitfall
+1000-1120 (its loading scene, 100 ms a frame, is earlier). Shares of the
+samples, scaled to the profiling build's run time (SMW 30.0, JM2 16.0,
+Pitfall 21.8 ms a frame). `val/split.py` in the session scratchpad did the
+grouping by function name; regroup if names change.
+
+| # | Part | SMW | JM2 | Pitfall | What it is | Emulation? |
+|---|---|---|---|---|---|---|
+| G1 | 65816 game code, translated | 6.2 | 3.0 | 4.2 | The game's own instructions | The work itself, but each instruction still computes all flags, keeps A/X/Y in FPU registers, handles 8/16-bit modes, counts steps and writes for the wait detector |
+| G2 | Between translated blocks: lean loop, block lookup (`jit_find`), event checks | 7.3 | 1.5 | 3.6 | Blocks are short (forward only, one page, end at every backward branch, call, return); each end comes back here | Yes: pure runtime overhead |
+| G3 | 65816 interpreter | 2.2 | 0.5 | 1.2 | Instructions not translated: interrupt handlers (the draft interprets them), code after calls and returns, indirect jumps | Yes |
+| G4 | Bus: SNES memory map and register functions, DMA | 4.0 | 1.5 | 2.7 | Every access outside plain RAM and ROM is a C call through the SNES map; DMA runs byte by byte | Partly: the register writes are the game's commands, the map lookup and byte-by-byte DMA are emulation |
+| G5 | Beam and clock | 0.4 | 0.2 | 0.3 | Device time by rule | Mostly gone already |
+| G6 | 65816-SPC700 port exchange | 0.3 | 0.8 | 1.2 | Each port access runs the SPC700 until it answers | Yes: the mechanism of the draft's sound order |
+| G7 | SPC700 game code, translated | 2.5 | 3.7 | 3.0 | The sound driver's instructions | The work itself, but run instruction by instruction in emulated form (18 MIPS words an SPC instruction) |
+| G8 | SPC700 interpreter and runtime | 2.3 | 2.0 | 1.9 | Untranslated SPC code, timers, the translator's helpers | Yes |
+| G9 | S-DSP work on the CPU (`dsp_fe_run`, envelopes, voices) | 3.0 | 1.4 | 1.2 | The front end that tracks voices for the RSP S-DSP | Audio processing: belongs on the RCP |
+| | memcpy, memset, cache operations | 0.9 | 0.6 | 0.6 | | |
+| | Other | 1.0 | 0.7 | 1.9 | Pitfall: the translator making new blocks (1.6%) | |
+
+Emulation that is not the game's own work (G2, G3, G4's map part, G6,
+G8, G9): about 19 ms of SMW's 30, 8 of JM2's 16, 12 of Pitfall's 22.
+
 ## Open measurements
 
 - The game run split into 65816, SPC700 and device I/O.
