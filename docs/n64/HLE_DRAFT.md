@@ -747,3 +747,39 @@ The planted error does not show in the three games or in the PPU test
 ROM's standard scenes: there the sprite answer does not change inside a
 band. Only the crowd ROM exercises the "changed" bit. Not measured on
 hardware.
+
+## The planner, stage S1: design notes (2026-12-09, not built yet)
+
+See `docs/n64/CPU_INVENTORY.md` for the stages. Notes for writing it:
+
+- **Mechanism.** Green queues `Plan` and then runs an `rspq` block whose
+  commands the RSP wrote (`rspq_block_run` on a block header in RDRAM: the
+  queue's CALL fetches the list from RDRAM after `Plan` has written it).
+  The list ends with `RSPQ_CMD_RET` for the block's nesting level.
+- **When.** Only a frame whose every line is an RDP line drawn wholly by
+  the scene (modes 0 and 1, `scene_bg`, `obj_scene`, no plane rows, no
+  compose or software line). Any other frame is issued by the CPU as
+  before. Needs `OBJRSP=1` (sprites from the sprite table).
+- **What S1 still takes from the CPU:** the groups of equal lines (a, b and
+  the `N64PpuLine`), and the palette address for each band, palette mode and
+  kind (the CPU still asks the tile overlay to make the plain ones and
+  makes the math ones).
+- **The RDP words the CPU path sends today** (captured with rdpq's debug
+  log, SMW, one frame), which the planner's own commands must send:
+  - Backdrop of a span, rows a..b: `SYNC_PIPE`; `SET_SCISSOR`
+    `ed000000|x0<<12|y0`, `x1<<12|y1` (10.2 fixed point, screen
+    coordinates); `SET_COMBINE fc887f10 88fdf6fb` (flat, prim);
+    `SET_OTHER_MODES ef000cf0 00000200` (1-cycle); `SET_PRIM_COLOR fa000000
+    RRGGBBAA`; `FILL_RECT f6000000|x1<<12|y1`, `x0<<12|y0`.
+  - Start of a scene pass: `SYNC_PIPE`; the scissor again with x1 one
+    subpixel unit less (copy mode's right edge is inclusive: rdpq's fixup);
+    `SET_OTHER_MODES ef208000 00000001` (copy, TLUT, alpha compare).
+  - Palette load: `SET_TEX_IMAGE fd100103 <address>`; `SET_TILE f5804300
+    07080200`; `LOAD_TLUT f0000000 073fc000`.
+  - A scene command ends with `SYNC_LOAD`, `SYNC_TILE`, `SYNC_PIPE`.
+- **rdpq's shadow state** is not updated by raw words. After the list the
+  CPU must set scissor and mode itself before drawing (the status line
+  does; the next frame's attach and fill mode do).
+- **A background command** is one word: the scene overlay's id, command 0,
+  the job's RDRAM address (`SCJ_*`, 48 bytes). A sprite command: command
+  2 (`SOJ_*`).
