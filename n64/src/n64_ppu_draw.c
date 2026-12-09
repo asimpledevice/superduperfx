@@ -445,11 +445,12 @@ static bool scene_draw_obj(const N64PpuFrame *f, int prio, unsigned first, int a
       const Ppu *regs = (const Ppu *)&band->regs;
       static const N64PpuDesc *s_flushed;
       static uint32_t s_flushed_frame;
+      bool tlut_up = false;   /* the palette: once a band, not once a command */
       for (int c0 = r0; c0 < r1; c0 += 32) {
         const int c1 = c0 + 32 < r1 ? c0 + 32 : r1;
         if (!n64_ppu_build_obj_rows(prio, c0, c1)) continue;
-        const uint16_t *tl = scene_tlut(band, TC_TLUT_16, 0, mode);
-        if (!tl) { ok = false; break; }
+        const uint16_t *tl = tlut_up ? NULL : scene_tlut(band, TC_TLUT_16, 0, mode);
+        if (!tlut_up && !tl) { ok = false; break; }
         if (s_flushed != d || s_flushed_frame != s_scene_frame) {   /* once a frame: the table, for the RSP */
           data_cache_hit_writeback(d->oam_copy, 544);
           s_flushed = d; s_flushed_frame = s_scene_frame;
@@ -459,8 +460,11 @@ static bool scene_draw_obj(const N64PpuFrame *f, int prio, unsigned first, int a
           rdpq_mode_tlut(TLUT_RGBA16);
           copy_mode = true;
         }
-        rdpq_tex_upload_tlut((uint16_t *)tl, 0, 256);
-        s_loaded_tlut = -1;
+        if (!tlut_up) {
+          rdpq_tex_upload_tlut((uint16_t *)tl, 0, 256);
+          s_loaded_tlut = -1;
+          tlut_up = true;
+        }
         n64_scene_rsp_obj(d->oam_copy, n64_tile_cache_c4(), n64_tile_cache_empty4(),
                           (unsigned)PPU_objTileAdr1(regs), (unsigned)PPU_objTileAdr2(regs) & 0x7fff,
 #ifdef N64_OBJ_RSP_BREAK   /* (planted error for the check: the two sizes swapped) */
