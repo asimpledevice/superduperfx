@@ -642,3 +642,29 @@ those, and about 1 ms on the one or two lines a frame it builds in full
 (sprite table and sprite verdicts most of it). Against the write-list
 version the stage is 0.2 to 0.4 ms shorter. Not looked into: why SMW's
 hand-over is 2 ms where the others' is under 1.
+
+### The state-only line, once a band (2026-12-09)
+
+For a line the RDP draws, the stage called the software PPU's state-only
+line (`ppu_runLineState`), about 1.9 ms a frame. What it leaves for the game
+is the two sprite-limit flags (`$213E`, time over and range over); the rest
+is host bookkeeping for software drawing (whether the line has sprites, the
+write log's line, the widescreen history). Drawing a closed frame now asks
+the same sprite evaluation once a band for the band's lines
+(`ppu_closedSpriteFlags`) and makes no per-line call. Lines the software PPU
+draws evaluate for themselves as before.
+
+Check (`-DN64_CLOSED_FLAGS_CHECK`: each band both ways from clear flags):
+the three games' attract sequences never set a flag, so they show nothing.
+`n64/tools/ppu_test_rom.py --crowd 48` puts 48 sprites on a few lines: 254
+of 256 bands set a flag, none differs; with a planted error
+(`-DPPU_CLOSED_FLAGS_BREAK`) all 254 differ. Game RAM of the three games
+equal to the earlier runs (390, 747 and 787 frames).
+
+Stage time a frame, same measuring builds as above, us: Super Mario World
+8,640 to 6,420; Joe & Mac 2 7,690 to 5,760; Pitfall 7,520 to 5,480.
+
+Kept as it was: the flags are only ever set on this path, never cleared
+(the line that clears them at the top of a frame is not run by hosts that
+draw lines 1 to 224), in the exact build too. A game that reads them would
+see them stay set.

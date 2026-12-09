@@ -638,6 +638,7 @@ void ppu_closeBegin(Ppu *ppu);
 void ppu_closedDrawBegin(Ppu *ppu);
 void ppu_closedBand(Ppu *ppu, const void *regs, size_t nregs, const uint16_t *cgram,
                     int cgram_version, uint8_t mosaic_start);
+void ppu_closedSpriteFlags(Ppu *ppu, int y0, int y1);
 void ppu_closedDrawEnd(Ppu *ppu);
 /* Called by the beam walk when it reaches V=225. */
 void ppu_rasterFieldBoundary(void);

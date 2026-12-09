@@ -363,7 +363,7 @@ def scenes(n):
     return out
 
 
-def build(seed, which, nframes):
+def build(seed, which, nframes, crowd=0):
     rng = random.Random(seed)
     rom = bytearray([0xFF]) * (8 * BANK)
     c = code()
@@ -395,8 +395,9 @@ def build(seed, which, nframes):
     # OAM: 24 sprites on screen (the rest below it), every priority and palette.
     oam = bytearray(0x220)
     for s in range(128):
-        if s < 24:
+        if s < 24 or s < crowd:
             x = rng.randrange(-8, 250); y = rng.randrange(0, 210)
+            if s < crowd: y = 100 + (s & 3)   # (--crowd: more than the line limits on a few lines)
             oam[4 * s] = x & 0xFF; oam[4 * s + 1] = y
             oam[4 * s + 2] = rng.randrange(256)
             oam[4 * s + 3] = rng.randrange(256) & 0xFE                  # (name table 0)
@@ -434,9 +435,11 @@ def main():
     ap.add_argument('--scenes', default='')
     ap.add_argument('--frames', type=int, default=12)
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--crowd', type=int, default=0,
+                    help='sprites put on the same few lines (over 32: the sprite limits and their flags)')
     a = ap.parse_args()
     which = set(x for x in a.scenes.split(',') if x)
-    rom, starts, total = build(a.seed, which, a.frames)
+    rom, starts, total = build(a.seed, which, a.frames, a.crowd)
     open(a.out, 'wb').write(rom)
     print('%s: %d bytes, %d scenes, %d frames a pass, seed %d' % (a.out, len(rom), len(starts), total, a.seed))
     if a.list:

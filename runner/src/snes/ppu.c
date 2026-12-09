@@ -3817,6 +3817,19 @@ void ppu_closedBand(Ppu *ppu, const void *regs, size_t nregs, const uint16_t *cg
   ppu_regs_replaced();
 }
 
+/* What drawing lines y0 to y1 with the PPU's present registers leaves for
+ * the game: the sprite limits' flags ($213E). For lines the host draws
+ * itself this stands in for ppu_runLineState on each of them; the same
+ * evaluation answers, a band at a time. */
+void ppu_closedSpriteFlags(Ppu *ppu, int y0, int y1) {
+  if (PPU_forcedBlank(ppu)) return;
+  for (int line = y0; line <= y1; line++)
+#ifdef PPU_CLOSED_FLAGS_BREAK   /* (planted error for the check: the lines from 64 on left out) */
+    if (line < 64)
+#endif
+    (void)ppu_evaluateSprites(ppu, line - 1, true);
+}
+
 void ppu_closedDrawEnd(Ppu *ppu) {
   if (!s_closed_drawing) return;
   /* What drawing tells the game: the sprite limits' flags ($213E). */

@@ -162,6 +162,22 @@ static void draw_frame_rdp(bool software_every_line) {
       const N64PpuBand *const b = &cd->band[cb++];
       ppu_closedBand(g_ppu, &b->regs, sizeof b->regs, cd->cgram[b->cgram], b->cgram, b->mosaic_start);
       same = false;
+#ifdef N64_CLOSED_FLAGS_CHECK   /* (the band's flags against the state-only line's, line by line) */
+      { const bool t0 = g_ppu->timeOver, r0 = g_ppu->rangeOver;   /* (each pass from clear flags) */
+        g_ppu->timeOver = g_ppu->rangeOver = false;
+        ppu_closedSpriteFlags(g_ppu, b->y0, b->y1);
+        const bool t1 = g_ppu->timeOver, r1 = g_ppu->rangeOver;
+        g_ppu->timeOver = g_ppu->rangeOver = false;
+        for (int l = b->y0; l <= b->y1; l++) ppu_runLineState(g_ppu, l);
+        static uint32_t s_bands, s_set, s_bad;
+        s_bands++;
+        if (g_ppu->timeOver || g_ppu->rangeOver) s_set++;
+        if (g_ppu->timeOver != t1 || g_ppu->rangeOver != r1) s_bad++;
+        if (!(s_bands & 255)) n64_platform_log("[flags] %lu bands: %lu set a sprite-limit flag in the line-by-line pass, %lu differ from it\n",
+                                               (unsigned long)s_bands, (unsigned long)s_set, (unsigned long)s_bad);
+        g_ppu->timeOver = t0; g_ppu->rangeOver = r0; }
+#endif
+      ppu_closedSpriteFlags(g_ppu, b->y0, b->y1);
     }
 #else
     ppu_rasterApplyLine(g_ppu, line - 1);
@@ -179,7 +195,9 @@ static void draw_frame_rdp(bool software_every_line) {
 #endif
     PS_ADD(2, pt); pt = PS_T();
     if (software_every_line || !rdp_ok) ppu_runLine(g_ppu, line);
+#if !N64_CLOSED_FRAME   /* (the closed frame: ppu_closedSpriteFlags, once a band) */
     else ppu_runLineState(g_ppu, line);
+#endif
     PS_ADD(3, pt); pt = PS_T();
 #if !N64_CLOSED_FRAME
     dma_doHdma(g_snes->dma);
