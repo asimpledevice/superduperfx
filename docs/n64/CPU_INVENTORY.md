@@ -142,6 +142,69 @@ What can go entirely (2026-12-09):
 Emulation that is not the game's own work (G2, G3, G4's map part, G6,
 G8, G9): about 19 ms of SMW's 30, 8 of JM2's 16, 12 of Pitfall's 22.
 
+## Plan for G1-G3 (owner: tackle G1 through G3, 2026-12-09)
+
+Where things stand: the 65816 translator (`runner/src/snes/jit816.inc`)
+makes short blocks (forward only, one 8 KB page, ending at every backward
+branch, call, return and indirect jump). Every block end returns to the
+lean loop (`bridge_lean_run`), which settles events, runs the wait
+detector, finds the next block (`jit_find`) and interprets what has no
+block. That design came from keeping the exact build's clock; the draft
+removed the clock but kept the shape. Earlier notes on the same levers:
+`docs/n64/TODO.md`, "65816 JIT" items 2, 3, 6, 7 and "The loop between
+blocks".
+
+**Stage A: G2, blocks run into each other.**
+- A1. Linking: a block's exit to a fixed ROM target jumps straight to that
+  target's block when it exists (a patchable stub, as the SPC translator's
+  `dbt_link`); the collector unlinks what it moves or drops.
+- A2. Loops: a backward branch links like any other exit. The wait
+  detector moves to the loop head: a loop is classed when translated (does
+  it only read and compare, or does it store?) and only a waiting loop
+  goes back to C; the others carry a lap countdown so the frame can still
+  end.
+- A3. Calls and returns: JSR/JSL link to the callee; RTS/RTL and indirect
+  jumps use a small inline cache of (address, widths) to block, falling
+  back to C on a miss.
+- A4. What C does after every bus function in a block
+  (`bridge_jit_event_update`, the clock hand-over) is cut to what the
+  draft still needs.
+
+**Stage B: G3, nothing interpreted in steady state.**
+- B1. Count what is still interpreted per game (`N64_JIT_EXITS`,
+  `[lean-interp-op]`) and why.
+- B2. Interrupt handlers run translated; the handler time the draft needs
+  comes from the instruction count translated code already keeps.
+- B3. The opcodes left (JSR (a,X), JMP (a), JMP (a,X), JML [a], BRL, PER,
+  PEI, PEA, MVN/MVP, RTI), code after calls and returns, and an
+  instruction across a page boundary; translate on the first visit if
+  measuring says so.
+- B4. Code run from RAM, only if a game runs some every frame: translated,
+  with the block dropped when its RAM is written (as the SPC translator
+  does for sound RAM).
+
+**Stage C: G1, the game's own instructions leaner.**
+- C1. Drop the per-instruction bookkeeping the draft no longer needs once
+  waits are classed at loop heads (step count, write count).
+- C2. Flags computed only where something can read them before they are
+  overwritten (inside a block, and at its exits).
+- C3. A, X, Y and P in ordinary registers across linked blocks, written
+  back only at C calls and exits to C.
+- C4. Measure MIPS words a guest instruction and instruction-cache misses
+  after each step (the cache is a third of the time in the old profiles).
+
+**How each step is checked.**
+- The differential torture ROM (`n64/tools/jit816_torture.sh`,
+  translator against interpreter) on several seeds.
+- Per-frame game RAM, sound RAM and S-DSP hashes on the three games equal
+  to the draft before the step. Where a step changes when the game parks
+  (A2), frame alignment against the draft instead, and say so.
+- A planted error per step that the checks must catch.
+- Game-run time over matching frame windows, and the PC-sample split
+  (G1-G3 rows) again after each stage.
+- The interpreter stays as the build-time reference (`JIT816=0`, HLE
+  policy). Each stage opt-in until checked and measured, then default.
+
 ## Open measurements
 
 - The game run split into 65816, SPC700 and device I/O.
