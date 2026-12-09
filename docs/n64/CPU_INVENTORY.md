@@ -121,6 +121,24 @@ grouping by function name; regroup if names change.
 | | memcpy, memset, cache operations | 0.9 | 0.6 | 0.6 | | |
 | | Other | 1.0 | 0.7 | 1.9 | Pitfall: the translator making new blocks (1.6%) | |
 
+What can go entirely (2026-12-09):
+
+- **G2: almost all.** Linked blocks and loops inside blocks go straight
+  from translated code to translated code. What stays: a short inline
+  lookup for indirect jumps (jump tables, `JMP (a,X)`, computed returns),
+  and one check at loop heads for the frame end and the game's waits.
+- **G3: all of it for code in ROM.** It runs only for code the translator
+  does not take (interrupt handlers in the draft, code after calls and
+  returns, some addressing forms). Code run from RAM and self-modifying
+  code need translating on the fly instead. The interpreter stays as the
+  build-time reference (HLE policy), not on the running path.
+- **G8: shrinks, does not go.** Interpreted SPC700 instructions (1-2% of
+  the run) go; the run loop, linking and validity checks (2-3%) mostly go;
+  the driver's accesses to the S-DSP and ports (1-2%) are its real
+  commands and stay; timers and the S-DSP timing points (2-3%) partly. G8
+  goes entirely only if the driver stops running as SPC700 code (a C
+  driver per sound driver: title-specific, an owner decision).
+
 Emulation that is not the game's own work (G2, G3, G4's map part, G6,
 G8, G9): about 19 ms of SMW's 30, 8 of JM2's 16, 12 of Pitfall's 22.
 
