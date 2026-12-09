@@ -684,7 +684,7 @@ Checks (ares, `RENDER=2`, picture hashes against the software picture):
 |---|---|
 | Super Mario World, 389 frames | 0 frames differ |
 | Planted error (`-DN64_OBJ_RSP_BREAK`: the two sizes swapped) | 292 of 296 logged frames differ |
-| Mega Man X2 (jm2), 746 frames | pictures and game RAM equal |
+| JM2, 746 frames | pictures and game RAM equal |
 | Pitfall, 786 frames | pictures and game RAM equal |
 | PPU test ROM, 31 scenes (101,909 sprite lines on this path) | 0 frames differ |
 
