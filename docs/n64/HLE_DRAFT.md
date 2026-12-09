@@ -521,3 +521,18 @@ game that does will show.
 
 **Controller-busy bit: left as it is.** Answering "ready" always would
 hang a game that first waits for the read to begin.
+
+## Page-by-page comparison after the frame-start, `$4212` and handler-time changes (bd1079a)
+
+ares, no input; the stack page set aside; each draft frame matched in order
+to an exact frame.
+
+| Game | Draft frames | Equal to an exact frame | The rest |
+|---|---|---|---|
+| Joe & Mac 2 | 901 (to exact frame 1,129) | 900 | 1 frame during a load (zero page and one other page) |
+| Pitfall | 896 (to exact frame 1,102) | 391 | 503 differ in the zero page only; 2 frames during loads differ in 2 or 3 pages |
+| Super Mario World | 348 the exact run reaches | 347 | 1 frame during boot |
+
+Pitfall's zero-page differences: the frame counter at $90 in 454 frames
+(one off at the run's end), its high byte and scratch bytes $00 to $03 in
+the frames around loads.
