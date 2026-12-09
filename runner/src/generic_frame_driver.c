@@ -81,7 +81,18 @@ static void apply_boot_policy(void) {
 }
 
 void snes_generic_frame_driver_run_frame(void) {
+#if SNESRECOMP_HLE_DRAFT
+    /* A frame runs from one V-blank's start to the next (line 225), so the
+     * game's V-blank handler runs with the beam in V-blank: its blanking
+     * and uploads are filed before the first visible line, HVBJOY says
+     * V-blank, and the pad read starts with the frame. (The first frame is
+     * the 225 lines from reset.) Measured from the beam, which may not have
+     * been walked up to the clock yet. */
+    uint64_t frame_end = g_snes->beamMasterLast + snes_master_clocks_until_line(g_snes, 225);
+    if (frame_end <= g_master_cycles) frame_end += GFD_MASTER_CYCLES_PER_FRAME;
+#else
     const uint64_t frame_end = g_master_cycles + GFD_MASTER_CYCLES_PER_FRAME;
+#endif
     const int booting = (s_resume_pc == 0);
     int slice;
 
@@ -89,6 +100,14 @@ void snes_generic_frame_driver_run_frame(void) {
         s_resume_pc = reset_vector();
         apply_boot_policy();
     }
+#if SNESRECOMP_HLE_DRAFT
+    /* The line journal (ppu.c): display registers written while the game
+     * runs are filed under the line the beam stood on, and the draw replays
+     * them line by line. Without it a mid-screen change (a status row above
+     * a scrolling level) is lost and the whole picture is drawn with the
+     * last values written. The beam driver arms it each frame; so must this. */
+    ppu_rasterBegin(g_ppu);
+#endif
 
     /* Vblank edge. NMITIMEN gates it: delivering before the guest has enabled
      * NMI would land an interrupt frame in the middle of its SEI boot
@@ -147,6 +166,11 @@ void snes_generic_frame_driver_run_frame(void) {
         /* A raster IRQ asserted while the guest ran: service it before
          * continuing, exactly as the CPU samples it between instructions. */
         if (g_snes->inIrq && !cpu_flag_I()) {
+#ifdef N64_RASTER_LOG_FROM
+            { extern int snes_frame_counter; extern void n64_platform_log(const char *fmt, ...);
+              if (snes_frame_counter >= N64_RASTER_LOG_FROM && snes_frame_counter <= N64_RASTER_LOG_TO)
+                n64_platform_log("[rj] f %d line interrupt taken (v %u h %u)\n", snes_frame_counter, g_snes->vPos, g_snes->hPos); }
+#endif
             run_interrupt(irq_vector(), frame_end);
             continue;
         }

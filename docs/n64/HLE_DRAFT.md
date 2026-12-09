@@ -457,3 +457,27 @@ Open:
   the game next waits: no picture and no sound share until then.
 - A translated loop that neither polls nor parks leaves only by the step
   cap.
+
+## Mid-screen changes in the draft (status rows)
+
+Super Mario World's status row was missing inside a level in the draft and
+present in the exact build. Two faults in the draft's frame driver, neither
+to do with polls:
+
+1. **The line journal was never switched on.** The engine files each
+   display register write under the line the beam stood on and the draw
+   replays them line by line (`ppu_rasterBegin` and friends, ppu.c). The
+   exact build's driver arms that every frame; the generic driver the draft
+   uses did not, so the whole picture was drawn with the last values
+   written. Now armed.
+2. **Frames began at line 0, not at V-blank.** With the journal on, the
+   game's V-blank handler (which blanks the screen while it uploads) was
+   filed under the first visible lines: a black band at the top. A draft
+   frame now runs from line 225 to line 225, so the handler runs with the
+   beam in V-blank, `$4212` says so, and the pad read starts with the
+   frame.
+
+After: the level's picture matches the exact build's (by eye, one scene).
+No-input runs of the three games as before; SMW the same 347 frames in
+order against the exact run. `-DN64_RASTER_LOG_FROM/TO=frame` prints the
+journaled writes of those frames.

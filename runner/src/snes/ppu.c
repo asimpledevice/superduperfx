@@ -3598,6 +3598,11 @@ void ppu_rasterFieldBoundary(void) {
   Ppu *ppu = raster_machine_ppu();
   if (!s_raster_armed || !ppu)
     return;
+#ifdef N64_RASTER_LOG_FROM
+  { extern int snes_frame_counter; extern void n64_platform_log(const char *fmt, ...);
+    if (snes_frame_counter >= N64_RASTER_LOG_FROM && snes_frame_counter <= N64_RASTER_LOG_TO)
+      n64_platform_log("[rj] f %d field boundary: field %d ends with %d writes\n", snes_frame_counter, s_raster_cur, s_field[s_raster_cur].count); }
+#endif
   s_raster_rendering = 0;
   s_raster_cur ^= 1;
   s_raster_have_completed = 1;
@@ -3621,6 +3626,11 @@ void ppu_rasterRecord(uint16_t reg, uint16_t line, uint8_t val) {
   if (g_ppu_wlog_src == kPpuWlogReplay)
     return;
   f = &s_field[s_raster_cur];
+#ifdef N64_RASTER_LOG_FROM   /* (debug: the journaled writes of a few frames, with where the beam stood) */
+  { extern int snes_frame_counter; extern void n64_platform_log(const char *fmt, ...);
+    if (snes_frame_counter >= N64_RASTER_LOG_FROM && snes_frame_counter <= N64_RASTER_LOG_TO)
+      n64_platform_log("[rj] f %d field %d n %d reg %04x val %02x line %u (v %u h %u)\n", snes_frame_counter, s_raster_cur, f->count, reg, val, line, g_snes->vPos, g_snes->hPos); }
+#endif
   if (f->count >= PPU_RASTER_MAX) {
     f->dropped++;
     return;
@@ -3645,6 +3655,11 @@ int ppu_rasterTakeHdmaen(uint8_t *out) {
 void ppu_rasterRenderBegin(Ppu *ppu) {
   const PpuRasterField *f;
   if (!s_raster_armed) return;
+#ifdef N64_RASTER_LOG_FROM
+  { extern int snes_frame_counter; extern void n64_platform_log(const char *fmt, ...);
+    if (snes_frame_counter >= N64_RASTER_LOG_FROM && snes_frame_counter <= N64_RASTER_LOG_TO)
+      n64_platform_log("[rj] f %d render begins: cur %d completed %d (v %u h %u)\n", snes_frame_counter, s_raster_cur, s_raster_have_completed, g_snes->vPos, g_snes->hPos); }
+#endif
   /* Before any field has completed (the first frame), the recording one is
    * all there is. */
   f = s_raster_have_completed ? &s_field[s_raster_cur ^ 1]
