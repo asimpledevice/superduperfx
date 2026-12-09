@@ -119,8 +119,19 @@ void snes_generic_frame_driver_run_frame(void) {
         if (g_master_cycles >= frame_end) {
             /* (With NMI off -- boot, loading -- the game is not waiting for
              * a vblank and a frame stays a frame of clock.) */
-            if (g_interp_bridge_parked || !g_snes->nmiEnabled || extended >= 8) break;
+            /* A frame is one pass of the beam. The 65816's work costs no
+             * clock, so the clock running out means the game spent it
+             * waiting (a register polled, a DMA, the sound chip): the SNES
+             * would raise the next vblank here too. One pass also means
+             * each line's interrupt is taken once a frame, as the NMI is.
+             * (-DHLE_DRAFT_EXTEND=n: the first draft's rule, up to n more
+             * frames of clock for a game that has not parked.) */
+#ifdef HLE_DRAFT_EXTEND
+            if (g_interp_bridge_parked || !g_snes->nmiEnabled || extended >= HLE_DRAFT_EXTEND) break;
             frame_end += GFD_MASTER_CYCLES_PER_FRAME; extended++;
+#else
+            break;
+#endif
         }
         g_interp_bridge_parked = 0;
 #else

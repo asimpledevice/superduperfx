@@ -232,6 +232,9 @@ double bridgeq_prof_ms = 0.0;
 #define SNESRECOMP_HLE_DRAFT 0
 #endif
 #define BRIDGE_CPU_CLOCKS(x_) (SNESRECOMP_HLE_DRAFT ? (uint64_t)0 : (uint64_t)(x_))
+#ifndef SNESRECOMP_HLE_DRAFT_HEDGE
+#define SNESRECOMP_HLE_DRAFT_HEDGE 1   /* a read of $4212 lands on the next change of its bits (0: a tenth of a line, as the others) */
+#endif
 enum { kDraftPollClocks = 136 };   /* a tenth of a line, shorter than an H-blank */
 uint32_t g_hle_draft_polls;        /* (statistics) timed-register reads that moved device time */
 static inline void bridge_draft_advance(uint64_t clocks) {
@@ -244,7 +247,15 @@ static void bridge_draft_sound_wait(void);
 static inline void bridge_draft_poll(uint32_t adr) {
     if (!SNESRECOMP_HLE_DRAFT) return;
     const uint32_t a = adr & 0xFFFFu;
-    if (a == 0x4210u || a == 0x4211u || a == 0x4212u || a == 0x2137u || a == 0x213Cu || a == 0x213Du || a == 0x213Fu) {
+    if (a == 0x4212u && SNESRECOMP_HLE_DRAFT_HEDGE) {
+        /* HVBJOY: its bits change where a line begins (H-blank off, and
+         * V-blank and the pad read by the line) and where H-blank begins.
+         * The read lands just past the next of those, so a loop waiting on
+         * any of its bits makes two reads a line and not ten. */
+        const uint32_t h = (uint32_t)((g_snes->hPos + (g_master_cycles - g_snes->beamMasterLast)) % 1364u);
+        const uint32_t to = (h < 1024u ? 1024u - h : 1364u - h) + 4u;
+        bridge_draft_advance(to); g_hle_draft_polls++;
+    } else if (a == 0x4210u || a == 0x4211u || a == 0x4212u || a == 0x2137u || a == 0x213Cu || a == 0x213Du || a == 0x213Fu) {
         bridge_draft_advance(kDraftPollClocks); g_hle_draft_polls++;
     } else if (a >= 0x2140u && a <= 0x217Fu) {
         /* A sound port, and the reads before found the SPC700 waiting for
