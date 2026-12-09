@@ -668,3 +668,40 @@ Kept as it was: the flags are only ever set on this path, never cleared
 (the line that clears them at the top of a frame is not run by hosts that
 draw lines 1 to 224), in the exact build too. A game that reads them would
 see them stay set.
+
+## Sprites made by the RSP: `SceneCmd_Obj` (opt-in, `OBJRSP=1`)
+
+First slice of moving the builder's work to the RSP. With `HLEDRAFT=1
+OBJRSP=1` the RSP reads the closed frame's sprite table (544 bytes in the
+frame description) and makes the sprite tile rectangles for one priority,
+up to 32 rows a command. The CPU still decides which lines qualify (the
+sprite verdict) and issues the commands; it no longer builds the strips.
+`OBJRSP=0` keeps the CPU records and is the reference.
+
+Checks (ares, `RENDER=2`, picture hashes against the software picture):
+
+| Check | Result |
+|---|---|
+| Super Mario World, 389 frames | 0 frames differ |
+| Planted error (`-DN64_OBJ_RSP_BREAK`: the two sizes swapped) | 292 of 296 logged frames differ |
+| Mega Man X2 (jm2), 746 frames | pictures and game RAM equal |
+| Pitfall, 786 frames | pictures and game RAM equal |
+| PPU test ROM, 31 scenes (101,909 sprite lines on this path) | 0 frames differ |
+
+The jm2 run's last log window had no sprite lines on this path, so its
+sprite coverage is uncertain. These checks were run at f08e269; the palette
+change in 4e43d3e was only compiled and timed.
+
+Cost (attract, medians, us a frame; OBJRSP=0 -> OBJRSP=1 at 4e43d3e):
+
+| Game | Green's stage | Present | Sum |
+|---|---|---|---|
+| Super Mario World | 6,442 -> 6,683 | 4,221 -> 4,669 | +689 |
+| jm2 | 5,729 -> 5,326 | 3,695 -> 3,921 | -177 |
+| Pitfall | 5,523 -> 5,228 | 2,994 -> 3,166 | -123 |
+
+One game is slower, so the default is `OBJRSP=0`. The cause in Super Mario
+World is not established. The slice removes only the strip building; the
+verdict, the line lists and the command issuing stay on the CPU, and the RSP
+scans the 128 sprites once per command. The gain is expected when those go
+too, which is the rest of this step. Not measured on hardware.

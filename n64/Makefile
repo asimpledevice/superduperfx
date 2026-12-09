@@ -256,7 +256,7 @@ N64_CFLAGS += -DN64PPU_SCENE_RSP=1
 # OBJRSP=1 (the HLE draft, with SCENE_RSP=1): the RSP makes the sprites' tile
 # rectangles from the closed frame's sprite table (SceneCmd_Obj); 0: the CPU
 # makes a record a tile (the reference).
-OBJRSP ?= 1
+OBJRSP ?= 0
 ifeq ($(HLEDRAFT)$(OBJRSP),11)
 N64_CFLAGS += -DN64PPU_OBJ_RSP=1
 endif
