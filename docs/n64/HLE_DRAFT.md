@@ -783,3 +783,29 @@ See `docs/n64/CPU_INVENTORY.md` for the stages. Notes for writing it:
 - **A background command** is one word: the scene overlay's id, command 0,
   the job's RDRAM address (`SCJ_*`, 48 bytes). A sprite command: command
   2 (`SOJ_*`).
+
+## Two VRAM copies in turn, read by the RSP as they are (3b2ed6e)
+
+Before: the hand-over copied the changed VRAM blocks into one copy, then
+`n64_bgrsp_sync_vram` wrote back all 64 KB from the data cache and had the
+RSP copy all 64 KB into its snapshot, and the scene invalidated all 64 KB.
+Now the closed frame keeps two copies taken in turn, each updated with the
+blocks stored to in this frame and the one before, written back block by
+block as copied, and handed to the RSP as they are (`n64_bgrsp_use_vram`).
+The RSP's snapshot buffer is no longer allocated in the draft (SMW starts
+with 696 KB free instead of 660).
+
+Checks (ares, `RENDER=2`): pictures and game RAM equal to the live draw,
+closed and deferred, on SMW (389 frames), JM2 (686/745) and Pitfall
+(738/778); the planted error (`-DN64_CLOSE_BREAK_VRAM`) differs in 337,
+723 and 482 frames.
+
+Cost, medians over the same frame windows (us a frame, Green's stage plus
+present): SMW 9,314 -> 8,986 (-328; the hand-over itself +140, as it now
+copies two frames' blocks), JM2 8,351 -> 8,378, Pitfall 6,726 -> 6,747
+(level).
+
+Note on method: earlier tables in this file compared medians over each
+run's own windows. Recomputed over matching windows, their conclusions
+stand (the RSP sprite command +689 in SMW; the band path -1,349, -1,082,
+-1,854). Compare over matching windows from here on.
