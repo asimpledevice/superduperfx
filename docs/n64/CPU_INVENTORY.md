@@ -270,10 +270,19 @@ on a RAM flag until the next frame, which the wait detector ends.
 |---|---|---|---|
 | C `JITBLEAN` | a branch forward inside its block, or out of it, is the flag's test and one MIPS branch with the step count in its delay slot (the draft has no clock to test there); loops keep their lap test | SMW 484, JM2 935, Pitfall 920 frames equal; I/O torture seed 4 (1,860 frames) equal to the draft without it; planted error 24 (a forward branch an instruction late) stops SMW at frame 1 and the torture ROM before its first frame | SMW -1,684 us, JM2 -130, Pitfall -87; SMW's branch code 33,000 words to 17,600 |
 | B3 `JITIND` | `JSR (a,X)`, `JMP (a)`, `JMP (a,X)`, `JML [a]` translated: the target read ahead as the lean loop reads it; one that is not ROM, or has a compiled body, leaves the block before the instruction, as before | three games equal; torture with a new `--ind` form (indirect jumps and calls through ROM tables and through pointers written to RAM) with I/O, seeds 4 (3,116 frames) and 2 (3,324), equal to the draft without it; planted error 25 (each target a byte late) changes RAM from frame 0 in Pitfall and frame 2 in SMW and fails the torture ROM | SMW -135, JM2 -170, Pitfall -954; entries declined as untranslatable per 60 frames: SMW 464 to 0, Pitfall 1,800 to 60 |
+| C `JITCCONT` | a block goes on past `JSR` and `JSL` with what the call returns to (each instruction has its own entry, which the return reaches through the chaining code); not after a call to a routine with inline arguments | three games equal; torture seed 4 with I/O (2,946 frames) and seed 2 in the `--ind` form with I/O (3,440) equal to the draft without it; planted error 27 (carry cleared where a call returns to) changes RAM from frame 270 in SMW and frame 0 in Pitfall and fails the torture ROM. (A first plant, a misaligned scan after the call, was not caught -- and could not be: a return looks its address up, finds no entry at a misaligned one, and has a block made there.) | on top of the two above: SMW -480 us, JM2 -284, Pitfall -224; block tails in SMW 23,300 words to 18,500 for more code made |
 
-Both are on by default in the draft. Together: the three games equal, and
-SMW -1,377 us, JM2 -240, Pitfall -1,017 a frame against the defaults before
-them.
+All three are on by default in the draft. The first two together: the
+three games equal, and SMW -1,377 us, JM2 -240, Pitfall -1,017 a frame
+against the defaults before them.
+
+The PC-sample split with the first two (ms a frame, SMW / JM2 / Pitfall;
+before Stage B and C in brackets): translated game code 6.6 / 2.9 / 3.3
+(7.5 / 3.0 / 3.9), interpreter 1.4 / 0.5 / 1.0 (1.8 / 0.6 / 1.4), between
+blocks 6.0 / 1.2 / 1.9 (6.7 / 1.2 / 2.3). SMW's time between blocks is the
+lean loop (3 ms) and lookups, spread thin: the blocks it is asked for are
+often declined because the buffer is held full, which is the capacity
+question above, not the loop's shape.
 
 Rejected (A5): the ring's use marks as a bitmap over the buffer, so that
 finding room tests a few words instead of looking up every passed block's

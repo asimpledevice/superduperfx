@@ -428,6 +428,15 @@ else
 JITXSH ?= 0
 endif
 N64_CFLAGS += -DSNESRECOMP_JIT_XFER_SHARED=$(JITXSH)
+# JITCCONT=1 (HLE draft, with JITXFER): a block goes on past JSR and JSL
+# with what the call returns to (SNESRECOMP_JIT_CALL_CONT, jit816.inc). On
+# in the draft with JITXFER; 0 is the reference.
+ifeq ($(HLEDRAFT)$(JITXFER),11)
+JITCCONT ?= 1
+else
+JITCCONT ?= 0
+endif
+N64_CFLAGS += -DSNESRECOMP_JIT_CALL_CONT=$(JITCCONT)
 # JITIND=1 (HLE draft, with JITXFER): JSR (a,X), JMP (a), JMP (a,X), JML [a]
 # translated (SNESRECOMP_JIT_INDIRECT, jit816.inc). On in the draft with
 # JITXFER; 0 is the reference.
