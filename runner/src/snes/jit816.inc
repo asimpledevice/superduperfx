@@ -201,6 +201,20 @@ uint8_t g_jit816_xlat[256];                /* by opcode: translated at least onc
 #ifndef SNESRECOMP_JIT_CHAIN_BACK
 #define SNESRECOMP_JIT_CHAIN_BACK 0
 #endif
+/* SNESRECOMP_JIT_CHAIN_XFER=1 (with SNESRECOMP_JIT_CHAIN): a block's call,
+ * jump or return (JSR, JSL, JMP, JML, RTS, RTL) leaves through the chaining
+ * code too, where it went straight back to the lean loop. The lean loop's
+ * "last pc" rule is kept: a call's or return's target counts as forward (the
+ * address below it is the last pc), a jump's is forward only within its
+ * bank and above the jump; anything else meets SNESRECOMP_JIT_CHAIN_BACK's
+ * progress rule, or the loop. 0 is the reference. */
+#ifndef SNESRECOMP_JIT_CHAIN_XFER
+#define SNESRECOMP_JIT_CHAIN_XFER 0
+#endif
+#if SNESRECOMP_JIT_CHAIN_XFER && !SNESRECOMP_JIT_CHAIN
+#error "SNESRECOMP_JIT_CHAIN_XFER needs SNESRECOMP_JIT_CHAIN=1"
+#endif
+static uint32_t s_jit_xchain;              /* word index: the chaining code (t5, t8 the target, t4 the last pc, t2 the bank) */
 #ifndef SNESRECOMP_JIT_CHAIN_SLOTS
 #define SNESRECOMP_JIT_CHAIN_SLOTS 256   /* (Joe & Mac 2: 64 slots 35.00 ms, 256 34.31, 512 34.52; 35.35 without chaining) */
 #endif
@@ -1047,6 +1061,7 @@ static void jit816_flush(void) {
           { const int lo = jaddr_at(g_jit816_exit); J_ADDU(JAT, JAT, JT6); J_LW(JT7, lo, JAT); J_ADDIU(JT7, JT7, 1); J_SW(JT7, lo, JAT); } }
 #endif
 #if SNESRECOMP_JIT_CHAIN
+        s_jit_xchain = s_jit_n;
         jit_emit_chain();
 #endif
         jit_spill_axy();
@@ -1595,6 +1610,30 @@ static void jit_exit(uint16_t pc, uint32_t last_pc24) {
     J_SW(JT0, lo, JB);
 }
 
+#if SNESRECOMP_JIT_CHAIN_XFER
+/* A call's or jump's way out through the chaining code (SNESRECOMP_JIT_CHAIN_XFER):
+ * the interpreter's pc and the lean loop's last pc as jit_exit leaves them, then
+ * what the chaining code takes. last_pc24's low half is "where control came
+ * from" for the forward test; a jump to another bank is never forward
+ * (0xFFFF: nothing is above it), as the lean loop treats a change of bank. */
+static void jit_exit_xfer(uint32_t target, uint32_t last_pc24) {
+#ifdef N64_JIT_EXITS
+    { int lo = jaddr(&g_jit816_exit[s_jit_exit_kind]); J_LW(JT0, lo, JB); J_ADDIU(JT0, JT0, 1); J_SW(JT0, lo, JB); }
+#endif
+    jli(JT8, target & 0xFFFFu);
+    { const int lo = jaddr(&s_jit_in); J_LW(JT1, lo, JB); }
+    J_SH(JT8, (int)offsetof(Interp816, pc), JT1);
+    jli(JT0, last_pc24);
+    { const int lo = jaddr(&g_jit816_prev); J_SW(JT0, lo, JB); }
+    jli(JT4, ((last_pc24 ^ target) & 0xFF0000u) ? 0xFFFFu : (last_pc24 & 0xFFFFu));
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 21   /* (a deliberate error, never in a real build: a transfer chains past a due event) */
+    J_ORI(JR, JZERO, 0x7fff);
+#endif
+    J_MOVE(JT5, JT8);
+    jj(s_jit_xchain);
+    J_LUI(JT2, (int)((target >> 16) & 0xFFu));
+}
+#endif
 /* The instructions of a block that starts at pc24: their addresses (and the
  * address after the last), lengths and operations. count: note the opcode
  * that ended it. */
@@ -2125,6 +2164,21 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
 #ifdef N64_JIT_EXITS
                 { const int lo = jaddr(&g_jit816_exit[1]); J_LW(JT0, lo, JB); J_ADDIU(JT0, JT0, 1); J_SW(JT0, lo, JB); }
 #endif
+#if SNESRECOMP_JIT_CHAIN_XFER
+                /* through the chaining code: t2 the bank, t4 the target less one (forward), t5 = t8 the target */
+                if (lng) J_SLL(JT2, JT4, 16); else jli(JT2, bank);
+                { const int lo = jaddr(&s_jit_in); J_LW(JT1, lo, JB); }
+                J_SH(JS3, (int)offsetof(Interp816, pc), JT1);
+                J_ADDIU(JT4, JS3, -1); J_ANDI(JT4, JT4, 0xffff);
+                J_OR(JT0, JT4, JT2);
+                { const int lo = jaddr(&g_jit816_prev); J_SW(JT0, lo, JB); }
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 21   /* (a deliberate error, never in a real build: a transfer chains past a due event) */
+                J_ORI(JR, JZERO, 0x7fff);
+#endif
+                J_MOVE(JT8, JS3);
+                jj(s_jit_xchain);
+                J_MOVE(JT5, JS3);
+#else
                 jjal_code(s_jit_syncout); J_NOP();
                 jit_spill_axy();
                 { const int lo = jaddr(&s_jit_in); J_LW(JT1, lo, JB); }
@@ -2135,8 +2189,13 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 const int lo = jaddr(&g_jit816_prev);
                 jj(s_jit_epilogue);
                 J_SW(JT0, lo, JB);
+#endif
             } else {
+#if SNESRECOMP_JIT_CHAIN_XFER
+                jit_exit_xfer(target, call ? ((target & 0xFF0000u) | ((target - 1u) & 0xFFFFu)) : ia);
+#else
                 jit_exit((uint16_t)target, call ? ((target & 0xFF0000u) | ((target - 1u) & 0xFFFFu)) : ia);
+#endif
             }
             tab[i] = ipc[i];   /* (not used to leave by; a collection finds the block's instructions here) */
             /* a return the big loop must make: nothing done, nothing run */

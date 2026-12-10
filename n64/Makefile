@@ -404,6 +404,16 @@ N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN=$(JITCHAIN)
 # decision, 2026-12-01 (exact on the torture ROM and the three games).
 JITBACK ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
+# JITXFER=1 (with JITCHAIN=1): a block's call, jump or return leaves through
+# the chaining code too, not straight back to the lean loop
+# (SNESRECOMP_JIT_CHAIN_XFER, jit816.inc). 0 is the reference.
+JITXFER ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_XFER=$(JITXFER)
+# JITMEMO=1: the translated code's event time is worked out again only when
+# what it comes from has changed (SNESRECOMP_JIT_EVENT_MEMO, interp_bridge.c).
+# 0 is the reference.
+JITMEMO ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_EVENT_MEMO=$(JITMEMO)
 # JITIOKEEP=1: a register access from a translated block that cannot move
 # an event keeps the slice going (SNESRECOMP_JIT_IO_KEEP_EVENT, jit816.inc;
 # docs/n64/CPU_REDESIGN.md step 2). 0 is the reference. On by default by

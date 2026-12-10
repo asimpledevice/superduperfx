@@ -602,8 +602,29 @@ static uint64_t s_lean_event;
 #define SNESRECOMP_JIT_LAZY_REFRESH 1
 #endif
 static uint64_t s_jit_event;
+/* SNESRECOMP_JIT_EVENT_MEMO=1: bridge_jit_event_update keeps the inputs it
+ * last worked from (the lean loop's event, the clock, the refresh state) and
+ * does nothing when they are the same -- s_jit_event is a function of them
+ * alone. It runs at every block entry and after every C bus function, and in
+ * the HLE draft the clock seldom moves between two of those. 0 is the
+ * reference (worked out every time). */
+#ifndef SNESRECOMP_JIT_EVENT_MEMO
+#define SNESRECOMP_JIT_EVENT_MEMO 0
+#endif
+#if SNESRECOMP_JIT_EVENT_MEMO
+static uint64_t s_jev_E = 1, s_jev_c, s_jev_upto;   /* (s_jev_E 1 and the clock 0: never a state seen) */
+static uint64_t s_jev_ph;
+#endif
 static void bridge_jit_event_update(void) {
     const uint64_t E = s_lean_event, c = g_master_cycles;
+#if SNESRECOMP_JIT_EVENT_MEMO
+    if (E == s_jev_E && c == s_jev_c && g_refresh_charged_upto == s_jev_upto && g_refresh_phase == s_jev_ph
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22   /* (a deliberate error, never in a real build: only the event matched, not the clock or the refresh state) */
+        || E == s_jev_E
+#endif
+        ) return;
+    s_jev_E = E; s_jev_c = c; s_jev_upto = g_refresh_charged_upto; s_jev_ph = g_refresh_phase;
+#endif
     s_jit_event = E;
     if (!SNESRECOMP_JIT_LAZY_REFRESH || !E || E <= c) return;
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 7   /* (a deliberate error, never in a real build: the pauses before the event forgotten) */
