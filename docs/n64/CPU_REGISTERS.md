@@ -154,3 +154,16 @@ of about 8 per instruction, and with entries at every instruction most of
 that cannot go without changing how blocks are entered. The time left in
 translated 65816 code is mostly the work itself, memory accesses, and the
 lean loop and bus between blocks.
+
+**R1 reduced, 2026-12-10 (owner review).** R2 and R1's direct branch tests
+are the better structure and stay (off by default). R1's clean-value N/Z
+shift was a shortcut -- each site had to know its value had no high bits,
+and a wrong guess passed all three games -- and is removed; those sites are
+as before R1. Checks of the reduced R1, alone and with R2, on top of R3:
+state and step count equal in SMW (493 frames), Joe & Mac 2 (867) and
+Pitfall (716); torture IO seed 4 and IND+IO seed 2 pass; new plant 29 (BEQ
+and BNE swapped) stops SMW before its first frame. Timing (us a frame, run,
+against a fresh baseline): R1 SMW +164, Joe & Mac 2 -9, Pitfall -94; R1+R2
+SMW -220, Joe & Mac 2 -48, Pitfall +33. Each form still has a game that
+measures slower, so neither is a default; they are the candidates to
+measure again once block placement no longer moves frames by this much.
