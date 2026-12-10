@@ -465,10 +465,9 @@ else
 JITSRUN ?= 0
 endif
 N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
-# JITNZL=1 (HLE draft): N and Z cost less -- one shift for a result with no
-# bits above its byte, branches test the lazy register without a 0/1 step
-# (SNESRECOMP_JIT_NZ_LEAN, jit816.inc; docs/n64/CPU_REGISTERS.md R1). 0 is
-# the reference.
+# JITNZL=1 (HLE draft): a branch on N or Z tests the lazy register without
+# a 0/1 step (SNESRECOMP_JIT_NZ_LEAN, jit816.inc; docs/n64/CPU_REGISTERS.md
+# R1). 0 is the reference.
 JITNZL ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_NZ_LEAN=$(JITNZL)
 # JITCREG=1 (HLE draft): the carry in s4 inside blocks, compares by sltu
