@@ -182,6 +182,88 @@ tier one. Consequences:
   interpreter; tier two does the same (a region is lifted for D = 0 and
   ends at `SED`).
 
+## Assumptions: safe, unsafe, and guarded
+
+Reference for 65816 behaviour: Eyes and Lichty, *Programming the 65816*
+(WDC edition), chapters 4 and 16 (native and emulation mode), 7 and 11
+(addressing modes and their wraparound), 9 (arithmetic, compares, decimal
+mode), 18 (each instruction's flag effects: the lifter's specification).
+SNES behaviour (memory map, I/O, DMA) is not in that book.
+
+### Safe because the guest is a 65816
+
+- Every instruction's flag effects are defined exactly, so a flag shown
+  dead by liveness can be dropped.
+- The M/X widths are known at translate time where `REP`/`SEP` take
+  constants (the case in practice; a region ends otherwise).
+- The wraparound rules are exact: absolute indexed crosses into the next
+  bank past $FFFF, direct page indexed wraps in bank 0, emulation mode
+  wraps in the page. Where the translator can show a boundary cannot be
+  reached (`abs,X` with 8-bit X and a base that leaves room), the address is
+  plain arithmetic; otherwise it keeps the full form.
+- ROM code never changes; only code run from RAM needs invalidation.
+- Games run in native mode after boot. The lifter covers native mode only;
+  emulation mode stays with tier one and the interpreter.
+- Not a shortcut: on the 65816, N, V and Z are valid in decimal mode (on
+  the 6502 they are not), so decimal ADC/SBC stay exact, with the
+  interpreter.
+
+### Safe because of how the draft runs the machine
+
+The 65816 executes one instruction at a time, but the SNES around it does
+not (SPC700, PPU, self-changing registers, interrupts, coprocessors). In
+the draft, the SPC700 catches up only at port accesses, DMA starts only at
+a write to its register, and interrupts are taken only at chosen points.
+So between two sync points, plain WRAM changes only through the translated
+code. That allows:
+
+- keeping WRAM variables in MIPS registers within a region, written back
+  at the next sync point;
+- store-to-load forwarding, and reordering or merging plain-WRAM stores (a
+  single core needs no memory barriers);
+- interrupts at region entries and loop heads only.
+
+Not plain memory, so none of the above applies: I/O addresses (`$21xx`,
+`$40xx`-`$43xx`), memory shared with a coprocessor (SA-1, SuperFX), and
+any address the translator cannot classify. Mirrors (bank $00 $0000-$1FFF
+is $7E:0000-$1FFF) are converted to one canonical address before
+forwarding, or aliasing is missed.
+
+### Safe because the host is the VR4300
+
+- 64-bit registers: carry chains become one add; flags are bits of a
+  result.
+- 32 registers: room for A, X, Y, the WRAM base, the direct-page base and
+  cached variables.
+- The 16 KB instruction cache: shorter code also means fewer misses (the
+  Pitfall 512 KB finding was cache conflicts), so size is a target along
+  with instruction count.
+- Limit: the SNES is little-endian, the VR4300 here big-endian and
+  strict about halfword alignment. Merging byte loads into wider loads
+  rarely pays; merging byte arithmetic into wider arithmetic does.
+- One host only: fixed register conventions and VR4300 instructions, no
+  portability layer (AGENTS.md).
+
+### Unsafe assumptions
+
+- **Entries only at instruction starts.** Games jump into the operand of
+  an instruction (the `BIT`-skip idiom) and read different instructions
+  there. Any entry address must work (a separate tier-one block, as now).
+- **`RTS`/`RTL` return to the caller.** Games push an address and return
+  to jump, pull the return address to read inline data (jump tables after
+  a `JSR`), or drop it to return two levels. A predicted return target is
+  checked, never assumed.
+- **I/O reads are pure.** Reading `$4210` clears the NMI flag, `$2137`
+  latches the beam position.
+
+### Guards
+
+Speculation with guards: assume a fact, check it once at the region's
+entry, and leave for tier one (deoptimize) when it is false. Candidates:
+D and DB equal to the values seen when the region was made, S inside low
+WRAM, the M/X/E state, a predicted return address. Today's blocks already
+key on widths and D; regions extend the same idea.
+
 ## Validation
 
 As for every translator stage so far:
