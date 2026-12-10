@@ -89,10 +89,11 @@ BRANCHES = [0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0]
 
 
 class Gen:
-    def __init__(self, rng, only, io=False):
+    def __init__(self, rng, only, io=False, ind=False):
         self.r = rng
         self.only = only
         self.io = io
+        self.ind = ind
         self.mf = self.xf = True
         self.xw = self.yw = False      # the index register may hold a large value
         self.out = bytearray()
@@ -263,8 +264,10 @@ class Gen:
     def construct(self, pc_of):
         """A control-flow construct. pc_of(offset) = the address of an offset in self.out."""
         r = self.r
-        k = r.randrange(7)
-        if k == 0 and self.allowed('Bcc'):                 # a forward conditional branch
+        k = r.randrange(8 if self.ind else 7)
+        if k == 7:
+            self.ind_construct(pc_of)
+        elif k == 0 and self.allowed('Bcc'):                 # a forward conditional branch
             self.emit(r.choice(BRANCHES), 0)
             at = len(self.out)
             self.quiet_run(r.randrange(1, 4))
@@ -323,6 +326,58 @@ class Gen:
         elif k == 6 and not self.mf and self.allowed('MVN'):   # a short block move inside bank $7E
             self.emit(0xA9); self.w16(r.randrange(24))
             self.emit(r.choice([0x54, 0x44]), RAMBANK, RAMBANK)
+        else:
+            self.one()
+
+    # ---- indirect transfers (--ind) -----------------------------------------
+    # JMP (a,X) and JSR (a,X) through a table in the test's own bank, placed
+    # after the instruction; JMP (a) and JML [a] through a pointer written into
+    # bank 0 RAM ($1F00-$1FFF, above the stack) just before the jump.
+    def ind_construct(self, pc_of):
+        r = self.r
+        v = r.randrange(4)
+        if v < 2 and self.allowed('JIND'):
+            xv = r.randrange(3) * 2
+            self.emit(0xA2); self.emit(xv) if self.xf else self.w16(xv)    # LDX #xv
+            self.set_index('X', False)
+            at = len(self.out)
+            self.emit(0xFC if v else 0x7C, 0, 0)
+            if v:
+                self.emit(0x80, 0)                             # BRA over the table and the routine
+                bra = len(self.out)
+            tbl = len(self.out)
+            self.emit(*[0] * 6)
+            dest = len(self.out)
+            if v:
+                for _ in range(r.randrange(1, 4)):             # (registers only: nothing on the stack)
+                    name, opc, eff = r.choice([i for i in IMPLIED if i[0] not in
+                                               ('PHA', 'PHX', 'PHY', 'PLA', 'PLX', 'PLY', 'PHB', 'PHK', 'PHD', 'PHP', 'TSX')])
+                    if eff == 'X': self.set_index('X', True)
+                    elif eff == 'Y': self.set_index('Y', True)
+                    elif eff == 'XY': self.yw = self.xw
+                    elif eff == 'YX': self.xw = self.yw
+                    self.emit(opc)
+                self.emit(0x60)                                # RTS
+                if len(self.out) - bra > 127:
+                    raise OverflowError
+                self.out[bra - 1] = len(self.out) - bra
+            t = pc_of(dest) & 0xFFFF
+            for j in range(3):
+                self.out[tbl + 2 * j] = t & 0xFF; self.out[tbl + 2 * j + 1] = t >> 8
+            b = pc_of(tbl) & 0xFFFF
+            self.out[at + 1] = b & 0xFF; self.out[at + 2] = b >> 8
+        elif self.allowed('JIND'):
+            lng = v == 3
+            ptr = 0x1F00 + r.randrange(0x7C) * 2
+            n = r.randrange(0, 3)
+            size = 1 + 2 + 6 * (3 if lng else 2) + 1 + 3 + n
+            t = pc_of(len(self.out) + size)
+            self.emit(0x08, 0xE2, 0x20)                        # PHP, SEP #$20
+            for j, byte in enumerate((t & 0xFF, (t >> 8) & 0xFF, t >> 16)[:3 if lng else 2]):
+                self.emit(0xA9, byte, 0x8F, (ptr + j) & 0xFF, (ptr + j) >> 8, 0x00)   # LDA #byte, STA $00:ptr+j
+            self.emit(0x28)                                    # PLP
+            self.emit(0xDC if lng else 0x6C, ptr & 0xFF, ptr >> 8)
+            self.emit(*[r.randrange(256) for _ in range(n)])
         else:
             self.one()
 
@@ -467,7 +522,7 @@ class Gen:
         self.emit(0xC2, 0x30, 0xD8)                                    # REP #$30, CLD
 
 
-def build(seed, banks, only, set_size, repeat, io=False):
+def build(seed, banks, only, set_size, repeat, io=False, ind=False):
     rng = random.Random(seed)
     rom = bytearray([0xFF]) * (banks * BANK)
     # Bank 0: reset, an RTI for every other vector, the header.
@@ -527,7 +582,7 @@ def build(seed, banks, only, set_size, repeat, io=False):
 
         while pos < BANK - 0x440:
             for _ in range(50):
-                g = Gen(rng, only, io)
+                g = Gen(rng, only, io, ind)
                 try:
                     g.test(index, lambda off, p=pos, b=bank: (b << 16) | (0x8000 + p + off))
                 except OverflowError:
@@ -565,9 +620,10 @@ def main():
     ap.add_argument('--repeat', type=int, default=6, help='passes over each set before the next (default 6)')
     ap.add_argument('--only', default='', help='comma-separated mnemonics, modes or constructs to keep')
     ap.add_argument('--io', action='store_true', help='also I/O registers, DMA, NMI and IRQ with handlers that record where they struck, and waits')
+    ap.add_argument('--ind', action='store_true', help='also JSR (a,X), JMP (a), JMP (a,X) and JML [a]')
     a = ap.parse_args()
     only = set(x for x in a.only.split(',') if x)
-    rom, n = build(a.seed, a.banks, only, a.set, a.repeat, a.io)
+    rom, n = build(a.seed, a.banks, only, a.set, a.repeat, a.io, a.ind)
     with open(a.out, 'wb') as f:
         f.write(rom)
     print(f'{a.out}: {len(rom)} bytes, {n} tests, seed {a.seed}')

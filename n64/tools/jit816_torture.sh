@@ -22,6 +22,8 @@ mkdir -p "$OUT"
 # data ports are then compared too ([ppumem]). REF_FLAGS: make flags of the
 # reference build (default JIT816=0 DMABULK=0), to compare two translator builds.
 IOFLAG=; [ "${TORTURE_IO:-0}" = 1 ] && IOFLAG=--io
+# TORTURE_IND=1: the generator's --ind (indirect jumps and calls).
+[ "${TORTURE_IND:-0}" = 1 ] && IOFLAG="$IOFLAG --ind"
 python3 "$HERE/jit816_torture.py" "$OUT/torture.sfc" --seed "$SEED" --set 16 --repeat 8 $IOFLAG || exit 1
 
 run() {   # run NAME "MAKE FLAGS"
