@@ -1,0 +1,249 @@
+# Lifting translator for the 65816 (design draft, 2026-12-10)
+
+Status: design only. Nothing here is built. Numbers marked "measured" come
+from `docs/n64/CPU_REGISTERS.md` and `docs/n64/CPU_INVENTORY.md`; the rest
+are estimates and say so.
+
+Applies to the HLE draft (`HLEDRAFT=1`), where the 65816 costs no clock.
+The exact build and its translator are unchanged.
+
+## Why
+
+The current translator (`runner/src/snes/jit816.inc`) turns each 65816
+instruction straight into a fixed MIPS template. A template cannot know
+what comes after it, so every instruction computes every flag, merges 8-bit
+results into A, and leaves its state in canonical 65816 form. Every
+instruction is also an entry point, and blocks are at most 32 instructions,
+so the state must be canonical almost everywhere anyway.
+
+Measured word census of translated code (SMW, 24 blocks, 310 instructions,
+2,904 words, about 9.4 words per 65816 instruction):
+
+| Part | Words per instruction |
+|---|---|
+| The work itself | 4.57 |
+| N/Z form | 0.96 |
+| Step count | 0.95 |
+| Exit stubs | 0.72 |
+| FPU moves | 0.46 |
+| 8-bit A merge | 0.44 |
+| Write epoch | 0.40 |
+| Carry by full subtract | 0.32 |
+| Flag tests | 0.28 |
+| Copies, masks | 0.26 |
+
+About half of the translated code is bookkeeping for the 65816's form, not
+the game's work. The VR4300 has no flags and 64-bit registers. A 65816 flag
+is a value the MIPS code would have to ask for, and a 65816 multi-byte add
+is one MIPS add. The lifting translator emits MIPS shaped by what the code
+computes, and builds the 65816's form only where something can see it.
+
+Illustration (an estimate, not measured): a sprite-movement routine in SMW
+is 31 instructions that together do `position += speed * 16` on a 24-bit
+fixed-point position kept in three byte tables. The templates make roughly
+290 words of it. Written by hand for the VR4300 it is about 20.
+
+## Vocabulary
+
+| Term | Meaning here |
+|---|---|
+| Guest / host | The 65816 (and SNES) / the VR4300 (and N64) |
+| Template translation | Each guest instruction to a fixed host sequence (today's translator) |
+| Lifting | Turning guest instructions into what they do, written as IR |
+| IR | Intermediate representation: a short list of simple operations on named values |
+| SSA | Static single assignment: every IR value is written once and has its own name |
+| Lowering | IR to MIPS: instruction selection and register allocation |
+| Region | The unit the lifting translator works on: a function body, a loop, or a run of blocks, larger than today's 32-instruction block |
+| Sync point | A place where guest state must be complete and canonical (exits, calls into C that read it, interrupt points, unknown callers) |
+| Materialize | Build the canonical guest form (P as a byte, A with B, and so on) from the values the IR kept |
+| Liveness | Whether a value is read before it is overwritten or reaches a sync point |
+| Peephole rule | A rewrite of a short known sequence into a shorter equivalent |
+| Tiered translation | A quick plain translation first, a slower optimized one for code that runs often |
+
+## Pipeline
+
+```
+65816 bytes --decode--> instructions --lift--> IR --optimize--> IR --lower--> MIPS
+```
+
+Tier one is today's template translator, unchanged. It stays the first
+translation of all code and, with the interpreter, the LLE reference for
+the HLE policy. Tier two, the lifting translator, takes regions that tier
+one has seen run often and replaces their entry in the block tables.
+
+## The IR
+
+A flat array of operations in SSA form, built per region. Each 65816
+instruction lifts to several operations, one per effect. `ADC $14EC,X` in
+8-bit mode, for example:
+
+```
+a   = and   A, 0xFF
+m   = ld8   wram, 0x14EC + X
+s   = add   a, m, C
+res = and   s, 0xFF
+C1  = shr   s, 8
+V1  = ovf8  a, m, res
+N1  = shr   res, 7
+Z1  = eq0   res
+A1  = merge8 A, res          ; B kept
+```
+
+Rules:
+
+- **Flags are separate values.** There is no P register in the IR. P is
+  packed only at a sync point or for `PHP`.
+- **Widths are known at lift time.** A region is lifted for one M/X/E state
+  at its entry, as blocks are keyed today. `REP`/`SEP` with a constant
+  operand change the state for the rest of the region; anything else ends
+  it.
+- **D and DB are region constants** when the region's key fixes them, as
+  today; `TCD`, `PLD`, `PLB` end the region or fall back to a run-time
+  value.
+- **Memory operations carry a class**, decided at lift time from the
+  address: plain WRAM (provable, for example `abs,X` with 8-bit X inside a
+  WRAM window), ROM, or unknown (I/O, pointers, anything not provable).
+  Only plain WRAM and ROM operations may be moved, merged or removed.
+  Unknown ones keep their count and order and go through the bus as today.
+- **Sync points are operations** (`sync`) that read every guest value.
+  Liveness treats them as readers of everything.
+
+Size: a region of a few hundred guest instructions lifts to roughly a
+thousand IR operations. Fixed-size arrays, no allocation per operation.
+
+## Passes
+
+All linear or close to it; nothing here needs a general compiler.
+
+1. **Constant and copy propagation (forward).** `CLC` makes C a constant 0,
+   `LDY #0` makes Y a constant, transfers become copies.
+2. **Store-to-load forwarding (forward).** A load of a plain-WRAM address
+   just stored to uses the stored value. This removes the stack round trip
+   of `PHP` ... `PLP` and `PHA` ... `PLA` from the values (the stores stay;
+   see Exactness).
+3. **Common loads.** A second load of the same plain-WRAM or ROM address
+   with no store in between reuses the first.
+4. **Combining rules.** Algebraic rewrites on the IR: four `shl 1` to one
+   `shl 4`; a compare whose flags are read only by the next branch to a
+   fused compare-and-branch; an 8-bit add whose carry-in is the previous
+   add's carry-out, on neighbouring bytes of one number, to one wider add;
+   sign extension by `CMP #$08`/`ORA #$F0`/`DEY`-style sequences to a
+   sign-extending load. Each rule is game-agnostic and has its own planted
+   error.
+5. **Dead code elimination (backward).** Remove operations whose values are
+   never read before a sync point. Most N, Z and V values, most 8-bit
+   merges, carries out of shifts.
+6. **Lowering.** Instruction selection (`beq`/`bne` for equality, `sltu` or
+   `sltiu` and a branch for unsigned order, `bltz`/`bgez` for sign, `lb`
+   for sign-extended bytes, `addiu`/`andi`/`ori` with immediates), then
+   register allocation by linear scan over the region's MIPS registers.
+   Values live across a call into C are spilled around it.
+
+## Regions, entries and sync points
+
+The passes only pay where sync points are rare. Today every instruction is
+an entry (returns, holds and chaining resume anywhere) and blocks end at
+every branch out, call and return.
+
+A region:
+
+- has a small set of **entries**: its start, the return addresses of the
+  calls inside it, and branch targets reached from outside. A jump to any
+  other address inside the region gets a separate tier-one block, as a
+  misaligned return does today.
+- **materializes on exits only, in cold stubs.** The main path keeps values
+  in MIPS registers; each exit stub packs P, merges A, writes A/X/Y/S back,
+  and adds the owed step count.
+- **takes interrupts only at chosen points** (region entries and loop
+  heads), as the draft already decides where interrupts are taken. No
+  fused group straddles one.
+- **calls C for unknown memory** with the guest values that C can read
+  (the bus may read none of A/X/Y/P; the interrupt and hold paths read all
+  of them, through a materializing stub).
+- **counts steps** once per path through the region (as `JITSRUN` does per
+  straight run), so the step count stays exact.
+
+## Exactness
+
+The draft's checks compare game RAM, sound RAM, S-DSP output, pictures and
+the step count per frame. The lifting translator must keep them equal to
+tier one. Consequences:
+
+- **Stack writes stay.** `PHP`, `PHA`, `JSR` and friends write bytes below
+  the stack pointer that are often never read again, but they are RAM.
+  Keeping them means the P byte at each `PHP` is built, so the N, V and Z
+  values it holds are live there. Dropping such writes would be a
+  documented minute difference under the HLE policy and is the owner's
+  decision, not assumed here.
+- **Registers at returns to unknown callers** are materialized unless the
+  region includes the caller.
+- **Unknown-class memory operations** are not merged, moved or removed.
+- **Decimal mode**: tier one leaves ADC/SBC in decimal mode to the
+  interpreter; tier two does the same (a region is lifted for D = 0 and
+  ends at `SED`).
+
+## Validation
+
+As for every translator stage so far:
+
+- Three games (SMW, JM2, Pitfall) equal per frame to tier one, with
+  `N64_STATE_HASH` and `N64_STATE_STEPS`.
+- The differential torture ROM (`n64/tools/jit816_torture.sh`) with I/O and
+  with the `--ind` form, equal to tier one.
+- A planted error per combining rule and per pass, shown to fail.
+- Timing: `$V/cmpw.py`-style windows against a freshly built baseline,
+  "run" µs per frame, in ares; whole-title cost before any default change.
+- No game may regress; gains elsewhere do not offset a regression.
+
+## Costs and limits
+
+- **Translation time** on the VR4300. Tier two runs only for hot regions;
+  the budget per region and the hotness threshold are to be measured. For
+  scale, Pitfall spends about 1.6% of its run time translating today
+  (measured).
+- **Code size.** Tier-two code should be smaller than tier one's, but both
+  live in the code buffer until tier one's copy is collected. Dedicated
+  memory-budget work is deferred by the owner; this design does not change
+  the buffer size.
+- **Complexity.** A second translator to keep correct. Tier one and the
+  interpreter remain the references.
+
+## First measurements (before building)
+
+1. **Used entries.** How many of the per-instruction entries are ever
+   entered (`kJitUsed` already marks them), per game. This sizes the cost
+   of restricting entries.
+2. **Dead flags and merges.** From a trace, how many computed N, Z, C, V
+   values and 8-bit A merges are overwritten before being read or reaching
+   an exit, per game, for today's blocks and for whole functions. This
+   gives the upper bound of passes 1-5.
+3. **Region shape.** Typical size of hot functions and loops, and how
+   often their bodies call into C (unknown memory), per game.
+
+If these show little value, stop here (AGENTS.md: reject proposals that
+show no value).
+
+## Staged plan (if the measurements justify it)
+
+1. IR, lifter and lowering for straight-line code inside today's blocks,
+   with entries restricted to used ones; no combining rules. Check equal,
+   time.
+2. Liveness and dead code elimination; compare-and-branch fusion.
+3. Regions across branches and loops; cold exit stubs.
+4. Combining rules, one at a time, each with its planted error.
+5. Tiering policy (when to retranslate) tuned per game, measured whole.
+
+Each stage is a build flag (off is tier one only), checked and timed on
+its own, in the order above.
+
+## Instruction scope
+
+The 65816 has 256 opcodes, all defined (no illegal opcodes), from 92
+mnemonics and 24 addressing modes; the M and X flags make many of them
+8- or 16-bit, and emulation mode (E) changes the stack and some widths.
+Tier one translates 243 of the 256 opcodes (2026-12-10). The 13 it leaves
+to the interpreter: `BRK`, `COP`, `RTI`, `WAI`, `STP`, `WDM`, `XCE`,
+`MVN`, `MVP`, `PEA`, `PEI`, `PER`, `BRL`. Decimal-mode ADC/SBC are also
+the interpreter's. The lifting translator needs the same coverage as tier
+one at first; it lifts per operation and mode, so its lifter is a table of
+roughly 50 operation kinds times the addressing modes, not 256 cases.
