@@ -285,6 +285,27 @@ static uint32_t s_jit_xchain;              /* word index: the chaining code (t5,
 #if SNESRECOMP_JIT_STEP_RUN && !(SNESRECOMP_HLE_DRAFT && SNESRECOMP_JIT_BRANCH_LEAN)
 #error "SNESRECOMP_JIT_STEP_RUN is for the HLE draft with SNESRECOMP_JIT_BRANCH_LEAN"
 #endif
+/* SNESRECOMP_JIT_NZ_LEAN=1 (the HLE draft; docs/n64/CPU_REGISTERS.md R1): N
+ * and Z cost less. An 8-bit result that has no bits above its byte (a load,
+ * a pull, an index register's new value) goes into the lazy register with
+ * one shift, without the mask; a branch on N or Z tests the shifted or
+ * masked register itself, without turning it into 0 or 1 first. 0 is the
+ * reference. */
+#ifndef SNESRECOMP_JIT_NZ_LEAN
+#define SNESRECOMP_JIT_NZ_LEAN 0
+#endif
+#if SNESRECOMP_JIT_NZ_LEAN && !SNESRECOMP_HLE_DRAFT
+#error "SNESRECOMP_JIT_NZ_LEAN is for the HLE draft"
+#endif
+/* SNESRECOMP_JIT_C_REG=1 (the HLE draft, with A, X and Y in registers;
+ * docs/n64/CPU_REGISTERS.md R2): the carry lives in s4 inside blocks (the
+ * draft keeps no clock, so s4, the timed form's access cost, is free), is
+ * taken from its FPU register on the way in and written back with A, X and
+ * Y before every C bus function and on every way out. A compare finds the
+ * carry with one sltu; a branch on C tests s4. 0 is the reference. */
+#ifndef SNESRECOMP_JIT_C_REG
+#define SNESRECOMP_JIT_C_REG 0
+#endif
 #if SNESRECOMP_JIT_STEP_RUN && SNESRECOMP_JIT_SOFT_REFRESH
 #error "SNESRECOMP_JIT_STEP_RUN is not for SNESRECOMP_JIT_SOFT_REFRESH"
 #endif
@@ -422,9 +443,13 @@ static void jR(int rs, int rt, int rd, int sa, int fn) { jput((uint32_t)rs << 21
 #ifndef SNESRECOMP_JIT_AXY_REGS
 #define SNESRECOMP_JIT_AXY_REGS 1
 #endif
+#if SNESRECOMP_JIT_C_REG && !(SNESRECOMP_HLE_DRAFT && SNESRECOMP_JIT_AXY_REGS)
+#error "SNESRECOMP_JIT_C_REG is for the HLE draft with SNESRECOMP_JIT_AXY_REGS"
+#endif
 #define JCA 16   /* s0 */
 #define JCX 21   /* s5 */
 #define JCY 22   /* s6 */
+#define JCC 20   /* s4: the carry (SNESRECOMP_JIT_C_REG) */
 /* SNESRECOMP_JIT_NZ_REG=1 (docs/n64/CPU_REDESIGN.md step 4): the lazy N/Z
  * value is kept in a3 in a block as A, X and Y are in theirs. Nothing the
  * translator emits uses a3; a C function may, so the copy is written to its
@@ -457,7 +482,8 @@ uint32_t g_jit816_deadflags[4];           /* (statistics, blocks made) N/Z, C an
 #define JIT_C_LIVE (!(s_jit_dead & kJitFlagC))
 static bool s_jit_cache;
 static int jit_creg(int fs) {
-    return fs == 17 ? JCA : fs == 18 ? JCX : fs == 19 ? JCY : (SNESRECOMP_JIT_NZ_REG && fs == 28) ? JCNZ : -1;
+    return fs == 17 ? JCA : fs == 18 ? JCX : fs == 19 ? JCY : (SNESRECOMP_JIT_NZ_REG && fs == 28) ? JCNZ :
+           (SNESRECOMP_JIT_C_REG && fs == 29) ? JCC : -1;
 }
 static void jput(uint32_t w);
 static void J_MFC1(int rt, int fs) {
@@ -731,6 +757,7 @@ static void jit_spill_axy(void) {      /* the FPU registers from their copies */
     if (!SNESRECOMP_JIT_AXY_REGS) return;
     J_MTC1_RAW(JCA, FA); J_MTC1_RAW(JCX, FX); J_MTC1_RAW(JCY, FY);
     if (SNESRECOMP_JIT_NZ_REG) J_MTC1_RAW(JCNZ, 28);
+    if (SNESRECOMP_JIT_C_REG) J_MTC1_RAW(JCC, 29);
 }
 static void jit_syncin(void) {         /* (t0, t1) */
     { const int lo = jaddr(JIT_EVENT_ADR); J_LD(JT0, lo, JB); }
@@ -912,6 +939,7 @@ static void jit816_flush(void) {
     J_ORI(JT0, JZERO, kJitLaps);
     J_SD(JT0, F_LAPS, JSP);
     if (SNESRECOMP_JIT_AXY_REGS) { J_MFC1_RAW(JCA, FA); J_MFC1_RAW(JCX, FX); J_MFC1_RAW(JCY, FY); }
+    if (SNESRECOMP_JIT_C_REG) J_MFC1_RAW(JCC, 29);
     J_JR(JA0);
     J_MOVE(JS1, JZERO);
     s_jit_epilogue = s_jit_n;
@@ -1025,7 +1053,8 @@ static void jit816_flush(void) {
         jjal_code(s_jit_c[word ? JC_WR16 : JC_WR8]);
         J_NOP();
         { const int lo = jaddr(&s_interp_bus_master); J_LD(JT6, lo, JB); J_LD(JT7, F_BM, JSP);
-          J_DSUBU(JT6, JT6, JT7); J_ADDU(JS4, JS4, JT6); J_SD(JT7, lo, JB); }
+          if (JIT_TIME || !SNESRECOMP_JIT_C_REG) { J_DSUBU(JT6, JT6, JT7); J_ADDU(JS4, JS4, JT6); }   /* (s4 is the carry with SNESRECOMP_JIT_C_REG) */
+          J_SD(JT7, lo, JB); }
         J_LD(JRA, F_RA4, JSP);
         J_JR(JRA);
         J_NOP();
@@ -1791,6 +1820,40 @@ static void jit_set_nz(int r, bool byte) {
     if (byte) J_SLL(d, d, 8);
     if (d == JT5) J_MTC1(JT5, FNZ);
 }
+/* As jit_set_nz, for a result with no bits above its width
+ * (SNESRECOMP_JIT_NZ_LEAN: an 8-bit one needs only the shift). */
+static void jit_set_nz_c(int r, bool byte) {
+    if (!SNESRECOMP_JIT_NZ_LEAN || !byte) { jit_set_nz(r, byte); return; }
+    if (s_jit_dead & kJitFlagNZ) return;
+    const int d = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? JCNZ : JT5;
+    J_SLL(d, r, 8);
+    if (d == JT5) J_MTC1(JT5, FNZ);
+}
+/* The carry's register for an instruction that writes it: s4 itself with
+ * SNESRECOMP_JIT_C_REG, else tmp (then jit_c_put). jit_c_get: the carry's
+ * value in a register (s4, or tmp loaded from its FPU register). */
+static int jit_c_dst(int tmp) { return (SNESRECOMP_JIT_C_REG && s_jit_cache) ? JCC : tmp; }
+static void jit_c_put(int r) { if (r != JCC || !(SNESRECOMP_JIT_C_REG && s_jit_cache)) J_MTC1(r, FC); }
+static int jit_c_get(int tmp) { if (SNESRECOMP_JIT_C_REG && s_jit_cache) return JCC; J_MFC1(tmp, FC); return tmp; }
+/* A conditional branch's flag (sel, the opcode's top two bits: N, V, C, Z):
+ * emits what finds it and returns the register that is nonzero when the
+ * flag is set -- for Z with SNESRECOMP_JIT_NZ_LEAN, zero when it is set, and
+ * *want is turned round. N: the lazy register >= 0x8000; Z: its low 16 bits
+ * are 0 (cpu_regs.h). */
+static int jit_branch_flag(int sel, int *want) {
+    const bool nzr = SNESRECOMP_JIT_NZ_REG && s_jit_cache;
+    if (sel == 0) {
+        if (nzr) J_SRL(JT0, JCNZ, 15); else { J_MFC1(JT0, FNZ); J_SRL(JT0, JT0, 15); }
+        if (!SNESRECOMP_JIT_NZ_LEAN) J_SLTU(JT0, JZERO, JT0);
+        return JT0;
+    }
+    if (sel == 1) { J_MFC1(JT0, FV); return JT0; }
+    if (sel == 2) return jit_c_get(JT0);
+    if (nzr) J_ANDI(JT0, JCNZ, 0xffff); else { J_MFC1(JT0, FNZ); J_ANDI(JT0, JT0, 0xffff); }
+    if (SNESRECOMP_JIT_NZ_LEAN) *want ^= 1;
+    else J_SLTIU(JT0, JT0, 1);
+    return JT0;
+}
 /* The traces of the last opcode/operand byte's read: the open-bus latch and
  * the cartridge's bus address. */
 static void jit_latch(uint32_t adr, uint8_t byte) {
@@ -2054,21 +2117,31 @@ static bool jit_dense_one_base(int mode, bool byte, uint32_t host) {
  * (not yet masked), C and (TSB, TRB) Z set. */
 static void jit_rmw_op(int op, bool byte, uint32_t m) {
     switch (op) {
-    case JO_ASL:
+    case JO_ASL: {
         J_SLL(JT0, JV0, 1);
-        J_SRL(JT1, JT0, byte ? 8 : 16); J_ANDI(JT1, JT1, 1); J_MTC1(JT1, FC);
-        break;
-    case JO_ROL:
-        J_MFC1(JT2, FC);
-        J_SLL(JT0, JV0, 1); J_OR(JT0, JT0, JT2);
-        J_SRL(JT1, JT0, byte ? 8 : 16); J_ANDI(JT1, JT1, 1); J_MTC1(JT1, FC);
-        break;
-    case JO_LSR:
+        const int cd = jit_c_dst(JT1);
+        J_SRL(cd, JT0, byte ? 8 : 16); J_ANDI(cd, cd, 1); jit_c_put(cd);
+        break; }
+    case JO_ROL: {
+        const int cin = jit_c_get(JT2);
+        J_SLL(JT0, JV0, 1); J_OR(JT0, JT0, cin);
+        const int cd = jit_c_dst(JT1);
+        J_SRL(cd, JT0, byte ? 8 : 16); J_ANDI(cd, cd, 1); jit_c_put(cd);
+        break; }
+    case JO_LSR: {
         J_ANDI(JT0, JV0, (int)m);
-        J_ANDI(JT1, JT0, 1); J_MTC1(JT1, FC);
+        const int cd = jit_c_dst(JT1);
+        J_ANDI(cd, JT0, 1); jit_c_put(cd);
         J_SRL(JT0, JT0, 1);
-        break;
+        break; }
     case JO_ROR:
+        if (SNESRECOMP_JIT_C_REG && s_jit_cache) {   /* (the old carry into place before the new one is written) */
+            J_SLL(JT2, JCC, byte ? 7 : 15);
+            J_ANDI(JT0, JV0, (int)m);
+            J_ANDI(JCC, JT0, 1);
+            J_SRL(JT0, JT0, 1); J_OR(JT0, JT0, JT2);
+            break;
+        }
         J_MFC1(JT2, FC);
         J_ANDI(JT0, JV0, (int)m);
         J_ANDI(JT1, JT0, 1); J_MTC1(JT1, FC);
@@ -2308,15 +2381,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             const int ltaken = jlabel();
 #if SNESRECOMP_JIT_BRANCH_LEAN
             if (tl < 0 || tl > i) {
-                int want = 0;
+                int want = 0, tr = JT0;
                 if (o.op == JO_BR) {
                     const int sel = opc >> 6; want = (opc >> 5) & 1;
-                    if (sel == 0 && SNESRECOMP_JIT_NZ_REG && s_jit_cache) { J_SRL(JT0, JCNZ, 15); J_SLTU(JT0, JZERO, JT0); }
-                    else if (sel == 0) { J_MFC1(JT0, FNZ); J_SRL(JT0, JT0, 15); J_SLTU(JT0, JZERO, JT0); }
-                    else if (sel == 1) { J_MFC1(JT0, FV); }
-                    else if (sel == 2) { J_MFC1(JT0, FC); }
-                    else if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) { J_ANDI(JT0, JCNZ, 0xffff); J_SLTIU(JT0, JT0, 1); }
-                    else { J_MFC1(JT0, FNZ); J_ANDI(JT0, JT0, 0xffff); J_SLTIU(JT0, JT0, 1); }
+                    tr = jit_branch_flag(sel, &want);
                 }
                 if (tl > i) {   /* forward inside the block */
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 24   /* (a deliberate error, never in a real build: a forward branch lands an instruction late) */
@@ -2324,10 +2392,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
 #else
                     const int lto = label[tl];
 #endif
-                    if (o.op == JO_BR) jbr(want ? 5 : 4, JT0, JZERO, lto); else jbr(4, JZERO, JZERO, lto);
+                    if (o.op == JO_BR) jbr(want ? 5 : 4, tr, JZERO, lto); else jbr(4, JZERO, JZERO, lto);
                     J_ADDIU(JS1, JS1, JSTEP_ADD);                  /* (delay slot, both ways) */
                 } else {        /* out of the block: over the exit when not taken */
-                    if (o.op == JO_BR) { jbr(want ? 4 : 5, JT0, JZERO, label[i + 1]); J_ADDIU(JS1, JS1, JSTEP_ADD); }
+                    if (o.op == JO_BR) { jbr(want ? 4 : 5, tr, JZERO, label[i + 1]); J_ADDIU(JS1, JS1, JSTEP_ADD); }
                     else J_ADDIU(JS1, JS1, JSTEP_ADD);
                     J_ORI(JT5, JZERO, target);
                     jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, i);
@@ -2340,14 +2408,10 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             }
 #endif
             if (o.op == JO_BR) {
-                const int sel = opc >> 6, want = (opc >> 5) & 1;
-                if (sel == 0 && SNESRECOMP_JIT_NZ_REG && s_jit_cache) { J_SRL(JT0, JCNZ, 15); J_SLTU(JT0, JZERO, JT0); }
-                else if (sel == 0) { J_MFC1(JT0, FNZ); J_SRL(JT0, JT0, 15); J_SLTU(JT0, JZERO, JT0); }
-                else if (sel == 1) { J_MFC1(JT0, FV); }
-                else if (sel == 2) { J_MFC1(JT0, FC); }
-                else if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) { J_ANDI(JT0, JCNZ, 0xffff); J_SLTIU(JT0, JT0, 1); }
-                else { J_MFC1(JT0, FNZ); J_ANDI(JT0, JT0, 0xffff); J_SLTIU(JT0, JT0, 1); }
-                jbr(want ? 5 : 4, JT0, JZERO, ltaken);
+                const int sel = opc >> 6;
+                int want = (opc >> 5) & 1;
+                const int tr = jit_branch_flag(sel, &want);
+                jbr(want ? 5 : 4, tr, JZERO, ltaken);
                 if (SNESRECOMP_HLE_DRAFT) J_NOP(); else   /* (the HLE draft: the CPU's work costs no clock) */
                 jI(25, JR, JR, -(int)fixed);        /* (delay slot, both ways) the branch's 2 cycles */
                 /* not taken */
@@ -2639,20 +2703,20 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 const int r = jit_creg(f);
                 J_ADDIU(r, r, (o.op == JO_INX || o.op == JO_INY) ? 1 : -1);
                 J_ANDI(r, r, xf ? 0xff : 0xffff);
-                jit_set_nz(r, xf);
+                jit_set_nz_c(r, xf);
                 } else {
                 J_MFC1(JT0, f);
                 J_ADDIU(JT0, JT0, (o.op == JO_INX || o.op == JO_INY) ? 1 : -1);
                 J_ANDI(JT0, JT0, xf ? 0xff : 0xffff);
                 J_MTC1(JT0, f);
-                jit_set_nz(JT0, xf);
+                jit_set_nz_c(JT0, xf);
                 }
                 break; }
             case JO_TAX: case JO_TAY:
                 if (s_jit_cache) {
                 const int r = o.op == JO_TAX ? JCX : JCY;
                 if (xf) J_ANDI(r, JCA, 0xff); else J_MOVE(r, JCA);
-                jit_set_nz(r, xf);
+                jit_set_nz_c(r, xf);
                 } else {
                 J_MFC1(JT0, FA);
                 if (xf) J_ANDI(JT0, JT0, 0xff);
@@ -2663,14 +2727,14 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             case JO_TXY: case JO_TYX:   /* (the index registers have the width already) */
                 J_MFC1(JT0, o.op == JO_TXY ? FX : FY);
                 J_MTC1(JT0, o.op == JO_TXY ? FY : FX);
-                jit_set_nz(JT0, xf);
+                jit_set_nz_c(JT0, xf);
                 break;
             case JO_TXA: case JO_TYA:
                 if (s_jit_cache) {
                 const int r = o.op == JO_TXA ? JCX : JCY;
                 if (mf) { J_ANDI(JT0, r, 0xff); J_ANDI(JCA, JCA, 0xff00); J_OR(JCA, JCA, JT0); }
                 else J_MOVE(JCA, r);
-                jit_set_nz(JCA, mf);
+                if (mf) jit_set_nz_c(JT0, true); else jit_set_nz(JCA, false);
                 } else {
                 J_MFC1(JT0, o.op == JO_TXA ? FX : FY);
                 if (mf) {
@@ -2682,27 +2746,27 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 }
                 break;
             case JO_CLC: if (JIT_C_LIVE) J_MTC1(JZERO, FC); break;
-            case JO_SEC: if (JIT_C_LIVE) { J_ORI(JT0, JZERO, 1); J_MTC1(JT0, FC); } break;
+            case JO_SEC: if (JIT_C_LIVE) { const int cd = jit_c_dst(JT0); J_ORI(cd, JZERO, 1); jit_c_put(cd); } break;
             case JO_ASLA: case JO_LSRA: case JO_ROLA: case JO_RORA: case JO_INCA: case JO_DECA: {
                 /* T0 = A, T1 = the new value (its low 8 or 16 bits count) */
                 const int ra = s_jit_cache ? JCA : JT0;   /* A (read until the end) */
                 if (!s_jit_cache) J_MFC1(JT0, FA);
                 if (o.op == JO_ASLA) {
-                    if (JIT_C_LIVE) { J_SRL(JT2, ra, mf ? 7 : 15); J_ANDI(JT2, JT2, 1); J_MTC1(JT2, FC); }
+                    if (JIT_C_LIVE) { const int cd = jit_c_dst(JT2); J_SRL(cd, ra, mf ? 7 : 15); J_ANDI(cd, cd, 1); jit_c_put(cd); }
                     J_SLL(JT1, ra, 1);
                 } else if (o.op == JO_LSRA) {
-                    if (JIT_C_LIVE) { J_ANDI(JT2, ra, 1); J_MTC1(JT2, FC); }
+                    if (JIT_C_LIVE) { const int cd = jit_c_dst(JT2); J_ANDI(cd, ra, 1); jit_c_put(cd); }
                     if (mf) { J_SRL(JT1, ra, 1); J_ANDI(JT1, JT1, 0x7f); } else J_SRL(JT1, ra, 1);
                 } else if (o.op == JO_ROLA) {
-                    J_MFC1(JT2, FC);
-                    J_SLL(JT1, ra, 1); J_OR(JT1, JT1, JT2);
-                    if (JIT_C_LIVE) { J_SRL(JT2, JT1, mf ? 8 : 16); J_ANDI(JT2, JT2, 1); J_MTC1(JT2, FC); }
+                    const int cin = jit_c_get(JT2);
+                    J_SLL(JT1, ra, 1); J_OR(JT1, JT1, cin);
+                    if (JIT_C_LIVE) { const int cd = jit_c_dst(JT2); J_SRL(cd, JT1, mf ? 8 : 16); J_ANDI(cd, cd, 1); jit_c_put(cd); }
                 } else if (o.op == JO_RORA) {
-                    J_MFC1(JT2, FC);
-                    J_SLL(JT2, JT2, mf ? 7 : 15);
+                    const int cin = jit_c_get(JT2);
+                    J_SLL(JT2, cin, mf ? 7 : 15);
                     if (mf) { J_SRL(JT1, ra, 1); J_ANDI(JT1, JT1, 0x7f); } else J_SRL(JT1, ra, 1);
                     J_OR(JT1, JT1, JT2);
-                    if (JIT_C_LIVE) { J_ANDI(JT2, ra, 1); J_MTC1(JT2, FC); }
+                    if (JIT_C_LIVE) { const int cd = jit_c_dst(JT2); J_ANDI(cd, ra, 1); jit_c_put(cd); }
                 } else {
                     J_ADDIU(JT1, ra, o.op == JO_INCA ? 1 : -1);
                 }
@@ -2722,7 +2786,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 J_SRL(JT1, JT0, 8); J_ANDI(JT1, JT1, 0xff);      /* high */
                 J_ANDI(JT0, JT0, 0xff); J_SLL(JT0, JT0, 8); J_OR(JT0, JT0, JT1);
                 J_MTC1(JT0, FA);
-                jit_set_nz(JT1, true);
+                jit_set_nz_c(JT1, true);
                 break;
             case JO_CLI: case JO_SEI: case JO_CLD: case JO_SED: {
                 const int bit = (o.op == JO_CLI || o.op == JO_SEI) ? 0x04 : 0x08;
@@ -2747,7 +2811,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 J_MFC1(JT0, FS);
                 if (xf) J_ANDI(JT0, JT0, 0xff);
                 J_MTC1(JT0, FX);
-                jit_set_nz(JT0, xf);
+                jit_set_nz_c(JT0, xf);
                 break;
             case JO_NOP: break;
             case JO_PHA: case JO_PHX: case JO_PHY: case JO_PHB: case JO_PHK: case JO_PHD: case JO_PHP: {
@@ -2760,7 +2824,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     J_SRL(JT1, JT0, 15); J_SLTU(JT1, JZERO, JT1); J_SLL(JT1, JT1, 7); J_OR(JS3, JS3, JT1);
                     J_ANDI(JT0, JT0, 0xffff); J_SLTIU(JT0, JT0, 1); J_SLL(JT0, JT0, 1); J_OR(JS3, JS3, JT0);
                     J_MFC1(JT0, FV); J_SLL(JT0, JT0, 6); J_OR(JS3, JS3, JT0);
-                    J_MFC1(JT0, FC); J_OR(JS3, JS3, JT0);
+                    J_OR(JS3, JS3, jit_c_get(JT0));
                 } else
                 J_MFC1(JS3, f);
                 { const int lgen = jlabel();
@@ -2797,21 +2861,21 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     J_ANDI(JT1, JS3, 2); J_SLTIU(JT1, JT1, 1); J_OR(JT0, JT0, JT1);
                     J_MTC1(JT0, FNZ);                            /* (N ? 0x10000 : 0) | (Z ? 0 : 1) */
                     J_SRL(JT0, JS3, 6); J_ANDI(JT0, JT0, 1); J_MTC1(JT0, FV);
-                    J_ANDI(JT0, JS3, 1); J_MTC1(JT0, FC);
+                    { const int cd = jit_c_dst(JT0); J_ANDI(cd, JS3, 1); jit_c_put(cd); }
                     J_ANDI(JT0, JS3, 0x10);
                     jbr(4, JT0, JZERO, lx); J_NOP();
                     J_MFC1(JT0, FX); J_ANDI(JT0, JT0, 0xff); J_MTC1(JT0, FX);   /* X set: the index registers lose their high bytes */
                     J_MFC1(JT0, FY); J_ANDI(JT0, JT0, 0xff); J_MTC1(JT0, FY);
                     jbind(lx);
                 } else J_MTC1(JS3, f);
-                if (o.op != JO_PLP) jit_set_nz(JS3, byte);
+                if (o.op != JO_PLP) jit_set_nz_c(JS3, byte);
                 break; }
             default: break;
             }
         } else if (o.mode == JM_IMM8) {
             /* SEP, REP of C, V and the M, X, D, I bits (scan refuses N and Z). */
             const bool set = o.op == JO_SEP;
-            if (b1 & 0x01) { if (set) { J_ORI(JT0, JZERO, 1); J_MTC1(JT0, FC); } else J_MTC1(JZERO, FC); }
+            if (b1 & 0x01) { if (set) { const int cd = jit_c_dst(JT0); J_ORI(cd, JZERO, 1); jit_c_put(cd); } else J_MTC1(JZERO, FC); }
             if (b1 & 0x40) { if (set) { J_ORI(JT0, JZERO, 1); J_MTC1(JT0, FV); } else J_MTC1(JZERO, FV); }
             if (b1 & 0x3c) {
                 J_MFC1(JT0, FPMX);
@@ -3108,11 +3172,11 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 if (byte) { J_MFC1(JT0, FA); J_ANDI(JT0, JT0, 0xff00); J_OR(JT0, JT0, JS2); J_MTC1(JT0, FA); }
                 else J_MTC1(JS2, FA);
                 }
-                jit_set_nz(JS2, byte);
+                jit_set_nz_c(JS2, byte);
                 break;
             case JO_LDX: case JO_LDY:
                 J_MTC1(JS2, o.op == JO_LDX ? FX : FY);
-                jit_set_nz(JS2, byte);
+                jit_set_nz_c(JS2, byte);
                 break;
             case JO_AND: case JO_ORA: case JO_EOR:
                 if (s_jit_cache) {
@@ -3121,7 +3185,11 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     else J_AND(JCA, JCA, JS2);
                 } else if (o.op == JO_ORA) J_OR(JCA, JCA, JS2);
                 else J_XOR(JCA, JCA, JS2);
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 29   /* (a deliberate error, never in a real build: A's high byte taken as clear for N and Z) */
+                jit_set_nz_c(JCA, byte);
+#else
                 jit_set_nz(JCA, byte);
+#endif
                 } else {
                 J_MFC1(JT0, FA);
                 if (o.op == JO_AND) {
@@ -3139,6 +3207,17 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 } else {
                 J_MFC1(JT0, o.op == JO_CMP ? FA : o.op == JO_CPX ? FX : FY);
                 J_ANDI(JT0, JT0, (int)m);
+                }
+                if (SNESRECOMP_JIT_C_REG && s_jit_cache) {   /* C = reg >= value; N and Z from the difference */
+                    if (JIT_C_LIVE) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 30   /* (a deliberate error, never in a real build: C clear when equal) */
+                        J_SLTU(JCC, JS2, JT0);
+#else
+                        J_SLTU(JCC, JT0, JS2); J_XORI(JCC, JCC, 1);
+#endif
+                    }
+                    if (!(s_jit_dead & kJitFlagNZ)) { J_SUBU(JT0, JT0, JS2); jit_set_nz(JT0, byte); }
+                    break;
                 }
                 J_XORI(JT1, JS2, (int)m);
                 J_ADDU(JT0, JT0, JT1); J_ADDIU(JT0, JT0, 1);     /* (reg & m) + (value ^ m) + 1 */
@@ -3175,9 +3254,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                  * bits inverted. */
                 if (o.op == JO_SBC) J_XORI(JS2, JS2, (int)m);
                 J_MFC1(JT0, FA);
-                J_MFC1(JT1, FC);
+                const int cin = jit_c_get(JT1);
                 J_ANDI(JT2, JT0, (int)m);
-                J_ADDU(JT3, JT2, JS2); J_ADDU(JT3, JT3, JT1);           /* result */
+                J_ADDU(JT3, JT2, JS2); J_ADDU(JT3, JT3, cin);           /* result */
                 if (!(s_jit_dead & kJitFlagV)) {
                 J_XOR(JT4, JT2, JS2); J_XOR(JT5, JS2, JT3);              /* overflow: same signs in, another out */
                 jR(JT4, JZERO, JT4, 0, 0x27);                            /* nor: ~(A ^ value) */
@@ -3186,8 +3265,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 J_MTC1(JT4, FV);
                 }
                 if (JIT_C_LIVE) {
-                J_SRL(JT4, JT3, byte ? 8 : 16); J_ANDI(JT4, JT4, 1);     /* carry: result > m */
-                J_MTC1(JT4, FC);
+                const int cd = jit_c_dst(JT4);
+                J_SRL(cd, JT3, byte ? 8 : 16); J_ANDI(cd, cd, 1);       /* carry: result > m */
+                jit_c_put(cd);
                 }
                 if (byte) { J_ANDI(JT0, JT0, 0xff00); J_ANDI(JT3, JT3, 0xff); J_OR(JT3, JT3, JT0); }
                 else J_ANDI(JT3, JT3, 0xffff);

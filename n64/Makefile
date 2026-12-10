@@ -460,6 +460,17 @@ N64_CFLAGS += -DSNESRECOMP_JIT_BRANCH_LEAN=$(JITBLEAN)
 # docs/n64/CPU_REGISTERS.md R3). 0 is the reference.
 JITSRUN ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
+# JITNZL=1 (HLE draft): N and Z cost less -- one shift for a result with no
+# bits above its byte, branches test the lazy register without a 0/1 step
+# (SNESRECOMP_JIT_NZ_LEAN, jit816.inc; docs/n64/CPU_REGISTERS.md R1). 0 is
+# the reference.
+JITNZL ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_NZ_LEAN=$(JITNZL)
+# JITCREG=1 (HLE draft): the carry in s4 inside blocks, compares by sltu
+# (SNESRECOMP_JIT_C_REG, jit816.inc; docs/n64/CPU_REGISTERS.md R2). 0 is the
+# reference.
+JITCREG ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_C_REG=$(JITCREG)
 # JITCHASH=1: the chain table's slot from the address folded, not its low
 # bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
 # by default in the draft (2026-12-10: equal on the three games, torture seed 3;
