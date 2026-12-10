@@ -457,8 +457,13 @@ endif
 N64_CFLAGS += -DSNESRECOMP_JIT_BRANCH_LEAN=$(JITBLEAN)
 # JITSRUN=1 (HLE draft): the step count added once per straight run instead
 # of after every instruction (SNESRECOMP_JIT_STEP_RUN, jit816.inc;
-# docs/n64/CPU_REGISTERS.md R3). 0 is the reference.
+# docs/n64/CPU_REGISTERS.md R3). On in the draft (with JITBLEAN); 0 is the
+# reference.
+ifeq ($(HLEDRAFT)$(JITBLEAN),11)
+JITSRUN ?= 1
+else
 JITSRUN ?= 0
+endif
 N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
 # JITNZL=1 (HLE draft): N and Z cost less -- one shift for a result with no
 # bits above its byte, branches test the lazy register without a 0/1 step
