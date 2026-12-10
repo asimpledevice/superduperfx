@@ -205,6 +205,50 @@ blocks".
 - The interpreter stays as the build-time reference (`JIT816=0`, HLE
   policy). Each stage opt-in until checked and measured, then default.
 
+## Stage A results so far (2026-12-10)
+
+What was already there: A1 and A2 exist in a first form and have been on by
+default since 2026-12-01 (`JITCHAIN`, `JITBACK`): a block's forward exit,
+and a backward one under the lean loop's progress rule, looks the next block
+up in a 256-slot table and jumps to it. No patched links; the table lookup
+is in the exit code.
+
+What was not: calls, jumps and returns never reached that code -- every
+JSR, JSL, JMP, JML, RTS and RTL went back to the lean loop.
+
+| Step | What | Checks | Run time a frame (matching windows) |
+|---|---|---|---|
+| A3 `JITXFER` | calls, jumps, returns leave through the chaining code, with the lean loop's forward rule | torture seeds 1-3 and 4 with I/O pass; SMW 484, JM2 935, Pitfall 732 frames equal (game RAM, sound RAM, S-DSP output, pictures); planted error 21 fails torture and SMW | SMW -132 us, JM2 -329, Pitfall -893 |
+| A4 `JITMEMO` | the event time worked out again only when its inputs change | check build: 0 differences in 1.9 million memo answers (three games, torture); planted error 22: 1.1 million differences in SMW; games equal | on top: SMW -319, JM2 -69, Pitfall -397 |
+
+Both are on by default in the HLE draft (other builds not timed: 0 there).
+
+Rejected: a 1024-slot chain table (fewer misses, but SMW +1,472 us: the
+table is twice the 8 KB data cache).
+
+What the PC-sample split says after A3 and A4 (G2, between blocks): SMW 7.4
+ms (was 7.3), JM2 1.1 (1.5), Pitfall 2.6 (3.6). SMW did not move, and the
+reason is not the loop's shape:
+
+- SMW's translated code does not fit. A 512 KB buffer (a diagnostic, not a
+  proposal: memory-budget work is deferred) takes 2.46 ms a frame off SMW
+  and nothing off the other two. With 384 KB the ring is found full of
+  code in use and holds (no block is made for 100,000 instructions): 9,704
+  block entries in 60 frames declined for that, which is most of what SMW
+  interprets. Blocks are also dropped and made again, about one a frame,
+  each costing about 0.85 ms (0.4 translating, 0.5 finding room, the worst
+  single search 6 ms).
+- Translated code is large: 14.7 MIPS words a 65816 instruction in SMW. Of
+  235,000 words, calls, jumps and returns take 49,700 (each inlines three
+  byte pushes, the call record and the exit), branches 32,400, the work
+  itself 106,000. A shared call and return routine would shrink the
+  transfers a lot; that is Stage C work that also relieves the buffer.
+- The chain table misses about half the time once calls and returns use
+  it (SMW: 27,279 chained, 27,671 not found, per 60 frames): it is indexed
+  by the address's low byte, so blocks 256 bytes apart put each other out.
+- Pitfall: 3,199 entries per 60 frames at `JSR (a,X)`, which is not translated
+  (Stage B3).
+
 ## Open measurements
 
 - The game run split into 65816, SPC700 and device I/O.

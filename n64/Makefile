@@ -416,6 +416,15 @@ else
 JITXFER ?= 0
 endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_XFER=$(JITXFER)
+# JITXSH=1 (HLE draft, with JITXFER=1): calls and returns jump to shared
+# routines with their constants in the block, not forty words inline
+# (SNESRECOMP_JIT_XFER_SHARED, jit816.inc). 0 is the reference.
+JITXSH ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_XFER_SHARED=$(JITXSH)
+# JITCHASH=1: the chain table's slot from the address folded, not its low
+# bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference.
+JITCHASH ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_HASH=$(JITCHASH)
 # JITMEMO=1: the translated code's event time is worked out again only when
 # what it comes from has changed (SNESRECOMP_JIT_EVENT_MEMO, interp_bridge.c).
 # 0 is the reference. On by default in the HLE draft (2026-12-10: the check
