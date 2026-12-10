@@ -220,7 +220,6 @@ JSR, JSL, JMP, JML, RTS and RTL went back to the lean loop.
 |---|---|---|---|
 | A3 `JITXFER` | calls, jumps, returns leave through the chaining code, with the lean loop's forward rule | torture seeds 1-3 and 4 with I/O pass; SMW 484, JM2 935, Pitfall 732 frames equal (game RAM, sound RAM, S-DSP output, pictures); planted error 21 fails torture and SMW | SMW -132 us, JM2 -329, Pitfall -893 |
 | A4 `JITMEMO` | the event time worked out again only when its inputs change | check build: 0 differences in 1.9 million memo answers (three games, torture); planted error 22: 1.1 million differences in SMW; games equal | on top: SMW -319, JM2 -69, Pitfall -397 |
-
 | A3b `JITXSH` | a call or return is a jal to a shared routine plus its constants, where it was about forty words inline | SMW 484, JM2 935, Pitfall 920 frames equal; the I/O torture ROM in the draft (seed 4, 2,274 frames) equal to the draft without it; planted error 23 stops SMW at its first frame | SMW -1,172 us, JM2 -90, Pitfall -120 |
 | A1b `JITCHASH` | the chain table's slot from the address folded | three games equal; torture seed 3 | SMW -149, JM2 0, Pitfall -65 |
 
@@ -257,6 +256,40 @@ reason is not the loop's shape:
   by the address's low byte, so blocks 256 bytes apart put each other out.
 - Pitfall: 3,199 entries per 60 frames at `JSR (a,X)`, which is not translated
   (Stage B3).
+
+## Stage B and C results so far (2026-12-10)
+
+What the interpreter still ran, by guest cycles in 60-frame reports
+(`N64_INTERP_REPORT`): in Pitfall a quarter was `JSR (a,X)` (three call
+sites) and a sixth an interrupt handler's wait for H-blank (`LDA $4212`,
+`BIT`, `BEQ`, run with its clocks, as the draft runs handlers); in SMW the
+largest single instruction was `JML [a]`. Both games' main loops also spin
+on a RAM flag until the next frame, which the wait detector ends.
+
+| Step | What | Checks | Run time a frame (matching windows) |
+|---|---|---|---|
+| C `JITBLEAN` | a branch forward inside its block, or out of it, is the flag's test and one MIPS branch with the step count in its delay slot (the draft has no clock to test there); loops keep their lap test | SMW 484, JM2 935, Pitfall 920 frames equal; I/O torture seed 4 (1,860 frames) equal to the draft without it; planted error 24 (a forward branch an instruction late) stops SMW at frame 1 and the torture ROM before its first frame | SMW -1,684 us, JM2 -130, Pitfall -87; SMW's branch code 33,000 words to 17,600 |
+| B3 `JITIND` | `JSR (a,X)`, `JMP (a)`, `JMP (a,X)`, `JML [a]` translated: the target read ahead as the lean loop reads it; one that is not ROM, or has a compiled body, leaves the block before the instruction, as before | three games equal; torture with a new `--ind` form (indirect jumps and calls through ROM tables and through pointers written to RAM) with I/O, seeds 4 (3,116 frames) and 2 (3,324), equal to the draft without it; planted error 25 (each target a byte late) changes RAM from frame 0 in Pitfall and frame 2 in SMW and fails the torture ROM | SMW -135, JM2 -170, Pitfall -954; entries declined as untranslatable per 60 frames: SMW 464 to 0, Pitfall 1,800 to 60 |
+
+Both are on by default in the draft. Together: the three games equal, and
+SMW -1,377 us, JM2 -240, Pitfall -1,017 a frame against the defaults before
+them.
+
+Rejected (A5): the ring's use marks as a bitmap over the buffer, so that
+finding room tests a few words instead of looking up every passed block's
+entries. Slower in all three (SMW +353 us, JM2 +119, Pitfall +271): the
+mark costs something on every block entry and the search was not where the
+time went at these defaults. Its planted error (marks never seen) was
+visible in the ring's counts, but the real form also kept slightly more
+blocks than the reference (a block translated again elsewhere left its old
+copy's mark behind).
+
+Not taken: running interrupt handlers translated (B2). The draft charges a
+handler's instructions to the clock so that it reaches the line it wants;
+translated code keeps no time in the draft, so this means compiling the
+timed form of every instruction into the draft as well. What it would save
+is the H-blank wait above, about a sixth of Pitfall's interpreted cycles
+and less elsewhere -- not worth a second form of the translator.
 
 ## Open measurements
 

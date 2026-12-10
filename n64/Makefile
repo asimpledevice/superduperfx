@@ -428,6 +428,24 @@ else
 JITXSH ?= 0
 endif
 N64_CFLAGS += -DSNESRECOMP_JIT_XFER_SHARED=$(JITXSH)
+# JITIND=1 (HLE draft, with JITXFER): JSR (a,X), JMP (a), JMP (a,X), JML [a]
+# translated (SNESRECOMP_JIT_INDIRECT, jit816.inc). On in the draft with
+# JITXFER; 0 is the reference.
+ifeq ($(HLEDRAFT)$(JITXFER),11)
+JITIND ?= 1
+else
+JITIND ?= 0
+endif
+N64_CFLAGS += -DSNESRECOMP_JIT_INDIRECT=$(JITIND)
+# JITBLEAN=1 (HLE draft): a forward branch is the flag's test and one MIPS
+# branch (SNESRECOMP_JIT_BRANCH_LEAN, jit816.inc). On in the draft; 0 is the
+# reference.
+ifeq ($(HLEDRAFT),1)
+JITBLEAN ?= 1
+else
+JITBLEAN ?= 0
+endif
+N64_CFLAGS += -DSNESRECOMP_JIT_BRANCH_LEAN=$(JITBLEAN)
 # JITCHASH=1: the chain table's slot from the address folded, not its low
 # bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
 # by default in the draft (2026-12-10: equal on the three games, torture seed 3;
