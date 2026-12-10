@@ -300,6 +300,27 @@ timed form of every instruction into the draft as well. What it would save
 is the H-blank wait above, about a sixth of Pitfall's interpreted cycles
 and less elsewhere -- not worth a second form of the translator.
 
+**512 KB in the draft, tried again at the new defaults and not taken
+(2026-12-10).** SMW 26,338 -> 24,914 µs a frame, Joe & Mac 2 level,
+Pitfall 16,101 -> 16,336 (+235, the same on a repeat run), all three
+equal in state. SMW starts with 568 KB of memory left. Pitfall's loss is
+steady at +200-250 µs from about frame 1020 and absent before. The
+cache-profiling ares (`n64/profile/ares-icache-profiler.patch`, window
+`-DN64_DCPROF=<frame>`) over 60 frames: at frame 800, instruction-cache
+misses 912,403 (384 KB) and 902,842 (512 KB); at frame 1100, 740,143 and
+772,713 (+32,570, about 540 a frame, which at about 40 cycles a miss is
+the 235 µs). Data-cache misses are level in both windows. The extra misses
+are in the translated code (112,522 -> 143,062), and the misses from one
+translated line pushing out another double (30,718 -> 60,976). Most of
+that is two hot blocks of about 700 bytes made exactly 19 x 16 KB apart:
+their twelve lines share cache sets and evict each other about 2,000
+times each. It is placement by chance, not more work: the larger buffer
+keeps blocks where they were first made, and these two happened to
+collide. Any buffer size can produce such a pair. What would help every
+size is placement that knows which blocks run together (a chained pair
+kept off each other's sets), the layout item already open; the 512 KB
+default waits for that.
+
 ## Open measurements
 
 - The game run split into 65816, SPC700 and device I/O.
