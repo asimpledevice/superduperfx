@@ -3406,6 +3406,7 @@ static BridgeLeanBack s_lean_back[16];
 #include "jit816.inc"
 #endif
 #ifdef N64_JIT_EXITS
+uint32_t g_big_count[2];   /* entries into _interp_run_core's loop, its iterations */
 uint32_t g_lean_settle[7];
 /* Why the lean loop hands back to the big loop: 0 not forward (a loop head
  * or a transfer back), 1 another bank, 2 the step cap, 3 no plain page,
@@ -3987,7 +3988,13 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         }
     }
 #endif
+#ifdef N64_JIT_EXITS
+    { extern uint32_t g_big_count[2]; g_big_count[0]++; }
+#endif
     for (; steps < step_cap; steps++) {
+#ifdef N64_JIT_EXITS
+        { extern uint32_t g_big_count[2]; g_big_count[1]++; }
+#endif
 #ifdef N64_TIME_CATS
         g_tcat_iters++;
 #endif

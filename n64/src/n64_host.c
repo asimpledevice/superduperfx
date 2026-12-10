@@ -1131,6 +1131,9 @@ static int host_main(void) {
                 g_jit816_exit_op[best] = 0;
               }
               g_jit816_exit[0] = g_jit816_exit[1] = g_jit816_exit[2] = 0;
+              { extern uint32_t g_big_count[2];
+                n64_platform_log("[big-loop] entries %lu, iterations %lu\n", (unsigned long)g_big_count[0], (unsigned long)g_big_count[1]);
+                g_big_count[0] = g_big_count[1] = 0; }
               { extern uint32_t g_jit816_why0[8];
                 n64_platform_log("[jit816-why0] no block run: untranslatable %lu, first visit %lu, nested %lu, buffer held %lu, no room %lu, page or room %lu, decimal %lu, no time %lu\n",
                                  (unsigned long)g_jit816_why0[0], (unsigned long)g_jit816_why0[1], (unsigned long)g_jit816_why0[2], (unsigned long)g_jit816_why0[3],
