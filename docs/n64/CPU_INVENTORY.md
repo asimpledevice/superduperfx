@@ -221,7 +221,14 @@ JSR, JSL, JMP, JML, RTS and RTL went back to the lean loop.
 | A3 `JITXFER` | calls, jumps, returns leave through the chaining code, with the lean loop's forward rule | torture seeds 1-3 and 4 with I/O pass; SMW 484, JM2 935, Pitfall 732 frames equal (game RAM, sound RAM, S-DSP output, pictures); planted error 21 fails torture and SMW | SMW -132 us, JM2 -329, Pitfall -893 |
 | A4 `JITMEMO` | the event time worked out again only when its inputs change | check build: 0 differences in 1.9 million memo answers (three games, torture); planted error 22: 1.1 million differences in SMW; games equal | on top: SMW -319, JM2 -69, Pitfall -397 |
 
-Both are on by default in the HLE draft (other builds not timed: 0 there).
+| A3b `JITXSH` | a call or return is a jal to a shared routine plus its constants, where it was about forty words inline | SMW 484, JM2 935, Pitfall 920 frames equal; the I/O torture ROM in the draft (seed 4, 2,274 frames) equal to the draft without it; planted error 23 stops SMW at its first frame | SMW -1,172 us, JM2 -90, Pitfall -120 |
+| A1b `JITCHASH` | the chain table's slot from the address folded | three games equal; torture seed 3 | SMW -149, JM2 0, Pitfall -65 |
+
+All four are on by default in the HLE draft (other builds not timed: 0
+there). The plain torture ROM never reaches a frame in the draft (it does
+not answer the sound handshake the draft runs by); its I/O form does, and
+for draft-only changes it is run translator against translator
+(`REF_FLAGS="JIT816=1 HLEDRAFT=1"`).
 
 Rejected: a 1024-slot chain table (fewer misses, but SMW +1,472 us: the
 table is twice the 8 KB data cache).
@@ -239,10 +246,12 @@ reason is not the loop's shape:
   each costing about 0.85 ms (0.4 translating, 0.5 finding room, the worst
   single search 6 ms).
 - Translated code is large: 14.7 MIPS words a 65816 instruction in SMW. Of
-  235,000 words, calls, jumps and returns take 49,700 (each inlines three
+  235,000 words, calls, jumps and returns took 49,700 (each inlined three
   byte pushes, the call record and the exit), branches 32,400, the work
-  itself 106,000. A shared call and return routine would shrink the
-  transfers a lot; that is Stage C work that also relieves the buffer.
+  itself 106,000. With `JITXSH` the transfers are 14,100 and the whole
+  about 189,000; the ring went round 22 times in the run instead of 37,
+  and entries declined for a held buffer fell from 9,704 to 7,780 per 60
+  frames -- still the largest cause of what SMW interprets.
 - The chain table misses about half the time once calls and returns use
   it (SMW: 27,279 chained, 27,671 not found, per 60 frames): it is indexed
   by the address's low byte, so blocks 256 bytes apart put each other out.

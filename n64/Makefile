@@ -418,12 +418,25 @@ endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_XFER=$(JITXFER)
 # JITXSH=1 (HLE draft, with JITXFER=1): calls and returns jump to shared
 # routines with their constants in the block, not forty words inline
-# (SNESRECOMP_JIT_XFER_SHARED, jit816.inc). 0 is the reference.
+# (SNESRECOMP_JIT_XFER_SHARED, jit816.inc). 0 is the reference. On by default
+# in the draft (2026-12-10, owner's rule of 2026-12-03: equal on the three games
+# and the I/O torture ROM in the draft; SMW's translated code 235,000 -> 189,000
+# words; run time SMW -1,172, JM2 -90, Pitfall -120 us a frame).
+ifeq ($(HLEDRAFT)$(JITXFER),11)
+JITXSH ?= 1
+else
 JITXSH ?= 0
+endif
 N64_CFLAGS += -DSNESRECOMP_JIT_XFER_SHARED=$(JITXSH)
 # JITCHASH=1: the chain table's slot from the address folded, not its low
-# bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference.
+# bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
+# by default in the draft (2026-12-10: equal on the three games, torture seed 3;
+# run time SMW -149, JM2 0, Pitfall -65 us a frame); other builds not timed.
+ifeq ($(HLEDRAFT),1)
+JITCHASH ?= 1
+else
 JITCHASH ?= 0
+endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_HASH=$(JITCHASH)
 # JITMEMO=1: the translated code's event time is worked out again only when
 # what it comes from has changed (SNESRECOMP_JIT_EVENT_MEMO, interp_bridge.c).
