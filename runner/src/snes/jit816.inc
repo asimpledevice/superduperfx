@@ -252,6 +252,19 @@ static uint32_t s_jit_xchain;              /* word index: the chaining code (t5,
 #if SNESRECOMP_JIT_INDIRECT && !(SNESRECOMP_HLE_DRAFT && SNESRECOMP_JIT_CHAIN_XFER)
 #error "SNESRECOMP_JIT_INDIRECT is for the HLE draft with SNESRECOMP_JIT_CHAIN_XFER"
 #endif
+/* SNESRECOMP_JIT_CALL_CONT=1 (the HLE draft, with the transfers chained):
+ * a block does not end at JSR or JSL; the instructions the call returns to
+ * are translated in the same block (each instruction has its own entry,
+ * which the return reaches through the chaining code). One block's tail in
+ * place of two, and the return lands on code already made rather than on a
+ * first visit. Not after a call to a routine that takes inline arguments.
+ * 0 is the reference. */
+#ifndef SNESRECOMP_JIT_CALL_CONT
+#define SNESRECOMP_JIT_CALL_CONT 0
+#endif
+#if SNESRECOMP_JIT_CALL_CONT && !(SNESRECOMP_HLE_DRAFT && SNESRECOMP_JIT_CHAIN_XFER)
+#error "SNESRECOMP_JIT_CALL_CONT is for the HLE draft with SNESRECOMP_JIT_CHAIN_XFER"
+#endif
 #if SNESRECOMP_JIT_BRANCH_LEAN && !SNESRECOMP_HLE_DRAFT
 #error "SNESRECOMP_JIT_BRANCH_LEAN is for the HLE draft"
 #endif
@@ -1882,7 +1895,18 @@ static int jit_scan(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool cou
         ipc[n] = (uint16_t)pc; ilen[n] = (uint8_t)len; iop[n] = o;
         n++;
         pc += (uint32_t)len;
-        if (jit_op_ends(o.op)) break;
+        if (jit_op_ends(o.op)) {
+#if SNESRECOMP_JIT_CALL_CONT
+            /* (a call: the block goes on with what the return comes back to,
+             * unless the routine takes inline arguments -- then what follows
+             * the call is data) */
+            if ((o.op == JO_JSR || o.op == JO_JSL) &&
+                !cpu_dispatch_inline_arg_bytes(jit_xfer_target(bank | (pc - (uint32_t)len), pg, o))) {
+                continue;
+            }
+#endif
+            break;
+        }
     }
     ipc[n] = (uint16_t)pc;
     return n;
@@ -2192,6 +2216,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         lexit[i] = jlabel();
         s_jit_dead = fdead[i];
         const uint32_t w_start = s_jit_n;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 27   /* (a deliberate error, never in a real build: carry cleared where a call returns to) */
+        if (i > 0 && (iop[i - 1].op == JO_JSR || iop[i - 1].op == JO_JSL)) J_MTC1(JZERO, FC);
+#endif
 
         /* Clocks known now: every fetched byte's speed (an immediate's bytes
          * are fetched bytes), then 6 per internal cycle. accesses = bus
