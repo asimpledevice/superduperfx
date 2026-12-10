@@ -139,6 +139,37 @@ All linear or close to it; nothing here needs a general compiler.
    register allocation by linear scan over the region's MIPS registers.
    Values live across a call into C are spilled around it.
 
+Passes 1 to 6 are linear and local: none of them sees a loop as a whole.
+Tier 1 code compiled at recomp time can also afford loop passes. These need
+loop analysis (back edges, dominators, induction variables), which SSA makes
+direct: a counter is one value merging its start and its previous value plus
+a step at the loop head.
+
+7. **Loop passes (recomp time only).**
+   - *Register promotion.* Guest A, X, Y and RAM counters stay in VR4300
+     registers for the whole loop and are written back on exit. The loop
+     head only tests whether an interrupt is pending; a cold stub writes the
+     exact 65816 state back and takes the interrupt. Exact state is needed
+     only when an interrupt is actually taken.
+   - *Invariant hoisting.* Width checks, D and DB setup and fixed address
+     arithmetic move above the loop.
+   - *Index strength reduction.* `X*2` plus a table base becomes a pointer
+     that steps each pass.
+   - *Clear and copy recognition.* A loop whose counter, bound and store
+     range are known (SMW's start-up clear of $0000-$1FFF, for example)
+     becomes 8-byte `sd` stores, if the range is plain WRAM, touches no I/O
+     and does not overlap the stack, and the exit values of A, X, Y and the
+     flags are rebuilt exactly. MVN/MVP are the same case.
+   - *Unrolling, rarely.* Loops stay loops by default. Unroll by 2 to 4 only
+     when the body is a few MIPS instructions, the profile shows high pass
+     counts, and the result stays within about two 32-byte icache lines.
+   - *No loop fission by default.* Splitting a loop needs proof that the
+     halves are independent, keeps I/O writes in order, and must run as one
+     unit with no interrupt test inside (an NMI could otherwise see a state
+     the original never produces). Use it only where a hardware measurement
+     shows a gain. Hot/cold splitting and profile-ordered layout are the
+     main icache levers.
+
 ## Regions, entries and sync points
 
 The passes only pay where sync points are rare. Today every instruction is
