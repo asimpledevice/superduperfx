@@ -406,13 +406,27 @@ JITBACK ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
 # JITXFER=1 (with JITCHAIN=1): a block's call, jump or return leaves through
 # the chaining code too, not straight back to the lean loop
-# (SNESRECOMP_JIT_CHAIN_XFER, jit816.inc). 0 is the reference.
+# (SNESRECOMP_JIT_CHAIN_XFER, jit816.inc). 0 is the reference. On by
+# default in the HLE draft (2026-12-10, the owner's rule of 2026-12-03: exact on
+# the torture ROM and the three games; run time SMW -132, JM2 -329, Pitfall
+# -893 us a frame); other builds not timed, so 0 there.
+ifeq ($(HLEDRAFT),1)
+JITXFER ?= 1
+else
 JITXFER ?= 0
+endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_XFER=$(JITXFER)
 # JITMEMO=1: the translated code's event time is worked out again only when
 # what it comes from has changed (SNESRECOMP_JIT_EVENT_MEMO, interp_bridge.c).
-# 0 is the reference.
+# 0 is the reference. On by default in the HLE draft (2026-12-10: the check
+# build, -DSNESRECOMP_JIT_EVENT_MEMO_CHECK, found 0 differences in 1.9 million
+# answers over the three games and the torture ROM; run time on top of JITXFER
+# SMW -319, JM2 -69, Pitfall -397 us a frame); other builds not timed, so 0 there.
+ifeq ($(HLEDRAFT),1)
+JITMEMO ?= 1
+else
 JITMEMO ?= 0
+endif
 N64_CFLAGS += -DSNESRECOMP_JIT_EVENT_MEMO=$(JITMEMO)
 # JITIOKEEP=1: a register access from a translated block that cannot move
 # an event keeps the slice going (SNESRECOMP_JIT_IO_KEEP_EVENT, jit816.inc;

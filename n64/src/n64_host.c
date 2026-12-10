@@ -1458,6 +1458,11 @@ static int host_main(void) {
 #endif
     }
 #endif
+#ifdef SNESRECOMP_JIT_EVENT_MEMO_CHECK
+    if (frame % 60 == 59) { extern uint32_t g_jit_event_memo_check[2];
+      n64_platform_log("[jit-event-memo-check] answers from the memo so far %lu, different from the value worked out %lu\n",
+                       (unsigned long)g_jit_event_memo_check[0], (unsigned long)g_jit_event_memo_check[1]); }
+#endif
 #ifdef N64_INTERP_REPORT
     if (frame % 300 == 299) { extern void interp_report_dump(void); interp_report_dump(); }
 #ifdef N64_JIT_REPORT

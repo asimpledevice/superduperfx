@@ -615,25 +615,17 @@ static uint64_t s_jit_event;
 static uint64_t s_jev_E = 1, s_jev_c, s_jev_upto;   /* (s_jev_E 1 and the clock 0: never a state seen) */
 static uint64_t s_jev_ph;
 #endif
-static void bridge_jit_event_update(void) {
-    const uint64_t E = s_lean_event, c = g_master_cycles;
-#if SNESRECOMP_JIT_EVENT_MEMO
-    if (E == s_jev_E && c == s_jev_c && g_refresh_charged_upto == s_jev_upto && g_refresh_phase == s_jev_ph
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22   /* (a deliberate error, never in a real build: only the event matched, not the clock or the refresh state) */
-        || E == s_jev_E
-#endif
-        ) return;
-    s_jev_E = E; s_jev_c = c; s_jev_upto = g_refresh_charged_upto; s_jev_ph = g_refresh_phase;
-#endif
-    s_jit_event = E;
-    if (!SNESRECOMP_JIT_LAZY_REFRESH || !E || E <= c) return;
+/* s_jit_event's value for the lean loop's event E and the clock c (and the
+ * refresh state): a function of these alone. */
+static uint64_t bridge_jit_event_calc(const uint64_t E, const uint64_t c) {
+    if (!SNESRECOMP_JIT_LAZY_REFRESH || !E || E <= c) return E;
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 7   /* (a deliberate error, never in a real build: the pauses before the event forgotten) */
-    return;
+    return E;
 #endif
     const uint64_t upto = g_refresh_charged_upto;
-    if (!upto || c < upto) { s_jit_event = 0; return; }           /* (the refresh state is not known: every step settles) */
+    if (!upto || c < upto) return 0;                               /* (the refresh state is not known: every step settles) */
     const uint64_t ph = g_refresh_phase + (c - upto);              /* the work since the last pause */
-    if (ph >= 1364u) { s_jit_event = c; return; }                  /* (a pause is owed now: back to the loop) */
+    if (ph >= 1364u) return c;                                     /* (a pause is owed now: back to the loop) */
     const uint64_t T = E - c, first = 1364u - ph;                  /* the true time to the event; the work to the next pause */
     uint64_t w;                                                    /* the least work after which the true clock is at the event */
     if (T <= first) w = T;
@@ -642,7 +634,31 @@ static void bridge_jit_event_update(void) {
         const uint64_t t1 = T - first - 40u, lines = t1 / 1404u, rem = t1 - lines * 1404u;
         w = first + lines * 1364u + (rem <= 1364u ? rem : 1364u);
     }
-    s_jit_event = c + w;
+    return c + w;
+}
+/* SNESRECOMP_JIT_EVENT_MEMO_CHECK (a check build): at each time the memo
+ * answers, the value is worked out as well and a difference counted
+ * (g_jit_event_memo_check: answers, differences; reported every 60 frames). */
+#ifdef SNESRECOMP_JIT_EVENT_MEMO_CHECK
+uint32_t g_jit_event_memo_check[2];
+#endif
+static void bridge_jit_event_update(void) {
+    const uint64_t E = s_lean_event, c = g_master_cycles;
+#if SNESRECOMP_JIT_EVENT_MEMO
+    if ((E == s_jev_E && c == s_jev_c && g_refresh_charged_upto == s_jev_upto && g_refresh_phase == s_jev_ph)
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22   /* (a deliberate error, never in a real build: only the clock matched, not the event or the refresh state) */
+        || c == s_jev_c
+#endif
+        ) {
+#ifdef SNESRECOMP_JIT_EVENT_MEMO_CHECK
+        g_jit_event_memo_check[0]++;
+        if (bridge_jit_event_calc(E, c) != s_jit_event) g_jit_event_memo_check[1]++;
+#endif
+        return;
+    }
+    s_jev_E = E; s_jev_c = c; s_jev_upto = g_refresh_charged_upto; s_jev_ph = g_refresh_phase;
+#endif
+    s_jit_event = bridge_jit_event_calc(E, c);
 }
 /* The pauses owed up to now, into the clock (where it is about to be looked at). */
 static inline void bridge_jit_line_charge(void) {
