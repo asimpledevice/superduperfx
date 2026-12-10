@@ -1370,6 +1370,10 @@ static int host_main(void) {
         n64_platform_log("[state] frame %lu wram %08lx aram %08lx dsp-out %08lx (%lu samples)\n",
                          (unsigned long)frame, (unsigned long)h, (unsigned long)ha,
                          (unsigned long)s_out_hash, (unsigned long)s_out_pos);
+#ifdef N64_STATE_STEPS   /* the 65816 steps the bridge has counted (its step cap and holds use them): equal in an exact change */
+        { extern unsigned long long g_interp_bridge_steps;
+          n64_platform_log("[steps] frame %lu %llu\n", (unsigned long)frame, g_interp_bridge_steps); }
+#endif
 #ifdef N64_TORTURE_COUNTS   /* the torture ROM's --io counters: NMIs and IRQs its handlers took, and their hashes */
         n64_platform_log("[torture] frame %lu nmi %u hash %04x irq %u hash %04x\n", (unsigned long)frame,
                          g_snes->ram[0x1fff8] | g_snes->ram[0x1fff9] << 8, g_snes->ram[0x1fff6] | g_snes->ram[0x1fff7] << 8,

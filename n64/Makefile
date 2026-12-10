@@ -455,6 +455,11 @@ else
 JITBLEAN ?= 0
 endif
 N64_CFLAGS += -DSNESRECOMP_JIT_BRANCH_LEAN=$(JITBLEAN)
+# JITSRUN=1 (HLE draft): the step count added once per straight run instead
+# of after every instruction (SNESRECOMP_JIT_STEP_RUN, jit816.inc;
+# docs/n64/CPU_REGISTERS.md R3). 0 is the reference.
+JITSRUN ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
 # JITCHASH=1: the chain table's slot from the address folded, not its low
 # bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
 # by default in the draft (2026-12-10: equal on the three games, torture seed 3;
