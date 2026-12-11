@@ -1072,9 +1072,12 @@ static int host_main(void) {
                                    (unsigned long)g_jit816_lift[0], (unsigned long)g_jit816_lift[1], (unsigned long)g_jit816_lift[3], (unsigned long)g_jit816_lift[2],
                                    (unsigned long)g_jit816_lift[4]); }
 #ifdef N64_JIT_REPORT
-                { extern uint32_t g_jl_tick[3];
-                  n64_platform_log("[jit816-lift] lowerings tried %lu, %lu us in all, of it lifting %lu us\n", (unsigned long)g_jl_tick[0],
-                                   (unsigned long)((uint64_t)g_jl_tick[1] * 64 / 3000), (unsigned long)((uint64_t)g_jl_tick[2] * 64 / 3000)); }
+                { extern uint32_t g_jl_tick[8];
+                  #define JLUS(k) (unsigned long)((uint64_t)g_jl_tick[k] * 64 / 3000)
+                  n64_platform_log("[jit816-lift] lowerings tried %lu, %lu us in all, of it lifting %lu us\n", (unsigned long)g_jl_tick[0], JLUS(1), JLUS(2));
+                  n64_platform_log("[jit816-lift] by phase, us: checks %lu, rewrite %lu, needs %lu, operations %lu, write-back %lu\n", JLUS(3), JLUS(4), JLUS(5), JLUS(6), JLUS(7));
+                  #undef JLUS
+                }
 #endif
 #endif
                 { extern uint32_t g_jit816_bothctx; n64_platform_log("[jit816-bothctx] blocks good for both contexts, made once: %lu\n", (unsigned long)g_jit816_bothctx); } } }

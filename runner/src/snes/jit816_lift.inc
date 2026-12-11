@@ -62,12 +62,30 @@ typedef struct {
     bool isk, need, owned;
 } JlVal;
 typedef struct {
-    JlVal v[kLiftMaxOps];
-    uint16_t cse[kJlCse];          /* (open addressing: value indices, 0 empty; the first cmask + 1 in use) */
+    JlVal *v;                      /* (kLiftMaxOps of them; placed for each run, jl_place) */
+    uint16_t *cse;                 /* (kJlCse; open addressing: value indices, 0 empty; the first cmask + 1 in use) */
     uint32_t cmask;                /* (a power of two less one, at least twice the run's operations: cleared each run) */
     bool busy[32];
 } JlState;
 static JlState s_jl;
+/* The records and the hash table, placed for each run where the data cache
+ * (8 KB, direct-mapped) puts them just below the lifted operations: a run's
+ * operations, records and table then share no line of the cache. (Fixed
+ * arrays fell where they would: in one build the records and the lifted
+ * operations were 40 bytes apart in the cache, and each evicted the other
+ * all through the lowering.) */
+enum { kJlCacheBytes = 8192 };
+static uint8_t s_jl_pool[kLiftMaxOps * sizeof(JlVal) + kJlCse * sizeof(uint16_t) + kJlCacheBytes + 64] __attribute__((aligned(16)));
+static void jl_place(const LiftRegion *r, uint32_t nops, uint32_t cse_n) {
+    const uintptr_t ops = (uintptr_t)&r->op[0];
+    const uintptr_t need = ((uintptr_t)nops * sizeof(JlVal) + (uintptr_t)cse_n * sizeof(uint16_t) + 15u) & ~(uintptr_t)15u;
+    const uintptr_t pool = ((uintptr_t)s_jl_pool + 15u) & ~(uintptr_t)15u;
+    /* the lowest address at or above the pool whose cache index is the operations' less `need` */
+    const uintptr_t want = (ops - need) & (kJlCacheBytes - 1u);
+    const uintptr_t base = pool + ((want - pool) & (kJlCacheBytes - 1u));
+    s_jl.cse = (uint16_t *)base;
+    s_jl.v = (JlVal *)(base + (((uintptr_t)cse_n * sizeof(uint16_t) + 15u) & ~(uintptr_t)15u));
+}
 
 static int jl_alloc(void) {
     for (int i = 0; i < kJlPool; i++)
@@ -178,10 +196,13 @@ static uint32_t jl_host(uint32_t k) { return JL_RAM_HOST() + (k >= 0x7E0000u ? k
 volatile int g_jl_off __attribute__((section(".data"))) = N64_LIFT_AB;
 #endif
 #if defined(N64_JIT_REPORT) && defined(__mips__)
-uint32_t g_jl_tick[3];   /* (N64_JIT_REPORT) lowerings tried, host ticks in all, of them lifting */
+uint32_t g_jl_tick[8];   /* (N64_JIT_REPORT) lowerings tried, host ticks in all, of them lifting; then by phase: checks, rewrite, needs, operations, write-back */
 #define JL_TICK(t_) __asm__ volatile("mfc0 %0, $9" : "=r"(t_))
+static uint32_t s_jl_t;
+#define JL_PHASE(k_) do { uint32_t t_; JL_TICK(t_); g_jl_tick[3 + (k_)] += t_ - s_jl_t; s_jl_t = t_; } while (0)
 #else
 #define JL_TICK(t_) ((void)0)
+#define JL_PHASE(k_) ((void)0)
 #endif
 static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bool xf, uint8_t live,
                           int bsel, int *breg, int *bxor, uint8_t xlive, bool safe_pend, bool dense);
@@ -209,7 +230,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
     const int got = (int)lift816_region_at(r, pc24, mf, xf, jl_fetch, (void *)pg, (uint32_t)nins,
                                            kLiftAssumeBinary | (dense ? kLiftAssumeDense : 0));
 #if defined(N64_JIT_REPORT) && defined(__mips__)
-    { uint32_t tl1; JL_TICK(tl1); g_jl_tick[2] += tl1 - tl0; }
+    { uint32_t tl1; JL_TICK(tl1); g_jl_tick[2] += tl1 - tl0; s_jl_t = tl1; }
 #endif
     if (got != nins || r->overflow || r->op[r->n - 1].op != LO_END)
         return false;
@@ -243,8 +264,9 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
     out[kOutC] = false;
 #endif
 
+    JL_PHASE(0);
     /* Constants folded, copies found, each value's bits bounded, and the
-     * operations rewritten (s_jl.o, a copy: the region stays as lifted):
+     * operations rewritten (s_jl.v[].o, a copy: the region stays as lifted):
      * a constant right operand becomes an immediate (a subtraction an
      * addition of its negation), immediates of the same operation on one
      * value combine (x + k1 + k2, x & k1 & k2, (x & k1) | (x & k2)), a mask
@@ -252,6 +274,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
      * repeats an earlier one is that one. */
     s_jl.cmask = 63u;
     while (s_jl.cmask + 1u < 2u * nops && s_jl.cmask + 1u < kJlCse) s_jl.cmask = s_jl.cmask * 2u + 1u;
+    jl_place(r, nops, s_jl.cmask + 1u);
     memset(s_jl.cse, 0, (s_jl.cmask + 1u) * sizeof s_jl.cse[0]);
     /* WRAM bytes the run knows (stored or loaded, with nothing since that may
      * have changed them): a load of one is that value. An address is its
@@ -416,6 +439,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         }
     }
 
+    JL_PHASE(1);
     /* The branch's value: the flag, or for Z the value whose being zero it
      * is (the branch then turns round: no compare with zero). */
     uint16_t bv = 0; int bx = 0;
@@ -480,6 +504,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         J_MFC1_RAW(t, fs);
         s_jl.v[v].reg = (int16_t)t; s_jl.v[v].owned = true;
     }
+    JL_PHASE(2);
     /* The operations, in order. */
     for (uint32_t v = 1; v < nops; v++) {
         const JlOp *q = &s_jl.v[v].o;
@@ -563,6 +588,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
             if (rd3[j] && s_jl.v[rd3[j]].owned && s_jl.v[rd3[j]].last == (uint16_t)v) { jl_free(s_jl.v[rd3[j]].reg); s_jl.v[rd3[j]].owned = false; }
     }
 
+    JL_PHASE(3);
     /* What the stores leave, as the dense forms leave it: the write count
      * (once for the run), and a read-modify-write's address for the write log. */
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 36   /* (a deliberate error, never in a real build: one store fewer counted) */
@@ -649,6 +675,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         if (home < 0) J_MTC1_RAW(dst, fsr[i]);
     }
 #undef JL_FAIL
+    JL_PHASE(4);
     if (s_jit_full) { s_jit_n = w0; s_jit_full = full0; return false; }
     if (bsel >= 0) {
         *breg = br;
