@@ -459,6 +459,57 @@ The default stays 0. What the SMW logs show:
   measures it; the proposed fix is to split the containing block at that
   instruction when it is asked for.
 
+### Step 4 (level 4, 2026-12-11)
+
+WRAM loads, stores and read-modify-writes inside runs, in dense blocks
+and in dense forms only (`jit_dense_one_base`), with store-to-load
+forwarding inside a run. What it took to make it exact:
+
+- **No event test inside a lowered run.** A lowered run's WRAM access
+  had kept the template's event test; an exit there had the interpreter
+  run the rest of the run again (SMW and JM2 WRAM differed from frame 1).
+  Its instructions are now `notest` like the run's other instructions.
+- **First visit to an instruction inside a lowered run.** Such an
+  instruction has no entry. Without lifting it would have been an entry of
+  the block it is in, run on the first visit; with lifting the console
+  waited for a second visit to make a block there. SMW's NMI wait
+  (`LDA $10 / BEQ`, re-entered at the branch after the handler) then
+  spent its first wait partly interpreted, and its step count was 14 low
+  from frame 1 on (found by bisecting the lowerings: the 75th). The keys of
+  instructions inside lowered runs are now kept (`s_jl_mid`, 512 slots,
+  2 KB), and a first visit to one makes its block at once. A key lost to
+  another in its slot only costs the old extra visit.
+
+Checks: WRAM, ARAM, DSP and picture hashes and step counts equal to the
+reference on every frame for SMW, JM2 and Pitfall, at levels 3 and 4,
+with and without the carry and N/Z registers; torture seeds 9 to 14 pass.
+Plants 35 to 37 fail the host test (thousands of runs); 36 and 37 are not
+reached by the games or the torture ROM.
+
+Making blocks is the cost. One lowering took about 650 us on the
+console at first (lifting about 110 of it, rewriting most of the rest);
+placing the lowering's state by data-cache index (it had thrashed with
+the lifted operations, 8 KB direct-mapped) and the dense-only rule
+brought it to about 400 (SMW 403, JM2 363, Pitfall 423 us). A run's IR
+is about 85 operations for 3.5 instructions, over half of them constants
+and register inputs. Only about a quarter of SMW's lowerings repeat an
+earlier one, so remembering lowered runs would save little.
+
+Timing, lifting on against off in the same binary (`N64_LIFT_AB`),
+total / 65816 time:
+
+| Game | total | 65816 |
+|---|---|---|
+| SMW | −1.9% | −1.2% |
+| JM2 | −0.5% | +6.3% |
+| Pitfall | −1.3% | −2.4% |
+
+The totals move by about 2% between runs of different builds, so they
+show no measured gain. JM2's 65816 time is 5 to 6% worse with lifting in
+every run (block making), a regression that keeps the default at 0.
+Removing the console's lowering cost for code the coverage runs found
+(Tier 1, lifted at recomp time) is the direction this points to.
+
 ## Instruction scope
 
 The 65816 has 256 opcodes, all defined (no illegal opcodes), from 92

@@ -2264,8 +2264,15 @@ static bool jit_lift_mem(JitOp o, const uint8_t *pg, uint16_t pc, bool mf, bool 
 #endif
 /* A conditional branch's flag: from the run lowered with it (SNESRECOMP_JIT_LIFT 2), or as jit_branch_flag finds it. */
 static int s_jl_breg = -1, s_jl_bxor;
-#ifdef N64_LIFT_DUMP
-static uint32_t s_jl_mid[4096];   /* (diagnostic, N64_LIFT_DUMP: keys of instructions inside lowered runs) */
+#if SNESRECOMP_JIT_LIFT
+/* The keys of instructions inside lowered runs (no entry there). The first
+ * visit to one makes a block at once, as a second visit would: without
+ * lifting it would have been an entry of the block it is in, run on the
+ * first visit. (A key lost to another in its slot is only made a visit
+ * later; SMW's wait loop was such a case, its wait counted 14 steps short.) */
+enum { kJlMid = 512 };
+static uint32_t s_jl_mid[kJlMid];
+static inline uint32_t *jl_mid_slot(uint32_t key) { return &s_jl_mid[(key * 2654435761u) >> 23 & (kJlMid - 1u)]; }
 #endif
 static int jit_branch_flag_lift(int sel, int *want) {
     if (s_jl_breg < 0) return jit_branch_flag(sel, want);
@@ -3641,7 +3648,13 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
          * each would put the other's first visit out, for good) */
         uint32_t *seen = &s_jit_seen[(pc24 ^ (pc24 >> 9) ^ mx << 7) & (kJitSeen - 1)];
         if (*seen == (key ^ 0x40000000u)) { JIT_WHY0(0); return 0; }   /* nothing translatable starts here */
-        if (*seen != key && *seen != (key ^ 0x20000000u)) { *seen = key; JIT_WHY0(1); return 0; }
+#if SNESRECOMP_JIT_LIFT
+        const bool mid = *jl_mid_slot(key) == key;   /* (inside a lowered run: made on the first visit) */
+#else
+        const bool mid = false;
+#endif
+        if (*seen != key && *seen != (key ^ 0x20000000u) && !mid) { *seen = key; JIT_WHY0(1); return 0; }
+        (void)mid;
 #if SNESRECOMP_JIT_EVICT
         if (s_jit_running) { g_jit816_nested++; JIT_WHY0(2); return 0; }
         if (s_jit_holding) {                                             /* the buffer is full of code that runs */
@@ -3664,11 +3677,18 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         s_jit_code[start] = len | (uint32_t)n << kJitHdrNShift;
         s_jit_code[start + 1] = s_jit_made.base | (s_jit_made.both ? (uint32_t)kJitBothCtx : 0u);
         jit_set_table(start, len, (uint32_t)n);
-#if SNESRECOMP_JIT_LIFT && defined(N64_LIFT_DUMP)   /* (diagnostic: the instructions inside lowered runs, and blocks later made at one) */
+#if SNESRECOMP_JIT_LIFT   /* (the instructions inside lowered runs, kept: see s_jl_mid) */
+        for (int i = 0; i < n; i++)
+            if (!s_jit_made.at[i]) {
+                *jl_mid_slot(s_jit_made.base | s_jit_made.pc[i]) = s_jit_made.base | s_jit_made.pc[i];
+                if (s_jit_made.both) *jl_mid_slot((s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i]) = (s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i];
+            }
+#ifdef N64_LIFT_DUMP   /* (diagnostic: instructions inside lowered runs, blocks made at one, blocks made) */
         { extern uint32_t g_jit816_lift[8];
-          for (int i = 0; i < n; i++) if (!s_jit_made.at[i]) { s_jl_mid[(s_jit_made.base ^ s_jit_made.pc[i] * 2654435761u) >> 20 & 4095u] = s_jit_made.base | s_jit_made.pc[i]; g_jit816_lift[6]++; }
-          if (s_jl_mid[((key & ~0xFFFFu) ^ (pc24 & 0xFFFFu) * 2654435761u) >> 20 & 4095u] == key) g_jit816_lift[5]++;
+          for (int i = 0; i < n; i++) if (!s_jit_made.at[i]) g_jit816_lift[6]++;
+          if (mid) g_jit816_lift[5]++;
           g_jit816_lift[7]++; }
+#endif
 #endif
         for (int i = 0; i < n; i++)
             if (s_jit_made.at[i])
