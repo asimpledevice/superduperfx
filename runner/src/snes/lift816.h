@@ -47,9 +47,14 @@ enum {
   LO_COUNT
 };
 
+/* LiftOp.f: a data access (LD8, ST8) the lifter proved is plain work RAM
+ * under kLiftAssumeDense; its address is then the bank-0 mirror for the
+ * first 8 KB, else $7E/$7F. */
+enum { kLiftOpWram = 1 };
+
 typedef struct {
   uint8_t op;
-  uint8_t pad;
+  uint8_t f;
   uint16_t a, b, c;   /* operand values (indices), or a snapshot index in c */
   uint32_t k;
 } LiftOp;
@@ -84,10 +89,18 @@ typedef struct {
    * set), and its width: what the JIT's lazy N/Z register is made from. */
   uint16_t nzv;
   bool nzbyte;
+  uint32_t assume;         /* kLiftAssume* */
+  uint16_t db_in;          /* DB's value at the entry (kLiftAssumeDense holds while DB is it) */
+  bool wram;               /* the instruction's data accesses are plain WRAM (kLiftOpWram) */
 } LiftRegion;
 
 /* What the lifter may take as known at the region's entry (lift816_region_at). */
-enum { kLiftAssumeBinary = 1 };   /* D (decimal) is 0: no guard before ADC/SBC */
+enum { kLiftAssumeBinary = 1,     /* D (decimal) is 0: no guard before ADC/SBC */
+       /* The JIT's dense context: the direct page register is 0 and the data
+        * bank shows WRAM's first 8 KB ($00-$3F, $80-$BF or $7E). Data
+        * accesses proved to be plain WRAM while those hold are marked
+        * kLiftOpWram, the first 8 KB at their bank-0 address. */
+       kLiftAssumeDense = 2 };
 
 /* Lift from pc24 for the given widths (native mode, E = 0). Returns the number
  * of instructions lifted (0: the first is not taken). maxinsns bounds it. */
@@ -115,6 +128,7 @@ typedef struct {
   uint32_t insns;     /* instructions finished */
   uint32_t cycles;    /* CPU cycles, as interp816_runOpcode returns them, summed */
   int how;            /* 0 end, 1 a taken exit, 2 a failed guard */
+  uint32_t wram_bad;  /* accesses marked kLiftOpWram whose address is not WRAM (a lifter error) */
 } LiftEvalResult;
 
 LiftEvalResult lift816_eval(const LiftRegion *r, LiftCpu *cpu, LiftRead rd, LiftWrite wr, void *ctx);
@@ -124,7 +138,8 @@ void lift816_dump(const LiftRegion *r, void (*out)(const char *line, void *ctx),
 
 /* SNESRECOMP_PLANT-style deliberate errors for the host test (never in a real
  * build): 0 none, 1 ADC's carry from bit 7 in 16-bit mode, 2 STA 16-bit
- * written high byte first, 3 a page crossing's extra cycle dropped. */
+ * written high byte first, 3 a page crossing's extra cycle dropped, 4 an
+ * absolute access marked WRAM up to $20FF (kLiftAssumeDense). */
 extern int g_lift816_plant;
 
 #endif

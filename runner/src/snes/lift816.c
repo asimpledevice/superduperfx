@@ -14,7 +14,7 @@ int g_lift816_plant = 0;
 static uint16_t emit(LiftRegion *r, uint8_t op, uint16_t a, uint16_t b, uint16_t c, uint32_t k) {
   if (r->n >= kLiftMaxOps) { r->overflow = true; return 0; }
   LiftOp *o = &r->op[r->n];
-  o->op = op; o->pad = 0; o->a = a; o->b = b; o->c = c; o->k = k;
+  o->op = op; o->f = 0; o->a = a; o->b = b; o->c = c; o->k = k;
   return (uint16_t)r->n++;
 }
 static bool is_const(const LiftRegion *r, uint16_t v, uint32_t *k) {
@@ -39,8 +39,15 @@ static uint16_t NE0(LiftRegion *r, uint16_t a) { return emit(r, LO_NE0, a, 0, 0,
 static uint16_t GEU(LiftRegion *r, uint16_t a, uint16_t b) { return B2(r, LO_GEU, a, b); }
 static uint16_t SEL(LiftRegion *r, uint16_t c, uint16_t a, uint16_t b) { return emit(r, LO_SEL, a, b, c, 0); }
 static uint16_t BIT(LiftRegion *r, uint16_t a, uint32_t n) { return ANDK(r, SHR(r, a, n), 1); }
-static uint16_t LD8(LiftRegion *r, uint16_t adr) { return emit(r, LO_LD8, adr, 0, 0, 0); }
-static void ST8(LiftRegion *r, uint16_t adr, uint16_t v) { emit(r, LO_ST8, adr, v, 0, 0); }
+static uint16_t LD8(LiftRegion *r, uint16_t adr) {
+  const uint16_t v = emit(r, LO_LD8, adr, 0, 0, 0);
+  if (r->wram && v) r->op[v].f = kLiftOpWram;
+  return v;
+}
+static void ST8(LiftRegion *r, uint16_t adr, uint16_t v) {
+  const uint16_t i = emit(r, LO_ST8, adr, v, 0, 0);
+  if (r->wram && i) r->op[i].f = kLiftOpWram;
+}
 static void CYC(LiftRegion *r, uint16_t v) { emit(r, LO_CYC, v, 0, 0, 0); }
 
 static uint16_t snap(LiftRegion *r) {
@@ -135,6 +142,36 @@ static Adr address(LiftRegion *r, uint8_t mode, const uint8_t *ob, bool write, b
   bool dpmode = mode == M_DP || mode == M_DPX || mode == M_DPY || mode == M_IDP || mode == M_IDX ||
                 mode == M_IDY || mode == M_IDL || mode == M_ILY;
   if (dpmode) *cyc = ADD(r, *cyc, NE0(r, ANDK(r, CUR(LR_D), 0xff)));
+  /* Plain WRAM under the dense context (the JIT's dense forms' rules): the
+   * first 8 KB at its bank-0 mirror, or $7E/$7F long; with an index only
+   * while X is 8 bits (its high byte 0), the base and 255 more in WRAM.
+   * The page-crossing cycle below is as the general form's. */
+  if (r->assume & kLiftAssumeDense) {
+    uint32_t d, xfk;
+    const bool d0 = is_const(r, CUR(LR_D), &d) && d == 0;
+    const bool db_in = CUR(LR_DB) == r->db_in;
+    const bool x8 = is_const(r, CUR(LR_XF), &xfk) && xfk;
+    const uint32_t nb = wide ? 2u : 1u;
+    const uint32_t lim = g_lift816_plant == 4 ? 0x2100u : 0x2000u;
+    uint32_t base = 0xFFFFFFFFu; uint16_t ix = 0;
+    if (mode == M_DP && d0) base = b1;
+    else if ((mode == M_DPX || mode == M_DPY) && d0 && x8) { base = b1; ix = CUR(mode == M_DPX ? LR_X : LR_Y); }
+    else if (mode == M_ABS && db_in && w + nb <= lim) base = w;
+    else if ((mode == M_ABX || mode == M_ABY) && db_in && x8 && w + 255u + nb <= 0x2000u) { base = w; ix = CUR(mode == M_ABX ? LR_X : LR_Y); }
+    else if (mode == M_ABL && (l >> 17) == 0x3f && l + nb <= 0x800000u) base = l;
+    else if (mode == M_ALX && (l >> 17) == 0x3f && x8 && l + 255u + nb <= 0x800000u) { base = l; ix = CUR(LR_X); }
+    if (base != 0xFFFFFFFFu) {
+      if ((mode == M_ABX || mode == M_ABY) && !write) {   /* (the cycle count as below) */
+        uint16_t crossed = NE0(r, XORK(r, SHR(r, ADDK(r, ix, w), 8), w >> 8));
+        if (g_lift816_plant == 3) crossed = K(r, 0);
+        *cyc = ADD(r, *cyc, crossed);
+      }
+      A.lo = ix ? ADDK(r, ix, base) : K(r, base);
+      A.hi = ix ? ADDK(r, ix, base + 1) : K(r, base + 1);
+      r->wram = true;
+      return A;
+    }
+  }
   switch (mode) {
     case M_IMMM: case M_IMMX:
       A.is_imm = true; A.imm = wide ? w : b1; break;
@@ -271,6 +308,7 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
   uint16_t save_cur[LR_COUNT];
   memcpy(save_cur, r->cur, sizeof save_cur);
   *ends = false;
+  r->wram = false;
   uint16_t cyc = K(r, cyclesPerOpcode[op]);
   extern const uint8_t k_i816_op[256];
   const uint8_t mode = mode_of(op);
@@ -520,6 +558,8 @@ uint32_t lift816_region_at(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
   for (int i = 0; i < LR_COUNT; i++) r->cur[i] = emit(r, LO_IN, 0, 0, 0, (uint32_t)i);
   r->cur[LR_MF] = K(r, mf); r->cur[LR_XF] = K(r, xf);
   if (assume & kLiftAssumeBinary) r->cur[LR_DF] = K(r, 0);
+  r->assume = assume; r->db_in = r->cur[LR_DB]; r->wram = false;
+  if (assume & kLiftAssumeDense) r->cur[LR_D] = K(r, 0);
   if (maxinsns > kLiftMaxInsns) maxinsns = kLiftMaxInsns;
   while (r->ninsn < maxinsns) {
     bool ends;
@@ -537,7 +577,7 @@ uint32_t lift816_region_at(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
 
 LiftEvalResult lift816_eval(const LiftRegion *r, LiftCpu *cpu, LiftRead rd, LiftWrite wr, void *ctx) {
   static uint32_t v[kLiftMaxOps];
-  LiftEvalResult res = {0, 0, 0};
+  LiftEvalResult res = {0, 0, 0, 0};
   const uint32_t in[LR_COUNT] = { cpu->a, cpu->x, cpu->y, cpu->s, cpu->d, cpu->db,
     cpu->n, cpu->v, cpu->mf, cpu->xf, cpu->df, cpu->i, cpu->z, cpu->c };
   const LiftSnap *last = NULL;
@@ -560,8 +600,13 @@ LiftEvalResult lift816_eval(const LiftRegion *r, LiftCpu *cpu, LiftRead rd, Lift
       case LO_NE0: x = v[o->a] != 0; break;
       case LO_GEU: x = v[o->a] >= v[o->b]; break;
       case LO_SEL: x = v[o->c] ? v[o->a] : v[o->b]; break;
-      case LO_LD8: x = rd(ctx, v[o->a] & 0xffffff); break;
-      case LO_ST8: wr(ctx, v[o->a] & 0xffffff, (uint8_t)v[o->b]); break;
+      case LO_LD8: case LO_ST8:
+        if (o->f & kLiftOpWram) {
+          const uint32_t a = v[o->a];
+          if (!(a < 0x2000u || (a >= 0x7E0000u && a < 0x800000u))) res.wram_bad++;
+        }
+        if (o->op == LO_LD8) x = rd(ctx, v[o->a] & 0xffffff); else wr(ctx, v[o->a] & 0xffffff, (uint8_t)v[o->b]);
+        break;
       case LO_CYC: res.cycles += v[o->a]; break;
       case LO_SYNC: res.insns++; last = &r->snap[o->c]; lastpc = o->k; break;
       case LO_EXITIF:

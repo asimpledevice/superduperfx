@@ -7,9 +7,13 @@
  * same state. Registers, flags, pc, every data access in order (read or
  * write, address, value) and the summed cycle count must all be equal.
  *
- *   lift_test [TESTS] [SEED] [PLANT]
- * PLANT (1..3) builds a deliberate error into the lifter; the test must then
- * fail, which shows it can see that kind of error. */
+ *   lift_test [TESTS] [SEED] [PLANT] [DENSE]
+ * PLANT (1..4) builds a deliberate error into the lifter; the test must then
+ * fail, which shows it can see that kind of error. DENSE=1: half the tests
+ * start in the JIT's dense context (D = 0, a data bank that shows WRAM's
+ * first 8 KB) and are lifted with kLiftAssumeDense; memory mirrors that
+ * 8 KB as the SNES does, accesses compare at their WRAM address, and every
+ * access the lifter marked WRAM must be WRAM. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,14 +26,16 @@ typedef struct { uint32_t adr; uint8_t v; uint8_t w; } Acc;
 typedef struct {
   uint32_t key[HT]; uint8_t val[HT]; uint8_t used[HT];
   Acc log[MAXLOG]; uint32_t nlog;
-  uint32_t ins_lo, ins_hi;   /* the running instruction's bytes (interp side) */
-  bool filter;
 } Mem;
 
 static uint8_t code[0x10000];
 static uint64_t g_seed;
 static uint32_t hash32(uint32_t x) { x ^= (uint32_t)g_seed; x *= 0x9E3779B1u; x ^= x >> 15; x *= 0x85EBCA77u; x ^= x >> 13; return x; }
 
+/* WRAM's first 8 KB in banks $00-$3F and $80-$BF is $7E:0000-$1FFF */
+static uint32_t mirror(uint32_t a) {
+  return (!(a & 0x400000u) && (a & 0xffffu) < 0x2000u) ? 0x7E0000u | (a & 0x1fffu) : a;
+}
 static uint8_t mem_get(Mem *m, uint32_t a) {
   if ((a >> 16) == CODE_BANK) return code[a & 0xffff];
   uint32_t h = (a * 2654435761u) & (HT - 1);
@@ -47,13 +53,15 @@ static void logacc(Mem *m, uint32_t a, uint8_t v, uint8_t w) {
   m->nlog++;
 }
 static uint8_t rd(void *ctx, uint32_t a) {
-  Mem *m = ctx; a &= 0xffffff;
+  Mem *m = ctx; a = mirror(a & 0xffffff);
   uint8_t v = mem_get(m, a);
-  if (!(m->filter && a >= m->ins_lo && a < m->ins_hi)) logacc(m, a, v, 0);
+  /* (reads of the program's bytes are not compared on either side: the
+   * reference's instruction fetches come here too, and a data read can hit them) */
+  if (!(a >= ((uint32_t)CODE_BANK << 16 | CODE_PC) && a < ((uint32_t)CODE_BANK << 16 | (CODE_PC + 0x100)))) logacc(m, a, v, 0);
   return v;
 }
 static void wr(void *ctx, uint32_t a, uint8_t v) {
-  Mem *m = ctx; a &= 0xffffff;
+  Mem *m = ctx; a = mirror(a & 0xffffff);
   logacc(m, a, v, 1);
   mem_put(m, a, v);
 }
@@ -84,6 +92,8 @@ int main(int argc, char **argv) {
   const int tests = argc > 1 ? atoi(argv[1]) : 20000;
   const uint64_t seed = argc > 2 ? strtoull(argv[2], 0, 0) : 1;
   g_lift816_plant = argc > 3 ? atoi(argv[3]) : 0;
+  const int dense_mode = argc > 4 ? atoi(argv[4]) : 0;
+  long dense_tests = 0, wram_marked = 0;
   verbose = getenv("LIFT_VERBOSE") != NULL;
   rs = seed * 0x9E3779B97F4A7C15ull + 1;
   static uint8_t ops[256]; int nops = 0;
@@ -120,11 +130,19 @@ int main(int argc, char **argv) {
     L.s = (uint16_t)(0x0100 + rnd() % 0x1e00);
     L.d = (rnd() & 1) ? (uint16_t)(rnd() & 0xff00) : (uint16_t)rnd();
     L.db = (uint8_t)(rnd() % 0x7e); L.pb = CODE_BANK;
+    const bool dense = dense_mode && (rnd() & 1);
+    if (dense) {   /* $00-$3F, $80-$BF or $7E */
+      const uint32_t k = rnd() % 129;
+      L.d = 0; L.db = (uint8_t)(k == 128 ? 0x7e : (k & 0x3f) | (k & 0x40 ? 0x80 : 0));
+      dense_tests++;
+    }
     L.n = rnd() & 1; L.v = rnd() & 1; L.df = (rnd() % 8) == 0; L.i = rnd() & 1; L.z = rnd() & 1; L.c = rnd() & 1;
     L.pc = CODE_PC;
 
-    uint32_t n = lift816_region(&R, (uint32_t)CODE_BANK << 16 | CODE_PC, L.mf, L.xf, fetch, NULL, 128);
+    uint32_t n = lift816_region_at(&R, (uint32_t)CODE_BANK << 16 | CODE_PC, L.mf, L.xf, fetch, NULL, 128,
+                                   dense ? kLiftAssumeDense : 0);
     if (!n) continue;
+    for (uint32_t i = 0; i < R.n; i++) if (R.op[i].f & kLiftOpWram) wram_marked++;
     lifted++;
     /* the IR */
     memset(&me, 0, sizeof me);
@@ -133,14 +151,13 @@ int main(int argc, char **argv) {
     if (er.how == 2) guards++;
     if (er.how == 1) exits++;
     /* the reference */
-    memset(&mi, 0, sizeof mi); mi.filter = true;
+    memset(&mi, 0, sizeof mi);
     cpu->a = L.a; cpu->x = L.x; cpu->y = L.y; cpu->sp = L.s; cpu->dp = L.d; cpu->db = L.db; cpu->k = L.pb;
     cpu->pc = L.pc; cpu->e = false;
     cpu->n = L.n; cpu->v = L.v; cpu->mf = L.mf; cpu->xf = L.xf; cpu->d = L.df; cpu->i = L.i; cpu->z = L.z; cpu->c = L.c;
     cpu->nmiWanted = cpu->irqWanted = cpu->waiting = cpu->stopped = false;
     uint32_t cyc = 0;
     for (uint32_t i = 0; i < er.insns; i++) {
-      mi.ins_lo = (uint32_t)cpu->k << 16 | cpu->pc; mi.ins_hi = mi.ins_lo + 4;
       cyc += (uint32_t)interp816_runOpcode(cpu);
     }
     insns += er.insns;
@@ -155,6 +172,7 @@ int main(int argc, char **argv) {
     else if (cpu->n != E.n || cpu->v != E.v || cpu->mf != E.mf || cpu->xf != E.xf || cpu->d != E.df || cpu->i != E.i || cpu->z != E.z || cpu->c != E.c)
       snprintf(why, sizeof why, "flags: NVMXDIZC %d%d%d%d%d%d%d%d / %d%d%d%d%d%d%d%d",
                cpu->n, cpu->v, cpu->mf, cpu->xf, cpu->d, cpu->i, cpu->z, cpu->c, E.n, E.v, E.mf, E.xf, E.df, E.i, E.z, E.c);
+    else if (er.wram_bad) snprintf(why, sizeof why, "%u accesses marked WRAM are not", er.wram_bad);
     else if (cpu->pc != E.pc) snprintf(why, sizeof why, "pc %04x/%04x", cpu->pc, E.pc);
     else if (cyc != er.cycles) snprintf(why, sizeof why, "cycles %u/%u", cyc, er.cycles);
     else if (mi.nlog != me.nlog) snprintf(why, sizeof why, "accesses %u/%u", mi.nlog, me.nlog);
@@ -169,7 +187,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "FAIL test %d (%u insns, how %d): %s\n  start M%d X%d D=%04x; insns:", t, er.insns, er.how, why, L.mf, L.xf, L.d);
         for (uint32_t i = 0; i < R.ninsn && i < 40; i++) fprintf(stderr, " %02x@%04x", code[R.insn_pc[i] & 0xffff], R.insn_pc[i] & 0xffff);
         fprintf(stderr, "\n");
-        if (verbose) lift816_dump(&R, outline, NULL);
+        if (verbose) {
+          lift816_dump(&R, outline, NULL);
+          for (uint32_t i = 0; i < mi.nlog || i < me.nlog; i++)
+            fprintf(stderr, "  %3u %c %06x=%02x | %c %06x=%02x\n", i, i < mi.nlog && mi.log[i].w ? 'W' : 'R', i < mi.nlog ? mi.log[i].adr : 0, i < mi.nlog ? mi.log[i].v : 0,
+                    i < me.nlog && me.log[i].w ? 'W' : 'R', i < me.nlog ? me.log[i].adr : 0, i < me.nlog ? me.log[i].v : 0);
+        }
       }
       fails++;
     }
@@ -177,6 +200,7 @@ int main(int argc, char **argv) {
   { int miss = 0; for (int o = 0; o < 256; o++) if (usable((uint8_t)o)) for (int m = 0; m < 2; m++) for (int x = 0; x < 2; x++)
       if (!seen[o][m][x]) { if (miss < 20) printf("never compared: %02x M%d X%d\n", o, m, x); miss++; }
     printf("opcode/width combinations never compared: %d\n", miss); }
+  if (dense_mode) printf("dense: %ld tests, %ld accesses marked WRAM\n", dense_tests, wram_marked);
   printf("tests %d, lifted %ld, instructions compared %ld, guard exits %ld, branch exits %ld, failures %ld\n",
          tests, lifted, insns, guards, exits, fails);
   return fails ? 1 : 0;
