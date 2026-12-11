@@ -2,6 +2,4 @@ lift_test
 lower_test
 lower_test_c
 lower_test_nz
-lower_test_p31
-lower_test_p32
-lower_test_p33
+lower_test_p*

@@ -222,7 +222,7 @@ int main(int argc, char **argv) {
     long dense_runs = 0;
     for (long t = 0; t < tests; t++) {
         bool mf = rnd() & 1, xf = rnd() & 1;
-        const bool dense = !from_dump && (rnd() & 1);
+        const bool dense = from_dump || (rnd() & 1);   /* (a logged run: dense, as runs with WRAM accesses were made)  */
         int n = 1 + (int)(rnd() % 25);
         uint32_t pc = 0x8000;
         const DumpRun *dr = from_dump ? &dump[t / 20] : NULL;

@@ -48,17 +48,23 @@ static const uint8_t k_jl_pool[kJlPool] = { JT0, JT1, JT2, JT3, JT4, JT6, JT7, J
 
 typedef struct { uint8_t op, imm; uint16_t a, b, c; uint32_t k; } JlOp;   /* an operation as lowered (imm: b is k) */
 enum { kJlCse = 2048 };
+/* A value's facts, together: the N64's data cache is 8 KB, direct-mapped,
+ * with 16-byte lines, and arrays of each fact apart evicted one another. */
 typedef struct {
-    JlOp o[kLiftMaxOps];
-    uint16_t cse[kJlCse];          /* (open addressing: value indices, 0 empty) */
-    int16_t reg[kLiftMaxOps];      /* the value's register (-1: none yet) */
-    uint16_t last[kLiftMaxOps];    /* the last operation that reads it (kLiftMaxOps: an output) */
-    uint16_t alias[kLiftMaxOps];   /* the value it equals (itself if none) */
-    uint32_t hi[kLiftMaxOps];      /* bits it may have set */
-    uint32_t kv[kLiftMaxOps];      /* its value, if constant */
-    bool isk[kLiftMaxOps], need[kLiftMaxOps], owned[kLiftMaxOps];
-    uint32_t mk[kLiftMaxOps];      /* a memory access's constant part of its address (jl_host) */
-    uint16_t mix[kLiftMaxOps];     /* and its 8-bit index value (0: none) */
+    JlOp o;
+    uint32_t hi;       /* bits it may have set */
+    uint32_t kv;       /* its value, if constant */
+    uint32_t mk;       /* a memory access's constant part of its address (jl_host) */
+    int16_t reg;       /* the value's register (-1: none yet) */
+    uint16_t last;     /* the last operation that reads it (kLiftMaxOps: an output) */
+    uint16_t alias;    /* the value it equals (itself if none) */
+    uint16_t mix;      /* a memory access's 8-bit index value (0: none) */
+    bool isk, need, owned;
+} JlVal;
+typedef struct {
+    JlVal v[kLiftMaxOps];
+    uint16_t cse[kJlCse];          /* (open addressing: value indices, 0 empty; the first cmask + 1 in use) */
+    uint32_t cmask;                /* (a power of two less one, at least twice the run's operations: cleared each run) */
     bool busy[32];
 } JlState;
 static JlState s_jl;
@@ -73,29 +79,29 @@ static void jl_free(int r) { if (r > 0) s_jl.busy[r] = false; }
 static uint16_t jl_find(uint8_t op, uint16_t a, uint16_t b, uint16_t c, uint32_t k, uint8_t imm) {
     uint32_t h = ((uint32_t)op * 31u + a) * 31u + b;
     h = ((h * 31u + c) * 31u + k) * 2654435761u + imm;
-    for (uint32_t i = h >> 21 & (kJlCse - 1);; i = (i + 1) & (kJlCse - 1)) {
+    for (uint32_t i = h >> 21 & s_jl.cmask;; i = (i + 1) & s_jl.cmask) {
         const uint16_t e = s_jl.cse[i];
         if (!e) return 0;
-        const JlOp *p = &s_jl.o[e];
+        const JlOp *p = &s_jl.v[e].o;
         if (p->op == op && p->a == a && p->b == b && p->c == c && p->k == k && p->imm == imm) return e;
     }
 }
-static uint16_t jl_res(uint16_t v) { while (s_jl.alias[v] != v) v = s_jl.alias[v]; return v; }
+static uint16_t jl_res(uint16_t v) { while (s_jl.v[v].alias != v) v = s_jl.v[v].alias; return v; }
 static bool jl_in(const LiftRegion *r, uint16_t v, int reg) { return r->op[v].op == LO_IN && r->op[v].k == (uint32_t)reg; }
 
 /* The register holding value v (a constant goes into a fresh temporary,
  * *tmp, which the caller frees; 0 itself is $zero). -1: none free. */
 static int jl_get(uint16_t v, int *tmp) {
     v = jl_res(v);
-    if (s_jl.isk[v]) {
-        if (!s_jl.kv[v]) return JZERO;
+    if (s_jl.v[v].isk) {
+        if (!s_jl.v[v].kv) return JZERO;
         const int t = jl_alloc();
         if (t < 0) return -1;
-        jli(t, s_jl.kv[v]);
+        jli(t, s_jl.v[v].kv);
         *tmp = t;
         return t;
     }
-    return s_jl.reg[v];
+    return s_jl.v[v].reg;
 }
 
 /* A flag to write home: from a register (masked to 1 bit, or to N/Z's
@@ -244,18 +250,26 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
      * value combine (x + k1 + k2, x & k1 & k2, (x & k1) | (x & k2)), a mask
      * that keeps every bit its operand can have goes, and an operation that
      * repeats an earlier one is that one. */
-    memset(s_jl.cse, 0, sizeof s_jl.cse);
+    s_jl.cmask = 63u;
+    while (s_jl.cmask + 1u < 2u * nops && s_jl.cmask + 1u < kJlCse) s_jl.cmask = s_jl.cmask * 2u + 1u;
+    memset(s_jl.cse, 0, (s_jl.cmask + 1u) * sizeof s_jl.cse[0]);
+    /* WRAM bytes the run knows (stored or loaded, with nothing since that may
+     * have changed them): a load of one is that value. An address is its
+     * WRAM offset and index value; a store through an index may reach any
+     * byte, one at a fixed address any indexed one. */
+    struct { uint32_t off; uint16_t ix, val; } known[16];
+    int nknown = 0;
     for (uint32_t v = 0; v < nops; v++) {
         const LiftOp *o = &r->op[v];
-        JlOp *q = &s_jl.o[v];
+        JlOp *q = &s_jl.v[v].o;
         q->op = o->op; q->imm = 0; q->a = q->b = q->c = 0; q->k = o->k;
-        s_jl.alias[v] = (uint16_t)v; s_jl.isk[v] = false; s_jl.kv[v] = 0; s_jl.hi[v] = 0xffffffffu;
-        s_jl.reg[v] = -1; s_jl.need[v] = false; s_jl.owned[v] = false; s_jl.last[v] = 0;
+        s_jl.v[v].alias = (uint16_t)v; s_jl.v[v].isk = false; s_jl.v[v].kv = 0; s_jl.v[v].hi = 0xffffffffu;
+        s_jl.v[v].reg = -1; s_jl.v[v].need = false; s_jl.v[v].owned = false; s_jl.v[v].last = 0;
         switch (o->op) {
         case LO_NOP: case LO_CYC: case LO_SYNC: case LO_END: continue;
-        case LO_CONST: s_jl.isk[v] = true; s_jl.kv[v] = o->k; s_jl.hi[v] = o->k; continue;
+        case LO_CONST: s_jl.v[v].isk = true; s_jl.v[v].kv = o->k; s_jl.v[v].hi = o->k; continue;
         case LO_IN:
-            s_jl.hi[v] = ((o->k == LR_X || o->k == LR_Y) && xf) ? 0xffu :   /* (8-bit index registers: their high bytes are 0) */
+            s_jl.v[v].hi = ((o->k == LR_X || o->k == LR_Y) && xf) ? 0xffu :   /* (8-bit index registers: their high bytes are 0) */
                          (o->k == LR_A || o->k == LR_X || o->k == LR_Y || o->k == LR_S || o->k == LR_D) ? 0xffffu :
                          o->k == LR_DB ? 0xffu : 1u;
             continue;
@@ -270,33 +284,57 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
             q->a = jl_res(o->a);
             if (o->op == LO_ST8) {   /* (a byte store needs no mask to 8 bits) */
                 uint16_t b = jl_res(o->b);
-                const JlOp *p = &s_jl.o[b];
-                if (!s_jl.isk[b] && p->op == LO_AND && p->imm && (p->k & 0xffu) == 0xffu) b = p->a;
+                const JlOp *p = &s_jl.v[b].o;
+                if (!s_jl.v[b].isk && p->op == LO_AND && p->imm && (p->k & 0xffu) == 0xffu) b = p->a;
                 q->b = b;
             }
             {   /* the address: a constant, or a constant and an index below 256 */
                 const uint16_t a = q->a;
-                const JlOp *p = &s_jl.o[a];
-                if (s_jl.isk[a]) { s_jl.mk[v] = s_jl.kv[a]; s_jl.mix[v] = 0; }
-                else if (p->op == LO_ADD && p->imm && s_jl.hi[p->a] <= 0xffu) { s_jl.mk[v] = p->k; s_jl.mix[v] = p->a; }
-                else if (s_jl.hi[a] <= 0xffu) { s_jl.mk[v] = 0; s_jl.mix[v] = a; }
+                const JlOp *p = &s_jl.v[a].o;
+                if (s_jl.v[a].isk) { s_jl.v[v].mk = s_jl.v[a].kv; s_jl.v[v].mix = 0; }
+                else if (p->op == LO_ADD && p->imm && s_jl.v[p->a].hi <= 0xffu) { s_jl.v[v].mk = p->k; s_jl.v[v].mix = p->a; }
+                else if (s_jl.v[a].hi <= 0xffu) { s_jl.v[v].mk = 0; s_jl.v[v].mix = a; }
                 else return false;
-                const uint32_t k = s_jl.mk[v];
+                const uint32_t k = s_jl.v[v].mk;
                 if (!(k < 0x2000u || (k >= 0x7E0000u && k < 0x800000u))) return false;
             }
-            if (o->op == LO_LD8) s_jl.hi[v] = 0xffu;
-            continue;   /* (no folding, no reuse: memory changes) */
+            {
+                const uint32_t off = s_jl.v[v].mk >= 0x7E0000u ? s_jl.v[v].mk - 0x7E0000u : s_jl.v[v].mk;
+                const uint16_t ix = s_jl.v[v].mix;
+                if (o->op == LO_LD8) {
+                    s_jl.v[v].hi = 0xffu;
+                    int f = -1;
+                    for (int i = 0; i < nknown; i++) if (known[i].off == off && known[i].ix == ix) f = i;
+                    if (f >= 0) { s_jl.v[v].alias = known[f].val; continue; }
+                    if (nknown < 16) { known[nknown].off = off; known[nknown].ix = ix; known[nknown].val = (uint16_t)v; nknown++; }
+                } else {
+                    int k2 = 0;
+                    for (int i = 0; i < nknown; i++) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 37   /* (a deliberate error, never in a real build: an indexed store taken to reach only its own address) */
+                        const bool keep = known[i].off != off || known[i].ix != ix;
+#else
+                        const bool keep = ix == 0 && known[i].ix == 0 && known[i].off != off;
+#endif
+                        if (keep) known[k2++] = known[i];
+                    }
+                    nknown = k2;
+                    const uint16_t sv = jl_res(o->b);   /* (the byte as stored: forwarded only if it is one) */
+                    if (s_jl.v[sv].hi <= 0xffu && !s_jl.v[sv].isk && nknown < 16) { known[nknown].off = off; known[nknown].ix = ix; known[nknown].val = sv; nknown++; }
+                    else if (s_jl.v[sv].isk && s_jl.v[sv].kv <= 0xffu && nknown < 16) { known[nknown].off = off; known[nknown].ix = ix; known[nknown].val = sv; nknown++; }
+                }
+            }
+            continue;   /* (no folding: memory changes) */
         default: return false;   /* (exits, guards: not in a run) */
         }
         if ((q->op == LO_SHL || q->op == LO_SHR) && q->k >= 32) return false;
-        if ((q->op == LO_ADD || q->op == LO_AND || q->op == LO_OR || q->op == LO_XOR) && s_jl.isk[q->a] && !s_jl.isk[q->b]) {
+        if ((q->op == LO_ADD || q->op == LO_AND || q->op == LO_OR || q->op == LO_XOR) && s_jl.v[q->a].isk && !s_jl.v[q->b].isk) {
             const uint16_t t = q->a; q->a = q->b; q->b = t;
         }
         bool k = false; uint32_t kv = 0;
-        const bool ka = s_jl.isk[q->a];
+        const bool ka = s_jl.v[q->a].isk;
         const bool two = q->op == LO_ADD || q->op == LO_SUB || q->op == LO_AND || q->op == LO_OR || q->op == LO_XOR || q->op == LO_GEU || q->op == LO_SEL;
-        const bool kb = two && s_jl.isk[q->b];
-        const uint32_t x = s_jl.kv[q->a], y = kb ? s_jl.kv[q->b] : 0;
+        const bool kb = two && s_jl.v[q->b].isk;
+        const uint32_t x = s_jl.v[q->a].kv, y = kb ? s_jl.v[q->b].kv : 0;
         if (ka && (kb || !two) && q->op != LO_SEL) {   /* all constant */
             k = true;
             switch (q->op) {
@@ -316,11 +354,11 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         } else if (kb && (q->op == LO_ADD || q->op == LO_SUB || q->op == LO_AND || q->op == LO_OR || q->op == LO_XOR)) {
             q->imm = 1; q->k = q->op == LO_SUB ? 0u - y : y; q->b = 0;
             if (q->op == LO_SUB) q->op = LO_ADD;
-            const JlOp *p = &s_jl.o[q->a];
+            const JlOp *p = &s_jl.v[q->a].o;
             if (q->op == LO_ADD && p->op == LO_ADD && p->imm) { q->a = p->a; q->k += p->k; }
             if (q->op == LO_AND && p->op == LO_AND && p->imm) { q->a = p->a; q->k &= p->k; }
         } else if (q->op == LO_OR) {
-            const JlOp *p1 = &s_jl.o[q->a], *p2 = &s_jl.o[q->b];
+            const JlOp *p1 = &s_jl.v[q->a].o, *p2 = &s_jl.v[q->b].o;
             if (p1->op == LO_AND && p1->imm && p2->op == LO_AND && p2->imm && p1->a == p2->a) {
                 q->op = LO_AND; q->imm = 1; q->a = p1->a; q->b = 0;
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 33   /* (a deliberate error, never in a real build: (x & k1) | (x & k2) taken as x & k1) */
@@ -332,48 +370,48 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         }
         if (!k) {
             const uint16_t a = q->a, b = q->b;
-            const uint32_t ha = s_jl.hi[a], hb = b ? s_jl.hi[b] : 0;
+            const uint32_t ha = s_jl.v[a].hi, hb = b ? s_jl.v[b].hi : 0;
             switch (q->op) {
             case LO_ADD:
-                if (q->imm && !q->k) s_jl.alias[v] = a;
-                else { const uint64_t s = (uint64_t)jl_fill(ha) + jl_fill(q->imm ? q->k : hb); s_jl.hi[v] = s > 0xffffffffu ? 0xffffffffu : jl_fill((uint32_t)s); }
+                if (q->imm && !q->k) s_jl.v[v].alias = a;
+                else { const uint64_t s = (uint64_t)jl_fill(ha) + jl_fill(q->imm ? q->k : hb); s_jl.v[v].hi = s > 0xffffffffu ? 0xffffffffu : jl_fill((uint32_t)s); }
                 break;
             case LO_SUB: break;
             case LO_AND:
                 if (q->imm && !q->k) { k = true; kv = 0; }
-                else if (q->imm && (ha & ~q->k) == 0) s_jl.alias[v] = a;   /* (a mask that keeps every bit a can have) */
-                else s_jl.hi[v] = ha & (q->imm ? q->k : hb);
+                else if (q->imm && (ha & ~q->k) == 0) s_jl.v[v].alias = a;   /* (a mask that keeps every bit a can have) */
+                else s_jl.v[v].hi = ha & (q->imm ? q->k : hb);
                 break;
             case LO_OR: case LO_XOR:
-                if (q->imm && !q->k) s_jl.alias[v] = a;
-                else s_jl.hi[v] = jl_fill(ha | (q->imm ? q->k : hb));
+                if (q->imm && !q->k) s_jl.v[v].alias = a;
+                else s_jl.v[v].hi = jl_fill(ha | (q->imm ? q->k : hb));
                 break;
             case LO_SHL:
-                if (!q->k) s_jl.alias[v] = a;
-                else s_jl.hi[v] = (ha << q->k) >> q->k == ha ? ha << q->k : 0xffffffffu;
+                if (!q->k) s_jl.v[v].alias = a;
+                else s_jl.v[v].hi = (ha << q->k) >> q->k == ha ? ha << q->k : 0xffffffffu;
                 break;
             case LO_SHR:
-                if (!q->k) s_jl.alias[v] = a;
-                else s_jl.hi[v] = ha >> q->k;
+                if (!q->k) s_jl.v[v].alias = a;
+                else s_jl.v[v].hi = ha >> q->k;
                 break;
-            case LO_EQ0: case LO_NE0: case LO_GEU: s_jl.hi[v] = 1; break;
+            case LO_EQ0: case LO_NE0: case LO_GEU: s_jl.v[v].hi = 1; break;
             case LO_SEL:
-                if (s_jl.isk[q->c]) s_jl.alias[v] = s_jl.kv[q->c] ? a : b;
-                else if (a == b) s_jl.alias[v] = a;
-                else s_jl.hi[v] = jl_fill(ha | hb);
+                if (s_jl.v[q->c].isk) s_jl.v[v].alias = s_jl.v[q->c].kv ? a : b;
+                else if (a == b) s_jl.v[v].alias = a;
+                else s_jl.v[v].hi = jl_fill(ha | hb);
                 break;
             }
         }
-        if (k) { s_jl.isk[v] = true; s_jl.kv[v] = kv; s_jl.hi[v] = kv; continue; }
-        if (s_jl.alias[v] != (uint16_t)v) continue;
+        if (k) { s_jl.v[v].isk = true; s_jl.v[v].kv = kv; s_jl.v[v].hi = kv; continue; }
+        if (s_jl.v[v].alias != (uint16_t)v) continue;
         {   /* the same operation on the same values: that value */
             uint32_t h = ((uint32_t)q->op * 31u + q->a) * 31u + q->b;
             h = ((h * 31u + q->c) * 31u + q->k) * 2654435761u + q->imm;
-            for (uint32_t i = h >> 21 & (kJlCse - 1);; i = (i + 1) & (kJlCse - 1)) {
+            for (uint32_t i = h >> 21 & s_jl.cmask;; i = (i + 1) & s_jl.cmask) {
                 const uint16_t e = s_jl.cse[i];
                 if (!e) { s_jl.cse[i] = (uint16_t)v; break; }
-                const JlOp *p = &s_jl.o[e];
-                if (p->op == q->op && p->a == q->a && p->b == q->b && p->c == q->c && p->k == q->k && p->imm == q->imm) { s_jl.alias[v] = e; break; }
+                const JlOp *p = &s_jl.v[e].o;
+                if (p->op == q->op && p->a == q->a && p->b == q->b && p->c == q->c && p->k == q->k && p->imm == q->imm) { s_jl.v[v].alias = e; break; }
             }
         }
     }
@@ -383,30 +421,30 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
     uint16_t bv = 0; int bx = 0;
     if (bsel >= 0) {
         bv = jl_res(f->r[k_bflag[bsel]]);
-        if (bsel == 3 && !s_jl.isk[bv] && s_jl.o[bv].op == LO_EQ0) { bv = s_jl.o[bv].a; bx = 1; }
-        s_jl.need[bv] = true; s_jl.last[bv] = kLiftMaxOps;
+        if (bsel == 3 && !s_jl.v[bv].isk && s_jl.v[bv].o.op == LO_EQ0) { bv = s_jl.v[bv].o.a; bx = 1; }
+        s_jl.v[bv].need = true; s_jl.v[bv].last = kLiftMaxOps;
     }
     /* What is needed: the outputs and what they are made from; each value's
      * last reader. */
     for (int i = 0; i < kOuts; i++)
-        if (out[i] || pend[i]) { const uint16_t v = jl_res(outv[i]); s_jl.need[v] = true; s_jl.last[v] = kLiftMaxOps; }
+        if (out[i] || pend[i]) { const uint16_t v = jl_res(outv[i]); s_jl.v[v].need = true; s_jl.v[v].last = kLiftMaxOps; }
     uint32_t nst = 0; uint32_t rmw_pc = 0xFFFFFFFFu;   /* (stores: their count, for the write count; the last read-modify-write's address) */
-    for (uint32_t v = 1; v < nops; v++) if (s_jl.o[v].op == LO_ST8) { s_jl.need[v] = true; nst++; }
+    for (uint32_t v = 1; v < nops; v++) if (s_jl.v[v].o.op == LO_ST8) { s_jl.v[v].need = true; nst++; }
     for (uint32_t i = 0; i < r->ninsn; i++) if (jl_rmw_op(pg[r->insn_pc[i] & 0x1FFFu])) rmw_pc = r->insn_pc[i];
     for (int32_t v = (int32_t)nops - 1; v > 0; v--) {
-        if (!s_jl.need[v] || s_jl.isk[v] || s_jl.alias[v] != (uint16_t)v) continue;
-        const JlOp *q = &s_jl.o[v];
+        if (!s_jl.v[v].need || s_jl.v[v].isk || s_jl.v[v].alias != (uint16_t)v) continue;
+        const JlOp *q = &s_jl.v[v].o;
         if (q->op == LO_IN) {
             if (q->k != LR_A && q->k != LR_X && q->k != LR_Y && q->k != LR_C) return false;
             continue;
         }
         const bool mem = q->op == LO_LD8 || q->op == LO_ST8;
-        const uint16_t ops[3] = { mem ? s_jl.mix[v] : q->a, q->b, q->c };
+        const uint16_t ops[3] = { mem ? s_jl.v[v].mix : q->a, q->b, q->c };
         for (int j = 0; j < 3; j++) {
             if (!ops[j]) continue;
             const uint16_t u = ops[j];
-            s_jl.need[u] = true;
-            if (s_jl.last[u] < (uint16_t)v) s_jl.last[u] = (uint16_t)v;
+            s_jl.v[u].need = true;
+            if (s_jl.v[u].last < (uint16_t)v) s_jl.v[u].last = (uint16_t)v;
         }
     }
     /* A, X and Y's final values computed straight into their registers
@@ -416,13 +454,13 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         for (int i = 0; i < 3; i++) {
             if (!out[i]) continue;
             const uint16_t v = jl_res(outv[i]);
-            if (s_jl.isk[v] || s_jl.o[v].op == LO_IN || s_jl.hi[v] > 0xffffu) continue;
+            if (s_jl.v[v].isk || s_jl.v[v].o.op == LO_IN || s_jl.v[v].hi > 0xffffu) continue;
             bool dup = false;
             for (int j = 0; j < i; j++) if (out[j] && jl_res(outv[j]) == v) dup = true;
             if (dup) continue;
             const uint16_t in = (uint16_t)(1 + (i == 0 ? LR_A : i == 1 ? LR_X : LR_Y));   /* (the IN operations follow value 0 in register order) */
             if (!jl_in(r, in, i == 0 ? LR_A : i == 1 ? LR_X : LR_Y)) continue;
-            if (s_jl.need[in] && s_jl.last[in] > (uint16_t)v) continue;
+            if (s_jl.v[in].need && s_jl.v[in].last > (uint16_t)v) continue;
             tgt_of[i] = v;
         }
 
@@ -434,27 +472,27 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
      * registers, or taken from their FPU registers. */
     for (uint32_t v = 1; v < nops; v++) {
         const LiftOp *o = &r->op[v];
-        if (o->op != LO_IN || !s_jl.need[v]) continue;
+        if (o->op != LO_IN || !s_jl.v[v].need) continue;
         const int fs = o->k == LR_A ? FA : o->k == LR_X ? FX : o->k == LR_Y ? FY : FC;
-        if (s_jit_cache && jit_creg(fs) >= 0) { s_jl.reg[v] = (int16_t)jit_creg(fs); continue; }
+        if (s_jit_cache && jit_creg(fs) >= 0) { s_jl.v[v].reg = (int16_t)jit_creg(fs); continue; }
         const int t = jl_alloc();
         if (t < 0) JL_FAIL();
         J_MFC1_RAW(t, fs);
-        s_jl.reg[v] = (int16_t)t; s_jl.owned[v] = true;
+        s_jl.v[v].reg = (int16_t)t; s_jl.v[v].owned = true;
     }
     /* The operations, in order. */
     for (uint32_t v = 1; v < nops; v++) {
-        const JlOp *q = &s_jl.o[v];
-        if (!s_jl.need[v] || s_jl.isk[v] || s_jl.alias[v] != (uint16_t)v || q->op == LO_IN) continue;
+        const JlOp *q = &s_jl.v[v].o;
+        if (!s_jl.v[v].need || s_jl.v[v].isk || s_jl.v[v].alias != (uint16_t)v || q->op == LO_IN) continue;
         if (q->op == LO_LD8 || q->op == LO_ST8) {
             /* lui at, the host address's upper half (with the index added);
              * then lbu or sb at its lower half */
-            const uint32_t host = jl_host(s_jl.mk[v]);
+            const uint32_t host = jl_host(s_jl.v[v].mk);
             const int hi = (int)(((host + 0x8000u) >> 16) & 0xffffu), lo = (int)(int16_t)(host & 0xffffu);
             J_LUI(JAT, hi);
-            if (s_jl.mix[v]) {
+            if (s_jl.v[v].mix) {
                 int ti = -1;
-                const int ri = jl_get(s_jl.mix[v], &ti);
+                const int ri = jl_get(s_jl.v[v].mix, &ti);
                 if (ri < 0) JL_FAIL();
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 35   /* (a deliberate error, never in a real build: an indexed access's index left out) */
                 (void)ri;
@@ -466,8 +504,8 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
             if (q->op == LO_LD8) {
                 int d = -1;
                 for (int i = 0; i < 3; i++) if (tgt_of[i] == (int)v) d = jit_creg(i == 0 ? FA : i == 1 ? FX : FY);
-                if (d < 0) { if ((d = jl_alloc()) < 0) JL_FAIL(); s_jl.owned[v] = true; }
-                s_jl.reg[v] = (int16_t)d;
+                if (d < 0) { if ((d = jl_alloc()) < 0) JL_FAIL(); s_jl.v[v].owned = true; }
+                s_jl.v[v].reg = (int16_t)d;
                 J_LBU(d, lo, JAT);
             } else {
                 int tb = -1;
@@ -476,15 +514,15 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
                 J_SB(rb, lo, JAT);
                 jl_free(tb);
             }
-            const uint16_t rd2[2] = { s_jl.mix[v], q->op == LO_ST8 ? q->b : 0 };
+            const uint16_t rd2[2] = { s_jl.v[v].mix, q->op == LO_ST8 ? q->b : 0 };
             for (int j = 0; j < 2; j++)
-                if (rd2[j] && s_jl.owned[rd2[j]] && s_jl.last[rd2[j]] == (uint16_t)v) { jl_free(s_jl.reg[rd2[j]]); s_jl.owned[rd2[j]] = false; }
+                if (rd2[j] && s_jl.v[rd2[j]].owned && s_jl.v[rd2[j]].last == (uint16_t)v) { jl_free(s_jl.v[rd2[j]].reg); s_jl.v[rd2[j]].owned = false; }
             continue;
         }
         int d = -1;
         for (int i = 0; i < 3; i++) if (tgt_of[i] == (int)v) d = jit_creg(i == 0 ? FA : i == 1 ? FX : FY);
-        if (d < 0) { if ((d = jl_alloc()) < 0) JL_FAIL(); s_jl.owned[v] = true; }
-        s_jl.reg[v] = (int16_t)d;
+        if (d < 0) { if ((d = jl_alloc()) < 0) JL_FAIL(); s_jl.v[v].owned = true; }
+        s_jl.v[v].reg = (int16_t)d;
         int ta = -1, tb = -1, tc = -1;
         const int ra = jl_get(q->a, &ta);
         if (ra < 0) JL_FAIL();
@@ -513,7 +551,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         case LO_GEU: if (q->imm) J_SLTIU(d, ra, (int)k); else J_SLTU(d, ra, rb); J_XORI(d, d, 1); break;
         case LO_SEL: {   /* d = b ^ ((a ^ b) & -c), c taken as 0 or not */
             const int rc = jl_get(q->c, &tc); if (rc < 0) JL_FAIL();
-            if (s_jl.hi[q->c] > 1) { J_SLTU(JAT, JZERO, rc); J_SUBU(JAT, JZERO, JAT); }
+            if (s_jl.v[q->c].hi > 1) { J_SLTU(JAT, JZERO, rc); J_SUBU(JAT, JZERO, JAT); }
             else J_SUBU(JAT, JZERO, rc);
             J_XOR(JT5, ra, rb); J_AND(JT5, JT5, JAT); J_XOR(d, rb, JT5);
             break; }
@@ -522,7 +560,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         /* operands read for the last time give their registers back */
         const uint16_t rd3[3] = { q->a, q->b, q->c };
         for (int j = 0; j < 3; j++)
-            if (rd3[j] && s_jl.owned[rd3[j]] && s_jl.last[rd3[j]] == (uint16_t)v) { jl_free(s_jl.reg[rd3[j]]); s_jl.owned[rd3[j]] = false; }
+            if (rd3[j] && s_jl.v[rd3[j]].owned && s_jl.v[rd3[j]].last == (uint16_t)v) { jl_free(s_jl.v[rd3[j]].reg); s_jl.v[rd3[j]].owned = false; }
     }
 
     /* What the stores leave, as the dense forms leave it: the write count
@@ -538,7 +576,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
      * is moved aside; then N/Z, the carry, V, A, X, Y. */
     static const int fsr[3] = { FA, FX, FY };
     int src[3];
-    for (int i = 0; i < 3; i++) src[i] = out[i] && !s_jl.isk[jl_res(outv[i])] ? s_jl.reg[jl_res(outv[i])] : -1;
+    for (int i = 0; i < 3; i++) src[i] = out[i] && !s_jl.v[jl_res(outv[i])].isk ? s_jl.v[jl_res(outv[i])].reg : -1;
     for (int i = 0; i < 3; i++) {
         if (src[i] < 0 || !s_jit_cache) continue;
         bool clash = out[kOutC] && src[i] == jit_creg(FC);
@@ -550,12 +588,12 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
     }
     int br = -1;   /* the branch's register, set aside likewise */
     if (bsel >= 0) {
-        if (s_jl.isk[bv]) {
+        if (s_jl.v[bv].isk) {
             if ((br = jl_alloc()) < 0) JL_FAIL();
-            jli(br, s_jl.kv[bv]);
+            jli(br, s_jl.v[bv].kv);
         } else {
-            br = s_jl.reg[bv];
-            bool clash = !bx && s_jl.hi[bv] > 1;   /* (a flag with other bits: its bit 0 alone) */
+            br = s_jl.v[bv].reg;
+            bool clash = !bx && s_jl.v[bv].hi > 1;   /* (a flag with other bits: its bit 0 alone) */
             if (s_jit_cache) {
                 if (out[kOutC] && br == jit_creg(FC)) clash = true;
                 for (int j = 0; j < 3; j++) if (out[j] && br == jit_creg(fsr[j]) && src[j] != jit_creg(fsr[j])) clash = true;
@@ -563,7 +601,7 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
             if (clash) {
                 const int t = jl_alloc();
                 if (t < 0) JL_FAIL();
-                if (!bx && s_jl.hi[bv] > 1) J_ANDI(t, br, 1); else J_MOVE(t, br);
+                if (!bx && s_jl.v[bv].hi > 1) J_ANDI(t, br, 1); else J_MOVE(t, br);
                 br = t;
             }
         }
@@ -578,13 +616,13 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         const int i = k_flag_order[fi];
         if (!out[i] && !pend[i]) continue;
         const uint16_t v = jl_res(outv[i]);
-        JlPend p = { (uint8_t)i, -1, s_jl.isk[v], s_jl.kv[v], false, r->nzbyte };
+        JlPend p = { (uint8_t)i, -1, s_jl.v[v].isk, s_jl.v[v].kv, false, r->nzbyte };
         if (!p.isk) {
-            p.reg = (int8_t)s_jl.reg[v];
-            p.mask = i == kOutNZ ? (s_jl.hi[v] & ~(r->nzbyte ? 0xffu : 0xffffu)) != 0 : s_jl.hi[v] > 1;
+            p.reg = (int8_t)s_jl.v[v].reg;
+            p.mask = i == kOutNZ ? (s_jl.v[v].hi & ~(r->nzbyte ? 0xffu : 0xffffu)) != 0 : s_jl.v[v].hi > 1;
             if (i == kOutNZ && p.mask) {   /* (the masked value, if the run keeps it to the end anyway: the branch's) */
                 const uint16_t e = jl_find(LO_AND, v, 0, 0, r->nzbyte ? 0xffu : 0xffffu, 1);
-                if (e && s_jl.alias[e] == e && s_jl.need[e] && s_jl.last[e] == kLiftMaxOps && s_jl.reg[e] >= 0) { p.reg = (int8_t)s_jl.reg[e]; p.mask = false; }
+                if (e && s_jl.v[e].alias == e && s_jl.v[e].need && s_jl.v[e].last == kLiftMaxOps && s_jl.v[e].reg >= 0) { p.reg = (int8_t)s_jl.v[e].reg; p.mask = false; }
             }
         }
         if (out[i]) { jl_put(&p); continue; }
@@ -605,8 +643,8 @@ static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, b
         const uint16_t v = jl_res(outv[i]);
         const int home = s_jit_cache ? jit_creg(fsr[i]) : -1;
         const int dst = home >= 0 ? home : JT5;
-        if (s_jl.isk[v]) jli(dst, s_jl.kv[v] & 0xffffu);
-        else if (s_jl.hi[v] > 0xffffu) J_ANDI(dst, src[i], 0xffff);
+        if (s_jl.v[v].isk) jli(dst, s_jl.v[v].kv & 0xffffu);
+        else if (s_jl.v[v].hi > 0xffffu) J_ANDI(dst, src[i], 0xffff);
         else if (dst != src[i]) J_MOVE(dst, src[i]);
         if (home < 0) J_MTC1_RAW(dst, fsr[i]);
     }

@@ -2217,6 +2217,13 @@ static bool jit_lift_mem(JitOp o, const uint8_t *pg, uint16_t pc, bool mf, bool 
     const uint32_t nb = (jit_op_x(o.op) ? xf : mf) ? 1u : 2u;
     const uint32_t w = pg[(pc + 1u) & 0x1FFFu] | (uint32_t)pg[(pc + 2u) & 0x1FFFu] << 8;
     const uint32_t l = w | (uint32_t)pg[(pc + 3u) & 0x1FFFu] << 16;
+    /* (only where the templates take their dense form too, which has no
+     * event test: a lowered run has none inside it, so an event is taken at
+     * the same instruction as in the reference) */
+    const bool m_al = o.mode == JM_AL || o.mode == JM_ALX;
+    const bool m_dp = o.mode == JM_DP || o.mode == JM_DPX || o.mode == JM_DPY;
+    if (!jit_dense_one_base(o.mode, nb == 1u, (uint32_t)(uintptr_t)g_snes->ram +
+                            (m_al ? (l - 0x7E0000u) : m_dp ? (w & 0xffu) : w))) return false;
     switch (o.mode) {
     case JM_DP: return true;
     case JM_DPX: case JM_DPY: return xf;

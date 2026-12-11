@@ -411,8 +411,10 @@ Build flag `JITLIFT` (HLE draft only; 0 is the reference):
 | 2 | a run of one or more with the conditional branch after it (the branch tests the run's value); flag liveness through the block's branches |
 | 2 + rules | constant folding, ADDI/ANDI chains, OR of two masks of one value, `sltiu` compares, value numbering, A/X/Y computed straight into their homes |
 | 3 | flags read only where a fused branch leaves the block (out of it, or a loop's laps) written on that way out, not on every pass |
+| 4 | in dense blocks, loads, stores and read-modify-writes of plain WRAM inside runs: `lbu`/`sb` at the host address, the write count added once a run |
 
-Checks, each with a planted error shown to fail (plants 31 to 34):
+Checks, each with a planted error shown to fail (plants 31 to 36; the
+lifter's dense rules, plant 4 in `lift_test`):
 
 - Host: `tools/n64/lift/lower_test` runs the lowered MIPS words in a small
   interpreter against the IR evaluator, 100,000 to 200,000 random runs per
@@ -431,8 +433,23 @@ Timing (whole run, µs per sampled window, ares):
 | JM2 | 13,298 | 0% | +0.6% |
 | Pitfall | 16,099 | −0.6% | −0.8% |
 
-SMW is slower, reproducibly, so the default stays 0 (a regression in one
-game is not offset by another's gain). What the SMW logs show:
+**These timings are mostly layout, not lifting.** ares times a binary
+the same on every run (two runs of one build agree to the microsecond),
+so any difference between builds is real, and layout is one of them.
+Linking the lift code moves about 400 other functions; with lifting
+switched off as the game runs (`N64_LIFT_AB=1`, the same binary), SMW's
+SPC emulation still takes about 500 us a frame more than the reference
+build's (8,933 against 8,418) and its 65816 code about 220 us less.
+Lifting itself, on against off in that binary, changed SMW's 65816 time
+by 0.1% at level 2. Padding the text at one place with 4 to 27 KB did not
+move the SPC time: the cost is in which functions move, not how far.
+Lifting is timed from now on as `N64_LIFT_AB=0` against `=1`.
+
+Step 3's exit write-backs are checked by the host test only: with plant
+34 (none written) SMW, Pitfall and the torture ROM stay exact, because
+the code where a branch leaves rewrites those flags before it reads them.
+
+The default stays 0. What the SMW logs show:
 
 - Most runs end at a branch out of the block, so every flag was written
   back on every pass; level 3 moves those writes onto the way out.
