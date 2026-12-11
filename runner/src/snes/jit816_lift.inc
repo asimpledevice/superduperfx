@@ -176,8 +176,8 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
     pend[kOutV] = !out[kOutV] && (xlive & kJitFlagV) && !jl_in(r, f->r[LR_V], LR_V);
     pend[kOutNZ] = !out[kOutNZ] && (xlive & kJitFlagNZ) && (!jl_in(r, f->r[LR_N], LR_N) || !jl_in(r, f->r[LR_Z], LR_Z));
     if (pend[kOutNZ] && !r->nzv) return false;
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 34   /* (a deliberate error, never in a real build: a carry kept for the way out not written there) */
-    pend[kOutC] = false;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 34   /* (a deliberate error, never in a real build: flags kept for the way out not written there) */
+    pend[kOutC] = pend[kOutV] = pend[kOutNZ] = false;
 #endif
     static const uint8_t k_bflag[4] = { LR_N, LR_V, LR_C, LR_Z };
     if (bsel >= 0 && jl_in(r, f->r[k_bflag[bsel]], k_bflag[bsel])) return false;   /* (a flag from before the run) */
