@@ -1071,6 +1071,11 @@ static int host_main(void) {
                   n64_platform_log("[jit816-lift] runs lowered %lu (%lu instructions, %lu words), refused %lu, branches fused %lu (blocks made)\n",
                                    (unsigned long)g_jit816_lift[0], (unsigned long)g_jit816_lift[1], (unsigned long)g_jit816_lift[3], (unsigned long)g_jit816_lift[2],
                                    (unsigned long)g_jit816_lift[4]); }
+#ifdef N64_JIT_REPORT
+                { extern uint32_t g_jl_tick[3];
+                  n64_platform_log("[jit816-lift] lowerings tried %lu, %lu us in all, of it lifting %lu us\n", (unsigned long)g_jl_tick[0],
+                                   (unsigned long)((uint64_t)g_jl_tick[1] * 64 / 3000), (unsigned long)((uint64_t)g_jl_tick[2] * 64 / 3000)); }
+#endif
 #endif
                 { extern uint32_t g_jit816_bothctx; n64_platform_log("[jit816-bothctx] blocks good for both contexts, made once: %lu\n", (unsigned long)g_jit816_bothctx); } } }
             { extern uint32_t g_jit816_words[6];

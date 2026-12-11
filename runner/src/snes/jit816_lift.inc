@@ -171,16 +171,41 @@ static uint32_t jl_host(uint32_t k) { return JL_RAM_HOST() + (k >= 0x7E0000u ? k
 #ifdef N64_LIFT_AB
 volatile int g_jl_off __attribute__((section(".data"))) = N64_LIFT_AB;
 #endif
+#if defined(N64_JIT_REPORT) && defined(__mips__)
+uint32_t g_jl_tick[3];   /* (N64_JIT_REPORT) lowerings tried, host ticks in all, of them lifting */
+#define JL_TICK(t_) __asm__ volatile("mfc0 %0, $9" : "=r"(t_))
+#else
+#define JL_TICK(t_) ((void)0)
+#endif
+static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bool xf, uint8_t live,
+                          int bsel, int *breg, int *bxor, uint8_t xlive, bool safe_pend, bool dense);
 static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bool xf, uint8_t live,
                          int bsel, int *breg, int *bxor, uint8_t xlive, bool safe_pend, bool dense) {
+#if defined(N64_JIT_REPORT) && defined(__mips__)
+    uint32_t t0; JL_TICK(t0);
+    const bool ok = jit_lift_run_(pc24, nins, pg, mf, xf, live, bsel, breg, bxor, xlive, safe_pend, dense);
+    uint32_t t1; JL_TICK(t1); g_jl_tick[0]++; g_jl_tick[1] += t1 - t0;
+    return ok;
+#else
+    return jit_lift_run_(pc24, nins, pg, mf, xf, live, bsel, breg, bxor, xlive, safe_pend, dense);
+#endif
+}
+static bool jit_lift_run_(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bool xf, uint8_t live,
+                          int bsel, int *breg, int *bxor, uint8_t xlive, bool safe_pend, bool dense) {
     LiftRegion *r = &s_jl_r;
     s_jl_npend = 0;
 #ifdef N64_LIFT_AB
     if (g_jl_off) return false;
 #endif
-    if ((int)lift816_region_at(r, pc24, mf, xf, jl_fetch, (void *)pg, (uint32_t)nins,
-                               kLiftAssumeBinary | (dense ? kLiftAssumeDense : 0)) != nins ||
-        r->overflow || r->op[r->n - 1].op != LO_END)
+#if defined(N64_JIT_REPORT) && defined(__mips__)
+    uint32_t tl0; JL_TICK(tl0);
+#endif
+    const int got = (int)lift816_region_at(r, pc24, mf, xf, jl_fetch, (void *)pg, (uint32_t)nins,
+                                           kLiftAssumeBinary | (dense ? kLiftAssumeDense : 0));
+#if defined(N64_JIT_REPORT) && defined(__mips__)
+    { uint32_t tl1; JL_TICK(tl1); g_jl_tick[2] += tl1 - tl0; }
+#endif
+    if (got != nins || r->overflow || r->op[r->n - 1].op != LO_END)
         return false;
     const uint32_t nops = r->n;
     const LiftSnap *f = &r->snap[r->op[nops - 1].c];
