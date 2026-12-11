@@ -1064,7 +1064,10 @@ static int host_main(void) {
                   n64_platform_log("[jit816-dead] flag writes left out, blocks made: N/Z %lu, C %lu, V %lu; of %lu register and immediate instructions that write one\n",
                                    (unsigned long)g_jit816_deadflags[0], (unsigned long)g_jit816_deadflags[1], (unsigned long)g_jit816_deadflags[2], (unsigned long)g_jit816_deadflags[3]); }
 #if SNESRECOMP_JIT_LIFT
-                { extern uint32_t g_jit816_lift[5];
+                { extern uint32_t g_jit816_lift[8];
+                  n64_platform_log("[jit816-mid] blocks made %lu, of them at an instruction inside a lowered run %lu; such instructions %lu\n",
+                                   (unsigned long)g_jit816_lift[7], (unsigned long)g_jit816_lift[5], (unsigned long)g_jit816_lift[6]); }
+                { extern uint32_t g_jit816_lift[8];
                   n64_platform_log("[jit816-lift] runs lowered %lu (%lu instructions, %lu words), refused %lu, branches fused %lu (blocks made)\n",
                                    (unsigned long)g_jit816_lift[0], (unsigned long)g_jit816_lift[1], (unsigned long)g_jit816_lift[3], (unsigned long)g_jit816_lift[2],
                                    (unsigned long)g_jit816_lift[4]); }

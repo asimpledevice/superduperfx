@@ -12,6 +12,9 @@
  * with marks and checked.
  *
  *   lower_test [TESTS] [SEED]
+ *   lower_test --dump LOG [SEED]   the runs an N64_LIFT_DUMP build logged
+ *                                  ([liftdump] lines: real code), each lowered
+ *                                  as logged and checked from 20 random states
  * Built three ways by build.sh (homes in registers or FPU slots, the carry
  * in s4 or not, N/Z in a3 or not); SNESRECOMP_PLANT=31 is the planted error. */
 #include <stdio.h>
@@ -79,7 +82,7 @@ static void jli(int t, uint32_t v) {
     J_LUI(t, (int)(v >> 16));
     if (v & 0xffffu) J_ORI(t, t, (int)(v & 0xffffu));
 }
-static void jit_set_nz(int r, bool byte) {
+static __attribute__((unused)) void jit_set_nz(int r, bool byte) {
     if (s_jit_dead & kJitFlagNZ) return;
     const int d = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? JCNZ : JT5;
     J_ANDI(d, r, byte ? 0xff : 0xffff);
@@ -144,14 +147,43 @@ static uint8_t code[0x2000];
 static uint8_t no_read(void *ctx, uint32_t a) { (void)ctx; (void)a; return 0; }
 static void no_write(void *ctx, uint32_t a, uint8_t v) { (void)ctx; (void)a; (void)v; }
 
+typedef struct { uint32_t pc; bool mf, xf; uint8_t live; int bsel, n, len; uint8_t b[64]; } DumpRun;
+static DumpRun *dump; static long ndump;
+static void read_dump(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) { perror(path); exit(2); }
+    char line[512];
+    long cap = 0;
+    while (fgets(line, sizeof line, fp)) {
+        char *p = strstr(line, "[liftdump] ");
+        if (!p || p[11] == 'w') continue;
+        DumpRun d; int m, x, live, bx, words, off = 0;
+        unsigned long pc;
+        if (sscanf(p, "[liftdump] %lx mx %1d%1d live %d bsel %d bx %d n %d words %d bytes%n", &pc, &m, &x, &live, &d.bsel, &bx, &d.n, &words, &off) < 8) continue;
+        d.pc = (uint32_t)pc; d.mf = m; d.xf = x; d.live = (uint8_t)live; d.len = 0;
+        unsigned v; int k;
+        for (char *q = p + off; d.len < 64 && sscanf(q, "%x%n", &v, &k) == 1; q += k) d.b[d.len++] = (uint8_t)v;
+        if (ndump == cap) { cap = cap ? cap * 2 : 1024; dump = realloc(dump, (size_t)cap * sizeof *dump); }
+        dump[ndump++] = d;
+    }
+    fclose(fp);
+}
 int main(int argc, char **argv) {
-    const long tests = argc > 1 ? atol(argv[1]) : 100000;
-    rng = argc > 2 ? (uint32_t)atol(argv[2]) * 2654435761u + 1u : 1u;
+    const bool from_dump = argc > 2 && !strcmp(argv[1], "--dump");
+    if (from_dump) read_dump(argv[2]);
+    const long tests = from_dump ? ndump * 20 : argc > 1 ? atol(argv[1]) : 100000;
+    rng = argc > (from_dump ? 3 : 2) ? (uint32_t)atol(argv[from_dump ? 3 : 2]) * 2654435761u + 1u : 1u;
     long fails = 0, refused = 0, fused = 0, lowered = 0, words = 0, insns = 0;
     for (long t = 0; t < tests; t++) {
-        const bool mf = rnd() & 1, xf = rnd() & 1;
-        const int n = 1 + (int)(rnd() % 25);
+        bool mf = rnd() & 1, xf = rnd() & 1;
+        int n = 1 + (int)(rnd() % 25);
         uint32_t pc = 0x8000;
+        const DumpRun *dr = from_dump ? &dump[t / 20] : NULL;
+        if (dr) {
+            mf = dr->mf; xf = dr->xf; n = dr->n;
+            for (int i = 0; i < dr->len; i++) code[(pc + (uint32_t)i) & 0x1fff] = dr->b[i];
+            pc += (uint32_t)dr->len;
+        } else
         for (int i = 0; i < n; i++) {
             const uint8_t op = k_ops[rnd() % sizeof k_ops];
             const int len = 1 + lift816_oplen(op, mf, xf);
@@ -159,11 +191,11 @@ int main(int argc, char **argv) {
             for (int b = 1; b < len; b++) code[(pc + (uint32_t)b) & 0x1fff] = (uint8_t)(rnd() % 4 == 0 ? (rnd() & 1 ? 0 : 0xff) : rnd());
             pc += (uint32_t)len;
         }
-        const uint8_t live = (uint8_t)(rnd() % 4 == 0 ? kJitFlagAll : rnd() & 7);
-        s_jit_cache = SNESRECOMP_JIT_C_REG || SNESRECOMP_JIT_NZ_REG ? true : (rnd() & 1);
+        const uint8_t live = dr ? dr->live : (uint8_t)(rnd() % 4 == 0 ? kJitFlagAll : rnd() & 7);
+        s_jit_cache = dr || SNESRECOMP_JIT_C_REG || SNESRECOMP_JIT_NZ_REG ? true : (rnd() & 1);   /* (a logged run: as the draft builds it) */
         s_jit_dead = (uint8_t)(rnd() & 7);   /* (the run's first instruction's: the lowering must not depend on it) */
         s_jit_n = 0; s_jit_full = false;
-        int bsel = (int)(rnd() % 6) - 2, breg = -1, bxor = 0;   /* (-2, -1: no branch) */
+        int bsel = dr ? dr->bsel : (int)(rnd() % 6) - 2, breg = -1, bxor = 0;   /* (-2, -1: no branch) */
         if (bsel < 0) bsel = -1;
         if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, bsel, &breg, &bxor)) {
             if (bsel < 0) { refused++; continue; }
@@ -172,6 +204,16 @@ int main(int argc, char **argv) {
             if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, -1, NULL, NULL)) { refused++; continue; }
         }
         if (bsel >= 0) fused++;
+        if (dr && t % 20 == 0 && getenv("SHOW")) {   /* (as an N64_LIFT_DUMP log: for liftdis) */
+            printf("[liftdump] %06lx mx %d%d live %d bsel %d bx %d n %d words %lu bytes", (unsigned long)dr->pc, mf, xf, live, bsel, bxor, n, (unsigned long)s_jit_n);
+            for (int i = 0; i < dr->len; i++) printf(" %02x", dr->b[i]);
+            printf("\n");
+            for (uint32_t w = 0; w < s_jit_n; w += 8) {
+                printf("[liftdump] w");
+                for (uint32_t k = w; k < w + 8 && k < s_jit_n; k++) printf(" %08x", s_jit_code[k]);
+                printf("\n");
+            }
+        }
         lowered++; words += s_jit_n; insns += n;
 
         /* state in */

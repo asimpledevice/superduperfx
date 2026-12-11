@@ -2221,6 +2221,9 @@ static bool jit_flag_pure(JitOp o) {
 #endif
 /* A conditional branch's flag: from the run lowered with it (SNESRECOMP_JIT_LIFT 2), or as jit_branch_flag finds it. */
 static int s_jl_breg = -1, s_jl_bxor;
+#ifdef N64_LIFT_DUMP
+static uint32_t s_jl_mid[4096];   /* (diagnostic, N64_LIFT_DUMP: keys of instructions inside lowered runs) */
+#endif
 static int jit_branch_flag_lift(int sel, int *want) {
     if (s_jl_breg < 0) return jit_branch_flag(sel, want);
     const int r = s_jl_breg;
@@ -3597,6 +3600,12 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         s_jit_code[start] = len | (uint32_t)n << kJitHdrNShift;
         s_jit_code[start + 1] = s_jit_made.base | (s_jit_made.both ? (uint32_t)kJitBothCtx : 0u);
         jit_set_table(start, len, (uint32_t)n);
+#if SNESRECOMP_JIT_LIFT && defined(N64_LIFT_DUMP)   /* (diagnostic: the instructions inside lowered runs, and blocks later made at one) */
+        { extern uint32_t g_jit816_lift[8];
+          for (int i = 0; i < n; i++) if (!s_jit_made.at[i]) { s_jl_mid[(s_jit_made.base ^ s_jit_made.pc[i] * 2654435761u) >> 20 & 4095u] = s_jit_made.base | s_jit_made.pc[i]; g_jit816_lift[6]++; }
+          if (s_jl_mid[((key & ~0xFFFFu) ^ (pc24 & 0xFFFFu) * 2654435761u) >> 20 & 4095u] == key) g_jit816_lift[5]++;
+          g_jit816_lift[7]++; }
+#endif
         for (int i = 0; i < n; i++)
             if (s_jit_made.at[i])
             jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i] | (uint32_t)s_jit_made.pend[i] << kJitPendShift);

@@ -36,7 +36,7 @@ static uint16_t SHL(LiftRegion *r, uint16_t a, uint32_t k) { return emit(r, LO_S
 static uint16_t SHR(LiftRegion *r, uint16_t a, uint32_t k) { return emit(r, LO_SHR, a, 0, 0, k); }
 static uint16_t EQ0(LiftRegion *r, uint16_t a) { return emit(r, LO_EQ0, a, 0, 0, 0); }
 static uint16_t NE0(LiftRegion *r, uint16_t a) { return emit(r, LO_NE0, a, 0, 0, 0); }
-static __attribute__((unused)) uint16_t GEU(LiftRegion *r, uint16_t a, uint16_t b) { return B2(r, LO_GEU, a, b); }
+static uint16_t GEU(LiftRegion *r, uint16_t a, uint16_t b) { return B2(r, LO_GEU, a, b); }
 static uint16_t SEL(LiftRegion *r, uint16_t c, uint16_t a, uint16_t b) { return emit(r, LO_SEL, a, b, c, 0); }
 static uint16_t BIT(LiftRegion *r, uint16_t a, uint32_t n) { return ANDK(r, SHR(r, a, n), 1); }
 static uint16_t LD8(LiftRegion *r, uint16_t adr) { return emit(r, LO_LD8, adr, 0, 0, 0); }
@@ -348,9 +348,12 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
             break;
           case CPX: case CPY: case CMP: {
             uint16_t reg = opn == CPX ? CUR(LR_X) : opn == CPY ? CUR(LR_Y) : CUR(LR_A);
-            uint16_t res = ADDK(r, ADD(r, ANDK(r, reg, m), XORK(r, value, m)), 1);
-            CUR(LR_C) = BIT(r, res, byte ? 8 : 16);
-            setzn(r, res, byte);
+            /* (the reference's (reg & m) + (value ^ m) + 1, its carry out of the
+             * width, is reg >= value: value is within the width; its low bits
+             * are the difference's) */
+            uint16_t a = ANDK(r, reg, m);
+            CUR(LR_C) = GEU(r, a, value);
+            setzn(r, SUB(r, a, value), byte);
             break;
           }
           case ADC: case SBC: {
