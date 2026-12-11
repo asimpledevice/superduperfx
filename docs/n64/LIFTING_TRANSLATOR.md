@@ -146,6 +146,9 @@ direct: a counter is one value merging its start and its previous value plus
 a step at the loop head.
 
 7. **Loop passes (recomp time only).**
+   *Deferred (owner, 2026-12-11)* until longer play shows loops that
+   matter; see the loop census in [COVERAGE_RECOVERY.md](COVERAGE_RECOVERY.md).
+   Clear/copy recognition must handle strided fills (sprite-table clears).
    - *Register promotion.* Guest A, X, Y and RAM counters stay in VR4300
      registers for the whole loop and are written back on exit. The loop
      head only tests whether an interrupt is pending; a cold stub writes the
