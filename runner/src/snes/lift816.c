@@ -591,7 +591,7 @@ void lift816_dump(const LiftRegion *r, void (*out)(const char *line, void *ctx),
   char line[128];
   for (uint32_t i = 0; i < r->n; i++) {
     const LiftOp *o = &r->op[i];
-    snprintf(line, sizeof line, "%4u %-6s a=%u b=%u c=%u k=%x", i, nm[o->op], o->a, o->b, o->c, o->k);
+    snprintf(line, sizeof line, "%4u %-6s a=%u b=%u c=%u k=%x", i, nm[o->op], o->a, o->b, o->c, (unsigned)o->k);
     out(line, ctx);
   }
 }
