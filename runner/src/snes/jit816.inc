@@ -3451,7 +3451,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         /* SNESRECOMP_JIT_BLOCK_TIME 2: no event can fall in a block that was
          * entered, and this instruction cannot reach C (no bus access, or a
          * dense form at a fixed or indexed address): no test of its own. */
-        notest[i] = (SNESRECOMP_JIT_BLOCK_TIME >= 2 || !JIT_TIME) && !kJitBias && (!bus || (ldense[i] >= 0 && dkind[i] <= 3));
+        notest[i] = (SNESRECOMP_JIT_BLOCK_TIME >= 2 || !JIT_TIME) && !kJitBias && (!bus || lin[i] || (ldense[i] >= 0 && dkind[i] <= 3));   /* (lin: a lowered run's WRAM access; its code has all run, so no exit can name it) */
         if (notest[i]) { /* (nothing) */ }
         else {
         if (kJitBias && ldense[i] < 0) { jbr(1, JR, 16, lsoft); J_ORI(JT0, JZERO, i); }   /* bltzal: the block's soft stub, which comes back here or leaves */
