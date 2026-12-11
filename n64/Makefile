@@ -470,6 +470,16 @@ N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
 # R1). 0 is the reference.
 JITNZL ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_NZ_LEAN=$(JITNZL)
+# JITLIFT=1 (HLE draft): runs of register and immediate instructions lifted
+# to the IR and lowered as one piece, entries only at a run's start
+# (SNESRECOMP_JIT_LIFT, jit816_lift.inc; docs/n64/LIFTING_TRANSLATOR.md
+# stage 1b). 0 is the reference.
+JITLIFT ?= 0
+N64_CFLAGS += -DSNESRECOMP_JIT_LIFT=$(JITLIFT)
+ifeq ($(JITLIFT),1)
+N64_CFLAGS += -DLIFT816_SMALL
+RUNNER_SRCS += snes/lift816.c
+endif
 # JITCREG=1 (HLE draft): the carry in s4 inside blocks, compares by sltu
 # (SNESRECOMP_JIT_C_REG, jit816.inc; docs/n64/CPU_REGISTERS.md R2). 0 is the
 # reference.

@@ -58,7 +58,12 @@ typedef struct {
   uint16_t r[LR_COUNT];   /* the value of each register */
 } LiftSnap;
 
+/* (a build may lower them: the JIT lifts short runs, LIFT816_SMALL) */
+#ifdef LIFT816_SMALL
+enum { kLiftMaxOps = 1024, kLiftMaxSnaps = 48, kLiftMaxInsns = 40 };
+#else
 enum { kLiftMaxOps = 4096, kLiftMaxSnaps = 256, kLiftMaxInsns = 128 };
+#endif
 
 typedef uint8_t (*LiftFetch)(void *ctx, uint32_t adr24);   /* a code byte (no side effects) */
 
@@ -75,12 +80,22 @@ typedef struct {
   uint8_t pb;
   uint32_t pc;             /* the next instruction (16 bits) */
   bool overflow;
+  /* The value N and Z were last set from (0: set some other way, or not
+   * set), and its width: what the JIT's lazy N/Z register is made from. */
+  uint16_t nzv;
+  bool nzbyte;
 } LiftRegion;
+
+/* What the lifter may take as known at the region's entry (lift816_region_at). */
+enum { kLiftAssumeBinary = 1 };   /* D (decimal) is 0: no guard before ADC/SBC */
 
 /* Lift from pc24 for the given widths (native mode, E = 0). Returns the number
  * of instructions lifted (0: the first is not taken). maxinsns bounds it. */
 uint32_t lift816_region(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
                         LiftFetch fetch, void *ctx, uint32_t maxinsns);
+/* The same with assumptions (kLiftAssume*). */
+uint32_t lift816_region_at(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
+                           LiftFetch fetch, void *ctx, uint32_t maxinsns, uint32_t assume);
 
 /* Operand bytes after the opcode, for the given widths. */
 int lift816_oplen(uint8_t op, bool mf, bool xf);

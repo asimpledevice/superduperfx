@@ -65,6 +65,7 @@ static void wr16(LiftRegion *r, uint16_t lo, uint16_t hi, uint16_t v, bool rever
 static void setzn(LiftRegion *r, uint16_t v, bool byte) {
   CUR(LR_Z) = EQ0(r, ANDK(r, v, byte ? 0xff : 0xffff));
   CUR(LR_N) = BIT(r, v, byte ? 7 : 15);
+  r->nzv = v; r->nzbyte = byte;
 }
 /* S as the push/pull helpers leave it (native mode: 16 bits) */
 static void push8(LiftRegion *r, uint16_t v) {
@@ -91,7 +92,7 @@ static uint16_t getflags(LiftRegion *r) {
   return p;
 }
 static void setflags(LiftRegion *r, uint16_t p) {
-  CUR(LR_N) = BIT(r, p, 7); CUR(LR_V) = BIT(r, p, 6);
+  CUR(LR_N) = BIT(r, p, 7); CUR(LR_V) = BIT(r, p, 6); r->nzv = 0;
   CUR(LR_MF) = BIT(r, p, 5); CUR(LR_XF) = BIT(r, p, 4);
   CUR(LR_DF) = BIT(r, p, 3); CUR(LR_I) = BIT(r, p, 2);
   CUR(LR_Z) = BIT(r, p, 1); CUR(LR_C) = BIT(r, p, 0);
@@ -316,9 +317,9 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
             setzn(r, res, byte); CUR(LR_C) = c0; flags = false; goto rmw_done; }
           case INC: res = ADDK(r, value, 1); break;
           case DEC: res = SUB(r, value, K(r, 1)); break;
-          case TSB: CUR(LR_Z) = EQ0(r, AND(r, ANDK(r, CUR(LR_A), m), value));
+          case TSB: r->nzv = 0; CUR(LR_Z) = EQ0(r, AND(r, ANDK(r, CUR(LR_A), m), value));
             res = OR(r, value, ANDK(r, CUR(LR_A), m)); flags = false; break;
-          default: CUR(LR_Z) = EQ0(r, AND(r, ANDK(r, CUR(LR_A), m), value));
+          default: r->nzv = 0; CUR(LR_Z) = EQ0(r, AND(r, ANDK(r, CUR(LR_A), m), value));
             res = AND(r, value, XORK(r, ANDK(r, CUR(LR_A), m), 0xffffffffu)); flags = false; break;
         }
         res = ANDK(r, res, m);
@@ -340,6 +341,7 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
           case LDX: CUR(LR_X) = value; setzn(r, value, byte); break;
           case LDY: CUR(LR_Y) = value; setzn(r, value, byte); break;
           case BIT_:
+            r->nzv = 0;
             CUR(LR_Z) = EQ0(r, AND(r, ANDK(r, CUR(LR_A), m), value));
             CUR(LR_N) = BIT(r, value, byte ? 7 : 15);
             CUR(LR_V) = BIT(r, value, byte ? 6 : 14);
@@ -422,6 +424,7 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
       case 0xc2: case 0xe2: {   /* REP SEP: the widths stay constants */
         static const uint8_t bit[8] = { LR_C, LR_Z, LR_I, LR_DF, LR_XF, LR_MF, LR_V, LR_N };
         for (int i = 0; i < 8; i++) if (ob[0] & (1 << i)) CUR(bit[i]) = K(r, op == 0xe2);
+        if (ob[0] & 0x82) r->nzv = 0;
         if (op == 0xe2 && (ob[0] & 0x10)) { CUR(LR_X) = ANDK(r, CUR(LR_X), 0xff); CUR(LR_Y) = ANDK(r, CUR(LR_Y), 0xff); }
         break;
       }
@@ -468,6 +471,7 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
         break;
       }
       case 0x89: {   /* BIT # */
+        r->nzv = 0;
         if (mf) CUR(LR_Z) = EQ0(r, ANDK(r, ANDK(r, CUR(LR_A), 0xff), ob[0]));
         else { cyc = ADDK(r, cyc, 1); CUR(LR_Z) = EQ0(r, ANDK(r, CUR(LR_A), ob[0] | (uint32_t)ob[1] << 8)); }
         break;
@@ -503,11 +507,16 @@ not_taken:
 
 uint32_t lift816_region(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
                         LiftFetch fetch, void *ctx, uint32_t maxinsns) {
-  r->n = 0; r->nsnap = 0; r->ninsn = 0; r->overflow = false;
+  return lift816_region_at(r, pc24, mf, xf, fetch, ctx, maxinsns, 0);
+}
+uint32_t lift816_region_at(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
+                           LiftFetch fetch, void *ctx, uint32_t maxinsns, uint32_t assume) {
+  r->n = 0; r->nsnap = 0; r->ninsn = 0; r->overflow = false; r->nzv = 0; r->nzbyte = false;
   r->pc0 = pc24 & 0xffffff; r->pb = (uint8_t)(pc24 >> 16); r->pc = pc24 & 0xffff;
   emit(r, LO_NOP, 0, 0, 0, 0);   /* value 0: never a real value */
   for (int i = 0; i < LR_COUNT; i++) r->cur[i] = emit(r, LO_IN, 0, 0, 0, (uint32_t)i);
   r->cur[LR_MF] = K(r, mf); r->cur[LR_XF] = K(r, xf);
+  if (assume & kLiftAssumeBinary) r->cur[LR_DF] = K(r, 0);
   if (maxinsns > kLiftMaxInsns) maxinsns = kLiftMaxInsns;
   while (r->ninsn < maxinsns) {
     bool ends;

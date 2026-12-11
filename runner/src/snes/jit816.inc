@@ -2202,6 +2202,19 @@ static bool jit_flag_pure(JitOp o) {
     default: return false;
     }
 }
+/* SNESRECOMP_JIT_LIFT=1 (docs/n64/LIFTING_TRANSLATOR.md, stage 1b): a run
+ * of two or more register and immediate instructions that cannot leave the
+ * block is lifted to the IR and lowered as one piece (jit816_lift.inc); the
+ * instructions after the run's first are not entries. 0 is the reference. */
+#ifndef SNESRECOMP_JIT_LIFT
+#define SNESRECOMP_JIT_LIFT 0
+#endif
+#if SNESRECOMP_JIT_LIFT
+#if !SNESRECOMP_HLE_DRAFT || !SNESRECOMP_JIT_STEP_RUN || SNESRECOMP_JIT_BLOCK_TIME < 2 || SNESRECOMP_JIT_SOFT_REFRESH
+#error "SNESRECOMP_JIT_LIFT is for the HLE draft (no clock in blocks) with SNESRECOMP_JIT_STEP_RUN and SNESRECOMP_JIT_BLOCK_TIME 2"
+#endif
+#include "jit816_lift.inc"
+#endif
 static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool dl, bool place, bool dense_key) {
     const uint32_t w_block = s_jit_n;
     const uint32_t mx = (mf ? 2u : 0u) | (xf ? 1u : 0u);
@@ -2290,6 +2303,8 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
 
     uint8_t fdead[kJitMaxInsns];          /* SNESRECOMP_JIT_DEAD_FLAGS: each instruction's dead flag writes */
     memset(fdead, 0, sizeof fdead);
+    uint8_t flive[kJitMaxInsns];          /* the flags that may be read after each instruction (SNESRECOMP_JIT_LIFT) */
+    memset(flive, kJitFlagAll, sizeof flive);
     if (SNESRECOMP_JIT_DEAD_FLAGS && SNESRECOMP_JIT_BLOCK_TIME >= 2 && !kJitBias) {
         uint8_t before = kJitFlagAll;     /* live before the instruction after this one (all, past the end) */
         for (int i = n - 1; i >= 0; i--) {
@@ -2297,6 +2312,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             jit_flag_use(iop[i], &rd, &wr);
             const bool pure = jit_flag_pure(iop[i]);
             const uint8_t after = pure ? before : (uint8_t)kJitFlagAll;   /* (it can leave: everything is read) */
+            flive[i] = after;
             if (pure) {
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 9   /* (a deliberate error, never in a real build: every such write taken as dead) */
                 fdead[i] = wr;
@@ -2311,6 +2327,20 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             before = (uint8_t)(rd | (after & ~wr));
         }
     }
+    /* SNESRECOMP_JIT_LIFT: the runs to lower (lrun: a run's length at its
+     * first instruction; lin: in a run). Not across a branch target or the
+     * address the block was made for. */
+    uint8_t lrun[kJitMaxInsns];
+    bool lin[kJitMaxInsns];
+    memset(lrun, 0, sizeof lrun); memset(lin, 0, sizeof lin);
+#if SNESRECOMP_JIT_LIFT
+    for (int i = 0; i < n;) {
+        int j = i;
+        while (j < n && jit_flag_pure(iop[j]) && (j == i || (!rstart[j] && ipc[j] != (uint16_t)pc24))) j++;   /* (the address asked for stays an entry) */
+        if (j - i >= 2) { lrun[i] = (uint8_t)(j - i); for (int k = i; k < j; k++) lin[k] = true; }
+        i = j > i ? j : i + 1;
+    }
+#endif
     for (int i = 0; i < n; i++) {
         const uint32_t ia = bank | ipc[i];
         const uint8_t opc = pg[ipc[i] & 0x1FFFu];
@@ -2376,6 +2406,17 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
          * as it runs (a branch taken, a page crossed, a 16-bit index). */
         icost[i] = (uint16_t)(fixed + (uint32_t)(accesses - ilen[i]) * kJitAccessMax + 12u);
 
+#if SNESRECOMP_JIT_LIFT
+        if (lrun[i]) {   /* the run, lowered here; its other instructions emit nothing */
+            const int k = lrun[i];
+            if (!jit_lift_run(ia, k, pg, mf, xf, flive[i + k - 1])) {
+                for (int q = i; q < i + k; q++) lin[q] = false;
+                lrun[i] = 0;
+                g_jit816_lift[2]++;
+            }
+        }
+        if (lin[i]) goto lift_step_end;
+#endif
         if (o.op == JO_BR || o.op == JO_BRA) {
             /* The flag, taken when it equals bit 5 of the opcode. */
             const uint16_t target = (uint16_t)(ipc[i] + 2 + (int8_t)b1);
@@ -3277,6 +3318,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             }
         }
         /* The step's end: clock, SPC pending time, count, event. */
+#if SNESRECOMP_JIT_LIFT
+    lift_step_end:;
+#endif
         const uint32_t w_step = s_jit_n;
         g_jit816_words[0] += w_step - w_start;
         if (SNESRECOMP_HLE_DRAFT) { }
@@ -3410,7 +3454,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     /* Made in the dense context and no dense form in it: good for both (kJitBothCtx). */
     s_jit_made.both = dense_key;
     for (int i = 0; i < n; i++) if (ldense[i] >= 0) s_jit_made.both = false;
-    for (int i = 0; i < n; i++) { s_jit_made.pc[i] = ipc[i]; s_jit_made.at[i] = at[i]; s_jit_made.pend[i] = (uint8_t)(jpend[i] >> kJitPendShift); }
+    for (int i = 0; i < n; i++) { s_jit_made.pc[i] = ipc[i]; s_jit_made.at[i] = (lin[i] && !lrun[i]) ? 0u : at[i]; s_jit_made.pend[i] = (uint8_t)(jpend[i] >> kJitPendShift); }   /* (at 0: no entry, inside a lowered run) */
     {   /* each instruction's bound: the dearest the run of untested instructions from it on can be (0: it tests itself) */
         uint32_t run[kJitMaxInsns + 1];
         run[n] = 0;
@@ -3428,6 +3472,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     }
 #else
     for (int i = 0; i < n; i++)
+        if (!lin[i] || lrun[i])
         jit_add(0x80000000u | (dense_key ? 1u << 27 : 0u) | (dl ? 1u << 26 : 0u) | mx << 24 | bank | ipc[i], at[i], pg, arith | jpend[i]);
 #endif
     g_jit816_stats[0]++;
@@ -3491,9 +3536,11 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         s_jit_code[start + 1] = s_jit_made.base | (s_jit_made.both ? (uint32_t)kJitBothCtx : 0u);
         jit_set_table(start, len, (uint32_t)n);
         for (int i = 0; i < n; i++)
+            if (s_jit_made.at[i])
             jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i] | (uint32_t)s_jit_made.pend[i] << kJitPendShift);
         if (s_jit_made.both) {
             for (int i = 0; i < n; i++)
+                if (s_jit_made.at[i])
                 jit_add((s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i] | (uint32_t)s_jit_made.pend[i] << kJitPendShift);
             g_jit816_bothctx++;
         }
