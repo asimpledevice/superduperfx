@@ -173,6 +173,52 @@ a step at the loop head.
      shows a gain. Hot/cold splitting and profile-ordered layout are the
      main icache levers.
 
+## Whole-program passes (recomp time)
+
+Owner direction, 2026-12-11: these are standard compiler practice and are
+adopted as design, not gated on measurement. Each has its own build-time
+off switch (on by default once built, like a compiler's optimization flags)
+so any one can be disabled to troubleshoot; off restores the plain
+translation. Each switch is validated like a combining rule: equal results
+on and off, and a planted error that is shown to fail. Start with 1 to 3;
+they compound (known widths and banks enable memory classes, which make
+flag liveness pay).
+
+They apply to Tier 1 code (code the coverage runs executed; see
+[COVERAGE_RECOVERY.md](COVERAGE_RECOVERY.md)), which the recomper can
+analyze as a whole program with execution profiles. Every fact is a guarded
+hint: a block checks what it assumed at entry and falls back to the JIT.
+
+| # | Pass | Off switch | What it does |
+|---|---|---|---|
+| 1 | Width and bank facts | `OPT_STATE_FACTS` | Propagate M, X, E, D (decimal), DB and the direct page register through the call graph from what callers pass and what the runs observed. Fixed widths remove width checks and two-width code; a known DB or D turns absolute and direct-page operands into fixed addresses. Entry guard on the facts used. |
+| 2 | Memory classes | `OPT_MEM_CLASS` | With fixed addresses, classify each access as WRAM, ROM, I/O or SRAM. WRAM becomes plain loads and stores on its RDRAM copy (no bus call). ROM is immutable, so a ROM read at a constant address folds to its value at recomp time (constant-index table lookups become constants). I/O keeps its exact order and side effects. |
+| 3 | Interprocedural flag liveness | `OPT_IPA_FLAGS` | Dead code elimination stops at calls and returns today. With every caller known, flags (N, Z, C, V) a routine leaves are computed only if some caller reads them; the same for A's high byte (B) and other outputs. Unknown callers (JIT code, interrupt entries) count as readers unless the JIT honors the same summary. |
+| 4 | Native call and return | `OPT_NATIVE_CALL` | JSR/JSL and RTS/RTL become `jal`/`jr`. The 65816 return address is still written to its stack (exactness); the return checks the stack still holds the expected address and falls back if not (routines that consume their return address, such as inline-table dispatchers). |
+| 5 | Jump-table resolution | `OPT_DISPATCH` | Indirect jumps whose targets are all Tier 1 become a native table or compare chain, hottest targets first, with a fallback for any other target. Covers inline-table dispatchers and bytecode interpreters' handler tables. |
+| 6 | Inlining small leaves | `OPT_INLINE` | Short routines without calls are copied into callers; the call, return and stack traffic go, and passes 1 to 3 see across the join. The original entry stays for other callers. |
+| 7 | Global redundancy | `OPT_GVN` | Value numbering across a routine: repeated loads with no store between, recomputed values. Decimal-mode checks vanish where D is known clear; 8-bit operations skip merging B where B is dead. |
+| 8 | Profile layout | `OPT_LAYOUT` | Hot/cold splitting and placement ordered by calls and execution counts, so a frame's hot code covers few icache lines. |
+| 9 | Loop passes | (pass 7 above) | Deferred. |
+
+### One system with the JIT
+
+The recomper and the JIT are designed together, not in isolation
+(owner direction, 2026-12-11):
+
+- **Shared facts.** The recomper emits its summaries (per-routine width,
+  bank and direct-page facts, flag outputs read by callers, entry map,
+  jump-table targets, Tier 2 likely entries) as a table in the build. The
+  JIT reads it, so code it translates later starts from the same facts and
+  honors the same summaries when it calls into or is called from Tier 1.
+- **Shared conventions.** Guest registers and flags have the same homes at
+  every sync point on both sides; a handoff in either direction is a jump.
+- **Guards fall back to the JIT,** and the JIT can hand a block it has
+  translated back to precompiled code at any Tier 1 entry.
+- **Summaries are contracts.** If a summary says callers never read a
+  routine's carry, the JIT must not either, or it must call a variant that
+  produces it. Violations are caught by the planted-error checks.
+
 ## Regions, entries and sync points
 
 The passes only pay where sync points are rare. Today every instruction is
@@ -347,6 +393,9 @@ show no value).
 2. Liveness and dead code elimination; compare-and-branch fusion.
 3. Regions across branches and loops; cold exit stubs.
 4. Combining rules, one at a time, each with its planted error.
+4a. Whole-program passes 1 to 3 (state facts, memory classes, flag
+   liveness), then 4 to 8, each behind its off switch, with the shared
+   facts table the JIT reads.
 5. Tiering policy (when to retranslate) tuned per game, measured whole.
 
 Each stage is a build flag (off is tier one only), checked and timed on
