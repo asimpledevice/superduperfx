@@ -191,17 +191,23 @@ int main(int argc, char **argv) {
             for (int b = 1; b < len; b++) code[(pc + (uint32_t)b) & 0x1fff] = (uint8_t)(rnd() % 4 == 0 ? (rnd() & 1 ? 0 : 0xff) : rnd());
             pc += (uint32_t)len;
         }
-        const uint8_t live = dr ? dr->live : (uint8_t)(rnd() % 4 == 0 ? kJitFlagAll : rnd() & 7);
+        uint8_t live = dr ? dr->live : (uint8_t)(rnd() % 4 == 0 ? kJitFlagAll : rnd() & 7);
         s_jit_cache = dr || SNESRECOMP_JIT_C_REG || SNESRECOMP_JIT_NZ_REG ? true : (rnd() & 1);   /* (a logged run: as the draft builds it) */
         s_jit_dead = (uint8_t)(rnd() & 7);   /* (the run's first instruction's: the lowering must not depend on it) */
         s_jit_n = 0; s_jit_full = false;
         int bsel = dr ? dr->bsel : (int)(rnd() % 6) - 2, breg = -1, bxor = 0;   /* (-2, -1: no branch) */
         if (bsel < 0) bsel = -1;
-        if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, bsel, &breg, &bxor)) {
+        /* the flags read only where the branch leaves (a test at random: none
+         * without a branch, as the translator), written there by the pending
+         * words; with a loop, kept clear of t0-t5 (the lap test's) */
+        uint8_t xlive = bsel >= 0 && !dr ? (uint8_t)(rnd() & 7 & ~live) : 0;
+        const bool safe = rnd() & 1;
+        if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, bsel, &breg, &bxor, xlive, safe)) {
             if (bsel < 0) { refused++; continue; }
             bsel = -1;   /* (the branch's flag is not the run's: as the translator, the run alone) */
+            live |= xlive; xlive = 0;   /* (and everything written in the run) */
             s_jit_n = 0;
-            if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, -1, NULL, NULL)) { refused++; continue; }
+            if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, -1, NULL, NULL, 0, false)) { refused++; continue; }
         }
         if (bsel >= 0) fused++;
         if (dr && t % 20 == 0 && getenv("SHOW")) {   /* (as an N64_LIFT_DUMP log: for liftdis) */
@@ -233,7 +239,16 @@ int main(int argc, char **argv) {
         fpr[FV] = c.v;
         uint32_t g0[32], f0[32];
         memcpy(g0, gpr, sizeof g0); memcpy(f0, fpr, sizeof f0);
-        if (run_words(0, s_jit_n)) { fails++; continue; }
+        const uint32_t nrun = s_jit_n;
+        if (run_words(0, nrun)) { fails++; continue; }
+        uint32_t g1[32];
+        memcpy(g1, gpr, sizeof g1);
+        const uint32_t cc1 = (SNESRECOMP_JIT_C_REG && s_jit_cache) ? gpr[JCC] : fpr[FC];
+        const uint32_t nz1 = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? gpr[JCNZ] : fpr[FNZ], v1 = fpr[FV];
+        if (safe) for (int i = JT0; i <= JT5; i++) gpr[i] = 0x5afe0000u + (uint32_t)i;   /* (the lap test's) */
+        jit_lift_pending();
+        words += s_jit_n - nrun;
+        if (run_words(nrun, s_jit_n)) { fails++; continue; }
 
         LiftCpu e = c;
         lift816_eval(&s_jl_r, &e, no_read, no_write, NULL);
@@ -242,12 +257,17 @@ int main(int argc, char **argv) {
         const uint32_t cc = (SNESRECOMP_JIT_C_REG && s_jit_cache) ? gpr[JCC] : fpr[FC];
         const uint32_t nz2 = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? gpr[JCNZ] : fpr[FNZ];
         bool bad = a != e.a || x != e.x || y != e.y;
-        if ((live & kJitFlagC) && cc != e.c) bad = true;
-        if ((live & kJitFlagV) && fpr[FV] != e.v) bad = true;
-        if ((live & kJitFlagNZ) && (((nz2 >> 15) != 0) != e.n || ((nz2 & 0xffff) == 0) != e.z)) bad = true;
+        /* where the branch stays: after the run; where it leaves: after the pending words too */
+        if ((live & kJitFlagC) && cc1 != e.c) bad = true;
+        if ((live & kJitFlagV) && v1 != e.v) bad = true;
+        if ((live & kJitFlagNZ) && (((nz1 >> 15) != 0) != e.n || ((nz1 & 0xffff) == 0) != e.z)) bad = true;
+        const uint8_t all = (uint8_t)(live | xlive);
+        if ((all & kJitFlagC) && cc != e.c) bad = true;
+        if ((all & kJitFlagV) && fpr[FV] != e.v) bad = true;
+        if ((all & kJitFlagNZ) && (((nz2 >> 15) != 0) != e.n || ((nz2 & 0xffff) == 0) != e.z)) bad = true;
         if (bsel >= 0) {   /* the branch's register: nonzero when the flag is set, turned round with bxor */
             const bool flag = bsel == 0 ? e.n : bsel == 1 ? e.v : bsel == 2 ? e.c : e.z;
-            if (((gpr[breg] != 0) ^ (bxor != 0)) != flag) { bad = true; printf("  branch sel %d reg %d (%08x) xor %d, flag %d\n", bsel, breg, gpr[breg], bxor, flag); }
+            if (((g1[breg] != 0) ^ (bxor != 0)) != flag) { bad = true; printf("  branch sel %d reg %d (%08x) xor %d, flag %d\n", bsel, breg, g1[breg], bxor, flag); }
             if (breg == JAT || breg == JT5) { bad = true; printf("  branch register %d\n", breg); }
         }
         /* registers the lowering may use: the pool, at, t5, and the homes */
@@ -257,13 +277,14 @@ int main(int argc, char **argv) {
             if (s_jit_cache && (i == JCA || i == JCX || i == JCY)) may = true;
             if (SNESRECOMP_JIT_C_REG && s_jit_cache && i == JCC) may = true;
             if (SNESRECOMP_JIT_NZ_REG && s_jit_cache && i == JCNZ) may = true;
+            if (safe && i >= JT0 && i <= JT5) may = true;
             if (!may && gpr[i] != g0[i]) { bad = true; printf("  gpr %d touched\n", i); }
             const bool fmay = i == FA || i == FX || i == FY || i == FC || i == FV || i == FNZ;
             if (!fmay && fpr[i] != f0[i]) { bad = true; printf("  fpr %d touched\n", i); }
         }
         if (bad) {
             if (++fails <= 5) {
-                printf("FAIL test %ld mf %d xf %d live %d cache %d:", t, mf, xf, live, s_jit_cache);
+                printf("FAIL test %ld mf %d xf %d live %d xlive %d safe %d cache %d:", t, mf, xf, live, xlive, safe, s_jit_cache);
                 for (uint32_t p = 0x8000; p < pc; p++) printf(" %02x", code[p & 0x1fff]);
                 printf("\n  in  A %04x X %04x Y %04x C %d V %d nz %05x\n", c.a, c.x, c.y, c.c, c.v, nz);
                 printf("  ref A %04x X %04x Y %04x C %d V %d N %d Z %d\n", e.a, e.x, e.y, e.c, e.v, e.n, e.z);

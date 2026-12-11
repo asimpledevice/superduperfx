@@ -474,7 +474,9 @@ N64_CFLAGS += -DSNESRECOMP_JIT_NZ_LEAN=$(JITNZL)
 # to the IR and lowered as one piece, entries only at a run's start
 # (SNESRECOMP_JIT_LIFT, jit816_lift.inc; docs/n64/LIFTING_TRANSLATOR.md
 # stage 1b). JITLIFT=2: and compare-and-branch fusion, flag liveness
-# through the block's branches (stage 2). 0 is the reference.
+# through the block's branches (stage 2). JITLIFT=3: and flags read only
+# where a fused branch leaves the block written on that way out (stage 3).
+# 0 is the reference.
 JITLIFT ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_LIFT=$(JITLIFT)
 ifneq ($(JITLIFT),0)

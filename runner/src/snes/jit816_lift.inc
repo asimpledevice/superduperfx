@@ -96,14 +96,62 @@ static int jl_get(uint16_t v, int *tmp) {
     return s_jl.reg[v];
 }
 
+/* A flag to write home: from a register (masked to 1 bit, or to N/Z's
+ * width, if mask) or a constant. jl_put emits the write; scratch: at, t5. */
+typedef struct { uint8_t kind; int8_t reg; bool isk; uint32_t k; bool mask, byte; } JlPend;
+static JlPend s_jl_pend[3];
+static int s_jl_npend;
+enum { kJlKindC = 3, kJlKindV = 4, kJlKindNZ = 5 };   /* (as kOutC, kOutV, kOutNZ) */
+static void jl_put(const JlPend *p) {
+    if (p->kind == kJlKindNZ) {   /* the lazy register as jit_set_nz makes it: (v & 0xff) << 8, or v & 0xffff */
+        const uint32_t m = p->byte ? 0xffu : 0xffffu;
+        const int dst = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? JCNZ : JT5;
+        if (p->isk) jli(dst, p->byte ? (p->k & m) << 8 : p->k & m);
+        else {
+            int rv = p->reg;
+            if (p->mask) { J_ANDI(dst, rv, (int)m); rv = dst; }
+            if (p->byte) J_SLL(dst, rv, 8); else if (rv != dst) J_MOVE(dst, rv);
+        }
+        if (dst == JT5) J_MTC1(JT5, FNZ);
+        return;
+    }
+    const int fs = p->kind == kJlKindC ? FC : FV;
+    const int home = s_jit_cache ? jit_creg(fs) : -1;
+    int rv;
+    if (p->isk) {
+        if (home >= 0) { J_ORI(home, JZERO, (int)(p->k & 1u)); return; }
+        rv = JZERO;
+        if (p->k & 1u) { J_ORI(JAT, JZERO, 1); rv = JAT; }
+    } else {
+        rv = p->reg;
+        if (p->mask) { J_ANDI(JAT, rv, 1); rv = JAT; }
+    }
+    if (home >= 0) J_MOVE(home, rv); else J_MTC1_RAW(rv, fs);
+}
+/* The flags kept for the way out of the last lowered run, written (before
+ * the branch's exit, after any loop test). */
+static void jit_lift_pending(void) {
+    for (int i = 0; i < s_jl_npend; i++) jl_put(&s_jl_pend[i]);
+    s_jl_npend = 0;
+}
+static int jl_alloc_safe(void) {   /* (a register the loop's lap test does not use: not t0-t5) */
+    for (int i = 0; i < kJlPool; i++) {
+        const int r = k_jl_pool[i];
+        if (r >= JT0 && r <= JT5) continue;
+        if (!s_jl.busy[r]) { s_jl.busy[r] = true; return r; }
+    }
+    return -1;
+}
+
 /* bsel >= 0: the run is followed by a conditional branch on that flag
  * (the opcode's top two bits: N, V, C, Z), which reads it from *breg
  * (nonzero: set) with its sense turned round when *bxor is 1. The flag must
  * be one the run computes (false otherwise: the caller lowers the run
  * without the branch). */
 static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bool xf, uint8_t live,
-                         int bsel, int *breg, int *bxor) {
+                         int bsel, int *breg, int *bxor, uint8_t xlive, bool safe_pend) {
     LiftRegion *r = &s_jl_r;
+    s_jl_npend = 0;
     if ((int)lift816_region_at(r, pc24, mf, xf, jl_fetch, (void *)pg, (uint32_t)nins, kLiftAssumeBinary) != nins ||
         r->overflow || r->op[r->n - 1].op != LO_END)
         return false;
@@ -122,6 +170,15 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
     out[kOutNZ] = (live & kJitFlagNZ) && (!jl_in(r, f->r[LR_N], LR_N) || !jl_in(r, f->r[LR_Z], LR_Z));
     outv[kOutNZ] = r->nzv;
     if (out[kOutNZ] && !r->nzv) return false;   /* (N/Z not from one value: not in a pure run) */
+    /* Flags read only where the block is left (xlive): kept for the way out. */
+    bool pend[kOuts] = { false };
+    pend[kOutC] = !out[kOutC] && (xlive & kJitFlagC) && !jl_in(r, f->r[LR_C], LR_C);
+    pend[kOutV] = !out[kOutV] && (xlive & kJitFlagV) && !jl_in(r, f->r[LR_V], LR_V);
+    pend[kOutNZ] = !out[kOutNZ] && (xlive & kJitFlagNZ) && (!jl_in(r, f->r[LR_N], LR_N) || !jl_in(r, f->r[LR_Z], LR_Z));
+    if (pend[kOutNZ] && !r->nzv) return false;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 34   /* (a deliberate error, never in a real build: a carry kept for the way out not written there) */
+    pend[kOutC] = false;
+#endif
     static const uint8_t k_bflag[4] = { LR_N, LR_V, LR_C, LR_Z };
     if (bsel >= 0 && jl_in(r, f->r[k_bflag[bsel]], k_bflag[bsel])) return false;   /* (a flag from before the run) */
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 31   /* (a deliberate error, never in a real build: the carry a run leaves not written back) */
@@ -258,7 +315,7 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
     /* What is needed: the outputs and what they are made from; each value's
      * last reader. */
     for (int i = 0; i < kOuts; i++)
-        if (out[i]) { const uint16_t v = jl_res(outv[i]); s_jl.need[v] = true; s_jl.last[v] = kLiftMaxOps; }
+        if (out[i] || pend[i]) { const uint16_t v = jl_res(outv[i]); s_jl.need[v] = true; s_jl.last[v] = kLiftMaxOps; }
     for (int32_t v = (int32_t)nops - 1; v > 0; v--) {
         if (!s_jl.need[v] || s_jl.isk[v] || s_jl.alias[v] != (uint16_t)v) continue;
         const JlOp *q = &s_jl.o[v];
@@ -390,39 +447,35 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
             }
         }
     }
-    if (out[kOutNZ]) {   /* the lazy register as jit_set_nz makes it: (v & 0xff) << 8, or v & 0xffff; no mask where v has no other bits */
-        const uint16_t v = jl_res(outv[kOutNZ]);
-        const uint32_t m = r->nzbyte ? 0xffu : 0xffffu;
-        const int dst = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? JCNZ : JT5;
-        if (s_jl.isk[v]) jli(dst, r->nzbyte ? (s_jl.kv[v] & m) << 8 : s_jl.kv[v] & m);
-        else {
-            int rv = s_jl.reg[v];
-            if (s_jl.hi[v] & ~m) {   /* (the masked value, if the run keeps it to the end anyway: the branch's) */
-                const uint16_t e = jl_find(LO_AND, v, 0, 0, m, 1);
-                if (e && s_jl.alias[e] == e && s_jl.need[e] && s_jl.last[e] == kLiftMaxOps && s_jl.reg[e] >= 0) rv = s_jl.reg[e];
-                else { J_ANDI(dst, rv, (int)m); rv = dst; }
-            }
-            if (r->nzbyte) J_SLL(dst, rv, 8); else if (rv != dst) J_MOVE(dst, rv);
-        }
-        if (dst == JT5) J_MTC1(JT5, FNZ);
-    }
-    for (int i = kOutC; i <= kOutV; i++) {
-        if (!out[i]) continue;
+    /* The flags: written now if read on a way that stays in the block, or
+     * kept for the ways out (s_jl_pend, written by jit_lift_pending before
+     * the branch leaves), in registers the loop's lap test leaves alone when
+     * the branch goes back. */
+    s_jl_npend = 0;
+    for (int i = kOutC; i <= kOutNZ; i++) {
+        if (!out[i] && !pend[i]) continue;
         const uint16_t v = jl_res(outv[i]);
-        const int fs = i == kOutC ? FC : FV;
-        const int home = s_jit_cache ? jit_creg(fs) : -1;
-        int t = -1, rv;
-        if (s_jl.isk[v]) {
-            if (home >= 0) { J_ORI(home, JZERO, (int)(s_jl.kv[v] & 1u)); continue; }
-            rv = (s_jl.kv[v] & 1u) ? jl_get(v, &t) : JZERO;
-            if (rv < 0) JL_FAIL();
-            if (rv != JZERO && s_jl.kv[v] != 1u) J_ANDI(rv, rv, 1);
-        } else {
-            rv = s_jl.reg[v];
-            if (s_jl.hi[v] > 1) { if ((t = jl_alloc()) < 0) JL_FAIL(); J_ANDI(t, rv, 1); rv = t; }
+        JlPend p = { (uint8_t)i, -1, s_jl.isk[v], s_jl.kv[v], false, r->nzbyte };
+        if (!p.isk) {
+            p.reg = (int8_t)s_jl.reg[v];
+            p.mask = i == kOutNZ ? (s_jl.hi[v] & ~(r->nzbyte ? 0xffu : 0xffffu)) != 0 : s_jl.hi[v] > 1;
+            if (i == kOutNZ && p.mask) {   /* (the masked value, if the run keeps it to the end anyway: the branch's) */
+                const uint16_t e = jl_find(LO_AND, v, 0, 0, r->nzbyte ? 0xffu : 0xffffu, 1);
+                if (e && s_jl.alias[e] == e && s_jl.need[e] && s_jl.last[e] == kLiftMaxOps && s_jl.reg[e] >= 0) { p.reg = (int8_t)s_jl.reg[e]; p.mask = false; }
+            }
         }
-        if (home >= 0) J_MOVE(home, rv); else J_MTC1_RAW(rv, fs);
-        jl_free(t);
+        if (out[i]) { jl_put(&p); continue; }
+        bool move = !p.isk && safe_pend && p.reg >= JT0 && p.reg <= JT5;
+        if (!p.isk && s_jit_cache) {   /* (a register a write-back below replaces) */
+            for (int j = 0; j < 3; j++) if (out[j] && p.reg == jit_creg(fsr[j]) && src[j] != jit_creg(fsr[j])) move = true;
+            if (out[kOutC] && p.reg == jit_creg(FC)) move = true;
+        }
+        if (move) {
+            const int t = jl_alloc_safe();
+            if (t < 0) JL_FAIL();
+            J_MOVE(t, p.reg); p.reg = (int8_t)t;
+        }
+        s_jl_pend[s_jl_npend++] = p;
     }
     for (int i = 0; i < 3; i++) {
         if (!out[i]) continue;

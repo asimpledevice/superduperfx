@@ -401,6 +401,47 @@ show no value).
 Each stage is a build flag (off is tier one only), checked and timed on
 its own, in the order above.
 
+## Progress (2026-12-11)
+
+Build flag `JITLIFT` (HLE draft only; 0 is the reference):
+
+| Level | What it adds |
+|---|---|
+| 1 | runs of two or more register/immediate instructions lifted and lowered as one piece; only a run's first instruction stays an entry |
+| 2 | a run of one or more with the conditional branch after it (the branch tests the run's value); flag liveness through the block's branches |
+| 2 + rules | constant folding, ADDI/ANDI chains, OR of two masks of one value, `sltiu` compares, value numbering, A/X/Y computed straight into their homes |
+| 3 | flags read only where a fused branch leaves the block (out of it, or a loop's laps) written on that way out, not on every pass |
+
+Checks, each with a planted error shown to fail (plants 31 to 34):
+
+- Host: `tools/n64/lift/lower_test` runs the lowered MIPS words in a small
+  interpreter against the IR evaluator, 100,000 to 200,000 random runs per
+  register configuration, and every run SMW logged (`--dump`) from 20
+  random states. 0 failures; each plant fails thousands.
+- ares: per-frame WRAM/ARAM/DSP/picture hashes and step counts equal to
+  the reference for SMW, JM2 and Pitfall (with and without the carry and
+  N/Z registers); the JIT torture ROM passes for several seeds and fails
+  with each plant.
+
+Timing (whole run, µs per sampled window, ares):
+
+| Game | off | 1 | 2 |
+|---|---|---|---|
+| SMW | 26,447 | +2.8% | +3.6% |
+| JM2 | 13,298 | 0% | +0.6% |
+| Pitfall | 16,099 | −0.6% | −0.8% |
+
+SMW is slower, reproducibly, so the default stays 0 (a regression in one
+game is not offset by another's gain). What the SMW logs show:
+
+- Most runs end at a branch out of the block, so every flag was written
+  back on every pass; level 3 moves those writes onto the way out.
+- The SMW block total grew 4.7% at level 1: blocks requested at an
+  instruction inside a lowered run (no longer an entry) are translated
+  again from there. The counter `[jit816-mid]` (with `N64_LIFT_DUMP`)
+  measures it; the proposed fix is to split the containing block at that
+  instruction when it is asked for.
+
 ## Instruction scope
 
 The 65816 has 256 opcodes, all defined (no illegal opcodes), from 92

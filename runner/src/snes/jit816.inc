@@ -2209,7 +2209,9 @@ static bool jit_flag_pure(JitOp o) {
  * of one or more followed by a conditional branch is lowered with it (the
  * branch tests the value the run computed), with the flags written back
  * only if read after the branch (liveness through the block's forward
- * branches). 0 is the reference. */
+ * branches). 3 (stage 3): flags read only where a lowered branch leaves
+ * the block (out of it, or a loop's laps) are written on that way out.
+ * 0 is the reference. */
 #ifndef SNESRECOMP_JIT_LIFT
 #define SNESRECOMP_JIT_LIFT 0
 #endif
@@ -2231,6 +2233,11 @@ static int jit_branch_flag_lift(int sel, int *want) {
     s_jl_breg = -1;
     return r;
 }
+#if SNESRECOMP_JIT_LIFT
+#define JIT_LIFT_PENDING() jit_lift_pending()
+#else
+#define JIT_LIFT_PENDING() ((void)0)
+#endif
 #define JIT_BRANCH_FLAG(sel_, want_) (SNESRECOMP_JIT_LIFT ? jit_branch_flag_lift(sel_, want_) : jit_branch_flag(sel_, want_))
 static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool dl, bool place, bool dense_key) {
     const uint32_t w_block = s_jit_n;
@@ -2348,6 +2355,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     bool lin[kJitMaxInsns];
     int lbr[kJitMaxInsns];                /* the conditional branch a run is lowered with (-1: none) */
     uint8_t blive[kJitMaxInsns];          /* the flags that may be read after each instruction, over the block's branches */
+    uint8_t bstay[kJitMaxInsns];          /* a conditional branch's: those read where it stays in the block (the rest only where it leaves) */
     memset(lrun, 0, sizeof lrun); memset(lin, 0, sizeof lin);
     for (int i = 0; i < n; i++) lbr[i] = -1;
 #if SNESRECOMP_JIT_LIFT
@@ -2357,16 +2365,23 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
          * pass takes it), and on a branch out of the block or back (a loop
          * leaves after its laps). */
         uint8_t livein[kJitMaxInsns + 1];
-        livein[n] = kJitFlagAll;
+        memset(livein, kJitFlagAll, sizeof livein);
+        /* (twice: a loop's head is known on the second pass; from all live
+         * downwards, so what is found is never less than the truth) */
+        for (int pass = 0; pass < (SNESRECOMP_JIT_LIFT >= 3 ? 2 : 1); pass++)
         for (int i = n - 1; i >= 0; i--) {
             uint8_t rd, wr, after;
+            bstay[i] = kJitFlagAll;
             if (iop[i].op == JO_BR) {
                 static const uint8_t k_sel[4] = { kJitFlagNZ, kJitFlagV, kJitFlagC, kJitFlagNZ };
                 const uint8_t opc = pg[ipc[i] & 0x1FFFu];
                 const uint16_t target = (uint16_t)(ipc[i] + 2 + (int8_t)pg[(ipc[i] + 1) & 0x1FFFu]);
                 int tl = -1;
-                for (int j = i + 1; j < n; j++) if (ipc[j] == target) tl = j;
-                after = (uint8_t)(livein[i + 1] | (tl > i ? livein[tl] : kJitFlagAll));
+                for (int j = 0; j < n; j++) if (ipc[j] == target) tl = j;
+                /* in: the next instruction (past the end: the block is left), the
+                 * target inside; a branch out or back (a loop's laps) can leave */
+                bstay[i] = (uint8_t)(livein[i + 1] | (tl >= 0 ? livein[tl] : 0));
+                after = (uint8_t)(bstay[i] | ((tl < 0 || tl <= i) ? kJitFlagAll : 0));
                 rd = k_sel[opc >> 6]; wr = 0;
             } else if (jit_flag_pure(iop[i])) {
                 jit_flag_use(iop[i], &rd, &wr);
@@ -2466,13 +2481,17 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             bool ok = false;
             if (b >= 0) {   /* with its branch: the flags read after the branch go home, the branch's comes in a register */
                 const int sel = pg[ipc[b] & 0x1FFFu] >> 6;
-                ok = jit_lift_run(ia, k, pg, mf, xf, blive[b], sel, &s_jl_breg, &s_jl_bxor);
+                const uint16_t target = (uint16_t)(ipc[b] + 2 + (int8_t)pg[(ipc[b] + 1) & 0x1FFFu]);
+                int tl = -1;
+                for (int j = 0; j < n; j++) if (ipc[j] == target) tl = j;
+                const uint8_t stay = SNESRECOMP_JIT_LIFT >= 3 ? bstay[b] : blive[b];   /* (3: the rest written where the branch leaves) */
+                ok = jit_lift_run(ia, k, pg, mf, xf, stay, sel, &s_jl_breg, &s_jl_bxor, (uint8_t)(blive[b] & ~stay), tl >= 0 && tl <= b);
                 if (!ok) {   /* (the branch's flag is not the run's: the run alone, the flag home too) */
                     static const uint8_t k_sel[4] = { kJitFlagNZ, kJitFlagV, kJitFlagC, kJitFlagNZ };
                     s_jl_breg = -1;
-                    ok = k >= 2 && jit_lift_run(ia, k, pg, mf, xf, (uint8_t)(blive[b] | k_sel[sel]), -1, NULL, NULL);
+                    ok = k >= 2 && jit_lift_run(ia, k, pg, mf, xf, (uint8_t)(blive[b] | k_sel[sel]), -1, NULL, NULL, 0, false);
                 }
-            } else ok = jit_lift_run(ia, k, pg, mf, xf, blive[i + k - 1], -1, NULL, NULL);
+            } else ok = jit_lift_run(ia, k, pg, mf, xf, blive[i + k - 1], -1, NULL, NULL, 0, false);
             if (!ok) {
                 for (int q = i; q < i + k; q++) lin[q] = false;
                 if (b >= 0) lin[b] = false;
@@ -2506,6 +2525,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 } else {        /* out of the block: over the exit when not taken */
                     if (o.op == JO_BR) { jbr(want ? 4 : 5, tr, JZERO, label[i + 1]); J_ADDIU(JS1, JS1, JSTEP_ADD); }
                     else J_ADDIU(JS1, JS1, JSTEP_ADD);
+                    JIT_LIFT_PENDING();   /* (flags read only where the block is left) */
                     J_ORI(JT5, JZERO, target);
                     jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, i);
                 }
@@ -2574,6 +2594,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 jbr(5, JT4, JZERO, label[tl]); J_NOP();
             }
             /* out of the block, to the target */
+            if (o.op == JO_BR) JIT_LIFT_PENDING();
             J_ORI(JT5, JZERO, target);
             jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, i);
             jbind(lexit[i]);
