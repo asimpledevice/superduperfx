@@ -5,7 +5,7 @@
 #               interpreter against the evaluator, in its configurations:
 #               lower_test (homes in registers or FPU slots), lower_test_c
 #               (the carry in s4), lower_test_nz (N/Z in a3), and
-#               lower_test_p31 (the planted error, which must fail)
+#               lower_test_p31, _p32 (planted errors, which must fail)
 #   build.sh [OUTDIR]   (default: this directory)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -18,3 +18,4 @@ gcc $F -o "$OUT/lower_test" $L
 gcc $F -DSNESRECOMP_JIT_C_REG=1 -o "$OUT/lower_test_c" $L
 gcc $F -DSNESRECOMP_JIT_NZ_REG=1 -o "$OUT/lower_test_nz" $L
 gcc $F -DSNESRECOMP_PLANT=31 -o "$OUT/lower_test_p31" $L
+gcc $F -DSNESRECOMP_PLANT=32 -o "$OUT/lower_test_p32" $L

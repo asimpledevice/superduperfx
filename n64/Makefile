@@ -473,10 +473,11 @@ N64_CFLAGS += -DSNESRECOMP_JIT_NZ_LEAN=$(JITNZL)
 # JITLIFT=1 (HLE draft): runs of register and immediate instructions lifted
 # to the IR and lowered as one piece, entries only at a run's start
 # (SNESRECOMP_JIT_LIFT, jit816_lift.inc; docs/n64/LIFTING_TRANSLATOR.md
-# stage 1b). 0 is the reference.
+# stage 1b). JITLIFT=2: and compare-and-branch fusion, flag liveness
+# through the block's branches (stage 2). 0 is the reference.
 JITLIFT ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_LIFT=$(JITLIFT)
-ifeq ($(JITLIFT),1)
+ifneq ($(JITLIFT),0)
 N64_CFLAGS += -DLIFT816_SMALL
 RUNNER_SRCS += snes/lift816.c
 endif

@@ -147,10 +147,10 @@ static void no_write(void *ctx, uint32_t a, uint8_t v) { (void)ctx; (void)a; (vo
 int main(int argc, char **argv) {
     const long tests = argc > 1 ? atol(argv[1]) : 100000;
     rng = argc > 2 ? (uint32_t)atol(argv[2]) * 2654435761u + 1u : 1u;
-    long fails = 0, refused = 0, lowered = 0, words = 0, insns = 0;
+    long fails = 0, refused = 0, fused = 0, lowered = 0, words = 0, insns = 0;
     for (long t = 0; t < tests; t++) {
         const bool mf = rnd() & 1, xf = rnd() & 1;
-        const int n = 2 + (int)(rnd() % 24);
+        const int n = 1 + (int)(rnd() % 25);
         uint32_t pc = 0x8000;
         for (int i = 0; i < n; i++) {
             const uint8_t op = k_ops[rnd() % sizeof k_ops];
@@ -163,7 +163,15 @@ int main(int argc, char **argv) {
         s_jit_cache = SNESRECOMP_JIT_C_REG || SNESRECOMP_JIT_NZ_REG ? true : (rnd() & 1);
         s_jit_dead = (uint8_t)(rnd() & 7);   /* (the run's first instruction's: the lowering must not depend on it) */
         s_jit_n = 0; s_jit_full = false;
-        if (!jit_lift_run(0xC08000u, n, code, mf, xf, live)) { refused++; continue; }
+        int bsel = (int)(rnd() % 6) - 2, breg = -1, bxor = 0;   /* (-2, -1: no branch) */
+        if (bsel < 0) bsel = -1;
+        if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, bsel, &breg, &bxor)) {
+            if (bsel < 0) { refused++; continue; }
+            bsel = -1;   /* (the branch's flag is not the run's: as the translator, the run alone) */
+            s_jit_n = 0;
+            if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, -1, NULL, NULL)) { refused++; continue; }
+        }
+        if (bsel >= 0) fused++;
         lowered++; words += s_jit_n; insns += n;
 
         /* state in */
@@ -195,6 +203,11 @@ int main(int argc, char **argv) {
         if ((live & kJitFlagC) && cc != e.c) bad = true;
         if ((live & kJitFlagV) && fpr[FV] != e.v) bad = true;
         if ((live & kJitFlagNZ) && (((nz2 >> 15) != 0) != e.n || ((nz2 & 0xffff) == 0) != e.z)) bad = true;
+        if (bsel >= 0) {   /* the branch's register: nonzero when the flag is set, turned round with bxor */
+            const bool flag = bsel == 0 ? e.n : bsel == 1 ? e.v : bsel == 2 ? e.c : e.z;
+            if (((gpr[breg] != 0) ^ (bxor != 0)) != flag) { bad = true; printf("  branch sel %d reg %d (%08x) xor %d, flag %d\n", bsel, breg, gpr[breg], bxor, flag); }
+            if (breg == JAT || breg == JT5) { bad = true; printf("  branch register %d\n", breg); }
+        }
         /* registers the lowering may use: the pool, at, t5, and the homes */
         for (int i = 0; i < 32; i++) {
             bool may = i == JAT || i == JT5;
@@ -216,7 +229,7 @@ int main(int argc, char **argv) {
             }
         }
     }
-    printf("lower_test: %ld tests, %ld lowered (%ld instructions, %.2f words each), %ld refused, %ld failures\n",
-           tests, lowered, insns, insns ? (double)words / (double)insns : 0.0, refused, fails);
+    printf("lower_test: %ld tests, %ld lowered (%ld instructions, %.2f words each), %ld with a branch, %ld refused, %ld failures\n",
+           tests, lowered, insns, insns ? (double)words / (double)insns : 0.0, fused, refused, fails);
     return fails ? 1 : 0;
 }

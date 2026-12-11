@@ -27,7 +27,7 @@
 
 #include "lift816.h"
 
-uint32_t g_jit816_lift[4];   /* (statistics, blocks made) runs lowered, their instructions, runs refused, words emitted */
+uint32_t g_jit816_lift[5];   /* (statistics, blocks made) runs lowered, their instructions, runs refused, words emitted, branches fused */
 
 static LiftRegion s_jl_r;
 static uint8_t jl_fetch(void *ctx, uint32_t a) { return ((const uint8_t *)ctx)[a & 0x1FFFu]; }
@@ -71,7 +71,13 @@ static int jl_get(uint16_t v, int *tmp) {
     return s_jl.reg[v];
 }
 
-static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bool xf, uint8_t live) {
+/* bsel >= 0: the run is followed by a conditional branch on that flag
+ * (the opcode's top two bits: N, V, C, Z), which reads it from *breg
+ * (nonzero: set) with its sense turned round when *bxor is 1. The flag must
+ * be one the run computes (false otherwise: the caller lowers the run
+ * without the branch). */
+static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bool xf, uint8_t live,
+                         int bsel, int *breg, int *bxor) {
     LiftRegion *r = &s_jl_r;
     if ((int)lift816_region_at(r, pc24, mf, xf, jl_fetch, (void *)pg, (uint32_t)nins, kLiftAssumeBinary) != nins ||
         r->overflow || r->op[r->n - 1].op != LO_END)
@@ -91,6 +97,8 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
     out[kOutNZ] = (live & kJitFlagNZ) && (!jl_in(r, f->r[LR_N], LR_N) || !jl_in(r, f->r[LR_Z], LR_Z));
     outv[kOutNZ] = r->nzv;
     if (out[kOutNZ] && !r->nzv) return false;   /* (N/Z not from one value: not in a pure run) */
+    static const uint8_t k_bflag[4] = { LR_N, LR_V, LR_C, LR_Z };
+    if (bsel >= 0 && jl_in(r, f->r[k_bflag[bsel]], k_bflag[bsel])) return false;   /* (a flag from before the run) */
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 31   /* (a deliberate error, never in a real build: the carry a run leaves not written back) */
     out[kOutC] = false;
 #endif
@@ -163,6 +171,14 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
         if (k) { s_jl.isk[v] = true; s_jl.kv[v] = kv; s_jl.hi[v] = kv; }
     }
 
+    /* The branch's value: the flag, or for Z the value whose being zero it
+     * is (the branch then turns round: no compare with zero). */
+    uint16_t bv = 0; int bx = 0;
+    if (bsel >= 0) {
+        bv = jl_res(f->r[k_bflag[bsel]]);
+        if (bsel == 3 && !s_jl.isk[bv] && r->op[bv].op == LO_EQ0) { bv = jl_res(r->op[bv].a); bx = 1; }
+        s_jl.need[bv] = true; s_jl.last[bv] = kLiftMaxOps;
+    }
     /* What is needed: the outputs and what they are made from; each value's
      * last reader. */
     for (int i = 0; i < kOuts; i++)
@@ -270,6 +286,26 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
         if (t < 0) JL_FAIL();
         J_MOVE(t, src[i]); src[i] = t;
     }
+    int br = -1;   /* the branch's register, set aside likewise */
+    if (bsel >= 0) {
+        if (s_jl.isk[bv]) {
+            if ((br = jl_alloc()) < 0) JL_FAIL();
+            jli(br, s_jl.kv[bv]);
+        } else {
+            br = s_jl.reg[bv];
+            bool clash = !bx && s_jl.hi[bv] > 1;   /* (a flag with other bits: its bit 0 alone) */
+            if (s_jit_cache) {
+                if (out[kOutC] && br == jit_creg(FC)) clash = true;
+                for (int j = 0; j < 3; j++) if (out[j] && br == jit_creg(fsr[j])) clash = true;
+            }
+            if (clash) {
+                const int t = jl_alloc();
+                if (t < 0) JL_FAIL();
+                if (!bx && s_jl.hi[bv] > 1) J_ANDI(t, br, 1); else J_MOVE(t, br);
+                br = t;
+            }
+        }
+    }
     const uint8_t dead0 = s_jit_dead;
     s_jit_dead = 0;
     if (out[kOutNZ]) {
@@ -309,6 +345,31 @@ static bool jit_lift_run(uint32_t pc24, int nins, const uint8_t *pg, bool mf, bo
     }
 #undef JL_FAIL
     if (s_jit_full) { s_jit_n = w0; s_jit_full = full0; return false; }
+    if (bsel >= 0) {
+        *breg = br;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 32   /* (a deliberate error, never in a real build: a fused Z branch not turned round) */
+        *bxor = 0;
+#else
+        *bxor = bx;
+#endif
+        g_jit816_lift[4]++;
+    }
     g_jit816_lift[0]++; g_jit816_lift[1] += (uint32_t)nins; g_jit816_lift[3] += s_jit_n - w0;
+#ifdef N64_LIFT_DUMP   /* (for reading: the run's guest bytes and its words; the first 4,000 runs) */
+    if (g_jit816_lift[0] <= 4000u) {
+        extern void n64_platform_log(const char *fmt, ...);
+        char line[160]; int o = 0;
+        const uint32_t len = (r->pc - pc24) & 0xFFFFu;
+        o += snprintf(line + o, sizeof line - (size_t)o, "[liftdump] %06lx mx %d%d live %d bsel %d bx %d n %d words %lu bytes",
+                      (unsigned long)pc24, mf, xf, live, bsel, bsel >= 0 ? *bxor : 0, nins, (unsigned long)(s_jit_n - w0));
+        for (uint32_t b = 0; b < len && o < 150; b++) o += snprintf(line + o, sizeof line - (size_t)o, " %02x", pg[(pc24 + b) & 0x1FFFu]);
+        n64_platform_log("%s\n", line);
+        for (uint32_t w = w0; w < s_jit_n; w += 8) {
+            o = 0;
+            for (uint32_t k = w; k < w + 8 && k < s_jit_n; k++) o += snprintf(line + o, sizeof line - (size_t)o, " %08lx", (unsigned long)s_jit_code[k]);
+            n64_platform_log("[liftdump] w%s\n", line);
+        }
+    }
+#endif
     return true;
 }

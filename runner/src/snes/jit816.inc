@@ -2205,7 +2205,11 @@ static bool jit_flag_pure(JitOp o) {
 /* SNESRECOMP_JIT_LIFT=1 (docs/n64/LIFTING_TRANSLATOR.md, stage 1b): a run
  * of two or more register and immediate instructions that cannot leave the
  * block is lifted to the IR and lowered as one piece (jit816_lift.inc); the
- * instructions after the run's first are not entries. 0 is the reference. */
+ * instructions after the run's first are not entries. 2 (stage 2): and a run
+ * of one or more followed by a conditional branch is lowered with it (the
+ * branch tests the value the run computed), with the flags written back
+ * only if read after the branch (liveness through the block's forward
+ * branches). 0 is the reference. */
 #ifndef SNESRECOMP_JIT_LIFT
 #define SNESRECOMP_JIT_LIFT 0
 #endif
@@ -2215,6 +2219,16 @@ static bool jit_flag_pure(JitOp o) {
 #endif
 #include "jit816_lift.inc"
 #endif
+/* A conditional branch's flag: from the run lowered with it (SNESRECOMP_JIT_LIFT 2), or as jit_branch_flag finds it. */
+static int s_jl_breg = -1, s_jl_bxor;
+static int jit_branch_flag_lift(int sel, int *want) {
+    if (s_jl_breg < 0) return jit_branch_flag(sel, want);
+    const int r = s_jl_breg;
+    *want ^= s_jl_bxor;
+    s_jl_breg = -1;
+    return r;
+}
+#define JIT_BRANCH_FLAG(sel_, want_) (SNESRECOMP_JIT_LIFT ? jit_branch_flag_lift(sel_, want_) : jit_branch_flag(sel_, want_))
 static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool dl, bool place, bool dense_key) {
     const uint32_t w_block = s_jit_n;
     const uint32_t mx = (mf ? 2u : 0u) | (xf ? 1u : 0u);
@@ -2303,8 +2317,6 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
 
     uint8_t fdead[kJitMaxInsns];          /* SNESRECOMP_JIT_DEAD_FLAGS: each instruction's dead flag writes */
     memset(fdead, 0, sizeof fdead);
-    uint8_t flive[kJitMaxInsns];          /* the flags that may be read after each instruction (SNESRECOMP_JIT_LIFT) */
-    memset(flive, kJitFlagAll, sizeof flive);
     if (SNESRECOMP_JIT_DEAD_FLAGS && SNESRECOMP_JIT_BLOCK_TIME >= 2 && !kJitBias) {
         uint8_t before = kJitFlagAll;     /* live before the instruction after this one (all, past the end) */
         for (int i = n - 1; i >= 0; i--) {
@@ -2312,7 +2324,6 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             jit_flag_use(iop[i], &rd, &wr);
             const bool pure = jit_flag_pure(iop[i]);
             const uint8_t after = pure ? before : (uint8_t)kJitFlagAll;   /* (it can leave: everything is read) */
-            flive[i] = after;
             if (pure) {
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 9   /* (a deliberate error, never in a real build: every such write taken as dead) */
                 fdead[i] = wr;
@@ -2332,14 +2343,54 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
      * address the block was made for. */
     uint8_t lrun[kJitMaxInsns];
     bool lin[kJitMaxInsns];
+    int lbr[kJitMaxInsns];                /* the conditional branch a run is lowered with (-1: none) */
+    uint8_t blive[kJitMaxInsns];          /* the flags that may be read after each instruction, over the block's branches */
     memset(lrun, 0, sizeof lrun); memset(lin, 0, sizeof lin);
+    for (int i = 0; i < n; i++) lbr[i] = -1;
 #if SNESRECOMP_JIT_LIFT
+    {   /* Flag liveness backwards, through forward branches inside the block.
+         * Everything is live where the block can be left: past its end, after
+         * an instruction that can leave (not jit_flag_pure: as the dead flag
+         * pass takes it), and on a branch out of the block or back (a loop
+         * leaves after its laps). */
+        uint8_t livein[kJitMaxInsns + 1];
+        livein[n] = kJitFlagAll;
+        for (int i = n - 1; i >= 0; i--) {
+            uint8_t rd, wr, after;
+            if (iop[i].op == JO_BR) {
+                static const uint8_t k_sel[4] = { kJitFlagNZ, kJitFlagV, kJitFlagC, kJitFlagNZ };
+                const uint8_t opc = pg[ipc[i] & 0x1FFFu];
+                const uint16_t target = (uint16_t)(ipc[i] + 2 + (int8_t)pg[(ipc[i] + 1) & 0x1FFFu]);
+                int tl = -1;
+                for (int j = i + 1; j < n; j++) if (ipc[j] == target) tl = j;
+                after = (uint8_t)(livein[i + 1] | (tl > i ? livein[tl] : kJitFlagAll));
+                rd = k_sel[opc >> 6]; wr = 0;
+            } else if (jit_flag_pure(iop[i])) {
+                jit_flag_use(iop[i], &rd, &wr);
+                after = livein[i + 1];
+            } else {
+                jit_flag_use(iop[i], &rd, &wr);
+                after = kJitFlagAll;
+            }
+            blive[i] = after;
+            livein[i] = (uint8_t)(rd | (after & ~wr));
+        }
+    }
+    /* The runs: pure instructions, two or more, or one or more followed by
+     * a conditional branch (lowered with it). Not across a branch target or
+     * the address the block was made for (it stays an entry). */
     for (int i = 0; i < n;) {
         int j = i;
-        while (j < n && jit_flag_pure(iop[j]) && (j == i || (!rstart[j] && ipc[j] != (uint16_t)pc24))) j++;   /* (the address asked for stays an entry) */
-        if (j - i >= 2) { lrun[i] = (uint8_t)(j - i); for (int k = i; k < j; k++) lin[k] = true; }
+        while (j < n && jit_flag_pure(iop[j]) && (j == i || (!rstart[j] && ipc[j] != (uint16_t)pc24))) j++;
+        const bool br = j > i && j < n && iop[j].op == JO_BR && !rstart[j] && ipc[j] != (uint16_t)pc24 && SNESRECOMP_JIT_LIFT >= 2;
+        if (j - i >= 2 || br) {
+            lrun[i] = (uint8_t)(j - i); for (int k = i; k < j; k++) lin[k] = true;
+            if (br) { lbr[i] = j; lin[j] = true; }
+        }
         i = j > i ? j : i + 1;
     }
+#else
+    memset(blive, kJitFlagAll, sizeof blive);
 #endif
     for (int i = 0; i < n; i++) {
         const uint32_t ia = bank | ipc[i];
@@ -2408,14 +2459,25 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
 
 #if SNESRECOMP_JIT_LIFT
         if (lrun[i]) {   /* the run, lowered here; its other instructions emit nothing */
-            const int k = lrun[i];
-            if (!jit_lift_run(ia, k, pg, mf, xf, flive[i + k - 1])) {
+            const int k = lrun[i], b = lbr[i];
+            bool ok = false;
+            if (b >= 0) {   /* with its branch: the flags read after the branch go home, the branch's comes in a register */
+                const int sel = pg[ipc[b] & 0x1FFFu] >> 6;
+                ok = jit_lift_run(ia, k, pg, mf, xf, blive[b], sel, &s_jl_breg, &s_jl_bxor);
+                if (!ok) {   /* (the branch's flag is not the run's: the run alone, the flag home too) */
+                    static const uint8_t k_sel[4] = { kJitFlagNZ, kJitFlagV, kJitFlagC, kJitFlagNZ };
+                    s_jl_breg = -1;
+                    ok = k >= 2 && jit_lift_run(ia, k, pg, mf, xf, (uint8_t)(blive[b] | k_sel[sel]), -1, NULL, NULL);
+                }
+            } else ok = jit_lift_run(ia, k, pg, mf, xf, blive[i + k - 1], -1, NULL, NULL);
+            if (!ok) {
                 for (int q = i; q < i + k; q++) lin[q] = false;
+                if (b >= 0) lin[b] = false;
                 lrun[i] = 0;
                 g_jit816_lift[2]++;
             }
         }
-        if (lin[i]) goto lift_step_end;
+        if (lin[i] && o.op != JO_BR) goto lift_step_end;
 #endif
         if (o.op == JO_BR || o.op == JO_BRA) {
             /* The flag, taken when it equals bit 5 of the opcode. */
@@ -2428,7 +2490,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 int want = 0, tr = JT0;
                 if (o.op == JO_BR) {
                     const int sel = opc >> 6; want = (opc >> 5) & 1;
-                    tr = jit_branch_flag(sel, &want);
+                    tr = JIT_BRANCH_FLAG(sel, &want);
                 }
                 if (tl > i) {   /* forward inside the block */
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 24   /* (a deliberate error, never in a real build: a forward branch lands an instruction late) */
@@ -2454,7 +2516,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             if (o.op == JO_BR) {
                 const int sel = opc >> 6;
                 int want = (opc >> 5) & 1;
-                const int tr = jit_branch_flag(sel, &want);
+                const int tr = JIT_BRANCH_FLAG(sel, &want);
                 jbr(want ? 5 : 4, tr, JZERO, ltaken);
                 if (SNESRECOMP_HLE_DRAFT) J_NOP(); else   /* (the HLE draft: the CPU's work costs no clock) */
                 jI(25, JR, JR, -(int)fixed);        /* (delay slot, both ways) the branch's 2 cycles */
