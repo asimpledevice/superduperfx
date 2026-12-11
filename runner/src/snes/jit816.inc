@@ -2202,6 +2202,31 @@ static bool jit_flag_pure(JitOp o) {
     default: return false;
     }
 }
+/* SNESRECOMP_JIT_LIFT >= 4, in a dense block: a load, store or
+ * read-modify-write whose data is plain WRAM by the lifter's rules
+ * (kLiftAssumeDense; the dense forms'), so it can be part of a run. The
+ * lowering refuses the run if the lifter does not prove it. */
+static bool jit_lift_mem(JitOp o, const uint8_t *pg, uint16_t pc, bool mf, bool xf) {
+    switch (o.op) {
+    case JO_LDA: case JO_LDX: case JO_LDY: case JO_STA: case JO_STX: case JO_STY: case JO_STZ:
+    case JO_AND: case JO_ORA: case JO_EOR: case JO_ADC: case JO_SBC: case JO_CMP: case JO_CPX: case JO_CPY:
+    case JO_INC: case JO_DEC: case JO_ASL: case JO_LSR: case JO_ROL: case JO_ROR:
+        break;
+    default: return false;
+    }
+    const uint32_t nb = (jit_op_x(o.op) ? xf : mf) ? 1u : 2u;
+    const uint32_t w = pg[(pc + 1u) & 0x1FFFu] | (uint32_t)pg[(pc + 2u) & 0x1FFFu] << 8;
+    const uint32_t l = w | (uint32_t)pg[(pc + 3u) & 0x1FFFu] << 16;
+    switch (o.mode) {
+    case JM_DP: return true;
+    case JM_DPX: case JM_DPY: return xf;
+    case JM_ABS: return w + nb <= 0x2000u;
+    case JM_ABX: case JM_ABY: return xf && w + 255u + nb <= 0x2000u;
+    case JM_AL: return (l >> 17) == 0x3fu && l + nb <= 0x800000u;
+    case JM_ALX: return xf && (l >> 17) == 0x3fu && l + 255u + nb <= 0x800000u;
+    default: return false;
+    }
+}
 /* SNESRECOMP_JIT_LIFT=1 (docs/n64/LIFTING_TRANSLATOR.md, stage 1b): a run
  * of two or more register and immediate instructions that cannot leave the
  * block is lifted to the IR and lowered as one piece (jit816_lift.inc); the
@@ -2211,7 +2236,9 @@ static bool jit_flag_pure(JitOp o) {
  * only if read after the branch (liveness through the block's forward
  * branches). 3 (stage 3): flags read only where a lowered branch leaves
  * the block (out of it, or a loop's laps) are written on that way out.
- * 0 is the reference. */
+ * 4 (stage 4): in a dense block, loads, stores and read-modify-writes of
+ * plain WRAM are part of runs (jit_lift_mem), lowered to host loads and
+ * stores with the write count added once a run. 0 is the reference. */
 #ifndef SNESRECOMP_JIT_LIFT
 #define SNESRECOMP_JIT_LIFT 0
 #endif
@@ -2219,6 +2246,13 @@ static bool jit_flag_pure(JitOp o) {
 #if !SNESRECOMP_HLE_DRAFT || !SNESRECOMP_JIT_STEP_RUN || SNESRECOMP_JIT_BLOCK_TIME < 2 || SNESRECOMP_JIT_SOFT_REFRESH
 #error "SNESRECOMP_JIT_LIFT is for the HLE draft (no clock in blocks) with SNESRECOMP_JIT_STEP_RUN and SNESRECOMP_JIT_BLOCK_TIME 2"
 #endif
+/* (the lowering's view of the host: WRAM's address, and what a store
+ * leaves as the dense forms leave it) */
+#define JL_RAM_HOST() ((uint32_t)(uintptr_t)g_snes->ram)
+#define JL_EPOCH_ADD(n) do { const int lo_ = jaddr(&g_interp_bridge_write_epoch); \
+    J_LD(JT5, lo_, JB); jI(25, JT5, JT5, (int)(n)); J_SD(JT5, lo_, JB); } while (0)
+#define JL_RMW_PC(ia) do { jli(JT5, (ia)); { const int lo_ = jaddr(&g_interp_wlog_pc24); J_SW(JT5, lo_, JB); } \
+    { const int lo_ = jaddr(&g_interp816_cur_pc); J_SW(JT5, lo_, JB); } } while (0)
 #include "jit816_lift.inc"
 #endif
 /* A conditional branch's flag: from the run lowered with it (SNESRECOMP_JIT_LIFT 2), or as jit_branch_flag finds it. */
@@ -2399,7 +2433,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
      * the address the block was made for (it stays an entry). */
     for (int i = 0; i < n;) {
         int j = i;
-        while (j < n && jit_flag_pure(iop[j]) && (j == i || (!rstart[j] && ipc[j] != (uint16_t)pc24))) j++;
+        while (j < n && (jit_flag_pure(iop[j]) ||
+                         (SNESRECOMP_JIT_LIFT >= 4 && dense && s_jit_cache && jit_lift_mem(iop[j], pg, ipc[j], mf, xf))) &&
+               (j == i || (!rstart[j] && ipc[j] != (uint16_t)pc24))) j++;
         const bool br = j > i && j < n && iop[j].op == JO_BR && !rstart[j] && ipc[j] != (uint16_t)pc24 && SNESRECOMP_JIT_LIFT >= 2;
         if (j - i >= 2 || br) {
             lrun[i] = (uint8_t)(j - i); for (int k = i; k < j; k++) lin[k] = true;
@@ -2485,13 +2521,13 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 int tl = -1;
                 for (int j = 0; j < n; j++) if (ipc[j] == target) tl = j;
                 const uint8_t stay = SNESRECOMP_JIT_LIFT >= 3 ? bstay[b] : blive[b];   /* (3: the rest written where the branch leaves) */
-                ok = jit_lift_run(ia, k, pg, mf, xf, stay, sel, &s_jl_breg, &s_jl_bxor, (uint8_t)(blive[b] & ~stay), tl >= 0 && tl <= b);
+                ok = jit_lift_run(ia, k, pg, mf, xf, stay, sel, &s_jl_breg, &s_jl_bxor, (uint8_t)(blive[b] & ~stay), tl >= 0 && tl <= b, dense);
                 if (!ok) {   /* (the branch's flag is not the run's: the run alone, the flag home too) */
                     static const uint8_t k_sel[4] = { kJitFlagNZ, kJitFlagV, kJitFlagC, kJitFlagNZ };
                     s_jl_breg = -1;
-                    ok = k >= 2 && jit_lift_run(ia, k, pg, mf, xf, (uint8_t)(blive[b] | k_sel[sel]), -1, NULL, NULL, 0, false);
+                    ok = k >= 2 && jit_lift_run(ia, k, pg, mf, xf, (uint8_t)(blive[b] | k_sel[sel]), -1, NULL, NULL, 0, false, dense);
                 }
-            } else ok = jit_lift_run(ia, k, pg, mf, xf, blive[i + k - 1], -1, NULL, NULL, 0, false);
+            } else ok = jit_lift_run(ia, k, pg, mf, xf, blive[i + k - 1], -1, NULL, NULL, 0, false, dense);
             if (!ok) {
                 for (int q = i; q < i + k; q++) lin[q] = false;
                 if (b >= 0) lin[b] = false;

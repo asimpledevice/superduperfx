@@ -476,7 +476,10 @@ N64_CFLAGS += -DSNESRECOMP_JIT_NZ_LEAN=$(JITNZL)
 # stage 1b). JITLIFT=2: and compare-and-branch fusion, flag liveness
 # through the block's branches (stage 2). JITLIFT=3: and flags read only
 # where a fused branch leaves the block written on that way out (stage 3).
-# 0 is the reference.
+# JITLIFT=4: and, in dense blocks, plain-WRAM loads, stores and
+# read-modify-writes inside runs (stage 4). 0 is the reference. To time
+# lifting itself, build twice with EXTRA_CFLAGS=-DN64_LIFT_AB=0 and =1
+# (on and off as it runs, the same layout).
 JITLIFT ?= 0
 N64_CFLAGS += -DSNESRECOMP_JIT_LIFT=$(JITLIFT)
 ifneq ($(JITLIFT),0)

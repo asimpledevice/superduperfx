@@ -58,6 +58,11 @@ static void jR(int rs, int rt, int rd, int sa, int fn) { jput((uint32_t)rs << 21
 #define J_SLL(rd, rt, sa) jR(0, rt, rd, sa, 0)
 #define J_SRL(rd, rt, sa) jR(0, rt, rd, sa, 2)
 #define J_MOVE(rd, rs) J_OR(rd, rs, JZERO)
+#define J_LBU(rt, off, rs) jI(36, rs, rt, off)
+#define J_SB(rt, off, rs) jI(40, rs, rt, off)
+#define J_SW(rt, off, rs) jI(43, rs, rt, off)
+#define J_LD(rt, off, rs) jI(55, rs, rt, off)
+#define J_SD(rt, off, rs) jI(63, rs, rt, off)
 #define J_MFC1_RAW(rt, fs) jput(0x44000000u | (uint32_t)(rt) << 16 | (uint32_t)(fs) << 11)
 #define J_MTC1_RAW(rt, fs) jput(0x44800000u | (uint32_t)(rt) << 16 | (uint32_t)(fs) << 11)
 #define JCA 16
@@ -90,10 +95,22 @@ static __attribute__((unused)) void jit_set_nz(int r, bool byte) {
     if (d == JT5) J_MTC1(JT5, FNZ);
 }
 
+/* The host as the lowering sees it: WRAM at kTestRam, the write count (a
+ * doubleword) and the write log's two addresses at kTestMisc. */
+enum { kTestRam = 0x80400000u, kTestMisc = 0x80600000u };
+#define JL_RAM_HOST() ((uint32_t)kTestRam)
+#define JL_EPOCH_ADD(n) do { J_LUI(JAT, 0x8060); J_LD(JT5, 0, JAT); jI(25, JT5, JT5, (int)(n)); J_SD(JT5, 0, JAT); } while (0)
+#define JL_RMW_PC(ia) do { jli(JT5, (ia)); J_LUI(JAT, 0x8060); J_SW(JT5, 8, JAT); J_SW(JT5, 12, JAT); } while (0)
 #include "jit816_lift.inc"
 
 /* ---- a MIPS interpreter for what the lowering emits ---- */
 static uint32_t gpr[32], fpr[32];
+static uint8_t mram[0x20000];          /* WRAM as the words see it */
+static uint64_t mepoch; static uint32_t mlog[2];
+static uint8_t *mbyte(uint32_t a) {
+    if (a >= kTestRam && a < kTestRam + sizeof mram) return &mram[a - kTestRam];
+    return NULL;
+}
 static int run_words(uint32_t from, uint32_t to) {
     for (uint32_t i = from; i < to; i++) {
         const uint32_t w = s_jit_code[i];
@@ -127,6 +144,12 @@ static int run_words(uint32_t from, uint32_t to) {
             case 13: x = gpr[rs] | imm; break;
             case 14: x = gpr[rs] ^ imm; break;
             case 15: x = imm << 16; break;
+            case 25: x = gpr[rs] + simm; break;   /* daddiu (the write count: its low word) */
+            case 36: { uint8_t *b = mbyte(gpr[rs] + simm); if (!b) { printf("lbu outside WRAM %08x\n", gpr[rs] + simm); return -1; } x = *b; break; }
+            case 40: { uint8_t *b = mbyte(gpr[rs] + simm); if (!b) { printf("sb outside WRAM %08x\n", gpr[rs] + simm); return -1; } *b = (uint8_t)gpr[rt]; continue; }
+            case 43: { const uint32_t a = gpr[rs] + simm; if (a != kTestMisc + 8 && a != kTestMisc + 12) { printf("sw at %08x\n", a); return -1; } mlog[(a - kTestMisc - 8) / 4] = gpr[rt]; continue; }
+            case 55: if (gpr[rs] + simm != kTestMisc) { printf("ld at %08x\n", gpr[rs] + simm); return -1; } x = (uint32_t)mepoch; break;
+            case 63: if (gpr[rs] + simm != kTestMisc) { printf("sd at %08x\n", gpr[rs] + simm); return -1; } mepoch = (mepoch & ~0xffffffffull) | gpr[rt]; continue;
             default: printf("unknown op %08x\n", w); return -1;
             }
         }
@@ -143,9 +166,31 @@ static const uint8_t k_ops[] = {
     0xa9, 0xa2, 0xa0, 0x29, 0x09, 0x49, 0xc9, 0xe0, 0xc0, 0x69, 0xe9,     /* LDA LDX LDY AND ORA EOR CMP CPX CPY ADC SBC # */
     0xe8, 0xc8, 0xca, 0x88, 0xaa, 0xa8, 0x8a, 0x98, 0x9b, 0xbb,           /* INX INY DEX DEY TAX TAY TXA TYA TXY TYX */
     0x18, 0x38, 0x0a, 0x4a, 0x2a, 0x6a, 0x1a, 0x3a, 0xea };              /* CLC SEC ASL LSR ROL ROR INC DEC (A) NOP */
+/* With a dense context: WRAM loads, stores and read-modify-writes, mode by
+ * mode (indexed ones only with 8-bit index registers), at addresses in a
+ * small window so that modes meet at the same bytes ($00:0000-$001F and
+ * $7E:0000-$001F are the same bytes). */
+static const uint8_t k_mem_ops[] = {
+    0xa5, 0xad, 0xaf, 0xa6, 0xae, 0xa4, 0xac, 0x85, 0x8d, 0x8f, 0x86, 0x8e, 0x84, 0x8c, 0x64, 0x9c,
+    0x25, 0x2d, 0x2f, 0x05, 0x0d, 0x0f, 0x45, 0x4d, 0x4f, 0x65, 0x6d, 0x6f, 0xe5, 0xed, 0xef,
+    0xc5, 0xcd, 0xcf, 0xe4, 0xec, 0xc4, 0xcc, 0xe6, 0xee, 0xc6, 0xce, 0x06, 0x0e, 0x46, 0x4e, 0x26, 0x2e, 0x66, 0x6e };
+static const uint8_t k_mem_ix_ops[] = {   /* (X or Y indexed: 8-bit index registers only) */
+    0xb5, 0xbd, 0xb9, 0xbf, 0xb6, 0xbe, 0xb4, 0xbc, 0x95, 0x9d, 0x99, 0x9f, 0x96, 0x94, 0x74, 0x9e,
+    0x35, 0x3d, 0x39, 0x3f, 0x15, 0x1d, 0x19, 0x1f, 0x55, 0x5d, 0x59, 0x5f, 0x75, 0x7d, 0x79, 0x7f,
+    0xf5, 0xfd, 0xf9, 0xff, 0xd5, 0xdd, 0xd9, 0xdf, 0xf6, 0xfe, 0xd6, 0xde, 0x16, 0x1e, 0x56, 0x5e, 0x36, 0x3e, 0x76, 0x7e };
 static uint8_t code[0x2000];
+static void outline(const char *l, void *ctx) { (void)ctx; printf("  %s\n", l); }
 static uint8_t no_read(void *ctx, uint32_t a) { (void)ctx; (void)a; return 0; }
 static void no_write(void *ctx, uint32_t a, uint8_t v) { (void)ctx; (void)a; (void)v; }
+static uint8_t eram[0x20000];          /* WRAM as the evaluator sees it */
+static long ewrites; static int ebad;
+static uint8_t *ebyte(uint32_t a) {
+    if (a < 0x2000u) return &eram[a];
+    if (a >= 0x7E0000u && a < 0x800000u) return &eram[a - 0x7E0000u];
+    ebad = 1; return &eram[0];
+}
+static uint8_t mem_read(void *ctx, uint32_t a) { (void)ctx; return *ebyte(a); }
+static void mem_write(void *ctx, uint32_t a, uint8_t v) { (void)ctx; *ebyte(a) = v; ewrites++; }
 
 typedef struct { uint32_t pc; bool mf, xf; uint8_t live; int bsel, n, len; uint8_t b[64]; } DumpRun;
 static DumpRun *dump; static long ndump;
@@ -174,8 +219,10 @@ int main(int argc, char **argv) {
     const long tests = from_dump ? ndump * 20 : argc > 1 ? atol(argv[1]) : 100000;
     rng = argc > (from_dump ? 3 : 2) ? (uint32_t)atol(argv[from_dump ? 3 : 2]) * 2654435761u + 1u : 1u;
     long fails = 0, refused = 0, fused = 0, lowered = 0, words = 0, insns = 0;
+    long dense_runs = 0;
     for (long t = 0; t < tests; t++) {
         bool mf = rnd() & 1, xf = rnd() & 1;
+        const bool dense = !from_dump && (rnd() & 1);
         int n = 1 + (int)(rnd() % 25);
         uint32_t pc = 0x8000;
         const DumpRun *dr = from_dump ? &dump[t / 20] : NULL;
@@ -185,10 +232,18 @@ int main(int argc, char **argv) {
             pc += (uint32_t)dr->len;
         } else
         for (int i = 0; i < n; i++) {
-            const uint8_t op = k_ops[rnd() % sizeof k_ops];
+            const int pick = dense ? (int)(rnd() % 3) : 0;
+            const uint8_t op = pick == 0 ? k_ops[rnd() % sizeof k_ops] :
+                               (pick == 2 && xf) ? k_mem_ix_ops[rnd() % sizeof k_mem_ix_ops] : k_mem_ops[rnd() % sizeof k_mem_ops];
             const int len = 1 + lift816_oplen(op, mf, xf);
             code[pc & 0x1fff] = op;
-            for (int b = 1; b < len; b++) code[(pc + (uint32_t)b) & 0x1fff] = (uint8_t)(rnd() % 4 == 0 ? (rnd() & 1 ? 0 : 0xff) : rnd());
+            if (pick == 0)
+                for (int b = 1; b < len; b++) code[(pc + (uint32_t)b) & 0x1fff] = (uint8_t)(rnd() % 4 == 0 ? (rnd() & 1 ? 0 : 0xff) : rnd());
+            else {   /* an address in the window: low byte 0-$1F; a long one in $7E or $7F */
+                code[(pc + 1) & 0x1fff] = (uint8_t)(rnd() % 0x20);
+                if (len > 2) code[(pc + 2) & 0x1fff] = 0;
+                if (len > 3) code[(pc + 3) & 0x1fff] = (uint8_t)(rnd() % 4 ? 0x7e : 0x7f);
+            }
             pc += (uint32_t)len;
         }
         uint8_t live = dr ? dr->live : (uint8_t)(rnd() % 4 == 0 ? kJitFlagAll : rnd() & 7);
@@ -202,12 +257,12 @@ int main(int argc, char **argv) {
          * words; with a loop, kept clear of t0-t5 (the lap test's) */
         uint8_t xlive = bsel >= 0 && !dr ? (uint8_t)(rnd() & 7 & ~live) : 0;
         const bool safe = rnd() & 1;
-        if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, bsel, &breg, &bxor, xlive, safe)) {
+        if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, bsel, &breg, &bxor, xlive, safe, dense)) {
             if (bsel < 0) { refused++; continue; }
             bsel = -1;   /* (the branch's flag is not the run's: as the translator, the run alone) */
             live |= xlive; xlive = 0;   /* (and everything written in the run) */
             s_jit_n = 0;
-            if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, -1, NULL, NULL, 0, false)) { refused++; continue; }
+            if (!jit_lift_run(0xC08000u, n, code, mf, xf, live, -1, NULL, NULL, 0, false, dense)) { refused++; continue; }
         }
         if (bsel >= 0) fused++;
         if (dr && t % 20 == 0 && getenv("SHOW")) {   /* (as an N64_LIFT_DUMP log: for liftdis) */
@@ -221,6 +276,18 @@ int main(int argc, char **argv) {
             }
         }
         lowered++; words += s_jit_n; insns += n;
+        if (getenv("TEST") && atol(getenv("TEST")) == t) {   /* (one test's IR and words, for reading) */
+            lift816_dump(&s_jl_r, outline, NULL);
+            for (uint32_t w = 0; w < s_jit_n; w++) printf("  w %3u %08x\n", w, s_jit_code[w]);
+        }
+        if (dense) dense_runs++;
+        for (int i = 0; i < 0x200; i++) { const uint8_t b = (uint8_t)rnd(); eram[i] = mram[i] = b; eram[0x10000 + i] = mram[0x10000 + i] = (uint8_t)(b ^ 0x5a); }   /* (the window, indexed: below $0200) */
+        ewrites = 0; ebad = 0; mepoch = 0x100000000ull; mlog[0] = mlog[1] = 0xfeedu;
+        uint32_t rmw_pc = 0xfeedu;   /* the last read-modify-write's address, as the write log is to find it */
+        { uint32_t p = 0x8000; bool m2 = mf, x2 = xf;
+          for (int i = 0; i < n; i++) { const uint8_t o = code[p & 0x1fff];
+            if (jl_rmw_op(o)) rmw_pc = 0xC00000u | p;
+            p += 1u + (uint32_t)lift816_oplen(o, m2, x2); } }
 
         /* state in */
         LiftCpu c = {0};
@@ -251,12 +318,16 @@ int main(int argc, char **argv) {
         if (run_words(nrun, s_jit_n)) { fails++; continue; }
 
         LiftCpu e = c;
-        lift816_eval(&s_jl_r, &e, no_read, no_write, NULL);
+        lift816_eval(&s_jl_r, &e, dense ? mem_read : no_read, dense ? mem_write : no_write, NULL);
 
         const uint32_t a = s_jit_cache ? gpr[JCA] : fpr[FA], x = s_jit_cache ? gpr[JCX] : fpr[FX], y = s_jit_cache ? gpr[JCY] : fpr[FY];
         const uint32_t cc = (SNESRECOMP_JIT_C_REG && s_jit_cache) ? gpr[JCC] : fpr[FC];
         const uint32_t nz2 = (SNESRECOMP_JIT_NZ_REG && s_jit_cache) ? gpr[JCNZ] : fpr[FNZ];
         bool bad = a != e.a || x != e.x || y != e.y;
+        if (ebad) { bad = true; printf("  the evaluator went outside WRAM\n"); }
+        if (memcmp(eram, mram, sizeof eram)) { bad = true; printf("  WRAM differs\n"); }
+        if (mepoch != 0x100000000ull + (uint64_t)ewrites) { bad = true; printf("  write count %+lld, stores %ld\n", (long long)(mepoch - 0x100000000ull), ewrites); }
+        if (mlog[0] != rmw_pc || mlog[1] != rmw_pc) { bad = true; printf("  write log %06x %06x, wanted %06x\n", mlog[0], mlog[1], rmw_pc); }
         /* where the branch stays: after the run; where it leaves: after the pending words too */
         if ((live & kJitFlagC) && cc1 != e.c) bad = true;
         if ((live & kJitFlagV) && v1 != e.v) bad = true;
@@ -292,6 +363,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+    printf("lower_test: %ld lowered with WRAM accesses in reach (dense)\n", dense_runs);
     printf("lower_test: %ld tests, %ld lowered (%ld instructions, %.2f words each), %ld with a branch, %ld refused, %ld failures\n",
            tests, lowered, insns, insns ? (double)words / (double)insns : 0.0, fused, refused, fails);
     return fails ? 1 : 0;
