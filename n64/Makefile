@@ -501,6 +501,19 @@ else
 JITCHASH ?= 0
 endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_HASH=$(JITCHASH)
+# JITCSLOTS: the chain table's slots (SNESRECOMP_JIT_CHAIN_SLOTS, jit816.inc;
+# 16 bytes each). 256 is the reference. 512 in the draft (2026-12-11: SMW's
+# lookups missed half the time at 256, 30% at 512; 65816 time SMW -4.9%,
+# JM2 -2.6%, Pitfall -5.4%; 1024 is twice the 8 KB data cache and slower).
+# Game state equal on the three games; SMW runs 86 fewer instructions a frame
+# from frame 156 (a wait loop seen a few laps sooner, which costs no clock in
+# the draft).
+ifeq ($(HLEDRAFT),1)
+JITCSLOTS ?= 512
+else
+JITCSLOTS ?= 256
+endif
+N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_SLOTS=$(JITCSLOTS)
 # JITMEMO=1: the translated code's event time is worked out again only when
 # what it comes from has changed (SNESRECOMP_JIT_EVENT_MEMO, interp_bridge.c).
 # 0 is the reference. On by default in the HLE draft (2026-12-10: the check

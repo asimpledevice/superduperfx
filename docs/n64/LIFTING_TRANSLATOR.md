@@ -510,6 +510,15 @@ every run (block making), a regression that keeps the default at 0.
 Removing the console's lowering cost for code the coverage runs found
 (Tier 1, lifted at recomp time) is the direction this points to.
 
+Where SMW's CPU phase goes at level 4 (sampling profile, frames 250 to
+350): translated 65816 code 22%, the lean loop between blocks 11%, making
+blocks about 8% (lowering 4%, translating 2%, lifting and cache writes the
+rest), `jit_find` 3%, the event update 3%; the SPC side most of the rest.
+Lifting can only shrink the first share. JM2's profile, lifting on against
+off: its translated 65816 code 5% fewer samples, the SPC's translated code
+7.5% more, 0.6% more in all -- an instruction-cache interaction, not
+slower lifted code.
+
 ## Instruction scope
 
 The 65816 has 256 opcodes, all defined (no illegal opcodes), from 92

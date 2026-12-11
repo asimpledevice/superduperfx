@@ -232,6 +232,18 @@ for draft-only changes it is run translator against translator
 Rejected: a 1024-slot chain table (fewer misses, but SMW +1,472 us: the
 table is twice the 8 KB data cache).
 
+A1c `JITCSLOTS=512` (2026-12-11, on in the draft): at 256 slots SMW's
+chained exits found no entry for the next block about half the time
+(24,702 misses against 22,486 blocks entered per report, all through the
+lean loop); at 512 slots, 8 KB, about 30%. 65816 time, matching windows:
+SMW -4.9%, JM2 -2.6%, Pitfall -5.4% (whole run -2.7, -1.6, -2.5%; 1024
+slots again slower for SMW, +11.7%). Game RAM, sound RAM, S-DSP output and
+pictures equal on SMW 436, JM2 674, Pitfall 599 frames, with and without
+`JITLIFT=4`; JM2 and Pitfall step counts equal. SMW runs 86 fewer 65816
+instructions a frame from frame 156 on: a wait loop whose blocks now chain
+is seen as a wait a few laps sooner, laps that cost no clock in the draft.
+Torture (I/O form) against the draft at 256 slots: seeds 15 and 16 pass.
+
 What the PC-sample split says after A3 and A4 (G2, between blocks): SMW 7.4
 ms (was 7.3), JM2 1.1 (1.5), Pitfall 2.6 (3.6). SMW did not move, and the
 reason is not the loop's shape:
