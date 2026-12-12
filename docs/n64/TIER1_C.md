@@ -3,9 +3,10 @@
 Owner direction 2026-12-12 (the pipeline in
 [LIFTING_TRANSLATOR.md](LIFTING_TRANSLATOR.md)): Tier 1 code is lifted to the
 IR, optimized, lowered to C at recompile time, compiled by GCC for the VR4300
-and shipped in the N64 ROM. This page covers the first step: the back end
-that writes C from the IR, on the host, checked against the IR evaluator. No
-N64 build uses it yet.
+and shipped in the N64 ROM. This page covers the back end that writes C from
+the IR, the whole-program builder and the eight optimization passes, all on
+the host, checked against the IR evaluator and interp816. No N64 build uses
+them yet.
 
 ## What it does
 
@@ -132,9 +133,108 @@ The levers, for the next steps:
   there and use a goto instead.
 - **Routine-sized functions.** One frame for several regions.
 
+## The whole program and its passes (2026-12-12)
+
+`tools/n64/t1/t1prog.c` builds all of a game's Tier 1 as one program:
+
+- **Leaders:** branch and jump targets, return sites, and keys with no Tier 1
+  instruction falling into them.
+- **Regions:** lifted with `kLiftCtl` (calls, returns and jumps are IR
+  `LO_JUMP`), cut at the next leader.
+- **Functions:** call targets first, then the rest, each taking what it
+  reaches by branches and jumps, plus its return sites.
+
+`t1p_emit` writes them as C, with a key → (function, entry) table for the
+dispatcher.
+
+The eight whole-program passes of
+[LIFTING_TRANSLATOR.md](LIFTING_TRANSLATOR.md) are bits of one opt word
+(`t1opt.h`). Each one off gives the plain translation.
+
+| # | Switch | Where | What is built |
+|---|---|---|---|
+| 1 | `OPT_STATE_FACTS` | t1opt, t1c | D, DB, decimal clear and the S range observed by the coverage runs (`facts.bin`) become constants or ranges. Each region guards them at its label, unless a goto's values prove them (S by its range from the source's own fact). |
+| 2 | `OPT_MEM_CLASS` | t1opt | Each access's address range is classed as WRAM (any mirror), ROM or other. ROM reads at constant addresses fold. With 7, WRAM loads are reused and stores forwarded; any I/O access clears what is known. |
+| 3 | `OPT_IPA_FLAGS` | t1c | Forward gotos drop the budget check (a cycle still has a backward one). Per-function liveness, from nothing read up to a fixed point, skips an exit's stores of A, X, Y, N, V, Z, C when its sure successor writes them before reading. Every other way out (dispatcher, guard, backward goto, call) counts as reading everything. |
+| 4 | `OPT_NATIVE_CALL` | t1c | A call or jump into another function is a C call, depth-bounded. A return checks pc and PB against the expected return site before its goto. |
+| 5 | `OPT_DISPATCH` | t1c | A computed jump (not a return) compares against the targets the coverage runs saw there (`sites.txt`), hottest first, then falls back to the dispatcher. |
+| 6 | `OPT_INLINE` | t1prog | A call of a small leaf (one region ending in a return, ≤ 24 instructions, same bank) is spliced into the caller's region. It is kept only when, after passes 1, 2 and 7, the return's target folds to the return site, so the return becomes a goto. In practice it needs 1, 2 and 7. |
+| 7 | `OPT_GVN` | t1opt | Value numbering, folding, simplification by value ranges; guards and exits decided at recomp time. |
+| 8 | `OPT_LAYOUT` | t1prog, t1c | Functions are numbered and written hottest first by coverage entries. The functions taking 90% of entries get `hot`, those never entered get `cold`, and guard exits are `__builtin_expect`ed unlikely. |
+
+Loops (pass 9) are deferred.
+
+### Checks
+
+Tests:
+- `p_test` runs the program from random states at random Tier 1 keys, with
+  `interp816` for anything outside it, and compares against `interp816` alone.
+  It compares registers, flags, pc, cycles, every I/O access in order, and the
+  WRAM/ROM class checks.
+- `o_test` checks the region-level passes against the IR evaluator.
+
+Starts meet each entry fact with probability 3/4, independently. Most random
+starts therefore fail some region's guard soon after. The low share of
+instructions in C with facts on comes from the test, not from games.
+
+SMW (coverage rerun 2026-12-12: 30,716 keys, 5,594 regions, 1,046
+functions), 200 tests of 3,000 instructions each:
+
+| Opt word | Failures |
+|---|---|
+| 0x00 (no passes) | 0 |
+| 0x01, 0x03, 0x10, 0x43, 0x4b, 0x53, 0x58, 0x5b, 0x63, 0x6b, 0x4f, 0x04 | 0 each |
+| 0x7c (3 without facts) | 0 |
+| 0x7f (1–7) | 0 |
+| 0xff (all) | 0 |
+
+`o_test` (0x43, 3,000 random regions, seeds 1, 5, 9): 0.
+
+Planted errors, each shown to fail:
+
+| Plant | Pass | Error | Failures |
+|---|---|---|---|
+| 11 | 1 | the DB fact used without its guard | 10 of 200 (0x41) |
+| 21 | 2 | addresses with different bases never alias | 3 of 3,000 (`o_test`) |
+| 37 | 3 | liveness ignores reads of the entry carry | 4 of 200 (0x7c) |
+| 41 | 4 | a native call's return not checked | 33 of 200 (0x48) |
+| 51 | 5 | dispatch takes its first target without comparing | 16 of 200 (0x58) |
+| 61 | 6 | an inlined call's own instruction not counted | 13 of 200 (0x63) |
+| 71 | 7 | value numbering ignores a shift's amount | 52,676 (`o_test`) |
+| 81 | 8 | the layout's new function numbers not given to the regions | 166 of 200 (0x80) |
+
+With facts on, plant 37 did not show (0 of 200 at 0x7f): the few extra
+skipped stores it causes were not reached. Its check is the 0x7c run.
+
+JM2 and Pitfall runs on the rerun coverage are in progress; results follow here.
+
+### What the passes give (SMW)
+
+- **7 + 2 + 1:** IR operations 694,921 → 384,382 (55%); generated C 24.3 →
+  14.3 MB.
+- **4:** C calls from the dispatcher 10,291 → 1,561 in the 0x7c run (the
+  same starts as 0x00).
+- **6:** 515 calls of small leaves; 176 spliced. The rest keep the call
+  because the return address does not fold, mostly where the stack range is
+  not a fact or an I/O access sits in between.
+- **3:** 7,545 exit stores skipped and 4,673 budget checks dropped.
+  VR4300 `.text` (`-Os`) 1,937,588 → 1,895,220 bytes (−2.2%; measured before
+  goto-proved stack facts, which lets more exits qualify).
+- **8:** the 6 functions taking 90% of coverage entries total 14 KB. Without
+  layout they are spread over 1.58 MB and touch five 16 KB pages; with it
+  they are one 14 KB run, inside the 16 KB instruction cache. Entry counts
+  are a proxy for time: a wait loop counts every lap.
+
+None of this has run on N64 yet. Time on hardware or ares is the next
+measure, once Tier 1 links into a build.
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.
+- `tools/n64/t1/t1prog.h`, `t1prog.c`: the whole-program builder, inlining
+  and layout.
+- `tools/n64/t1/t1opt.h`, `t1opt.c`: the region-level passes.
+- `tools/n64/t1/p_test.c`, `o_test.c`: the program and IR-level tests.
 - `tools/n64/t1/t1_abi.h`: the host ABI (`T1Cpu`, the memory macros).
 - `tools/n64/t1/c_test.c`, `build.sh`: the test.
 

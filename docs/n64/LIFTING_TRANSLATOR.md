@@ -83,7 +83,9 @@ a build flag (HLE policy).
 
 Step 1, the C back end on the host, is in [TIER1_C.md](TIER1_C.md). It is
 checked against the evaluator and interp816, and it gives the size of all of
-Tier 1 as VR4300 code.
+Tier 1 as VR4300 code. The whole-program builder and passes 1 to 8 below are
+built there too (2026-12-12), each behind its switch, each with a planted
+error that is shown to fail.
 
 ### Inside the console translator
 
