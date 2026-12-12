@@ -54,7 +54,9 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
  * 1 a taken exit does not count its instruction, 2 SEL's operands swapped,
  * 3 the budget runs out one transfer late, 4 a transfer ignores X,
  * 41 a native call's return is not checked against the return address,
- * 51 a computed jump takes its first known target without comparing. */
+ * 51 a computed jump takes its first known target without comparing,
+ * 91 no event test after a general access, 92 a goto into a region that
+ * may fail before its first instruction does not store the last pc. */
 extern int g_t1c_plant;
 
 #endif

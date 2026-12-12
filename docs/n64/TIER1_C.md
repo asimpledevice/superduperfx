@@ -316,6 +316,69 @@ Limits:
 None of this has run on N64 yet. Time on hardware or ares is the next
 measure, once Tier 1 links into a build.
 
+## The N64 contract (step 1, 2026-12-12)
+
+What Tier 1's C must do to stand where the JIT stands in the HLE draft's
+lean loop (`interp_bridge.c`, before `jit816_run`). In the draft the
+65816's work costs no clock: the clock moves only inside a C bus function
+(and DMA). So Tier 1 keeps no time. It must match what translated code
+does at the four points where the draft can see it:
+
+| Point | Translated code (`jit816.inc`) | Tier 1 (`t1_abi.h`) |
+|---|---|---|
+| Entry | not when the event is already due, or with a handler's timed instructions, emulation mode, a guest scope, or WRAM stores that are not plain | the same tests, made by the caller before the call |
+| A general access (not proved WRAM or ROM) | `jit_rd8`/`jit_wr8`: charge the line, `bridge_bus_read`/`write`, `bridge_jit_event_update` | `T1_RD`/`T1_WR`, to be bound to the same functions |
+| The end of an instruction that made one | leaves if the event is due (`JR <= 0`) | `if (T1_DUE())` leaves with how 4, state at that instruction's end |
+| Leaving | `g_jit816_prev` = pc24 of the last instruction run (wait-loop detection) | `cpu->last`, stored at every return; before a goto or native call that may fail before running anything; and on budget-out |
+
+The step count (`jn`) is `insns`. The JIT stops chaining when its room
+runs out; Tier 1's budget counts transfers, and the caller sets it from
+the room. Neither stops at an exact instruction, and in the draft that
+costs no clock.
+
+The new emitter output, both plants shown to fail:
+- the event test after an instruction with a general access, or before
+  the jump an instruction ends with (plant 91: no test);
+- the last pc (plant 92: not stored before a goto or native call into a
+  region that can fail first).
+
+The check is p_test. While C runs, a general access makes the event due
+one time in eight. The C must then leave where that access's instruction
+ends; this is checked against the instruction count at which the
+reference made the access. Each call's last pc must equal the reference's
+pc for the instruction the call ran last.
+
+| Game | Passes | Failures | Event exits | Last pcs checked |
+|---|---|---|---|---|
+| SMW | all | 0 | 581 | 960 |
+| SMW | none | 0 | 1,925 | 11,815 |
+| JM2 | all | 0 | 947 | 1,515 |
+| JM2 | none | 0 | 3,205 | 8,608 |
+| Pitfall | all | 0 | 2,595 | 3,537 |
+| Pitfall | none | 0 | 7,968 | 10,855 |
+
+Plants (200 tests, seed 3):
+
+| Plant | Game and passes | Failures |
+|---|---|---|
+| 91 | SMW, all | 17 |
+| 91 | SMW, none | 57 |
+| 92 | SMW, all | 13 |
+| 92 | JM2, all | 14 |
+
+c_test (800 routines, seed 21): 0 failures.
+
+The check found one gap, now fixed: a budget-out return (how 3) left the
+last pc stale.
+
+Not yet built: the N64 binding itself (step 2). Plan:
+- `T1Cpu` is loaded from the reserved FPU registers and stored back once
+  a call, with N and Z taken from and put back into the lazy `nz`.
+- WRAM accesses go straight to `g_snes->ram`.
+- ROM reads go through the paging layer.
+- `T1_DUE()` is `s_jit_event <= g_master_cycles`, where an event time of
+  0 counts as due.
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.

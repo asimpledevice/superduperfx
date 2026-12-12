@@ -145,15 +145,31 @@ static uint32_t reads(const LiftRegion *const *reg, uint32_t ri, const T1Key *ke
 /* the ways on from an exit of region ri to pc24 (its snapshot s): gotos to
  * the function's regions for the key, and (OPT_NATIVE_CALL) a C call into
  * another function's region; what falls through returns */
+/* whether region j can leave (how 2) before its first instruction ends: an
+ * entry facts guard the way in does not prove, or a guard before its first
+ * SYNC. The last instruction's pc is then stored before the goto (it is
+ * otherwise stored only where the C returns). */
+static bool early_fail(const LiftRegion *const *reg, uint32_t j, bool proven) {
+  if (s_facts && s_facts[j].known && !proven) return true;
+  const LiftRegion *r = reg[j];
+  for (uint32_t i = 0; i < r->n; i++) {
+    if (r->op[i].op == LO_SYNC) return false;
+    if (r->op[i].op == LO_GUARD) return true;
+  }
+  return false;
+}
+
 static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const LiftSnap *s, uint32_t pc24,
-                   const T1Key *key, uint32_t n, const LiftOp *xo) {
+                   const T1Key *key, uint32_t n, const LiftOp *xo, uint32_t lastpc) {
   for (uint32_t j = 0; j < n; j++) {
     if (key[j].pc24 != pc24) continue;
+    const bool pv = s_facts && s_facts[j].known && proves(reg[ri], ri, s, j);
     if (g_t1c_plant == 4) fprintf(f, " if ((v%u & 1) == %u)", s->r[LR_MF], key[j].mf);
     else fprintf(f, " if ((v%u & 1) == %u && (v%u & 1) == %u)", s->r[LR_MF], key[j].mf, s->r[LR_XF], key[j].xf);
     if (s_link && (s_link->opt & OPT_IPA_FLAGS) && j > ri) { fprintf(f, " {"); g_t1c_stats.budget_checks_dropped++; }   /* (forward: no budget check) */
-    else fprintf(f, " { if (--budget < %d) { cpu->budget = budget; return 3; }", g_t1c_plant == 3 ? -1 : 0);
-    fprintf(f, " goto L%u%s; }", j, s_facts && s_facts[j].known && proves(reg[ri], ri, s, j) ? "_in" : "");
+    else fprintf(f, " { if (--budget < %d) { cpu->last = 0x%06xu; cpu->budget = budget; return 3; }", g_t1c_plant == 3 ? -1 : 0, lastpc);
+    if (early_fail(reg, j, pv) && g_t1c_plant != 92) fprintf(f, " cpu->last = 0x%06xu;", lastpc);
+    fprintf(f, " goto L%u%s; }", j, pv ? "_in" : "");
   }
   /* OPT_NATIVE_CALL: a call or jump to another function's region is a C call */
   const LiftRegion *r = reg[ri];
@@ -163,7 +179,11 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
       s_link->where(s_link->ctx, (pc24 & 0xffffff) | ((mo->k & 1) << 25) | ((xop->k & 1) << 24), &tf, &tl)) {
     const bool call = xo->op == LO_JUMP && (xo->f & kLiftOpCall);
     if (call || tf != s_link->self) {
-      fprintf(f, " if (cpu->depth < %u) { if (--budget < 0) { cpu->budget = budget; return 3; }", s_link->maxdepth);
+      /* (the last instruction is this one if the budget is out, or if the
+       * callee fails its entry guard before running anything) */
+      fprintf(f, " if (cpu->depth < %u) {", s_link->maxdepth);
+      if (g_t1c_plant != 92) fprintf(f, " cpu->last = 0x%06xu;", lastpc);
+      fprintf(f, " if (--budget < 0) { cpu->budget = budget; return 3; }");
       fprintf(f, " cpu->budget = budget; cpu->depth++; int h = t1f_%u(cpu, %u); cpu->depth--; budget = cpu->budget;", tf, tl);
       if (call) {
         const uint32_t ret = (uint32_t)r->pb << 16 | (r->op[r->n - 1].k & 0xffff);
@@ -182,7 +202,8 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
  * for the key, else a return. jv: a jump's target value (pc and PB from it;
  * pc24 is its constant, or ~0 when it has none), else 0. */
 static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const LiftSnap *s, uint32_t pc24, int how,
-                     uint32_t insns, const T1Key *key, uint32_t n, bool budget, uint32_t jv, const LiftOp *xo) {
+                     uint32_t insns, const T1Key *key, uint32_t n, bool budget, uint32_t jv, const LiftOp *xo, bool due) {
+  const uint32_t lastpc = insns ? reg[ri]->insn_pc[insns - 1] & 0xffffff : 0;
   fprintf(f, "{");
   const int sn = s_live ? sure_next(reg, ri, xo, key, n) : -1;
   put_snap(f, reg[ri], ri, &key[ri], s, sn < 0 ? 0 : kIpaRegs & ~s_live[sn]);
@@ -191,7 +212,9 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
     if (pc24 == ~0u || (pc24 >> 16) != (key[ri].pc24 >> 16)) fprintf(f, " cpu->pb = (uint8_t)(v%u >> 16);", jv);
   } else fprintf(f, " cpu->pc = 0x%04x;", pc24 & 0xffff);
   fprintf(f, " cpu->insns += %u; cpu->cycles += cyc;", insns);
-  put_go(f, reg, ri, s, pc24, key, n, xo);
+  /* (the instruction that ends here made a general access: the event test) */
+  if (due && g_t1c_plant != 91) fprintf(f, " if (T1_DUE()) { cpu->last = 0x%06xu;%s return 4; }", lastpc, budget ? " cpu->budget = budget;" : "");
+  put_go(f, reg, ri, s, pc24, key, n, xo, lastpc);
   /* OPT_DISPATCH: a computed jump (not a return) to the targets seen there */
   if (jv && pc24 == ~0u && s_link && (s_link->opt & OPT_DISPATCH) && s_link->targets && !(xo->f & kLiftOpRet)) {
     uint32_t t[16];
@@ -200,11 +223,11 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
     for (uint32_t i = 0; i < nt; i++) {
       if (g_t1c_plant == 51 && i == 0) fprintf(f, " if (1) {");
       else fprintf(f, " if (v%u == 0x%06xu) {", jv, t[i]);
-      put_go(f, reg, ri, s, t[i], key, n, xo);
+      put_go(f, reg, ri, s, t[i], key, n, xo, lastpc);
       fprintf(f, " }");
     }
   }
-  fprintf(f, "%s return %d; }\n", budget ? " cpu->budget = budget;" : "", how);
+  fprintf(f, " cpu->last = 0x%06xu;%s return %d; }\n", lastpc, budget ? " cpu->budget = budget;" : "", how);
 }
 
 static int check(const LiftRegion *r) {
@@ -273,6 +296,7 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
     }
     fprintf(f, "  uint32_t cyc = 0;\n");
     uint32_t syncs = 0;
+    bool gen = false;   /* a general access (T1_RD, T1_WR) since the last instruction's end */
     for (uint32_t i = 0; i < r->n; i++) {
       const LiftOp *o = &r->op[i];
       switch (o->op) {
@@ -296,31 +320,43 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
         case LO_LD8:
           if (o->f & kLiftOpWram) fprintf(f, "  const uint32_t v%u = T1_RDW(v%u);\n", i, o->a);
           else if (o->f & T1F_ROM) fprintf(f, "  const uint32_t v%u = T1_RDR(v%u & 0xffffffu);\n", i, o->a);
-          else fprintf(f, "  const uint32_t v%u = T1_RD(v%u & 0xffffffu);\n", i, o->a);
+          else { fprintf(f, "  const uint32_t v%u = T1_RD(v%u & 0xffffffu);\n", i, o->a); gen = true; }
           break;
         case LO_ST8:
           if (o->f & kLiftOpWram) fprintf(f, "  T1_WRW(v%u, (uint8_t)v%u);\n", o->a, o->b);
-          else fprintf(f, "  T1_WR(v%u & 0xffffffu, (uint8_t)v%u);\n", o->a, o->b);
+          else { fprintf(f, "  T1_WR(v%u & 0xffffffu, (uint8_t)v%u);\n", o->a, o->b); gen = true; }
           break;
         case LO_CYC: fprintf(f, "  cyc += v%u;\n", o->a); break;
-        case LO_SYNC: syncs++; break;
+        case LO_SYNC:
+          syncs++;
+          /* An instruction that made a general access ends: if the event
+           * fell due in it, leave here (how 4), as translated code does. */
+          if (gen && g_t1c_plant != 91) {
+            fprintf(f, "  if (%sT1_DUE()%s) {", ex0, ex1);
+            put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
+            fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u; cpu->cycles += cyc; cpu->last = 0x%06xu;%s return 4; }\n",
+                    (unsigned)o->k & 0xffff, syncs, (unsigned)(r->insn_pc[syncs - 1] & 0xffffff), budget ? " cpu->budget = budget;" : "");
+          }
+          gen = false;
+          break;
         case LO_EXITIF:
           fprintf(f, "  if (v%u) ", o->a);
-          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 1, syncs + (g_t1c_plant == 1 ? 0 : 1), key, n, budget, 0, o);
+          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 1, syncs + (g_t1c_plant == 1 ? 0 : 1), key, n, budget, 0, o, false);
           break;
         case LO_GUARD:
           fprintf(f, "  if (%s!v%u%s) {", ex0, o->a, ex1);
           put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
-          fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u; cpu->cycles += cyc;%s return 2; }\n",
-                  (unsigned)o->k & 0xffff, syncs, budget ? " cpu->budget = budget;" : "");
+          fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u; cpu->cycles += cyc;", (unsigned)o->k & 0xffff, syncs);
+          if (syncs) fprintf(f, " cpu->last = 0x%06xu;", (unsigned)(r->insn_pc[syncs - 1] & 0xffffff));
+          fprintf(f, "%s return 2; }\n", budget ? " cpu->budget = budget;" : "");
           break;
         case LO_END:
           fprintf(f, "  ");
-          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs, key, n, budget, 0, o);
+          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs, key, n, budget, 0, o, gen);
           break;
         case LO_JUMP:
           fprintf(f, "  ");
-          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs + 1, key, n, budget, o->a, o);
+          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs + 1, key, n, budget, o->a, o, gen);
           i = r->n;   /* (what follows is never reached) */
           break;
       }

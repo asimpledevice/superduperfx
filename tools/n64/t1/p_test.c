@@ -20,7 +20,13 @@
  * (they have no side effect; writes and other reads are compared in order).
  * T1_PLANT=n builds an emitter plant (t1c.h; 11, 21, 61, 71, 81: t1opt.h) into the
  * program; the test must then fail. The temporary C is the game's code; it
- * is deleted. */
+ * is deleted.
+ *
+ * The N64 contract (t1_abi.h): while C runs, a general access (not WRAM or
+ * ROM) makes the event due one time in eight; the C must then leave where
+ * that access's instruction ends (checked against the reference's
+ * instruction count at each access). Each call's last pc must be the
+ * reference's pc of the instruction it ran last. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,8 +73,11 @@ static void mem_put(Mem *m, uint32_t a, uint8_t v) {
   while (m->used[h] && m->key[h] != a) h = (h + 1) & (HT - 1);
   m->used[h] = 1; m->key[h] = a; m->val[h] = v;
 }
+/* the event (the N64 contract): made due by a general access while C runs */
+static int g_in_c, g_due; static uint32_t g_due_at;
 static void logacc(Mem *m, uint32_t a, uint8_t v, uint8_t w) {
   if (m->nlog < MAXLOG) { m->log[m->nlog].adr = a; m->log[m->nlog].v = v; m->log[m->nlog].w = w; }
+  if (g_in_c && !g_due && rom_off(a) < 0 && !(a >= 0x7E0000u && a < 0x800000u) && (hash32(m->nlog * 0x2545F491u + 7u) & 7u) == 0) { g_due = 1; g_due_at = m->nlog; }
   m->nlog++;
 }
 static uint8_t rd(void *ctx, uint32_t a) {
@@ -89,6 +98,7 @@ static Mem *g_cm;
 uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
 void t1_host_wr(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
 void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
+int t1_host_due(void) { return g_due; }
 uint8_t t1_host_rdr(uint32_t a) { if (rom_off(a) < 0) g_cm->wram_bad++; return rd(g_cm, a); }
 
 /* the address map */
@@ -262,7 +272,14 @@ int main(int argc, char **argv) {
   Interp816 *sys = interp816_init(&ms, rd, wr), *ref = interp816_init(&mr, rd, wr);
   sys->brkHookEnabled = ref->brkHookEnabled = false;
   rs = seed * 0x9E3779B97F4A7C15ull + 1;
-  long fails = 0, in_c = 0, in_interp = 0, calls = 0, hows[5] = {0};
+  long fails = 0, in_c = 0, in_interp = 0, calls = 0, hows[6] = {0}, nlast = 0;
+  /* the contract's records: (access, instructions done when C left) per
+   * event, (instructions done, last pc) per call; the reference's pc of
+   * each instruction and the instruction each access ended in */
+  enum { MAXREC = 1 << 16 };
+  static uint32_t due_acc[MAXREC], due_done[MAXREC], last_done[MAXREC], last_pc[MAXREC], acc_end[MAXLOG];
+  const size_t nrpc = (size_t)ninsns + ((size_t)budget0 + 64) * kLiftMaxInsns * 4;
+  uint32_t *rpc = malloc(nrpc * sizeof *rpc);
   for (int t = 0; t < ntests; t++) {
     g_seed = seed * 1000003u + (uint64_t)t;
     const uint32_t k = keys[rnd() % nkeys];
@@ -287,7 +304,7 @@ int main(int argc, char **argv) {
     memset(&ms, 0, sizeof ms); g_cm = &ms;
     { void *m = sys->mem; Interp816ReadHandler r = sys->read; Interp816WriteHandler w = sys->write;
       *sys = st; sys->mem = m; sys->read = r; sys->write = w; sys->brkHookEnabled = false; }
-    uint32_t done = 0, cyc = 0;
+    uint32_t done = 0, cyc = 0, ndue = 0, nl = 0;
     while (done < ninsns) {
       int e = -1;
       if (!sys->e && !sys->stopped && !sys->waiting) {
@@ -299,10 +316,16 @@ int main(int argc, char **argv) {
       if (e >= 0) {
         T1Cpu C; memset(&C, 0, sizeof C);
         to_t1(sys, &C); C.budget = budget0;
+        C.last = 0xffffffffu;
+        g_due = 0; g_in_c = 1;
         const int how = table[e].fn(&C, table[e].entry);
+        g_in_c = 0;
         from_t1(sys, &C);
-        calls++; if (how >= 0 && how < 4) hows[how]++; else hows[4]++;
+        calls++; if (how >= 0 && how < 5) hows[how]++; else hows[5]++;
         done += C.insns; cyc += C.cycles; in_c += C.insns;
+        if (g_due && ndue < MAXREC) { due_acc[ndue] = g_due_at; due_done[ndue++] = done; }
+        if (C.insns && nl < MAXREC) { last_done[nl] = done; last_pc[nl++] = C.last; }
+        g_due = 0;
         if (how == 2 || C.insns == 0) { cyc += (uint32_t)interp816_runOpcode(sys); done++; in_interp++; }
       } else { cyc += (uint32_t)interp816_runOpcode(sys); done++; in_interp++; }
     }
@@ -311,7 +334,12 @@ int main(int argc, char **argv) {
     { void *m = ref->mem; Interp816ReadHandler r = ref->read; Interp816WriteHandler w = ref->write;
       *ref = st; ref->mem = m; ref->read = r; ref->write = w; ref->brkHookEnabled = false; }
     uint32_t rcyc = 0;
-    for (uint32_t i = 0; i < done; i++) rcyc += (uint32_t)interp816_runOpcode(ref);
+    for (uint32_t i = 0; i < done; i++) {
+      const uint32_t l0 = mr.nlog;
+      if (i < nrpc) rpc[i] = (uint32_t)ref->k << 16 | ref->pc;
+      rcyc += (uint32_t)interp816_runOpcode(ref);
+      for (uint32_t j = l0; j < mr.nlog && j < MAXLOG; j++) acc_end[j] = i + 1;
+    }
     char why[200] = "";
     if (sys->a != ref->a || sys->x != ref->x || sys->y != ref->y || sys->sp != ref->sp || sys->dp != ref->dp || sys->db != ref->db)
       snprintf(why, sizeof why, "regs: A %04x/%04x X %04x/%04x Y %04x/%04x S %04x/%04x D %04x/%04x DB %02x/%02x",
@@ -329,12 +357,19 @@ int main(int argc, char **argv) {
         break;
       }
     if (!why[0] && ms.wram_bad) snprintf(why, sizeof why, "%u accesses marked WRAM are not", ms.wram_bad);
+    for (uint32_t i = 0; !why[0] && i < ndue; i++)
+      if (due_acc[i] < MAXLOG && acc_end[due_acc[i]] != due_done[i])
+        snprintf(why, sizeof why, "event due at access %u (instruction %u) but C left after %u", due_acc[i], acc_end[due_acc[i]], due_done[i]);
+    for (uint32_t i = 0; !why[0] && i < nl; i++)
+      if (last_done[i] <= nrpc && last_pc[i] != rpc[last_done[i] - 1])
+        snprintf(why, sizeof why, "last pc %06x after %u instructions, reference %06x", last_pc[i], last_done[i], rpc[last_done[i] - 1]);
+    nlast += nl;
     if (why[0]) {
       if (fails < 5) fprintf(stderr, "FAIL test %d (start %06x st %u, %u insns): %s\n", t, k & 0xffffff, k >> 24, done, why);
       fails++;
     }
   }
-  printf("tests %d, instructions in C %ld (%.1f%%), interpreted %ld, C calls %ld (end %ld exit %ld guard %ld budget %ld other %ld), failures %ld\n",
-         ntests, in_c, 100.0 * in_c / (double)(in_c + in_interp), in_interp, calls, hows[0], hows[1], hows[2], hows[3], hows[4], fails);
+  printf("tests %d, instructions in C %ld (%.1f%%), interpreted %ld, C calls %ld (end %ld exit %ld guard %ld budget %ld event %ld other %ld), last pcs checked %ld, failures %ld\n",
+         ntests, in_c, 100.0 * in_c / (double)(in_c + in_interp), in_interp, calls, hows[0], hows[1], hows[2], hows[3], hows[4], hows[5], nlast, fails);
   return fails ? 1 : 0;
 }
