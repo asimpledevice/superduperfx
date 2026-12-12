@@ -45,26 +45,18 @@
 #include "t1prog.h"
 #include "t1_abi.h"
 #include "t1opt.h"
+#include "t1src.inc"
 
 enum { MAXLOG = 1 << 15, HT = 1 << 16 };
 
-typedef struct { uint32_t adr; uint8_t v; uint8_t w; } Acc;
+typedef struct { uint32_t adr; uint8_t v; uint8_t w; uint8_t c; uint8_t word; uint32_t latch; } Acc;   /* (c: made by C; word: the low half of a word access the bus takes as one; latch: a read's, T1_RD) */
 typedef struct {
   uint32_t key[HT]; uint8_t val[HT]; uint8_t used[HT];
   Acc log[MAXLOG]; uint32_t nlog; uint32_t wram_bad;
 } Mem;
 
-static uint8_t *g_rom, *g_cov; static uint32_t g_romsize, g_rommask;
 static uint64_t g_seed;
 static uint32_t hash32(uint32_t x) { x ^= (uint32_t)g_seed; x *= 0x9E3779B1u; x ^= x >> 15; x *= 0x85EBCA77u; x ^= x >> 13; return x; }
-static int32_t rom_off(uint32_t a) {
-  const uint32_t b = (a >> 16) & 0xff, o = a & 0xffff, bb = b & 0x7f;
-  if (b == 0x7e || b == 0x7f || o < 0x8000 || bb >= 0x70) return -1;
-  return (int32_t)((((bb << 15) | (o & 0x7fff)) & g_rommask) % g_romsize);
-}
-static bool tier1(uint32_t pc24, bool m, bool x) {
-  return rom_off(pc24) >= 0 && (g_cov[pc24 & 0xffffff] >> ((m ? 2 : 0) | (x ? 1 : 0)) & 1);
-}
 static uint32_t mirror(uint32_t a) {
   return (!(a & 0x400000u) && (a & 0xffffu) < 0x2000u) ? 0x7E0000u | (a & 0x1fffu) : a;
 }
@@ -83,8 +75,24 @@ static void mem_put(Mem *m, uint32_t a, uint8_t v) {
 }
 /* the event (the N64 contract): made due by a general access while C runs */
 static int g_in_c, g_due; static uint32_t g_due_at;
+uint32_t t1_host_latch;
+/* A word access the bus takes as one (interp_bridge.c's bridge_hw_word: a
+ * pair in the hardware registers of a system bank): the interpreter's word
+ * handlers and C's T1_RD16/T1_WR16 note it on the low byte's access. */
+static uint8_t g_word_next;
+static int hw_word(uint32_t lo, uint32_t hi) {
+  if (hi != lo + 1) return 0;
+  const uint32_t a = lo & 0xffff, b = (lo >> 16) & 0xff;
+  if (a < 0x2000 || a + 1 >= 0x6000) return 0;
+  return b <= 0x3f || (b >= 0x80 && b <= 0xbf);
+}
+void t1_host_word(uint32_t lo, uint32_t hi) { g_word_next = (uint8_t)hw_word(lo, hi); }
+static bool ref_rdw(void *m, uint32_t lo, uint32_t hi, uint16_t *out) { (void)m; (void)out; g_word_next = (uint8_t)hw_word(lo, hi); return false; }
+static bool ref_wrw(void *m, uint32_t lo, uint32_t hi, uint16_t v, bool rev) { (void)m; (void)v; if (!rev) g_word_next = (uint8_t)hw_word(lo, hi); return false; }
 static void logacc(Mem *m, uint32_t a, uint8_t v, uint8_t w) {
-  if (m->nlog < MAXLOG) { m->log[m->nlog].adr = a; m->log[m->nlog].v = v; m->log[m->nlog].w = w; }
+  if (m->nlog < MAXLOG) { Acc *l = &m->log[m->nlog]; l->adr = a; l->v = v; l->w = w; l->c = (uint8_t)g_in_c; l->word = g_word_next; l->latch = w ? 0 : t1_host_latch; }
+  g_word_next = 0;
+  if (!w) t1_host_latch = 0;
   if (g_in_c && !g_due && rom_off(a) < 0 && !(a >= 0x7E0000u && a < 0x800000u) && (hash32(m->nlog * 0x2545F491u + 7u) & 7u) == 0) { g_due = 1; g_due_at = m->nlog; }
   m->nlog++;
 }
@@ -100,7 +108,6 @@ static void wr(void *ctx, uint32_t a, uint8_t v) {
   logacc(m, a, v, 1);
   mem_put(m, a, v);
 }
-static uint8_t fetch(void *ctx, uint32_t a) { (void)ctx; const int32_t o = rom_off(a); return o >= 0 ? g_rom[o] : 0xdb; }
 
 static Mem *g_cm;
 uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
@@ -124,73 +131,24 @@ int t1_host_ret_stop(uint32_t sb, int lng) {
   if (st) g_stopped = 1;
   return st;
 }
+/* the lean loop's progress rule at a transfer that is not forward: here it
+ * says no one time in four (by the target and A, X, Y); each answer is
+ * recorded, for the check that C asks at each such transfer and stops when
+ * told to */
+enum { MAXBACK = 1 << 16 };
+static uint32_t g_back_t[MAXBACK], g_nback; static uint8_t g_back_ok[MAXBACK];
+int t1_host_back(uint32_t t, uint16_t a, uint16_t x, uint16_t y) {
+  const int ok = (hash32(t * 0x9E3779B1u ^ a ^ (uint32_t)x << 8 ^ (uint32_t)y << 16 ^ g_nback * 0x85EBCA77u) & 3u) != 0;
+  if (g_nback < MAXBACK) { g_back_t[g_nback] = t & 0xffffff; g_back_ok[g_nback] = (uint8_t)ok; }
+  g_nback++;
+  return ok;
+}
 uint8_t t1_host_rdr(uint32_t a) { if (rom_off(a) < 0) g_cm->wram_bad++; return rd(g_cm, a); }
 
-/* the address map */
-static int map_cls(void *ctx, uint32_t lo, uint32_t hi) {
-  (void)ctx;
-  if ((lo >> 16) == (hi >> 16) && rom_off(lo) >= 0 && rom_off(hi) >= 0) return T1F_ROM;
-  return T1F_IO;
-}
-static uint8_t map_rom(void *ctx, uint32_t a) { (void)ctx; return g_rom[rom_off(a)]; }
-
-/* the explorer's facts.bin: 16-byte records, pc24 ascending */
-static uint8_t *g_facts; static uint32_t g_nfacts;
-static const uint8_t *fact_rec(uint32_t pc24) {
-  uint32_t lo = 0, hi = g_nfacts;
-  while (lo < hi) {
-    const uint32_t m = (lo + hi) / 2; const uint8_t *r = g_facts + 16 * m;
-    const uint32_t a = r[0] | (uint32_t)r[1] << 8 | (uint32_t)r[2] << 16;
-    if (a < pc24) lo = m + 1; else if (a > pc24) hi = m; else return r;
-  }
-  return NULL;
-}
-/* the explorer's sites.txt: computed jumps' (site, target) */
-typedef struct { uint32_t site, target, hits; } Site;
-static Site *g_sites; static uint32_t g_nsites;
-static int site_cmp(const void *a, const void *b) {
-  const Site *x = a, *y = b;
-  if (x->site != y->site) return x->site < y->site ? -1 : 1;
-  return x->hits > y->hits ? -1 : x->hits < y->hits ? 1 : 0;
-}
-static uint32_t get_targets(void *ctx, uint32_t site, uint32_t *out, uint32_t max) {
-  (void)ctx;
-  uint32_t lo = 0, hi = g_nsites, n = 0;
-  while (lo < hi) { const uint32_t m = (lo + hi) / 2; if (g_sites[m].site < site) lo = m + 1; else hi = m; }
-  for (; lo < g_nsites && g_sites[lo].site == site && n < max; lo++) out[n++] = g_sites[lo].target;
-  return n;
-}
-static uint32_t get_hits(void *ctx, uint32_t pc24) {
-  (void)ctx;
-  const uint8_t *r = fact_rec(pc24);
-  return r ? (uint32_t)r[12] | (uint32_t)r[13] << 8 | (uint32_t)r[14] << 16 | (uint32_t)r[15] << 24 : 0;
-}
-static bool get_facts(void *ctx, uint32_t pc24, T1Facts *f) {
-  (void)ctx;
-  const uint8_t *r = fact_rec(pc24);
-  memset(f, 0, sizeof *f);
-  if (!r) return false;
-  const uint8_t fl = r[3];
-  if (!(fl & 2)) { f->known |= T1K_D; f->d = (uint16_t)(r[4] | r[5] << 8); }
-  if (!(fl & 4)) { f->known |= T1K_DB; f->db = r[6]; }
-  if (!(fl & 8)) f->known |= T1K_BIN;
-  const uint16_t smin = (uint16_t)(r[8] | r[9] << 8), smax = (uint16_t)(r[10] | r[11] << 8);
-  if (smax < 0x1f00 && smin <= smax) { f->known |= T1K_S; f->smin = smin; f->smax = smax; }
-  return true;
-}
 
 static uint64_t rs;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)(rs >> 11); }
 
-static uint8_t *load(const char *path, long *size) {
-  FILE *f = fopen(path, "rb");
-  if (!f) { perror(path); exit(2); }
-  fseek(f, 0, SEEK_END); *size = ftell(f); fseek(f, 0, SEEK_SET);
-  uint8_t *b = malloc((size_t)*size);
-  if (fread(b, 1, (size_t)*size, f) != (size_t)*size) { perror(path); exit(2); }
-  fclose(f);
-  return b;
-}
 
 static void to_t1(const Interp816 *c, T1Cpu *t) {
   t->a = c->a; t->x = c->x; t->y = c->y; t->s = c->sp; t->d = c->dp; t->db = c->db; t->pb = c->k;
@@ -214,38 +172,12 @@ int main(int argc, char **argv) {
   g_t1c_plant = getenv("T1_PLANT") ? atoi(getenv("T1_PLANT")) : 0;
   g_t1c_notime = getenv("T1_NOTIME") ? atoi(getenv("T1_NOTIME")) : 0;
   if (!getenv("T1_ROM") || !getenv("T1_COV")) { fprintf(stderr, "T1_ROM and T1_COV are needed\n"); return 2; }
-  long sz, csz;
-  uint8_t *raw = load(getenv("T1_ROM"), &sz);
-  g_rom = raw + sz % 1024; g_romsize = (uint32_t)(sz - sz % 1024);
-  g_rommask = 1; while (g_rommask < g_romsize) g_rommask <<= 1; g_rommask--;
-  g_cov = load(getenv("T1_COV"), &csz);
-  if (csz != 1 << 24) { fprintf(stderr, "cov.bin: wrong size\n"); return 2; }
-  static uint32_t keys[1 << 18]; uint32_t nkeys = 0;
-  for (uint32_t st = 0; st < 4; st++)   /* (sorted: st is the key word's top) */
-    for (uint32_t a = 0; a < 1u << 24; a++)
-      if (tier1(a, st & 2, st & 1) && nkeys < (1u << 18)) keys[nkeys++] = a | st << 24;
-  /* the program */
   T1Prog P;
   const uint32_t opt = getenv("T1_OPT") ? (uint32_t)strtoul(getenv("T1_OPT"), 0, 0) : OPT_ALL;   /* (all eight by default; 0: none) */
-  if (getenv("T1_FACTS")) { long fsz; g_facts = load(getenv("T1_FACTS"), &fsz); g_nfacts = (uint32_t)(fsz / 16); }
   if (g_t1c_plant == 11 || g_t1c_plant == 21 || g_t1c_plant == 61 || g_t1c_plant == 71 || g_t1c_plant == 81) { g_t1o_plant = g_t1c_plant; g_t1c_plant = 0; }
-  static const T1Map map = { map_cls, map_rom, NULL };
-  if (getenv("T1_SITES")) {
-    FILE *sf = fopen(getenv("T1_SITES"), "r");
-    if (!sf) { perror("T1_SITES"); return 2; }
-    unsigned a, b, c; uint32_t cap = 1024;
-    g_sites = malloc(cap * sizeof *g_sites);
-    while (fscanf(sf, "%x %x %x", &a, &b, &c) == 3) {
-      if (g_nsites == cap) { cap *= 2; g_sites = realloc(g_sites, cap * sizeof *g_sites); }
-      const uint8_t *fr = g_facts ? fact_rec(b) : NULL;
-      g_sites[g_nsites].site = a; g_sites[g_nsites].target = b;
-      g_sites[g_nsites].hits = fr ? (uint32_t)(fr[12] | fr[13] << 8 | fr[14] << 16 | (uint32_t)fr[15] << 24) : 0;
-      g_nsites++;
-    }
-    fclose(sf);
-    qsort(g_sites, g_nsites, sizeof *g_sites, site_cmp);
-  }
-  T1Src src = { fetch, NULL, keys, nkeys, 0, 0, opt, g_facts ? get_facts : NULL, &map, g_nsites ? get_targets : NULL, g_facts ? get_hits : NULL };
+  T1Src src;
+  t1src_open(getenv("T1_ROM"), getenv("T1_COV"), getenv("T1_FACTS"), getenv("T1_SITES"), opt, &src);
+  const uint32_t nkeys = src.nkeys;
   if (t1p_build(&P, &src)) { fprintf(stderr, "build failed\n"); return 2; }
   char cpath[512], sopath[512], cmd[2048];
   snprintf(cpath, sizeof cpath, "%s/p_test_%d.c", tmp, (int)getpid());
@@ -306,7 +238,7 @@ int main(int argc, char **argv) {
   static uint32_t due_acc[MAXREC], due_done[MAXREC], last_done[MAXREC], last_pc[MAXREC], acc_end[MAXLOG];
   static uint8_t last_stop[MAXREC];
   static uint32_t c_lo[MAXREC], c_hi[MAXREC];
-  long nrecs_checked = 0, nstops = 0;
+  long nrecs_checked = 0, nstops = 0, nlatch = 0, nback = 0, nword = 0;
   const int dbg = getenv("T1_DEBUG") != NULL;   /* (the first C call after which the state differs) */
   static Interp816 dbg_st[MAXREC]; static uint32_t dbg_e[MAXREC];
   const size_t nrpc = (size_t)ninsns + ((size_t)budget0 + 64) * kLiftMaxInsns * 4;
@@ -314,7 +246,7 @@ int main(int argc, char **argv) {
   uint16_t *rsp = malloc((nrpc + 1) * sizeof *rsp);
   for (int t = 0; t < ntests; t++) {
     g_seed = seed * 1000003u + (uint64_t)t;
-    const uint32_t k = keys[rnd() % nkeys];
+    const uint32_t k = src.keys[rnd() % nkeys];
     Interp816 st;
     memset(&st, 0, sizeof st);
     st.mf = k >> 25 & 1; st.xf = k >> 24 & 1;
@@ -335,11 +267,11 @@ int main(int argc, char **argv) {
     /* the system */
     memset(&ms, 0, sizeof ms); g_cm = &ms;
     { void *m = sys->mem; Interp816ReadHandler r = sys->read; Interp816WriteHandler w = sys->write;
-      *sys = st; sys->mem = m; sys->read = r; sys->write = w; sys->brkHookEnabled = false; }
+      *sys = st; sys->mem = m; sys->read = r; sys->write = w; sys->read_word = ref_rdw; sys->write_word = ref_wrw; sys->brkHookEnabled = false; }
     uint32_t done = 0, cyc = 0, ndue = 0, nl = 0, nc = 0;
     g_ret_limit = (rnd() & 1) ? 0xffffffffu : (uint32_t)((st.sp + rnd() % 8u) & 0xffffu);
     if (getenv("T1_NOLIMIT")) g_ret_limit = 0xffffffffu;
-    g_nrecs = 0;
+    g_nrecs = 0; g_nback = 0;
     while (done < ninsns) {
       int e = -1;
       if (!sys->e && !sys->stopped && !sys->waiting) {
@@ -370,7 +302,7 @@ int main(int argc, char **argv) {
     /* the reference */
     memset(&mr, 0, sizeof mr);
     { void *m = ref->mem; Interp816ReadHandler r = ref->read; Interp816WriteHandler w = ref->write;
-      *ref = st; ref->mem = m; ref->read = r; ref->write = w; ref->brkHookEnabled = false; }
+      *ref = st; ref->mem = m; ref->read = r; ref->write = w; ref->read_word = ref_rdw; ref->write_word = ref_wrw; ref->brkHookEnabled = false; }
     uint32_t rcyc = 0;
     for (uint32_t i = 0, ci = 0; i < done; i++) {
       while (dbg && ci < nc && c_hi[ci] <= i) {
@@ -406,7 +338,11 @@ int main(int argc, char **argv) {
         snprintf(why, sizeof why, "access %u: %c %06x=%02x / %c %06x=%02x", i, ms.log[i].w ? 'W' : 'R', ms.log[i].adr, ms.log[i].v,
                  mr.log[i].w ? 'W' : 'R', mr.log[i].adr, mr.log[i].v);
         break;
-      }
+      } else if (ms.log[i].word != mr.log[i].word) {
+        snprintf(why, sizeof why, "access %u (%c %06x): %s word access, reference %s", i, ms.log[i].w ? 'W' : 'R', ms.log[i].adr,
+                 ms.log[i].word ? "a" : "not a", mr.log[i].word ? "a word access" : "bytes");
+        break;
+      } else if (ms.log[i].word && ms.log[i].c) nword++;
     if (!why[0] && ms.wram_bad) snprintf(why, sizeof why, "%u accesses marked WRAM are not", ms.wram_bad);
     for (uint32_t i = 0; !why[0] && i < ndue; i++)
       if (due_acc[i] < MAXLOG && acc_end[due_acc[i]] != due_done[i])
@@ -443,6 +379,33 @@ int main(int argc, char **argv) {
         er++;
       }
     if (!why[0] && er != g_nrecs) snprintf(why, sizeof why, "call records: %u made, %u expected", g_nrecs, er);
+    /* the progress rule: asked at each transfer C makes that is not forward
+     * (a call or return is), in order; C goes on after a yes, and stops
+     * right after the transfer at a no */
+    uint32_t eb = 0;
+    for (uint32_t c = 0; !why[0] && c < nc; c++)
+      for (uint32_t i = c_lo[c]; !why[0] && i < c_hi[c] && i < nrpc; i++) {
+        const uint8_t op = OPC(rpc[i]);
+        if (IS_CALL(op) || IS_RET(op)) continue;
+        const uint32_t from = rpc[i], to = rpc[i + 1];
+        if (!(((from ^ to) & 0xff0000u) || (to & 0xffffu) <= (from & 0xffffu))) continue;
+        const bool last = i + 1 == c_hi[c];
+        if (eb < g_nback && eb < MAXBACK && g_back_t[eb] == to) {
+          if (!g_back_ok[eb] && !last) snprintf(why, sizeof why, "C went on to %06x (instruction %u) after the progress rule said no", to, i);
+          eb++;
+        } else if (!last) snprintf(why, sizeof why, "C went back to %06x (instruction %u) without asking the progress rule", to, i);
+      }
+    if (!why[0] && eb != g_nback) snprintf(why, sizeof why, "progress rule asked %u times, %u transfers back", g_nback, eb);
+    nback += eb;
+    /* the open-bus latch of C's general reads: its instruction's last byte */
+    for (uint32_t j = 0; !why[0] && j < ms.nlog && j < MAXLOG; j++) {
+      if (!ms.log[j].c || ms.log[j].w || acc_end[j] - 1 >= nrpc) continue;
+      const uint32_t pc = rpc[acc_end[j] - 1], len = (uint32_t)lift816_oplen(OPC(pc), true, true);
+      const uint32_t la = (pc & 0xff0000u) | ((pc + len - 1u) & 0xffffu), want = la << 8 | OPC(la);
+      if (ms.log[j].latch != want)
+        snprintf(why, sizeof why, "read %u at %06x (instruction %06x): latch %08x, want %08x", j, ms.log[j].adr, pc, ms.log[j].latch, want);
+      nlatch++;
+    }
     nrecs_checked += er;
     nlast += nl;
     if (why[0]) {
@@ -450,7 +413,7 @@ int main(int argc, char **argv) {
       fails++;
     }
   }
-  printf("tests %d, instructions in C %ld (%.1f%%), interpreted %ld, C calls %ld (end %ld exit %ld guard %ld budget %ld event %ld other %ld), last pcs checked %ld, call records %ld, return-limit stops %ld, failures %ld\n",
-         ntests, in_c, 100.0 * in_c / (double)(in_c + in_interp), in_interp, calls, hows[0], hows[1], hows[2], hows[3], hows[4], hows[5], nlast, nrecs_checked, nstops, fails);
+  printf("tests %d, instructions in C %ld (%.1f%%), interpreted %ld, C calls %ld (end %ld exit %ld guard %ld budget %ld event %ld other %ld), last pcs checked %ld, call records %ld, return-limit stops %ld, latches %ld, transfers back %ld, word accesses %ld, failures %ld\n",
+         ntests, in_c, 100.0 * in_c / (double)(in_c + in_interp), in_interp, calls, hows[0], hows[1], hows[2], hows[3], hows[4], hows[5], nlast, nrecs_checked, nstops, nlatch, nback, nword, fails);
   return fails ? 1 : 0;
 }

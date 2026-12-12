@@ -3405,6 +3405,15 @@ static BridgeLeanBack s_lean_back[16];
 #endif
 #include "jit816.inc"
 #endif
+/* SNESRECOMP_TIER1=1 (n64 TIER1=1; docs/n64/TIER1_C.md step 2): the game's
+ * Tier 1, C made from its ROM at build time, runs where translated code
+ * would, before it. 0 is the reference. */
+#ifndef SNESRECOMP_TIER1
+#define SNESRECOMP_TIER1 0
+#endif
+#if SNESRECOMP_TIER1
+#include "t1_bind.inc"
+#endif
 #ifdef N64_JIT_EXITS
 uint32_t g_big_count[2];   /* entries into _interp_run_core's loop, its iterations */
 uint32_t g_lean_settle[7];
@@ -3577,7 +3586,12 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
              * handler's -- has its own) */
             s_jit_ret_limit = a->ret_limit;
             s_jit_tail = a->tail_frames; s_jit_tail_n = a->tail_n;
+#if SNESRECOMP_TIER1
+            uint32_t jn = t1_run(cpu, in, bpc, a->step_cap - steps - 1);
+            if (!jn) jn = jit816_run(cpu, in, bpc, pg, a->step_cap - steps - 1);
+#else
             const uint32_t jn = jit816_run(cpu, in, bpc, pg, a->step_cap - steps - 1);
+#endif
             tcat_leave(jtcat);
             if (jn) {
                 steps += (long)jn;

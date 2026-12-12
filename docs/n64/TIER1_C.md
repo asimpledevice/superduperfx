@@ -469,15 +469,121 @@ Plants (all passes):
 
 c_test (800 routines, seed 21): 0 failures. lift_test (20,000): 0 failures.
 
-Next (step 2, second half): the N64 binding.
-- `T1_IN`/`T1_OUT` map to the `cpu_*` FPU-register accessors.
-- `T1_RDW`/`T1_WRW` map to `g_ram`, with the write epoch.
-- `T1_RD_REG`/`T1_WR_REG` map to per-device inline functions.
-- `T1_DUE()` is `!s_jit_event || s_jit_event <= g_master_cycles`.
-- The call records map to `jit_tail_call`/`jit_tail_ret`.
-- A generator runs at build time on the ROM and coverage files (never
-  committed), behind a Makefile switch.
-- `t1_run` is called before `jit816_run` in the lean loop.
+## Step 2, second half: the N64 binding (2026-12-12)
+
+Tier 1 now runs on the N64 in the HLE draft, behind a build switch:
+
+```
+make HLEDRAFT=1 TIER1=1 T1COV=<dir with cov.bin, facts.bin, sites.txt> ROM=<rom>
+```
+
+- **`tools/n64/t1/t1gen`** (`t1gen ROM COV FACTS SITES OUT.c [OPT]`) writes
+  the game's Tier 1 at build time from the ROM and the coverage files,
+  into the build directory. It is never committed. Generation uses no
+  time (`notime`). A cart that is not plain LoROM gets an empty table.
+- **`n64/Makefile`**: `TIER1=1` builds t1gen with the host compiler
+  (`HOSTCC`), generates `$(BUILD_DIR)/t1/t1_game.c`, and defines
+  `SNESRECOMP_TIER1=1`. `T1OPT` picks the passes (default all).
+- **`runner/src/snes/t1_bind.inc`** is the N64 side of `t1_abi.h`,
+  included by `interp_bridge.c`. It needs `SNESRECOMP_JIT816` and
+  `SNESRECOMP_JIT_REG_DIRECT`, because it uses the JIT's bus functions and
+  event state.
+  - `T1_IN`/`T1_OUT` are the `cpu_*` FPU-register accessors.
+  - `T1_RDW`/`T1_WRW` index `g_ram` directly and bump the write epoch.
+  - General reads and writes try the fast page map first.
+  - `T1_RD_REG`/`T1_WR_REG` call one of eight small functions: read or
+    write, sound port or other register, quiet or not. The literal address
+    picks the function when the C is compiled.
+  - `T1_DUE()` reads the same event time the JIT counts down to.
+  - The return limit and call records use `jit_tail_call`/`jit_tail_ret`.
+- **The lean loop** calls `t1_run` before `jit816_run`. `t1_run` returns 0
+  (and the JIT is tried) if:
+  - the key is not in the table;
+  - the event is already due;
+  - the run is within the JIT's own margin of the stuck-run step cap;
+  - WRAM stores are not plain;
+  - the cart has an SA-1;
+  - any key has a compiled body (`cpu_dispatch_has_entry`), since
+    translated code never transfers into one.
+
+Three more things C must do as translated code does, found while making
+the N64 build match the JIT build:
+
+1. **The open-bus latch.** Before a slow read, translated code sets the
+   open-bus value and the cart's bus address to the instruction's last
+   byte. C now passes that latch with every general read:
+   `T1_RD(adr, latch)`.
+2. **The progress rule at backward transfers.** A transfer that is not
+   forward must ask the lean loop's rule (`T1_BACK(target)`) before going
+   on, as the JIT's chaining does:
+   - leave at a port poll's head;
+   - leave after the same A, X and Y have arrived there
+     `SNESRECOMP_LEAN_BACK_LAPS` times.
+   A "no" makes the transfer an exit. So the flag-liveness pass no longer
+   counts a backward transfer as a sure goto. Before this fix, Pitfall
+   had a wrong N, and JM2 a wrong I.
+3. **Word accesses.** This was the one difference left on the N64. Pitfall
+   matched the JIT build until frame 18, then made one extra sound-port
+   read; the JIT build with the JIT off matched the JIT build exactly. A
+   log of every sound-port read showed where:
+   - The interpreter and the JIT read the IPL handshake (`CMP $2140`, 16
+     bits) as **one** word access (`bridge_hw_word`).
+   - Tier 1 made two byte reads, as the IR has them.
+   - In the draft, every port read that finds nothing pending gives the
+     sound CPU 128 cycles, so the sound CPU ran ahead.
+
+   The lifter now marks the two halves of a `readWord`/`writeWord` access
+   (`kLiftOpWord`, `kLiftOpWordHi`). The emitter makes such a pair
+   `T1_RD16`/`T1_WR16`, unless either half is proved WRAM or ROM. That is
+   one bus access wherever the bus takes the pair as one, and two bytes
+   otherwise.
+
+### Checks
+
+p_test now also checks:
+- the latch of every general read C makes;
+- that C asks the progress rule at every backward transfer, in order, and
+  stops right after a "no" (the host's rule says no one time in four);
+- that C makes a word access exactly where the reference interpreter's
+  word handlers would take one.
+
+200 tests, seed 3, all passes:
+
+| Game | Latches | Transfers back | Word accesses | Failures |
+|---|---|---|---|---|
+| SMW | 6,044 | 6,927 | 1,717 | 0 |
+| JM2 | 7,077 | 14,910 | 3,328 | 0 |
+| Pitfall | 10,465 | 13,796 | 2,724 | 0 |
+
+New plants:
+
+| Plant | Error | Game | Failures |
+|---|---|---|---|
+| 99 | the latch one byte off | SMW | 16 |
+| 100 | no progress rule | SMW | 52 |
+| 101 | no word accesses | SMW, Pitfall | 7, 24 |
+| 102 | a backward transfer counts as a sure goto | JM2, Pitfall (SMW: 0) | 1, 1 |
+
+The earlier plants 91-96 still fail. Plant 98 now finds nothing in any of the three games: its one
+case (Pitfall) was a backward transfer, which is no longer a sure goto. The same
+200 tests pass with no passes and with `T1_NOTIME=1`. c_test (800 routines) and
+lift_test (20,000) pass.
+
+**On the N64 (ares, Pitfall, HLE draft, 40 s, state hash every frame).**
+Tier 1 against the JIT build: WRAM, sound RAM, audio output and sample
+count are identical in all 565 frames both reached. The Tier 1 build
+reached 681 frames, the JIT build 565, but both hashed the whole state
+every frame, so this is not a speed measurement (step 4). Tier 1 ran 61%
+to 95% of the 65816's instructions in each 60-frame window
+(`N64_T1_REPORT`).
+
+Not yet validated:
+- SMW and JM2 on the N64 (step 3).
+- Speed (step 4).
+- The budget counts transfers, not instructions. A chain of forward gotos
+  could in principle run past the steps left before the stuck-run cap
+  (2,000,000 steps without a write). Tier 1 already refuses to start
+  within the JIT's margin of that cap.
 
 ## Files
 
@@ -490,5 +596,8 @@ Next (step 2, second half): the N64 binding.
 - `tools/n64/t1/t1_abi.h`: the host ABI (`T1Cpu`, and the register, memory,
   event and call-record macros).
 - `tools/n64/t1/c_test.c`, `build.sh`: the test.
+- `tools/n64/t1/t1gen.c`, `t1src.inc`: the build-time generator (and the
+  ROM, coverage and facts loading p_test shares).
+- `runner/src/snes/t1_bind.inc`: the N64 binding.
 
 Generated C from game code stays out of the repository.

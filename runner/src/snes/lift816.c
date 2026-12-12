@@ -61,13 +61,19 @@ static uint16_t snap(LiftRegion *r) {
 static uint16_t rd16(LiftRegion *r, uint16_t lo, uint16_t hi) {
   uint16_t l = LD8(r, lo);
   uint16_t h = LD8(r, hi);
+  if (l && h) { r->op[l].f |= kLiftOpWord; r->op[h].f |= kLiftOpWordHi; }
   return OR(r, l, SHL(r, h, 8));
 }
 static void wr16(LiftRegion *r, uint16_t lo, uint16_t hi, uint16_t v, bool reversed) {
   uint16_t l = ANDK(r, v, 0xff), h = ANDK(r, SHR(r, v, 8), 0xff);
   if (g_lift816_plant == 2 && !reversed) reversed = true;
   if (reversed) { ST8(r, hi, h); ST8(r, lo, l); }
-  else { ST8(r, lo, l); ST8(r, hi, h); }
+  else {
+    ST8(r, lo, l);
+    const uint32_t i = r->n;
+    ST8(r, hi, h);
+    if (i && r->n == i + 1 && !r->overflow) { r->op[i - 1].f |= kLiftOpWord; r->op[i].f |= kLiftOpWordHi; }
+  }
 }
 static void setzn(LiftRegion *r, uint16_t v, bool byte) {
   CUR(LR_Z) = EQ0(r, ANDK(r, v, byte ? 0xff : 0xffff));

@@ -79,12 +79,27 @@ int t1_host_ret_stop(uint32_t s_before, int lng);
 #define T1_OUT_P(m_, x_, d_, i_) do { uint8_t m1_ = (m_) & 1, x1_ = (x_) & 1, d1_ = (d_) & 1, i1_ = (i_) & 1; \
     cpu->mf = m1_; cpu->xf = x1_; cpu->df = d1_; cpu->i = i1_; } while (0)
 
-#define T1_RD(adr) t1_host_rd(adr)
+/* A general read carries the open-bus latch a slow read finds: (the
+ * address of its instruction's last byte << 8 | that byte); the host test
+ * checks it. */
+extern uint32_t t1_host_latch;
+#define T1_RD(adr, l) (t1_host_latch = (l), t1_host_rd(adr))
 #define T1_WR(adr, v) t1_host_wr(adr, v)
 /* a general access at a constant register address (on N64 the device's own
  * call, chosen when the C is compiled) */
-#define T1_RD_REG(adr) t1_host_rd(adr)
+#define T1_RD_REG(adr, l) (t1_host_latch = (l), t1_host_rd(adr))
 #define T1_WR_REG(adr, v) t1_host_wr(adr, v)
+/* the two halves of a word access (kLiftOpWord): on N64 one access when the
+ * bus takes the pair as one (bridge_hw_word); the host notes the pair and
+ * makes the two, low byte first */
+void t1_host_word(uint32_t lo, uint32_t hi);
+static inline uint32_t t1_host_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
+  t1_host_word(lo, hi);
+  const uint32_t b = T1_RD(lo, l);
+  return b | (uint32_t)T1_RD(hi, l) << 8;
+}
+#define T1_RD16(lo, hi, l) t1_host_rd16(lo, hi, l)
+#define T1_WR16(lo, hi, v) do { const uint32_t w1_ = (v); t1_host_word(lo, hi); t1_host_wr(lo, (uint8_t)w1_); t1_host_wr(hi, (uint8_t)(w1_ >> 8)); } while (0)
 /* an access the lifter proved is WRAM (kLiftOpWram): the first 8 KB of any
  * bank $00-$3F or $80-$BF (a mirror of $7E:0000-$1FFF), or $7E-$7F; the
  * host only checks it */
@@ -96,5 +111,9 @@ int t1_host_ret_stop(uint32_t s_before, int lng);
 #define T1_CALL(s, lng, ret, tgt) t1_host_call(s, lng, ret, tgt)
 #define T1_RET(s, lng) t1_host_ret(s, lng)
 #define T1_RET_STOP(s, lng) t1_host_ret_stop(s, lng)
+/* a transfer that is not forward: whether the lean loop's progress rule
+ * lets it go on (the registers are stored by then); 0: the C leaves */
+int t1_host_back(uint32_t target, uint16_t a, uint16_t x, uint16_t y);
+#define T1_BACK(t) t1_host_back(t, cpu->a, cpu->x, cpu->y)
 
 #endif

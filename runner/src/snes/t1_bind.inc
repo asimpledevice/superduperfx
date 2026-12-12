@@ -1,0 +1,236 @@
+/* Tier 1 on the N64 (docs/n64/TIER1_C.md, step 2): the game's Tier 1 C
+ * (tools/n64/t1/t1gen, written into the build directory at build time and
+ * never committed) bound to the runtime, and t1_run, which the lean loop
+ * calls where it would call jit816_run.
+ *
+ * Included into interp_bridge.c after jit816.inc (SNESRECOMP_TIER1), so the
+ * generated C sees the bus functions and state translated code uses, and
+ * the compiler can inline them. Tier 1 stands where translated code stands
+ * (the contract: docs/n64/TIER1_C.md, "The N64 contract"):
+ * - the registers stay in their FPU homes: T1_IN reads one, T1_OUT writes
+ *   one at an exit (N and Z in the lazy nz form, M/X/D/I in P_mxid);
+ * - no clock: the 65816's work costs none in the HLE draft;
+ * - WRAM the lifter proved is g_ram itself; other reads go through the
+ *   fast page map, then the JIT's bus functions (jit_rd8, jit_wr8);
+ * - a hardware register at a constant address calls the register-only bus
+ *   function for its class (sound port or not), and keeps or drops the
+ *   event times by jit_io_quiet, both chosen when the C is compiled;
+ * - the event test, return limit, call records and last pc are the JIT's. */
+#if !SNESRECOMP_HLE_DRAFT
+#error "SNESRECOMP_TIER1 is built for the HLE draft (Tier 1 keeps no clock)"
+#endif
+#if !SNESRECOMP_JIT816 || !SNESRECOMP_JIT_REG_DIRECT
+#error "SNESRECOMP_TIER1 stands in for the JIT: it needs SNESRECOMP_JIT816 and SNESRECOMP_JIT_REG_DIRECT"
+#endif
+
+#define T1_BOUND 1
+typedef struct T1Cpu {
+    uint16_t pc;
+    uint32_t insns, cycles;   /* (cycles: not counted in the draft) */
+    int32_t budget;
+    uint32_t depth;           /* native calls in progress */
+    uint32_t last;            /* the lean loop's last pc (g_jit816_prev) */
+} T1Cpu;
+typedef int (*T1Fn)(T1Cpu *cpu, int entry);
+typedef struct { uint32_t key; T1Fn fn; int entry; } T1Entry;
+
+/* the registers */
+#define T1_IN_a() cpu_A()
+#define T1_IN_x() cpu_X()
+#define T1_IN_y() cpu_Y()
+#define T1_IN_s() cpu_S()
+#define T1_IN_d() cpu_D()
+#define T1_IN_db() cpu_DB()
+#define T1_IN_pb() cpu_PB()
+#define T1_IN_n() cpu_flag_N()
+#define T1_IN_v() cpu_flag_V()
+#define T1_IN_mf() cpu_m_flag()
+#define T1_IN_xf() cpu_x_flag()
+#define T1_IN_df() cpu_flag_D()
+#define T1_IN_i() cpu_flag_I()
+#define T1_IN_z() cpu_flag_Z()
+#define T1_IN_c() cpu_flag_C()
+#define T1_OUT_a(v) cpu_set_A(v)
+#define T1_OUT_x(v) cpu_set_X(v)
+#define T1_OUT_y(v) cpu_set_Y(v)
+#define T1_OUT_s(v) cpu_set_S(v)
+#define T1_OUT_d(v) cpu_set_D(v)
+#define T1_OUT_db(v) cpu_set_DB(v)
+#define T1_OUT_pb(v) cpu_set_PB(v)
+#define T1_OUT_v(v) cpu_set_flag_V((v) & 1u)
+#define T1_OUT_c(v) cpu_set_flag_C((v) & 1u)
+/* (nz through the empty asm the other registers' stores use: without it
+ * GCC 16 can fold a byte load into the FPU store and fail, as cpu_regs.h
+ * describes; seen with Tier 1's N and Z from a loaded byte) */
+static inline __attribute__((always_inline)) void t1_set_nz(uint32_t v) { __asm__("" : "+r"(v)); cpu_set_nz(v); }
+#define T1_OUT_NZ(n, z) t1_set_nz(((n) & 1u ? 0x10000u : 0u) | ((z) & 1u ? 0u : 1u))
+#define T1_OUT_NZ8(x) t1_set_nz((uint32_t)(uint8_t)(x) << 8)
+#define T1_OUT_NZ16(x) t1_set_nz((uint16_t)(x))
+#define T1_OUT_P(m, x, d, i) cpu_set_P_mxid(((m) & 1u) << 5 | ((x) & 1u) << 4 | ((d) & 1u) << 3 | ((i) & 1u) << 2)
+
+/* memory */
+#define T1_PAGE(a) ((a) >> kCpuFastMapPageShift)
+/* the open-bus latch a slow read finds (l: the instruction's last byte's
+ * address << 8 | the byte), as translated code sets it */
+static inline __attribute__((always_inline)) void t1_latch(uint32_t l) {
+    g_open_bus = (uint8_t)l;
+    g_snes->cart->cpuBusAddress = l >> 8;
+}
+static __attribute__((noinline)) uint32_t t1_rd_slow(uint32_t a, uint32_t l) { t1_latch(l); return jit_rd8(a); }
+static inline __attribute__((always_inline)) uint32_t t1_rd(uint32_t a, uint32_t l) {
+    const uint8_t *const p = g_cpu_fast_read_page[T1_PAGE(a)];
+    if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
+    return t1_rd_slow(a, l);
+}
+static inline __attribute__((always_inline)) uint32_t t1_rdr(uint32_t a) {   /* (a read t1opt classed ROM) */
+    const uint8_t *const p = g_cpu_fast_read_page[T1_PAGE(a)];
+    if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
+    return jit_rd8(a);
+}
+static __attribute__((noinline)) void t1_wr_slow(uint32_t a, uint32_t v) { jit_wr8(a, v); }
+static inline __attribute__((always_inline)) void t1_wr(uint32_t a, uint32_t v) {
+    if ((uint32_t)(g_cpu_fast_page_kind[T1_PAGE(a)] - kCpuFastMapWram) < 2u) {   /* WRAM or its low mirror (stores are plain: t1_run) */
+        ((uint8_t *)g_cpu_fast_read_page[T1_PAGE(a)])[a & 0x1fffu] = (uint8_t)v;
+        g_interp_bridge_write_epoch++;
+        return;
+    }
+    t1_wr_slow(a, v);
+}
+/* WRAM the lifter proved: the first 8 KB of a system bank, or $7E-$7F */
+#define T1_WRAM(a) g_ram[((a) & 0x400000u) ? (a) - 0x7E0000u : ((a) & 0x1fffu)]
+#define T1_RD(a, l) t1_rd(a, l)
+#define T1_RDR(a) t1_rdr(a)
+#define T1_WR(a, v) t1_wr(a, v)
+#define T1_RDW(a) ((uint32_t)T1_WRAM(a))
+/* the halves of a word access (kLiftOpWord): one access where the bus takes
+ * the pair as one (bridge_hw_word: the hardware registers), as interp816's
+ * readWord and writeWord and translated code make it; else two bytes, low
+ * first. (With constant addresses the choice is made when the C is compiled.) */
+static __attribute__((noinline)) uint32_t t1_rd16_hw(uint32_t lo, uint32_t hi, uint32_t l) { t1_latch(l); return jit_rd16(lo, hi); }
+static inline __attribute__((always_inline)) uint32_t t1_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
+    if (bridge_hw_word(lo, hi)) return t1_rd16_hw(lo, hi, l);
+    const uint32_t b = t1_rd(lo, l);
+    return b | t1_rd(hi, l) << 8;
+}
+static inline __attribute__((always_inline)) void t1_wr16(uint32_t lo, uint32_t hi, uint32_t v) {
+    if (bridge_hw_word(lo, hi)) { jit_wr16(lo, hi, v); return; }
+    t1_wr(lo, v & 0xffu);
+    t1_wr(hi, (v >> 8) & 0xffu);
+}
+#define T1_RD16(lo, hi, l) t1_rd16(lo, hi, l)
+#define T1_WR16(lo, hi, v) t1_wr16(lo, hi, v)
+#define T1_WRW(a, v) do { T1_WRAM(a) = (uint8_t)(v); g_interp_bridge_write_epoch++; } while (0)
+
+/* A hardware register at a constant address: bridge_reg_read/write's work
+ * for its class, inside jit_rd8/jit_wr8's event bookkeeping. One function
+ * per class and quiet-or-not; the address picks it when the C is compiled. */
+#define T1_REG_RD(name_, known_, quiet_) \
+    static __attribute__((noinline)) uint32_t name_(uint32_t a, uint32_t l) { \
+        t1_latch(l); \
+        JIT_IO_BEGIN(); \
+        bridge_timing_bus(a); \
+        const uint32_t v = bridge_bus_read_slow_body(s_jit_cpu, a, known_); \
+        JIT_IO_END(quiet_); \
+        return v; \
+    }
+#define T1_REG_WR(name_, known_, quiet_) \
+    static __attribute__((noinline)) void name_(uint32_t a, uint32_t v) { \
+        JIT_IO_BEGIN(); \
+        bridge_bus_write_body(s_jit_cpu, a, (uint8_t)v, known_); \
+        JIT_IO_END(quiet_); \
+    }
+T1_REG_RD(t1_rr, 1, 0) T1_REG_RD(t1_rr_q, 1, 1) T1_REG_RD(t1_rr_p, 2, 0) T1_REG_RD(t1_rr_pq, 2, 1)
+T1_REG_WR(t1_rw, 1, 0) T1_REG_WR(t1_rw_q, 1, 1) T1_REG_WR(t1_rw_p, 2, 0) T1_REG_WR(t1_rw_pq, 2, 1)
+#undef T1_REG_RD
+#undef T1_REG_WR
+#define T1_IS_PORT(a) ((((a) & 0xffffu) - 0x2140u) < 0x40u)
+#define T1_RD_REG(a, l) (T1_IS_PORT(a) ? (jit_io_quiet(a, 0) ? t1_rr_pq(a, l) : t1_rr_p(a, l)) \
+                                       : (jit_io_quiet(a, 0) ? t1_rr_q(a, l) : t1_rr(a, l)))
+#define T1_WR_REG(a, v) (T1_IS_PORT(a) ? (jit_io_quiet(a, 1) ? t1_rw_pq(a, v) : t1_rw_p(a, v)) \
+                                       : (jit_io_quiet(a, 1) ? t1_rw_q(a, v) : t1_rw(a, v)))
+
+/* the event: due when the time translated code counts down to is reached
+ * (0: due), tested after an instruction that made a general access */
+#define T1_DUE() ((int64_t)((SNESRECOMP_JIT_LAZY_REFRESH ? s_jit_event : s_lean_event) - g_master_cycles) <= 0)
+/* the run's return limit and call records (the big loop's tail frames) */
+#define T1_RET_STOP(s, lng) ((((uint32_t)(s) + 2u + (lng)) & 0xffffu) > s_jit_ret_limit)
+#define T1_CALL(s, lng, ret, tgt) jit_tail_call((s), cpu_dispatch_inline_arg_bytes(tgt) ? 0u : ((lng) ? 3u : 2u), (ret))
+#define T1_RET(s, lng) jit_tail_ret((s), (lng) ? 3u : 2u)
+
+/* A transfer that is not forward goes on only as translated code's chaining
+ * lets it (jit_emit_chain, SNESRECOMP_JIT_CHAIN_BACK; bridge_lean_back_ok's
+ * rule on the same table): not to a port poll's head, and not when A, X and
+ * Y have come back to it the same SNESRECOMP_LEAN_BACK_LAPS times in a row.
+ * No: the C leaves with the target as pc, and the lean loop decides. */
+static inline __attribute__((always_inline)) int t1_back(uint32_t t) {
+#if SNESRECOMP_JIT_CHAIN_BACK && SNESRECOMP_LEAN_BACK_LAPS > 0
+#if SNESRECOMP_PORT_POLL_REPLAY
+    if ((s_port_head_mask >> (t & 31u)) & 1u) return 0;
+#endif
+    const uint32_t fp = (t * 0x9E3779B1u) ^ (uint32_t)cpu_A() ^ ((uint32_t)cpu_X() << 8) ^ ((uint32_t)cpu_Y() << 16);
+    BridgeLeanBack *const sl = &s_lean_back[(t ^ (t >> 4)) & 15u];
+    if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return 1; }
+    if (sl->n < (uint32_t)SNESRECOMP_LEAN_BACK_LAPS) { sl->n++; return 1; }
+    return 0;
+#else
+    (void)t; return 0;
+#endif
+}
+#define T1_BACK(t) t1_back(t)
+
+#include "t1_game.c"   /* (the build directory's: t1gen's output) */
+
+uint32_t g_t1_stats[4];   /* (N64_T1_REPORT) runs, instructions, entries refused for the event, not found */
+static bool s_t1_running;
+static int8_t s_t1_ok = -1;   /* (-1: not yet known) */
+/* Tier 1 enters and transfers to its keys freely, but translated code takes
+ * no transfer to a target with a compiled body (jit_xfer_ok: the big loop
+ * runs that body instead). With any key that has one, Tier 1 stays off. */
+static bool t1_ok(CpuState *cpu) {
+    if (s_t1_ok < 0) {
+        s_t1_ok = 1;
+        for (uint32_t i = 0; i < t1_ntable; i++)
+            if (cpu_dispatch_has_entry(cpu, t1_table[i].key & 0xffffffu)) { s_t1_ok = 0; break; }
+    }
+    return s_t1_ok;
+}
+/* Run the game's Tier 1 from pc24 if it has the key (pc24, M, X); the
+ * lean loop's other entry tests are made by the caller. Returns the
+ * instructions run (0: none, the caller goes on to the JIT), with in->pc,
+ * the registers and g_jit816_prev as translated code leaves them. */
+static uint32_t t1_run(CpuState *cpu, Interp816 *in, uint32_t pc24, long room) {
+    /* (room: the steps left before the lean loop's stuck-run cap. Near it,
+     * as jit816_run, the interpreter takes the steps one at a time, so the
+     * cap falls where it does without Tier 1.) */
+    if (!t1_ntable || s_t1_running || room <= (long)kJitRunMax + 2 * kJitMaxInsns || !t1_ok(cpu) || !cpu_wram_store_plain() || !g_snes->cart || cart_has_sa1(g_snes->cart)) return 0;
+    const uint32_t kw = (pc24 & 0xffffffu) | cpu_mx() << 24;
+    uint32_t lo = 0, hi = t1_ntable;
+    while (lo < hi) { const uint32_t m = (lo + hi) >> 1; if (t1_table[m].key < kw) lo = m + 1; else hi = m; }
+    if (lo >= t1_ntable || t1_table[lo].key != kw) {
+#ifdef N64_T1_REPORT
+        g_t1_stats[3]++;
+#endif
+        return 0;
+    }
+    s_jit_cpu = cpu; s_jit_in = in;
+    bridge_jit_event_update();
+    if (SNESRECOMP_JIT_BLOCK_TIME && T1_DUE()) {   /* (as jit816_run: not when the event is already due) */
+#ifdef N64_T1_REPORT
+        g_t1_stats[2]++;
+#endif
+        return 0;
+    }
+    T1Cpu C;
+    C.pc = (uint16_t)pc24; C.insns = 0; C.cycles = 0; C.depth = 0; C.last = pc24;
+    C.budget = room / 128 - 2 < 512 ? (int32_t)(room / 128 - 2) : 512;   /* (transfers; a region runs 128 instructions at most) */
+    s_t1_running = true;
+    (void)t1_table[lo].fn(&C, t1_table[lo].entry);
+    s_t1_running = false;
+    if (!C.insns) return 0;
+    in->pc = C.pc;
+    g_jit816_prev = C.last;
+#ifdef N64_T1_REPORT
+    g_t1_stats[0]++; g_t1_stats[1] += C.insns;
+#endif
+    return C.insns;
+}

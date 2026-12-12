@@ -46,6 +46,8 @@ typedef struct {
   uint32_t (*targets)(void *ctx, uint32_t site_pc24, uint32_t *out, uint32_t max);
   /* OPT_LAYOUT: written before the function (a GCC attribute), or NULL */
   const char *attr;
+  /* the code bytes, for the open-bus latch a general read finds (NULL: 0) */
+  LiftFetch fetch; void *fctx;
 } T1Link;
 int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
                  const T1Facts *facts, const T1Link *link);
@@ -61,7 +63,11 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
  * result at the other width, 96 the last pc of a call or return is the
  * instruction's own, 97 OPT_IPA_FLAGS drops stores at an exit with the
  * event test (which may return instead of going on), 98 OPT_IPA_FLAGS
- * does not count the exits at an instruction's end (event, return limit). */
+ * does not count the exits at an instruction's end (event, return limit),
+ * 99 a general read's latch is the byte after the instruction's last,
+ * 100 a transfer that is not forward does not ask T1_BACK,
+ * 101 the halves of a word access are made as two byte accesses,
+ * 102 a transfer that is not forward counts as a sure goto (OPT_IPA_FLAGS). */
 extern int g_t1c_plant;
 /* 1: no cycle counts (the HLE draft, where the 65816's work costs no clock) */
 extern int g_t1c_notime;

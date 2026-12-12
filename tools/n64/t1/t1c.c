@@ -160,6 +160,15 @@ static bool exit_due(const LiftRegion *r, const LiftOp *o) {
   return false;
 }
 
+/* A transfer that is not forward goes on only if the lean loop's progress
+ * rule lets it (T1_BACK, after the registers are stored), as translated
+ * code's chaining does: else the C leaves with the target as pc. Forward:
+ * a call or a return, or a jump or branch within its bank to a higher
+ * address (from: the transferring instruction's pc). */
+static bool backward(const LiftOp *xo, uint32_t from, uint32_t to) {
+  if (xo->op == LO_JUMP && (xo->f & (kLiftOpCall | kLiftOpRet))) return false;
+  return ((from ^ to) & 0xff0000u) || (to & 0xffffu) <= (from & 0xffffu);
+}
 /* OPT_IPA_FLAGS: the region an exit op of region ri always goes on to (a
  * forward goto, which has no budget check, into a region whose entry guard
  * it proves or that has none; not an exit with the event test), or -1 */
@@ -172,6 +181,11 @@ static int sure_next(const LiftRegion *const *reg, uint32_t ri, const LiftOp *o,
   const LiftOp *mo = &r->op[s->r[LR_MF]], *xo = &r->op[s->r[LR_XF]];
   const uint32_t pc24 = exit_pc24(r, &key[ri], o);
   if (pc24 == ~0u || mo->op != LO_CONST || xo->op != LO_CONST) return -1;
+  /* (not a transfer back: the progress rule may stop it) */
+  uint32_t in = 0;
+  for (const LiftOp *p = r->op; p < o; p++) in += p->op == LO_SYNC;
+  if (o->op == LO_END && in) in--;
+  if (in < r->ninsn && backward(o, r->insn_pc[in] & 0xffffffu, pc24) && g_t1c_plant != 102) return -1;
   for (uint32_t j = ri + 1; j < n; j++)
     if (key[j].pc24 == pc24 && key[j].mf == (mo->k & 1) && key[j].xf == (xo->k & 1))
       return s_facts && s_facts[j].known && !proves(r, ri, s, j) ? -1 : (int)j;
@@ -239,13 +253,19 @@ static bool early_fail(const LiftRegion *const *reg, uint32_t j, bool proven) {
   return false;
 }
 
+static void put_back(FILE *f, const LiftOp *xo, uint32_t from, uint32_t to) {
+  if (backward(xo, from, to) && g_t1c_plant != 100) fprintf(f, " && T1_BACK(0x%06xu)", to & 0xffffffu);
+}
+
 static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const LiftSnap *s, uint32_t pc24,
-                   const T1Key *key, uint32_t n, const LiftOp *xo, const char *lastx) {
+                   const T1Key *key, uint32_t n, const LiftOp *xo, const char *lastx, uint32_t from) {
   for (uint32_t j = 0; j < n; j++) {
     if (key[j].pc24 != pc24) continue;
     const bool pv = s_facts && s_facts[j].known && proves(reg[ri], ri, s, j);
-    if (g_t1c_plant == 4) fprintf(f, " if ((v%u & 1) == %u)", s->r[LR_MF], key[j].mf);
-    else fprintf(f, " if ((v%u & 1) == %u && (v%u & 1) == %u)", s->r[LR_MF], key[j].mf, s->r[LR_XF], key[j].xf);
+    if (g_t1c_plant == 4) fprintf(f, " if ((v%u & 1) == %u", s->r[LR_MF], key[j].mf);
+    else fprintf(f, " if ((v%u & 1) == %u && (v%u & 1) == %u", s->r[LR_MF], key[j].mf, s->r[LR_XF], key[j].xf);
+    put_back(f, xo, from, pc24);
+    fprintf(f, ")");
     if (s_link && (s_link->opt & OPT_IPA_FLAGS) && j > ri) { fprintf(f, " {"); g_t1c_stats.budget_checks_dropped++; }   /* (forward: no budget check) */
     else fprintf(f, " { if (--budget < %d) { cpu->last = %s; cpu->budget = budget; return 3; }", g_t1c_plant == 3 ? -1 : 0, lastx);
     if (early_fail(reg, j, pv) && g_t1c_plant != 92) fprintf(f, " cpu->last = %s;", lastx);
@@ -261,7 +281,9 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
     if (call || tf != s_link->self) {
       /* (the last instruction is this one if the budget is out, or if the
        * callee fails its entry guard before running anything) */
-      fprintf(f, " if (cpu->depth < %u) {", s_link->maxdepth);
+      fprintf(f, " if (cpu->depth < %u", s_link->maxdepth);
+      put_back(f, xo, from, pc24);
+      fprintf(f, ") {");
       if (g_t1c_plant != 92) fprintf(f, " cpu->last = %s;", lastx);
       fprintf(f, " if (--budget < 0) { cpu->budget = budget; return 3; }");
       fprintf(f, " cpu->budget = budget; cpu->depth++; int h = t1f_%u(cpu, %u); cpu->depth--; budget = cpu->budget;", tf, tl);
@@ -314,7 +336,8 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
   fprintf(f, " cpu->insns += %u;%s", insns, g_t1c_notime ? "" : " cpu->cycles += cyc;");
   /* (the instruction that ends here made a general access: the event test) */
   if (due && g_t1c_plant != 91) fprintf(f, " if (T1_DUE()) { cpu->last = %s;%s return 4; }", lastx, budget ? " cpu->budget = budget;" : "");
-  put_go(f, reg, ri, s, pc24, key, n, xo, lastx);
+  const uint32_t from = insns ? reg[ri]->insn_pc[insns - 1] & 0xffffffu : key[ri].pc24;
+  put_go(f, reg, ri, s, pc24, key, n, xo, lastx, from);
   /* OPT_DISPATCH: a computed jump (not a return) to the targets seen there */
   if (jv && pc24 == ~0u && s_link && (s_link->opt & OPT_DISPATCH) && s_link->targets && !(xo->f & kLiftOpRet)) {
     uint32_t t[16];
@@ -323,7 +346,7 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
     for (uint32_t i = 0; i < nt; i++) {
       if (g_t1c_plant == 51 && i == 0) fprintf(f, " if (1) {");
       else fprintf(f, " if (v%u == 0x%06xu) {", jv, t[i]);
-      put_go(f, reg, ri, s, t[i], key, n, xo, lastx);
+      put_go(f, reg, ri, s, t[i], key, n, xo, lastx, from);
       fprintf(f, " }");
     }
   }
@@ -333,10 +356,35 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
 /* a general access at a constant address in the hardware registers
  * ($2100-$5FFF of a system bank): the build's direct register call
  * (T1_RD_REG, T1_WR_REG), its device chosen when the C is compiled */
+/* the open-bus latch a general read in instruction insn finds, as
+ * translated code sets it before a slow read: the instruction's last byte,
+ * (its address << 8 | the byte). (An instruction that makes a data access
+ * has no immediate operand, so its length does not depend on M or X.) */
+static uint32_t read_latch(const LiftRegion *r, uint32_t insn) {
+  if (!s_link || !s_link->fetch || insn >= r->ninsn) return 0;
+  const uint32_t pc = r->insn_pc[insn] & 0xffffff;
+  const int len = lift816_oplen(s_link->fetch(s_link->fctx, pc), true, true);
+  const uint32_t a = (pc & 0xff0000u) | ((pc + (uint32_t)len - 1u + (g_t1c_plant == 99 ? 1u : 0u)) & 0xffffu);
+  return a << 8 | s_link->fetch(s_link->fctx, a);
+}
+
 static bool reg_adr(const LiftRegion *r, uint16_t a) {
   if (r->op[a].op != LO_CONST) return false;
   const uint32_t v = r->op[a].k & 0xffffff, o = v & 0xffff;
   return !(v & 0x400000u) && o >= 0x2100u && o < 0x6000u;
+}
+
+/* op i and the next: the halves of one word access (kLiftOpWord) that may
+ * reach the bus (neither proved WRAM or ROM): T1_RD16 or T1_WR16 makes it,
+ * which on N64 is one access where the bus takes the pair as one
+ * (bridge_hw_word) -- the hardware registers, where two byte accesses differ
+ * (each sound port read, for one, gives the sound CPU its time). */
+static bool word_pair(const LiftRegion *r, uint32_t i) {
+  if (g_t1c_plant == 101 || i + 1 >= r->n) return false;
+  const LiftOp *a = &r->op[i], *b = &r->op[i + 1];
+  const uint8_t no = kLiftOpWram | T1F_ROM;
+  return (a->op == LO_LD8 || a->op == LO_ST8) && b->op == a->op && (a->f & kLiftOpWord) && (b->f & kLiftOpWordHi) &&
+         !(a->f & no) && !(b->f & no);
 }
 
 static int check(const LiftRegion *r) {
@@ -451,13 +499,22 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
           else fprintf(f, "  const uint32_t v%u = v%u ? v%u : v%u;\n", i, o->c, o->a, o->b);
           break;
         case LO_LD8:
-          if (o->f & kLiftOpWram) fprintf(f, "  const uint32_t v%u = T1_RDW(v%u);\n", i, o->a);
+          if (word_pair(r, i)) {   /* a word access: one read where the bus takes the pair as one */
+            fprintf(f, "  const uint32_t w%u = T1_RD16(v%u & 0xffffffu, v%u & 0xffffffu, 0x%08xu);\n", i, o->a, r->op[i + 1].a, read_latch(r, syncs));
+            fprintf(f, "  const uint32_t v%u = w%u & 0xffu;\n  const uint32_t v%u = w%u >> 8;\n", i, i, i + 1, i);
+            gen = true; i++;
+          }
+          else if (o->f & kLiftOpWram) fprintf(f, "  const uint32_t v%u = T1_RDW(v%u);\n", i, o->a);
           else if (o->f & T1F_ROM) fprintf(f, "  const uint32_t v%u = T1_RDR(v%u & 0xffffffu);\n", i, o->a);
-          else if (reg_adr(r, o->a)) { fprintf(f, "  const uint32_t v%u = T1_RD_REG(0x%06xu);\n", i, (unsigned)r->op[o->a].k); gen = true; }
-          else { fprintf(f, "  const uint32_t v%u = T1_RD(v%u & 0xffffffu);\n", i, o->a); gen = true; }
+          else if (reg_adr(r, o->a)) { fprintf(f, "  const uint32_t v%u = T1_RD_REG(0x%06xu, 0x%08xu);\n", i, (unsigned)r->op[o->a].k, read_latch(r, syncs)); gen = true; }
+          else { fprintf(f, "  const uint32_t v%u = T1_RD(v%u & 0xffffffu, 0x%08xu);\n", i, o->a, read_latch(r, syncs)); gen = true; }
           break;
         case LO_ST8:
-          if (o->f & kLiftOpWram) fprintf(f, "  T1_WRW(v%u, (uint8_t)v%u);\n", o->a, o->b);
+          if (word_pair(r, i)) {
+            fprintf(f, "  T1_WR16(v%u & 0xffffffu, v%u & 0xffffffu, (v%u & 0xffu) | (v%u & 0xffu) << 8);\n", o->a, r->op[i + 1].a, o->b, r->op[i + 1].b);
+            gen = true; i++;
+          }
+          else if (o->f & kLiftOpWram) fprintf(f, "  T1_WRW(v%u, (uint8_t)v%u);\n", o->a, o->b);
           else if (reg_adr(r, o->a)) { fprintf(f, "  T1_WR_REG(0x%06xu, (uint8_t)v%u);\n", (unsigned)r->op[o->a].k, o->b); gen = true; }
           else { fprintf(f, "  T1_WR(v%u & 0xffffffu, (uint8_t)v%u);\n", o->a, o->b); gen = true; }
           break;

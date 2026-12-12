@@ -57,6 +57,13 @@ enum { kLiftOpWram = 1 };
 /* LiftOp.f on LO_JUMP: a call (JSR, JSL: the return address was pushed) or
  * a return (RTS, RTL: the target was pulled); kLiftOpLong with them: JSL, RTL */
 enum { kLiftOpCall = 2, kLiftOpRet = 4, kLiftOpLong = 0x40 };
+/* LiftOp.f on LD8 and ST8: the two halves of one word access, as
+ * interp816's readWord and writeWord (not a read-modify-write's write-back,
+ * whose halves go high byte first): kLiftOpWord on the low byte's, and
+ * kLiftOpWordHi on the high byte's, the next operation. The bus may take
+ * such a pair as one access (interp_bridge.c, bridge_hw_word), which is not
+ * the same as two byte accesses for the device registers. */
+enum { kLiftOpWord = 0x20, kLiftOpWordHi = 0x80 };
 
 typedef struct {
   uint8_t op;

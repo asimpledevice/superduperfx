@@ -107,7 +107,7 @@ static void dbg_line(const char *l, void *c) { (void)c; fprintf(stderr, "%s\n", 
 int t1p_build(T1Prog *p, const T1Src *src) {
   memset(p, 0, sizeof *p);
   const uint32_t nk = src->nkeys, assume = src->assume | kLiftCtl, maxfn = src->maxfn ? src->maxfn : 64;
-  p->opt = src->opt; p->targets = src->targets; p->ctx = src->ctx;
+  p->opt = src->opt; p->targets = src->targets; p->ctx = src->ctx; p->fetch = src->fetch; p->fctx = src->ctx;
   uint8_t *lead = calloc(nk, 1), *ok = calloc(nk, 1);
   uint32_t *ftin = calloc(nk, sizeof *ftin);
   LiftRegion *r = malloc(sizeof *r);
@@ -258,9 +258,9 @@ static uint32_t tg(void *ctx, uint32_t site, uint32_t *out, uint32_t max) {
 }
 
 int t1p_emit(const T1Prog *p, FILE *f) {
-  fprintf(f, "#include \"t1_abi.h\"\n");
+  fprintf(f, "#ifndef T1_BOUND   /* (the N64 build binds the macros itself: runner/src/snes/t1_bind.inc) */\n#include \"t1_abi.h\"\n#endif\n");
   for (uint32_t fn = 0; fn < p->nfn; fn++) fprintf(f, "int t1f_%u(T1Cpu *cpu, int entry);\n", fn);
-  T1Link link = { p->opt, where, (void *)p, 0, 16, tg, NULL };
+  T1Link link = { p->opt, where, (void *)p, 0, 16, tg, NULL, p->fetch, p->fctx };
   const LiftRegion **rs = malloc(p->nreg * sizeof *rs);
   T1Key *ks = malloc(p->nreg * sizeof *ks);
   T1Facts *fs = malloc(p->nreg * sizeof *fs);

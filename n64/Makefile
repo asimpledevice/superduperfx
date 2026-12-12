@@ -197,6 +197,34 @@ N64_CFLAGS += -DSNESRECOMP_HLE_DRAFT=1
 # the draft sees the SPC700 polling)
 SPCPORT = 0
 endif
+# TIER1=1 (with HLEDRAFT=1; docs/n64/TIER1_C.md step 2): the game's Tier 1,
+# C made from the ROM and its coverage runs at build time by the host tool
+# tools/n64/t1/t1gen, runs where translated code would, before it
+# (SNESRECOMP_TIER1, runner/src/snes/t1_bind.inc). T1COV is the directory
+# with the coverage runs' cov.bin, and facts.bin and sites.txt if made.
+# The C is written into the build directory only: it is the game's code.
+# 0 is the reference.
+TIER1 ?= 0
+ifeq ($(TIER1),1)
+ifneq ($(HLEDRAFT),1)
+$(error TIER1=1 needs HLEDRAFT=1)
+endif
+T1COV ?=
+T1OPT ?= 0xff
+HOSTCC ?= gcc
+T1SRC = ../tools/n64/t1
+N64_CFLAGS += -DSNESRECOMP_TIER1=1 -I$(BUILD_DIR)/t1
+$(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RUNNER)/snes/lift816.c $(RUNNER)/snes/lift816.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -O2 -I$(RUNNER)/snes -I$(RUNNER) -I$(T1SRC) -o $@ $(T1SRC)/t1gen.c $(T1SRC)/t1prog.c $(T1SRC)/t1c.c \
+		$(T1SRC)/t1opt.c $(RUNNER)/snes/lift816.c $(RUNNER)/snes/interp816.c
+$(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
+	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
+	$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
+		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT)
+$(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/snes/t1_bind.inc
+endif
+
 SPCHLE ?=
 ifneq ($(SPCHLE),)
 SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))

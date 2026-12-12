@@ -55,6 +55,7 @@ typedef struct {
   uint32_t opt;
   uint32_t (*targets)(void *ctx, uint32_t site_pc24, uint32_t *out, uint32_t max);
   void *ctx;
+  LiftFetch fetch; void *fctx;             /* the code bytes (the open-bus latch) */
 } T1Prog;
 
 int t1p_build(T1Prog *p, const T1Src *src);
