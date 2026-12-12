@@ -34,6 +34,7 @@ static uint32_t after_jump(const LiftRegion *r) { return (uint32_t)r->pb << 16 |
 int t1p_build(T1Prog *p, const T1Src *src) {
   memset(p, 0, sizeof *p);
   const uint32_t nk = src->nkeys, assume = src->assume | kLiftCtl, maxfn = src->maxfn ? src->maxfn : 64;
+  p->opt = src->opt;
   uint8_t *lead = calloc(nk, 1), *ok = calloc(nk, 1);
   uint32_t *ftin = calloc(nk, sizeof *ftin);
   LiftRegion *r = malloc(sizeof *r);
@@ -85,6 +86,9 @@ int t1p_build(T1Prog *p, const T1Src *src) {
     T1Reg *g = &p->reg[p->nreg++];
     g->key.pc24 = pc24; g->key.mf = m; g->key.xf = x; g->r = q; g->fn = ~0u;
     p->lifted_insns += q->ninsn;
+    memset(&g->facts, 0, sizeof g->facts);
+    if ((src->opt & OPT_STATE_FACTS) && src->facts && src->facts(src->ctx, pc24, &g->facts) && g->facts.known) p->with_facts++;
+    t1o_region(q, src->opt, &g->facts, src->map, &p->st);
   }
   /* functions: call targets first, then the other regions, in key order */
   uint8_t *callee = calloc(p->nreg, 1);
@@ -144,17 +148,29 @@ int t1p_find(const T1Prog *p, uint32_t kw) {
   return -1;
 }
 
+static bool where(void *ctx, uint32_t kw, uint32_t *fn, uint32_t *label) {
+  const T1Prog *p = ctx;
+  const int i = t1p_find(p, kw);
+  if (i < 0) return false;
+  *fn = p->reg[i].fn; *label = p->reg[i].label;
+  return true;
+}
+
 int t1p_emit(const T1Prog *p, FILE *f) {
   fprintf(f, "#include \"t1_abi.h\"\n");
+  for (uint32_t fn = 0; fn < p->nfn; fn++) fprintf(f, "int t1f_%u(T1Cpu *cpu, int entry);\n", fn);
+  T1Link link = { p->opt, where, (void *)p, 0, 16 };
   const LiftRegion **rs = malloc(p->nreg * sizeof *rs);
   T1Key *ks = malloc(p->nreg * sizeof *ks);
+  T1Facts *fs = malloc(p->nreg * sizeof *fs);
   for (uint32_t fn = 0; fn < p->nfn; fn++) {
     for (uint32_t i = 0; i < p->fn_n[fn]; i++) {
       const T1Reg *g = &p->reg[p->fn_reg[p->fn_first[fn] + i]];
-      rs[i] = g->r; ks[i] = g->key;
+      rs[i] = g->r; ks[i] = g->key; fs[i] = g->facts;
     }
     char name[32]; snprintf(name, sizeof name, "t1f_%u", fn);
-    if (t1c_function(f, name, rs, ks, p->fn_n[fn], true)) { free(rs); free(ks); return -1; }
+    link.self = fn;
+    if (t1c_function(f, name, rs, ks, p->fn_n[fn], true, fs, &link)) { free(rs); free(ks); free(fs); return -1; }
   }
   fprintf(f, "const T1Entry t1_table[] = {\n");
   for (uint32_t i = 0; i < p->nreg; i++) {
@@ -162,7 +178,7 @@ int t1p_emit(const T1Prog *p, FILE *f) {
     fprintf(f, " {0x%08xu, t1f_%u, %u},\n", t1_kw(g->key.pc24, g->key.mf, g->key.xf), g->fn, g->label);
   }
   fprintf(f, "};\nconst unsigned t1_ntable = %u;\n", p->nreg);
-  free(rs); free(ks);
+  free(rs); free(ks); free(fs);
   return 0;
 }
 

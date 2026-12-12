@@ -651,7 +651,8 @@ LiftEvalResult lift816_eval(const LiftRegion *r, LiftCpu *cpu, LiftRead rd, Lift
       case LO_LD8: case LO_ST8:
         if (o->f & kLiftOpWram) {
           const uint32_t a = v[o->a];
-          if (!(a < 0x2000u || (a >= 0x7E0000u && a < 0x800000u))) res.wram_bad++;
+          /* WRAM: any bank's mirror of the first 8 KB ($00-$3F, $80-$BF), or $7E-$7F */
+          if (!((a < 0x1000000u && !(a & 0x400000u) && (a & 0xffffu) < 0x2000u) || (a >= 0x7E0000u && a < 0x800000u))) res.wram_bad++;
         }
         if (o->op == LO_LD8) x = rd(ctx, v[o->a] & 0xffffff); else wr(ctx, v[o->a] & 0xffffff, (uint8_t)v[o->b]);
         break;

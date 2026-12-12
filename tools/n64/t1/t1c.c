@@ -1,7 +1,32 @@
 /* t1c: the IR-to-C back end (t1c.h). */
 #include "t1c.h"
+#include "t1opt.h"
 
 int g_t1c_plant;
+
+/* the function being written: its regions' entry facts (or NULL) */
+static const T1Facts *s_facts;
+static const T1Link *s_link;
+
+/* whether value v is a constant equal to the region's fact for register k
+ * (so equal to the entry's value, which the region's guard checked) */
+static bool fact_const(const LiftRegion *r, uint32_t ri, int k, uint16_t v) {
+  if (!s_facts || r->op[v].op != LO_CONST) return false;
+  const T1Facts *f = &s_facts[ri];
+  if (k == LR_D) return (f->known & T1K_D) && r->op[v].k == f->d;
+  if (k == LR_DB) return (f->known & T1K_DB) && r->op[v].k == f->db;
+  if (k == LR_DF) return (f->known & T1K_BIN) && r->op[v].k == 0;
+  return false;
+}
+/* whether an exit with snapshot s of a region proves region j's facts
+ * other than the stack range */
+static bool proves(const LiftRegion *r, const LiftSnap *s, uint32_t j) {
+  const T1Facts *f = &s_facts[j];
+  if ((f->known & T1K_D) && !(r->op[s->r[LR_D]].op == LO_CONST && r->op[s->r[LR_D]].k == f->d)) return false;
+  if ((f->known & T1K_DB) && !(r->op[s->r[LR_DB]].op == LO_CONST && r->op[s->r[LR_DB]].k == f->db)) return false;
+  if ((f->known & T1K_BIN) && !(r->op[s->r[LR_DF]].op == LO_CONST && r->op[s->r[LR_DF]].k == 0)) return false;
+  return !(f->known & T1K_S);
+}
 
 static const char *const kField[LR_COUNT] = { "a", "x", "y", "s", "d", "db",
   "n", "v", "mf", "xf", "df", "i", "z", "c" };
@@ -10,10 +35,11 @@ static const char *const kField[LR_COUNT] = { "a", "x", "y", "s", "d", "db",
  * (LO_IN, before anything is written), and an exit stores the registers the
  * region changed, masked as lift816_eval masks them, then pc, the counts and
  * the budget; a transfer to another region of the set goes through *cpu too. */
-static void put_snap(FILE *f, const LiftRegion *r, const T1Key *key, const LiftSnap *s) {
+static void put_snap(FILE *f, const LiftRegion *r, uint32_t ri, const T1Key *key, const LiftSnap *s) {
   for (int k = 0; k < LR_COUNT; k++) {
     const uint16_t v = s->r[k];
     if (r->op[v].op == LO_IN && r->op[v].k == (uint32_t)k) continue;
+    if (fact_const(r, ri, k, v)) continue;
     /* M and X as they were at the entry (the key's: the caller's contract) */
     if (r->op[v].op == LO_CONST && ((k == LR_MF && r->op[v].k == key->mf) || (k == LR_XF && r->op[v].k == key->xf))) continue;
     if (k <= LR_D) fprintf(f, " cpu->%s = (uint16_t)v%u;", kField[k], v);
@@ -37,9 +63,9 @@ static bool targets(const T1Key *key, uint32_t n, uint32_t pc24) {
  * for the key, else a return. jv: a jump's target value (pc and PB from it;
  * pc24 is its constant, or ~0 when it has none), else 0. */
 static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const LiftSnap *s, uint32_t pc24, int how,
-                     uint32_t insns, const T1Key *key, uint32_t n, bool budget, uint32_t jv) {
+                     uint32_t insns, const T1Key *key, uint32_t n, bool budget, uint32_t jv, const LiftOp *xo) {
   fprintf(f, "{");
-  put_snap(f, reg[ri], &key[ri], s);
+  put_snap(f, reg[ri], ri, &key[ri], s);
   if (jv) {
     fprintf(f, " cpu->pc = (uint16_t)v%u;", jv);
     if (pc24 == ~0u || (pc24 >> 16) != (key[ri].pc24 >> 16)) fprintf(f, " cpu->pb = (uint8_t)(v%u >> 16);", jv);
@@ -49,7 +75,29 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
     if (key[j].pc24 != pc24) continue;
     if (g_t1c_plant == 4) fprintf(f, " if ((v%u & 1) == %u)", s->r[LR_MF], key[j].mf);
     else fprintf(f, " if ((v%u & 1) == %u && (v%u & 1) == %u)", s->r[LR_MF], key[j].mf, s->r[LR_XF], key[j].xf);
-    fprintf(f, " { if (--budget < %d) { cpu->budget = budget; return 3; } goto L%u; }", g_t1c_plant == 3 ? -1 : 0, j);
+    fprintf(f, " { if (--budget < %d) { cpu->budget = budget; return 3; } goto L%u%s; }", g_t1c_plant == 3 ? -1 : 0, j,
+            s_facts && s_facts[j].known && proves(reg[ri], s, j) ? "_in" : "");
+  }
+  /* OPT_NATIVE_CALL: a call or jump to another function's region is a C call */
+  const LiftRegion *r = reg[ri];
+  const LiftOp *mo = &r->op[s->r[LR_MF]], *xop = &r->op[s->r[LR_XF]];
+  uint32_t tf, tl;
+  if (s_link && (s_link->opt & OPT_NATIVE_CALL) && pc24 != ~0u && mo->op == LO_CONST && xop->op == LO_CONST &&
+      s_link->where(s_link->ctx, (pc24 & 0xffffff) | ((mo->k & 1) << 25) | ((xop->k & 1) << 24), &tf, &tl)) {
+    const bool call = xo->op == LO_JUMP && (xo->f & kLiftOpCall);
+    if (call || tf != s_link->self) {
+      fprintf(f, " if (cpu->depth < %u) { if (--budget < 0) { cpu->budget = budget; return 3; }", s_link->maxdepth);
+      fprintf(f, " cpu->budget = budget; cpu->depth++; int h = t1f_%u(cpu, %u); cpu->depth--; budget = cpu->budget;", tf, tl);
+      if (call) {
+        const uint32_t ret = (uint32_t)r->pb << 16 | (r->op[r->n - 1].k & 0xffff);
+        fprintf(f, " if (h > 1) return h;");
+        if (g_t1c_plant == 41) fprintf(f, " if (1) {");
+        else fprintf(f, " if (cpu->pc == 0x%04x && cpu->pb == 0x%02x) {", ret & 0xffff, ret >> 16);
+        for (uint32_t j = 0; j < n; j++)
+          if (key[j].pc24 == ret) fprintf(f, " if (cpu->mf == %u && cpu->xf == %u) goto L%u;", key[j].mf, key[j].xf, j);
+        fprintf(f, " } return h; }");
+      } else fprintf(f, " return h; }");
+    }
   }
   fprintf(f, "%s return %d; }\n", budget ? " cpu->budget = budget;" : "", how);
 }
@@ -67,11 +115,13 @@ static int check(const LiftRegion *r) {
 }
 
 int t1c_routine(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n) {
-  return t1c_function(f, name, reg, key, n, false);
+  return t1c_function(f, name, reg, key, n, false, NULL, NULL);
 }
 
-int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries) {
-  bool budget = false;
+int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
+                 const T1Facts *facts, const T1Link *link) {
+  s_facts = facts; s_link = link;
+  bool budget = link && (link->opt & OPT_NATIVE_CALL);
   for (uint32_t ri = 0; ri < n; ri++) {
     const LiftRegion *r = reg[ri];
     if (check(r)) return -1;
@@ -91,7 +141,18 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
   }
   for (uint32_t ri = 0; ri < n; ri++) {
     const LiftRegion *r = reg[ri];
-    fprintf(f, "L%u: { /* %06x M%u X%u */\n  uint32_t cyc = 0;\n", ri, (unsigned)key[ri].pc24, key[ri].mf, key[ri].xf);
+    fprintf(f, "L%u: { /* %06x M%u X%u */\n", ri, (unsigned)key[ri].pc24, key[ri].mf, key[ri].xf);
+    if (facts && facts[ri].known) {   /* the entry facts' guard (OPT_STATE_FACTS) */
+      const T1Facts *g = &facts[ri];
+      fprintf(f, "  if (0");
+      if (g->known & T1K_D) fprintf(f, " || cpu->d != 0x%x", g->d);
+      if ((g->known & T1K_DB) && g_t1o_plant != 11) fprintf(f, " || cpu->db != 0x%x", g->db);
+      if (g->known & T1K_BIN) fprintf(f, " || cpu->df");
+      if (g->known & T1K_S) fprintf(f, " || (uint16_t)(cpu->s - 0x%x) > 0x%x", g->smin, (unsigned)(g->smax - g->smin));
+      fprintf(f, ") {%s return 2; }\n", budget ? " cpu->budget = budget;" : "");
+      fprintf(f, "L%u_in:;\n", ri);
+    }
+    fprintf(f, "  uint32_t cyc = 0;\n");
     uint32_t syncs = 0;
     for (uint32_t i = 0; i < r->n; i++) {
       const LiftOp *o = &r->op[i];
@@ -115,6 +176,7 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
           break;
         case LO_LD8:
           if (o->f & kLiftOpWram) fprintf(f, "  const uint32_t v%u = T1_RDW(v%u);\n", i, o->a);
+          else if (o->f & T1F_ROM) fprintf(f, "  const uint32_t v%u = T1_RDR(v%u & 0xffffffu);\n", i, o->a);
           else fprintf(f, "  const uint32_t v%u = T1_RD(v%u & 0xffffffu);\n", i, o->a);
           break;
         case LO_ST8:
@@ -125,21 +187,21 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
         case LO_SYNC: syncs++; break;
         case LO_EXITIF:
           fprintf(f, "  if (v%u) ", o->a);
-          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 1, syncs + (g_t1c_plant == 1 ? 0 : 1), key, n, budget, 0);
+          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 1, syncs + (g_t1c_plant == 1 ? 0 : 1), key, n, budget, 0, o);
           break;
         case LO_GUARD:
           fprintf(f, "  if (!v%u) {", o->a);
-          put_snap(f, r, &key[ri], &r->snap[o->c]);
+          put_snap(f, r, ri, &key[ri], &r->snap[o->c]);
           fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u; cpu->cycles += cyc;%s return 2; }\n",
                   (unsigned)o->k & 0xffff, syncs, budget ? " cpu->budget = budget;" : "");
           break;
         case LO_END:
           fprintf(f, "  ");
-          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs, key, n, budget, 0);
+          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs, key, n, budget, 0, o);
           break;
         case LO_JUMP:
           fprintf(f, "  ");
-          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs + 1, key, n, budget, o->a);
+          put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs + 1, key, n, budget, o->a, o);
           i = r->n;   /* (what follows is never reached) */
           break;
       }

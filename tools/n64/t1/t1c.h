@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "lift816.h"
+#include "t1opt.h"
 
 typedef struct { uint32_t pc24; uint8_t mf, xf; } T1Key;
 
@@ -27,11 +28,24 @@ int t1c_routine(FILE *f, const char *name, const LiftRegion *const *reg, const T
 /* The same as int name(T1Cpu *cpu, int entry), entered at region entry. The
  * regions may hold control transfers (kLiftCtl): a jump with a constant
  * target in the set is a goto, any other leaves with how 0 and pc, PB set. */
-int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries);
+/* facts: each region's entry facts (t1opt.h, OPT_STATE_FACTS), checked at
+ * its label unless the way in proves them; NULL for none */
+/* the program around a function (t1prog), for OPT_NATIVE_CALL */
+typedef struct {
+  uint32_t opt;
+  /* the function and entry for a key word (t1prog.h's t1_kw); false: none */
+  bool (*where)(void *ctx, uint32_t kw, uint32_t *fn, uint32_t *label);
+  void *ctx;
+  uint32_t self;   /* this function's number; functions are named t1f_<n> */
+  uint32_t maxdepth;
+} T1Link;
+int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
+                 const T1Facts *facts, const T1Link *link);
 
 /* Deliberate errors for the host test (never in a real build): 0 none,
  * 1 a taken exit does not count its instruction, 2 SEL's operands swapped,
- * 3 the budget runs out one transfer late, 4 a transfer ignores X. */
+ * 3 the budget runs out one transfer late, 4 a transfer ignores X,
+ * 41 a native call's return is not checked against the return address. */
 extern int g_t1c_plant;
 
 #endif

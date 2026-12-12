@@ -118,6 +118,12 @@ typedef struct {
 static Shared *SH;
 static State *POOL;
 static uint8_t *COV, *CLEAN, *ENT, *BR, *ROMDATA, *TRIED; static uint32_t *ORIGIN;
+/* Observed state per instruction (the recomper's guarded facts, saved as
+ * facts.bin): D and DB as first seen and whether they varied, whether D
+ * (decimal) was ever set, the stack pointer's range, and a run count.
+ * Updated without locks: a race only weakens a hint the recomper guards. */
+enum { F_SEEN = 1, F_DVAR = 2, F_DBVAR = 4, F_DEC = 8, F_EMU = 16 };
+static uint16_t *FD, *FSMIN, *FSMAX; static uint8_t *FDB, *FF; static uint32_t *HIT;
 
 static void *shmap(size_t n) {
   void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -461,7 +467,22 @@ static void site_record(uint32_t site, uint32_t target, uint8_t op, uint16_t x) 
     }
   }
 }
+static inline void record_facts(uint32_t pc24) {
+  uint8_t f = FF[pc24];
+  if (!(f & F_SEEN)) { FD[pc24] = C->dp; FDB[pc24] = C->db; FSMIN[pc24] = FSMAX[pc24] = C->sp; f |= F_SEEN; }
+  else {
+    if (FD[pc24] != C->dp) f |= F_DVAR;
+    if (FDB[pc24] != C->db) f |= F_DBVAR;
+    if (C->sp < FSMIN[pc24]) FSMIN[pc24] = C->sp;
+    if (C->sp > FSMAX[pc24]) FSMAX[pc24] = C->sp;
+  }
+  if (C->d) f |= F_DEC;
+  if (C->e) f |= F_EMU;
+  if (f != FF[pc24]) FF[pc24] = f;
+  __atomic_fetch_add(&HIT[pc24], 1, __ATOMIC_RELAXED);
+}
 static inline void record(uint32_t pc24, uint8_t op, int st) {
+  record_facts(pc24);
   if (g_prev_valid) {
     const uint32_t ft = adv(g_prev_pc, g_prev_len);
     const bool jumped = pc24 != ft;
@@ -965,6 +986,8 @@ int main(int argc, char **argv) {
   POOL = shmap(sizeof(State) * (size_t)POOL_MAX);
   COV = shmap(1u << 24); CLEAN = shmap(1u << 24); ENT = shmap(1u << 24); BR = shmap(1u << 24); TRIED = calloc(1u << 24, 1);
   ORIGIN = shmap(sizeof(uint32_t) << 24); ROMDATA = shmap(g_romsize);
+  FD = shmap(2u << 24); FSMIN = shmap(2u << 24); FSMAX = shmap(2u << 24); FDB = shmap(1u << 24); FF = shmap(1u << 24);
+  HIT = shmap(4u << 24);
   DISP_DONE = calloc(1u << 24, 1); CODEB = calloc(g_romsize, 1); STAT = calloc(1u << 24, 1);
 
   /* machine */
@@ -1150,5 +1173,24 @@ int main(int argc, char **argv) {
   FILE *cf = fopen(path, "wb"); fwrite(cls, 1, g_romsize, cf); fclose(cf);
   snprintf(path, sizeof path, "%s/cov.bin", argv[2]);
   cf = fopen(path, "wb"); fwrite(COV, 1, 1u << 24, cf); fclose(cf);
+  /* for the recomper: entries (as cov.bin), facts, indirect jump targets */
+  snprintf(path, sizeof path, "%s/ent.bin", argv[2]);
+  cf = fopen(path, "wb"); fwrite(ENT, 1, 1u << 24, cf); fclose(cf);
+  snprintf(path, sizeof path, "%s/facts.bin", argv[2]);   /* records: pc24 d db f smin smax hits (16 bytes) */
+  cf = fopen(path, "wb");
+  for (uint32_t a = 0; a < 1u << 24; a++) {
+    if (!(FF[a] & F_SEEN)) continue;
+    uint8_t rec[16];
+    rec[0] = (uint8_t)a; rec[1] = (uint8_t)(a >> 8); rec[2] = (uint8_t)(a >> 16); rec[3] = FF[a];
+    rec[4] = (uint8_t)FD[a]; rec[5] = (uint8_t)(FD[a] >> 8); rec[6] = FDB[a]; rec[7] = 0;
+    rec[8] = (uint8_t)FSMIN[a]; rec[9] = (uint8_t)(FSMIN[a] >> 8); rec[10] = (uint8_t)FSMAX[a]; rec[11] = (uint8_t)(FSMAX[a] >> 8);
+    rec[12] = (uint8_t)HIT[a]; rec[13] = (uint8_t)(HIT[a] >> 8); rec[14] = (uint8_t)(HIT[a] >> 16); rec[15] = (uint8_t)(HIT[a] >> 24);
+    fwrite(rec, 1, sizeof rec, cf);
+  }
+  fclose(cf);
+  snprintf(path, sizeof path, "%s/sites.txt", argv[2]);   /* site target opcode */
+  cf = fopen(path, "w");
+  for (int h = 0; h < SITE_CAP; h++) if (SH->site_key[h]) fprintf(cf, "%06x %06x %02x\n", SH->site[h].site, SH->site[h].target, SH->site[h].op);
+  fclose(cf);
   return 0;
 }

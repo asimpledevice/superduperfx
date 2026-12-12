@@ -7,7 +7,8 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 R=$HERE/../../../runner/src
 OUT=${1:-$HERE}
-gcc -O2 -g -Wall -I"$R/snes" -I"$R" -I"$HERE" -o "$OUT/c_test" "$HERE/c_test.c" "$HERE/t1c.c" \
+gcc -O2 -g -Wall -I"$R/snes" -I"$R" -I"$HERE" -o "$OUT/c_test" "$HERE/c_test.c" "$HERE/t1c.c" "$HERE/t1opt.c" \
   "$R/snes/lift816.c" "$R/snes/interp816.c" -ldl -rdynamic
-gcc -O2 -g -Wall -I"$R/snes" -I"$R" -I"$HERE" -o "$OUT/p_test" "$HERE/p_test.c" "$HERE/t1prog.c" "$HERE/t1c.c" \
+gcc -O2 -g -Wall -I"$R/snes" -I"$R" -I"$HERE" -o "$OUT/p_test" "$HERE/p_test.c" "$HERE/t1prog.c" "$HERE/t1c.c" "$HERE/t1opt.c" \
   "$R/snes/lift816.c" "$R/snes/interp816.c" -ldl -rdynamic
+gcc -O2 -g -Wall -I"$R/snes" -I"$R" -I"$HERE" -o "$OUT/o_test" "$HERE/o_test.c" "$HERE/t1opt.c" "$R/snes/lift816.c" "$R/snes/interp816.c"

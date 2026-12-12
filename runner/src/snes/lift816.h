@@ -49,9 +49,10 @@ enum {
   LO_COUNT
 };
 
-/* LiftOp.f: a data access (LD8, ST8) the lifter proved is plain work RAM
- * under kLiftAssumeDense; its address is then the bank-0 mirror for the
- * first 8 KB, else $7E/$7F. */
+/* LiftOp.f: a data access (LD8, ST8) proved to be plain work RAM: any
+ * bank's mirror of the first 8 KB ($00-$3F, $80-$BF) or $7E-$7F. The
+ * lifter's own marks (kLiftAssumeDense) are always the bank-0 mirror or
+ * $7E/$7F, which the JIT relies on; Tier 1's passes (t1opt) use any. */
 enum { kLiftOpWram = 1 };
 /* LiftOp.f on LO_JUMP: a call (JSR, JSL: the return address was pushed) or
  * a return (RTS, RTL: the target was pulled) */

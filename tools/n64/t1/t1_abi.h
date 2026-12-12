@@ -25,6 +25,7 @@ typedef struct T1Cpu {
   uint16_t pc;
   uint32_t insns, cycles;
   int32_t budget;
+  uint32_t depth;   /* native calls in progress (OPT_NATIVE_CALL) */
 } T1Cpu;
 
 /* a program's table (t1prog): key word (pc24 | (M << 1 | X) << 24), sorted */
@@ -34,12 +35,14 @@ typedef struct { uint32_t key; T1Fn fn; int entry; } T1Entry;
 uint8_t t1_host_rd(uint32_t adr24);
 void t1_host_wr(uint32_t adr24, uint8_t v);
 void t1_host_wram_bad(uint32_t adr);
+uint8_t t1_host_rdr(uint32_t adr24);   /* a read t1opt classed ROM (the host checks it) */
 
 #define T1_RD(adr) t1_host_rd(adr)
 #define T1_WR(adr, v) t1_host_wr(adr, v)
 /* an access the lifter proved is WRAM (kLiftOpWram); the host only checks it */
 #define T1_WRAM_OK(a) ((a) < 0x2000u || ((a) >= 0x7E0000u && (a) < 0x800000u))
 #define T1_RDW(a) (T1_WRAM_OK(a) ? 0 : (t1_host_wram_bad(a), 0), t1_host_rd((a) & 0xffffffu))
+#define T1_RDR(adr) t1_host_rdr(adr)
 #define T1_WRW(a, v) do { if (!T1_WRAM_OK(a)) t1_host_wram_bad(a); t1_host_wr((a) & 0xffffffu, v); } while (0)
 
 #endif

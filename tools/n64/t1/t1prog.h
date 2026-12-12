@@ -23,6 +23,7 @@ typedef struct {
   T1Key key;
   LiftRegion *r;
   uint32_t fn, label;
+  T1Facts facts;    /* entry facts used (OPT_STATE_FACTS) */
 } T1Reg;
 
 typedef struct {
@@ -30,12 +31,19 @@ typedef struct {
   const uint32_t *keys; uint32_t nkeys;   /* Tier 1 keys (t1_kw), sorted */
   uint32_t assume;                        /* added to kLiftCtl */
   uint32_t maxfn;                         /* regions per function at most (0: 64) */
+  uint32_t opt;                           /* OPT_* (t1opt.h) */
+  /* the observed facts at a pc (OPT_STATE_FACTS); false: none */
+  bool (*facts)(void *ctx, uint32_t pc24, T1Facts *out);
+  const T1Map *map;                       /* the address map (OPT_MEM_CLASS) */
 } T1Src;
 
 typedef struct {
   T1Reg *reg; uint32_t nreg;               /* sorted by key word */
   uint32_t *fn_reg, *fn_first, *fn_n; uint32_t nfn;
   uint32_t leaders, lifted_insns;
+  T1OptStats st;
+  uint32_t with_facts;
+  uint32_t opt;
 } T1Prog;
 
 int t1p_build(T1Prog *p, const T1Src *src);

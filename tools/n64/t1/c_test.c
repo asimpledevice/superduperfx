@@ -100,6 +100,7 @@ static Mem *g_cm;
 uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
 void t1_host_wr(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
 void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
+uint8_t t1_host_rdr(uint32_t a) { return rd(g_cm, a); }
 
 static uint64_t rs;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)(rs >> 11); }

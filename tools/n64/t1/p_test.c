@@ -13,8 +13,13 @@
  * reference, interp816 alone, then runs as many. Registers, flags, PB, pc,
  * E, cycles and every data access in order must be equal.
  *
- * T1_PLANT=n builds an emitter plant (t1c.h) into the program; the test
- * must then fail. The temporary C is the game's code; it is deleted. */
+ * T1_OPT: the passes (t1opt.h bits, default none); T1_FACTS=facts.bin, the
+ * explorer's observed facts (OPT_STATE_FACTS); most starts then satisfy the
+ * start pc's facts. WRAM reads are not compared, as passes may remove them
+ * (they have no side effect; writes and other reads are compared in order).
+ * T1_PLANT=n builds an emitter plant (t1c.h; 11, 21, 71: t1opt.h) into the
+ * program; the test must then fail. The temporary C is the game's code; it
+ * is deleted. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +29,7 @@
 #include "lift816.h"
 #include "t1prog.h"
 #include "t1_abi.h"
+#include "t1opt.h"
 
 enum { MAXLOG = 1 << 15, HT = 1 << 16 };
 
@@ -67,7 +73,8 @@ static void logacc(Mem *m, uint32_t a, uint8_t v, uint8_t w) {
 static uint8_t rd(void *ctx, uint32_t a) {
   Mem *m = ctx; a = mirror(a & 0xffffff);
   const uint8_t v = mem_get(m, a);
-  if (rom_off(a) < 0) logacc(m, a, v, 0);   /* (ROM reads, the fetches among them, are not compared) */
+  /* (ROM reads, the fetches among them, and WRAM reads are not compared) */
+  if (rom_off(a) < 0 && !(a >= 0x7E0000u && a < 0x800000u)) logacc(m, a, v, 0);
   return v;
 }
 static void wr(void *ctx, uint32_t a, uint8_t v) {
@@ -81,6 +88,40 @@ static Mem *g_cm;
 uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
 void t1_host_wr(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
 void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
+uint8_t t1_host_rdr(uint32_t a) { if (rom_off(a) < 0) g_cm->wram_bad++; return rd(g_cm, a); }
+
+/* the address map */
+static int map_cls(void *ctx, uint32_t lo, uint32_t hi) {
+  (void)ctx;
+  if ((lo >> 16) == (hi >> 16) && rom_off(lo) >= 0 && rom_off(hi) >= 0) return T1F_ROM;
+  return T1F_IO;
+}
+static uint8_t map_rom(void *ctx, uint32_t a) { (void)ctx; return g_rom[rom_off(a)]; }
+
+/* the explorer's facts.bin: 16-byte records, pc24 ascending */
+static uint8_t *g_facts; static uint32_t g_nfacts;
+static const uint8_t *fact_rec(uint32_t pc24) {
+  uint32_t lo = 0, hi = g_nfacts;
+  while (lo < hi) {
+    const uint32_t m = (lo + hi) / 2; const uint8_t *r = g_facts + 16 * m;
+    const uint32_t a = r[0] | (uint32_t)r[1] << 8 | (uint32_t)r[2] << 16;
+    if (a < pc24) lo = m + 1; else if (a > pc24) hi = m; else return r;
+  }
+  return NULL;
+}
+static bool get_facts(void *ctx, uint32_t pc24, T1Facts *f) {
+  (void)ctx;
+  const uint8_t *r = fact_rec(pc24);
+  memset(f, 0, sizeof *f);
+  if (!r) return false;
+  const uint8_t fl = r[3];
+  if (!(fl & 2)) { f->known |= T1K_D; f->d = (uint16_t)(r[4] | r[5] << 8); }
+  if (!(fl & 4)) { f->known |= T1K_DB; f->db = r[6]; }
+  if (!(fl & 8)) f->known |= T1K_BIN;
+  const uint16_t smin = (uint16_t)(r[8] | r[9] << 8), smax = (uint16_t)(r[10] | r[11] << 8);
+  if (smax < 0x1f00 && smin <= smax) { f->known |= T1K_S; f->smin = smin; f->smax = smax; }
+  return true;
+}
 
 static uint64_t rs;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)(rs >> 11); }
@@ -128,7 +169,11 @@ int main(int argc, char **argv) {
       if (tier1(a, st & 2, st & 1) && nkeys < (1u << 18)) keys[nkeys++] = a | st << 24;
   /* the program */
   T1Prog P;
-  T1Src src = { fetch, NULL, keys, nkeys, 0, 0 };
+  const uint32_t opt = getenv("T1_OPT") ? (uint32_t)strtoul(getenv("T1_OPT"), 0, 0) : 0;
+  if (getenv("T1_FACTS")) { long fsz; g_facts = load(getenv("T1_FACTS"), &fsz); g_nfacts = (uint32_t)(fsz / 16); }
+  if (g_t1c_plant == 11 || g_t1c_plant == 21 || g_t1c_plant == 71) { g_t1o_plant = g_t1c_plant; g_t1c_plant = 0; }
+  static const T1Map map = { map_cls, map_rom, NULL };
+  T1Src src = { fetch, NULL, keys, nkeys, 0, 0, opt, g_facts ? get_facts : NULL, &map };
   if (t1p_build(&P, &src)) { fprintf(stderr, "build failed\n"); return 2; }
   char cpath[512], sopath[512], cmd[2048];
   snprintf(cpath, sizeof cpath, "%s/p_test_%d.c", tmp, (int)getpid());
@@ -137,8 +182,11 @@ int main(int argc, char **argv) {
   if (!f || t1p_emit(&P, f)) { fprintf(stderr, "emit failed\n"); return 2; }
   const long cbytes = ftell(f);
   fclose(f);
-  printf("Tier 1 keys %u, leaders %u, regions %u, functions %u, instructions lifted %u, C bytes %ld\n",
-         nkeys, P.leaders, P.nreg, P.nfn, P.lifted_insns, cbytes);
+  long ops = 0; for (uint32_t i = 0; i < P.nreg; i++) for (uint32_t j = 0; j < P.reg[i].r->n; j++) ops += P.reg[i].r->op[j].op != LO_NOP;
+  printf("opt %#x: Tier 1 keys %u, leaders %u, regions %u (%u with facts), functions %u, instructions lifted %u, ops %ld, C bytes %ld\n",
+         opt, nkeys, P.leaders, P.nreg, P.with_facts, P.nfn, P.lifted_insns, ops, cbytes);
+  printf("  folded %u, renamed %u, loads reused %u, stores forwarded %u, ROM folded %u, guards removed %u, accesses WRAM %u ROM %u other %u\n",
+         P.st.folded, P.st.nops, P.st.loads_reused, P.st.stores_forwarded, P.st.rom_folded, P.st.guards_removed, P.st.wram, P.st.rom, P.st.other);
   fflush(stdout);
   snprintf(cmd, sizeof cmd, "%s -w -shared -fPIC %s%s -o %s %s", cc, inc ? "-I" : "", inc ? inc : "", sopath, cpath);
   if (system(cmd)) { fprintf(stderr, "compile failed: %s\n", cmd); return 2; }
@@ -166,6 +214,13 @@ int main(int argc, char **argv) {
     st.db = (uint8_t)(rnd() & 1 ? (k >> 16) & 0xff : rnd() % 0x7e); st.k = (uint8_t)(k >> 16);
     st.n = rnd() & 1; st.v = rnd() & 1; st.d = (rnd() % 8) == 0; st.i = rnd() & 1; st.z = rnd() & 1; st.c = rnd() & 1;
     st.pc = (uint16_t)k;
+    { T1Facts F;   /* most starts satisfy the start's facts */
+      if (g_facts && rnd() % 4 && get_facts(NULL, k & 0xffffff, &F)) {
+        if (F.known & T1K_D) st.dp = F.d;
+        if (F.known & T1K_DB) st.db = F.db;
+        if (F.known & T1K_BIN) st.d = false;
+        if (F.known & T1K_S) st.sp = (uint16_t)(F.smin + rnd() % (F.smax - F.smin + 1u));
+      } }
     /* the system */
     memset(&ms, 0, sizeof ms); g_cm = &ms;
     { void *m = sys->mem; Interp816ReadHandler r = sys->read; Interp816WriteHandler w = sys->write;
