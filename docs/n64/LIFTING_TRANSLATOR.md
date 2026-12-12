@@ -81,6 +81,10 @@ shared by the recomp and the JIT; Tier 1's lowering is a C back end of the
 same IR. The JIT and the interpreter stay the reference, and the C tier is
 a build flag (HLE policy).
 
+Step 1, the C back end on the host, is in [TIER1_C.md](TIER1_C.md). It is
+checked against the evaluator and interp816, and it gives the size of all of
+Tier 1 as VR4300 code.
+
 ### Inside the console translator
 
 ```

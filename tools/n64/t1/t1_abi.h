@@ -1,0 +1,40 @@
+/* The host ABI for C from t1c (tools/n64/t1/c_test.c builds against it).
+ *
+ * int fn(T1Cpu *cpu) runs from its entry region with the guest state in
+ * *cpu and returns how it left: 0 a region's end, 1 a taken branch exit,
+ * 2 a failed guard (pc is the instruction to run elsewhere), 3 the budget
+ * ran out. pc, the registers and flags are written back; insns and cycles
+ * are added to. The semantics are those of this driver over lift816_eval:
+ *
+ *   for (r = entry;;) {
+ *     res = lift816_eval(r, ...);            (insns, cycles added)
+ *     if (res.how == 2) return 2;
+ *     r = the set's region for (bank of r : pc, M, X), else return res.how;
+ *     if (--budget < 0) return 3;
+ *   }
+ */
+#ifndef T1_ABI_H
+#define T1_ABI_H
+#include <stdint.h>
+
+typedef struct T1Cpu {
+  uint16_t a, x, y, s, d;
+  uint8_t db, pb;
+  uint8_t n, v, mf, xf, df, i, z, c;   /* 0 or 1 */
+  uint16_t pc;
+  uint32_t insns, cycles;
+  int32_t budget;
+} T1Cpu;
+
+uint8_t t1_host_rd(uint32_t adr24);
+void t1_host_wr(uint32_t adr24, uint8_t v);
+void t1_host_wram_bad(uint32_t adr);
+
+#define T1_RD(adr) t1_host_rd(adr)
+#define T1_WR(adr, v) t1_host_wr(adr, v)
+/* an access the lifter proved is WRAM (kLiftOpWram); the host only checks it */
+#define T1_WRAM_OK(a) ((a) < 0x2000u || ((a) >= 0x7E0000u && (a) < 0x800000u))
+#define T1_RDW(a) (T1_WRAM_OK(a) ? 0 : (t1_host_wram_bad(a), 0), t1_host_rd((a) & 0xffffffu))
+#define T1_WRW(a, v) do { if (!T1_WRAM_OK(a)) t1_host_wram_bad(a); t1_host_wr((a) & 0xffffffu, v); } while (0)
+
+#endif
