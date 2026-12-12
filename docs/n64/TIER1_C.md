@@ -149,7 +149,21 @@ dispatcher.
 
 The eight whole-program passes of
 [LIFTING_TRANSLATOR.md](LIFTING_TRANSLATOR.md) are bits of one opt word
-(`t1opt.h`). Each one off gives the plain translation.
+(`t1opt.h`). Each one off gives the plain translation. All eight are on by
+default (`OPT_ALL`; owner direction 2026-12-12: worth their code size).
+
+VR4300 `.text` for all of Tier 1 (`-Os`, the host test's memory macros, so
+every WRAM access is a call):
+
+| Game | No passes | All eight (default) |
+|---|---|---|
+| SMW | 1,569 KB | 1,934 KB (+23%) |
+| JM2 | 1,685 KB | 2,162 KB (+28%) |
+| Pitfall | 573 KB | 650 KB (+13%) |
+
+By pass, on Pitfall: native calls +76 KB (the call sequence is written at
+every exit into another function), facts with memory classes +25 KB,
+dispatch +4 KB, value numbering about 0, flag liveness −34 KB.
 
 | # | Switch | Where | What is built |
 |---|---|---|---|

@@ -13,7 +13,7 @@
  * reference, interp816 alone, then runs as many. Registers, flags, PB, pc,
  * E, cycles and every data access in order must be equal.
  *
- * T1_OPT: the passes (t1opt.h bits, default none); T1_FACTS=facts.bin, the
+ * T1_OPT: the passes (t1opt.h bits, default all, OPT_ALL; 0 for none); T1_FACTS=facts.bin, the
  * explorer's observed facts (OPT_STATE_FACTS); T1_SITES=sites.txt, its
  * computed jumps' targets (OPT_DISPATCH); most starts then satisfy the
  * start pc's facts. WRAM reads are not compared, as passes may remove them
@@ -190,7 +190,7 @@ int main(int argc, char **argv) {
       if (tier1(a, st & 2, st & 1) && nkeys < (1u << 18)) keys[nkeys++] = a | st << 24;
   /* the program */
   T1Prog P;
-  const uint32_t opt = getenv("T1_OPT") ? (uint32_t)strtoul(getenv("T1_OPT"), 0, 0) : 0;
+  const uint32_t opt = getenv("T1_OPT") ? (uint32_t)strtoul(getenv("T1_OPT"), 0, 0) : OPT_ALL;   /* (all eight by default; 0: none) */
   if (getenv("T1_FACTS")) { long fsz; g_facts = load(getenv("T1_FACTS"), &fsz); g_nfacts = (uint32_t)(fsz / 16); }
   if (g_t1c_plant == 11 || g_t1c_plant == 21 || g_t1c_plant == 61 || g_t1c_plant == 71 || g_t1c_plant == 81) { g_t1o_plant = g_t1c_plant; g_t1c_plant = 0; }
   static const T1Map map = { map_cls, map_rom, NULL };
