@@ -44,6 +44,8 @@ enum {
   LO_EXITIF,  /* a: leave the region if nonzero (the instruction is finished); k = target pc, c = snapshot */
   LO_GUARD,   /* a: must be nonzero, else leave before this instruction; k = its pc, c = snapshot */
   LO_END,     /* the region's end: k = next pc, c = snapshot */
+  LO_JUMP,    /* a control transfer (kLiftCtl), the instruction finished: a = the
+               * 24-bit target (PB:pc), c = snapshot; f = kLiftOpCall/kLiftOpRet */
   LO_COUNT
 };
 
@@ -51,6 +53,9 @@ enum {
  * under kLiftAssumeDense; its address is then the bank-0 mirror for the
  * first 8 KB, else $7E/$7F. */
 enum { kLiftOpWram = 1 };
+/* LiftOp.f on LO_JUMP: a call (JSR, JSL: the return address was pushed) or
+ * a return (RTS, RTL: the target was pulled) */
+enum { kLiftOpCall = 2, kLiftOpRet = 4 };
 
 typedef struct {
   uint8_t op;
@@ -100,7 +105,11 @@ enum { kLiftAssumeBinary = 1,     /* D (decimal) is 0: no guard before ADC/SBC *
         * bank shows WRAM's first 8 KB ($00-$3F, $80-$BF or $7E). Data
         * accesses proved to be plain WRAM while those hold are marked
         * kLiftOpWram, the first 8 KB at their bank-0 address. */
-       kLiftAssumeDense = 2 };
+       kLiftAssumeDense = 2,
+       /* Not an assumption: also lift control transfers (JSR, JSL, RTS, RTL,
+        * JMP, JML, BRA, BRL and the indirect jumps) as LO_JUMP, which ends
+        * the region. The recomper's Tier 1 uses it; the JIT does not. */
+       kLiftCtl = 4 };
 
 /* Lift from pc24 for the given widths (native mode, E = 0). Returns the number
  * of instructions lifted (0: the first is not taken). maxinsns bounds it. */
@@ -124,6 +133,7 @@ typedef struct {
 typedef uint8_t (*LiftRead)(void *ctx, uint32_t adr);
 typedef void (*LiftWrite)(void *ctx, uint32_t adr, uint8_t v);
 
+/* (lift816_eval writes pb only at a LO_JUMP) */
 typedef struct {
   uint32_t insns;     /* instructions finished */
   uint32_t cycles;    /* CPU cycles, as interp816_runOpcode returns them, summed */
@@ -139,7 +149,8 @@ void lift816_dump(const LiftRegion *r, void (*out)(const char *line, void *ctx),
 /* SNESRECOMP_PLANT-style deliberate errors for the host test (never in a real
  * build): 0 none, 1 ADC's carry from bit 7 in 16-bit mode, 2 STA 16-bit
  * written high byte first, 3 a page crossing's extra cycle dropped, 4 an
- * absolute access marked WRAM up to $20FF (kLiftAssumeDense). */
+ * absolute access marked WRAM up to $20FF (kLiftAssumeDense), 5 RTS returns
+ * to the pulled address without the +1 (kLiftCtl). */
 extern int g_lift816_plant;
 
 #endif

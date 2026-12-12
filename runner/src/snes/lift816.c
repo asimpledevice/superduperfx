@@ -518,6 +518,53 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
         break;
       }
       case 0xea: case 0x42: break;   /* NOP WDM */
+      case 0x4c: case 0x80: case 0x82: case 0x5c: case 0x20: case 0x22: case 0x60: case 0x6b:
+      case 0x6c: case 0x7c: case 0xdc: case 0xfc: {   /* control transfers (kLiftCtl) */
+        if (!(r->assume & kLiftCtl)) goto not_taken;
+        const uint32_t w = ob[0] | (uint32_t)ob[1] << 8, pb = (uint32_t)r->pb << 16;
+        uint16_t tgt;
+        uint8_t kind = 0;
+        switch (op) {
+          case 0x4c: tgt = K(r, pb | w); break;                                              /* JMP abs */
+          case 0x80: tgt = K(r, pb | ((next + (uint32_t)(int8_t)ob[0]) & 0xffff)); break;     /* BRA */
+          case 0x82: tgt = K(r, pb | ((next + (uint32_t)(int16_t)w) & 0xffff)); break;       /* BRL */
+          case 0x5c: tgt = K(r, (uint32_t)ob[2] << 16 | w); break;                           /* JML abl */
+          case 0x20:                                                                         /* JSR abs */
+            push16(r, K(r, (next - 1) & 0xffff)); tgt = K(r, pb | w); kind = kLiftOpCall; break;
+          case 0x22:                                                                         /* JSL abl */
+            push8(r, K(r, r->pb)); push16(r, K(r, (next - 1) & 0xffff));
+            tgt = K(r, (uint32_t)ob[2] << 16 | w); kind = kLiftOpCall; break;
+          case 0x60: {                                                                       /* RTS */
+            uint16_t v = pull16(r);
+            tgt = OR(r, K(r, pb), ANDK(r, ADDK(r, v, g_lift816_plant == 5 ? 0 : 1), 0xffff)); kind = kLiftOpRet; break;
+          }
+          case 0x6b: {                                                                       /* RTL */
+            uint16_t v = pull16(r);
+            uint16_t b = pull8(r);
+            tgt = OR(r, SHL(r, b, 16), ANDK(r, ADDK(r, v, 1), 0xffff)); kind = kLiftOpRet; break;
+          }
+          case 0x6c:                                                                         /* JMP (abs): bank 0 */
+            tgt = OR(r, K(r, pb), rd16(r, K(r, w), K(r, (w + 1) & 0xffff))); break;
+          case 0xdc: {                                                                       /* JML [abs]: bank 0 */
+            uint16_t v = rd16(r, K(r, w), K(r, (w + 1) & 0xffff));
+            tgt = OR(r, SHL(r, LD8(r, K(r, (w + 2) & 0xffff)), 16), v); break;
+          }
+          default: {                                                                         /* JMP, JSR (abs,X) */
+            uint16_t ax = ADDK(r, CUR(LR_X), w);
+            uint16_t v = rd16(r, OR(r, K(r, pb), ANDK(r, ax, 0xffff)), OR(r, K(r, pb), ANDK(r, ADDK(r, ax, 1), 0xffff)));
+            if (op == 0xfc) { push16(r, K(r, (next - 1) & 0xffff)); kind = kLiftOpCall; }
+            tgt = OR(r, K(r, pb), v); break;
+          }
+        }
+        CYC(r, cyc);
+        uint16_t s = snap(r);
+        const uint16_t j = emit(r, LO_JUMP, tgt, 0, s, 0);
+        if (r->overflow) goto not_taken;
+        r->op[j].f = kind;
+        r->pc = next;   /* (the END after it is never reached) */
+        *ends = true;
+        return true;
+      }
       case 0x10: case 0x30: case 0x50: case 0x70: case 0x90: case 0xb0: case 0xd0: case 0xf0: {
         const uint8_t sel = op >> 6;
         uint16_t f = CUR(sel == 0 ? LR_N : sel == 1 ? LR_V : sel == 2 ? LR_C : LR_Z);
@@ -616,6 +663,7 @@ LiftEvalResult lift816_eval(const LiftRegion *r, LiftCpu *cpu, LiftRead rd, Lift
         if (!v[o->a]) { last = &r->snap[o->c]; lastpc = o->k; res.how = 2; goto out; }
         break;
       case LO_END: last = &r->snap[o->c]; lastpc = o->k; goto out;
+      case LO_JUMP: res.insns++; last = &r->snap[o->c]; lastpc = v[o->a] & 0xffff; cpu->pb = (uint8_t)(v[o->a] >> 16); goto out;
     }
     v[i] = x;
   }
@@ -635,7 +683,7 @@ out:
 
 void lift816_dump(const LiftRegion *r, void (*out)(const char *line, void *ctx), void *ctx) {
   static const char *nm[LO_COUNT] = { "nop", "const", "in", "add", "sub", "and", "or", "xor", "shl", "shr",
-    "eq0", "ne0", "geu", "sel", "ld8", "st8", "cyc", "sync", "exitif", "guard", "end" };
+    "eq0", "ne0", "geu", "sel", "ld8", "st8", "cyc", "sync", "exitif", "guard", "end", "jump" };
   char line[128];
   for (uint32_t i = 0; i < r->n; i++) {
     const LiftOp *o = &r->op[i];

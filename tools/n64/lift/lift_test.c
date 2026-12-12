@@ -7,8 +7,9 @@
  * same state. Registers, flags, pc, every data access in order (read or
  * write, address, value) and the summed cycle count must all be equal.
  *
- *   lift_test [TESTS] [SEED] [PLANT] [DENSE]
- * PLANT (1..4) builds a deliberate error into the lifter; the test must then
+ *   lift_test [TESTS] [SEED] [PLANT] [DENSE] [CTL]
+ * CTL=1 lifts control transfers too (kLiftCtl) and generates them.
+ * PLANT (1..5) builds a deliberate error into the lifter; the test must then
  * fail, which shows it can see that kind of error. DENSE=1: half the tests
  * start in the JIT's dense context (D = 0, a data bank that shows WRAM's
  * first 8 KB) and are lifted with kLiftAssumeDense; memory mirrors that
@@ -72,12 +73,14 @@ static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; retur
 
 /* opcodes the generator uses: everything except control transfers that are
  * not branches, interrupts, block moves, mode switches and halts */
+static int ctl;
 static bool usable(uint8_t op) {
   switch (op) {
     case 0x00: case 0x02: case 0x40: case 0x44: case 0x54: case 0xcb: case 0xdb: case 0xfb:
+      return false;
     case 0x20: case 0x22: case 0x4c: case 0x5c: case 0x6c: case 0x7c: case 0xdc: case 0xfc:
     case 0x60: case 0x6b: case 0x80: case 0x82:
-      return false;
+      return ctl;
     default: return true;
   }
 }
@@ -93,6 +96,7 @@ int main(int argc, char **argv) {
   const uint64_t seed = argc > 2 ? strtoull(argv[2], 0, 0) : 1;
   g_lift816_plant = argc > 3 ? atoi(argv[3]) : 0;
   const int dense_mode = argc > 4 ? atoi(argv[4]) : 0;
+  ctl = argc > 5 ? atoi(argv[5]) : 0;
   long dense_tests = 0, wram_marked = 0;
   verbose = getenv("LIFT_VERBOSE") != NULL;
   rs = seed * 0x9E3779B97F4A7C15ull + 1;
@@ -140,7 +144,7 @@ int main(int argc, char **argv) {
     L.pc = CODE_PC;
 
     uint32_t n = lift816_region_at(&R, (uint32_t)CODE_BANK << 16 | CODE_PC, L.mf, L.xf, fetch, NULL, 128,
-                                   dense ? kLiftAssumeDense : 0);
+                                   (dense ? kLiftAssumeDense : 0) | (ctl ? kLiftCtl : 0));
     if (!n) continue;
     for (uint32_t i = 0; i < R.n; i++) if (R.op[i].f & kLiftOpWram) wram_marked++;
     lifted++;
@@ -173,7 +177,7 @@ int main(int argc, char **argv) {
       snprintf(why, sizeof why, "flags: NVMXDIZC %d%d%d%d%d%d%d%d / %d%d%d%d%d%d%d%d",
                cpu->n, cpu->v, cpu->mf, cpu->xf, cpu->d, cpu->i, cpu->z, cpu->c, E.n, E.v, E.mf, E.xf, E.df, E.i, E.z, E.c);
     else if (er.wram_bad) snprintf(why, sizeof why, "%u accesses marked WRAM are not", er.wram_bad);
-    else if (cpu->pc != E.pc) snprintf(why, sizeof why, "pc %04x/%04x", cpu->pc, E.pc);
+    else if (cpu->pc != E.pc || cpu->k != E.pb) snprintf(why, sizeof why, "pc %02x:%04x/%02x:%04x", cpu->k, cpu->pc, E.pb, E.pc);
     else if (cyc != er.cycles) snprintf(why, sizeof why, "cycles %u/%u", cyc, er.cycles);
     else if (mi.nlog != me.nlog) snprintf(why, sizeof why, "accesses %u/%u", mi.nlog, me.nlog);
     else for (uint32_t i = 0; i < mi.nlog && i < MAXLOG; i++)
