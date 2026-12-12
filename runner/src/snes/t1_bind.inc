@@ -24,6 +24,13 @@
 #endif
 
 #define T1_BOUND 1
+/* Tier 1's code, data and table in sections of their own, which the link
+ * puts after the pinned runtime code, in blocks of whole 16 KB
+ * (n64/tier1_order.ld): the rest of the program keeps its places in the
+ * caches, as in a build without Tier 1. */
+#define T1_FN __attribute__((section(".text.tier1")))
+#define T1_DATA __attribute__((section("tier1.data")))
+#define T1_TABLE __attribute__((section(".rodata.tier1")))
 typedef struct T1Cpu {
     uint16_t pc;
     uint32_t insns, cycles;   /* (cycles: not counted in the draft) */
@@ -76,7 +83,7 @@ static inline __attribute__((always_inline)) void t1_latch(uint32_t l) {
     g_open_bus = (uint8_t)l;
     g_snes->cart->cpuBusAddress = l >> 8;
 }
-static __attribute__((noinline)) uint32_t t1_rd_slow(uint32_t a, uint32_t l) { t1_latch(l); return jit_rd8(a); }
+static T1_FN __attribute__((noinline)) uint32_t t1_rd_slow(uint32_t a, uint32_t l) { t1_latch(l); return jit_rd8(a); }
 static inline __attribute__((always_inline)) uint32_t t1_rd(uint32_t a, uint32_t l) {
     const uint8_t *const p = g_cpu_fast_read_page[T1_PAGE(a)];
     if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
@@ -87,7 +94,7 @@ static inline __attribute__((always_inline)) uint32_t t1_rdr(uint32_t a) {   /* 
     if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
     return jit_rd8(a);
 }
-static __attribute__((noinline)) void t1_wr_slow(uint32_t a, uint32_t v) { jit_wr8(a, v); }
+static T1_FN __attribute__((noinline)) void t1_wr_slow(uint32_t a, uint32_t v) { jit_wr8(a, v); }
 static inline __attribute__((always_inline)) void t1_wr(uint32_t a, uint32_t v) {
     if ((uint32_t)(g_cpu_fast_page_kind[T1_PAGE(a)] - kCpuFastMapWram) < 2u) {   /* WRAM or its low mirror (stores are plain: t1_run) */
         ((uint8_t *)g_cpu_fast_read_page[T1_PAGE(a)])[a & 0x1fffu] = (uint8_t)v;
@@ -106,7 +113,7 @@ static inline __attribute__((always_inline)) void t1_wr(uint32_t a, uint32_t v) 
  * the pair as one (bridge_hw_word: the hardware registers), as interp816's
  * readWord and writeWord and translated code make it; else two bytes, low
  * first. (With constant addresses the choice is made when the C is compiled.) */
-static __attribute__((noinline)) uint32_t t1_rd16_hw(uint32_t lo, uint32_t hi, uint32_t l) { t1_latch(l); return jit_rd16(lo, hi); }
+static T1_FN __attribute__((noinline)) uint32_t t1_rd16_hw(uint32_t lo, uint32_t hi, uint32_t l) { t1_latch(l); return jit_rd16(lo, hi); }
 static inline __attribute__((always_inline)) uint32_t t1_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
     if (bridge_hw_word(lo, hi)) return t1_rd16_hw(lo, hi, l);
     const uint32_t b = t1_rd(lo, l);
@@ -125,7 +132,7 @@ static inline __attribute__((always_inline)) void t1_wr16(uint32_t lo, uint32_t 
  * for its class, inside jit_rd8/jit_wr8's event bookkeeping. One function
  * per class and quiet-or-not; the address picks it when the C is compiled. */
 #define T1_REG_RD(name_, known_, quiet_) \
-    static __attribute__((noinline)) uint32_t name_(uint32_t a, uint32_t l) { \
+    static T1_FN __attribute__((noinline)) uint32_t name_(uint32_t a, uint32_t l) { \
         t1_latch(l); \
         JIT_IO_BEGIN(); \
         bridge_timing_bus(a); \
@@ -134,7 +141,7 @@ static inline __attribute__((always_inline)) void t1_wr16(uint32_t lo, uint32_t 
         return v; \
     }
 #define T1_REG_WR(name_, known_, quiet_) \
-    static __attribute__((noinline)) void name_(uint32_t a, uint32_t v) { \
+    static T1_FN __attribute__((noinline)) void name_(uint32_t a, uint32_t v) { \
         JIT_IO_BEGIN(); \
         bridge_bus_write_body(s_jit_cpu, a, (uint8_t)v, known_); \
         JIT_IO_END(quiet_); \
@@ -180,13 +187,28 @@ static inline __attribute__((always_inline)) int t1_back(uint32_t t) {
 
 #include "t1_game.c"   /* (the build directory's: t1gen's output) */
 
-uint32_t g_t1_stats[4];   /* (N64_T1_REPORT) runs, instructions, entries refused for the event, not found */
-static bool s_t1_running;
-static int8_t s_t1_ok = -1;   /* (-1: not yet known) */
+T1_DATA uint32_t g_t1_stats[4];   /* (N64_T1_REPORT) runs, instructions, entries refused for the event, not found */
+static T1_DATA bool s_t1_running;
+static T1_DATA int8_t s_t1_ok = -1;   /* (-1: not yet known) */
+enum { kT1Memo = 64 };
+typedef struct { uint32_t key, at; } T1Memo;   /* (at: the entry, ~0 none) */
+/* The table search's answer for a recent key, an entry or none: the table
+ * does not change, and the lean loop asks again and again for a few keys
+ * (JM2's boot: 2600 keys a frame that have no entry). One D-cache line
+ * instead of a search across the table's; and t1_no, inlined in the lean
+ * loop, skips the call to t1_run for a key known to have no entry. */
+static T1_DATA T1Memo s_t1_memo[kT1Memo] = { [0 ... kT1Memo - 1] = { 0xffffffffu, 0 } };   /* (key ~0: empty; no key has it, M|X is 2 bits) */
+#define T1_KEY(pc24) (((pc24) & 0xffffffu) | cpu_mx() << 24)
+#define T1_MEMO(kw) (&s_t1_memo[((kw) ^ (kw) >> 6 ^ (kw) >> 12) & (kT1Memo - 1u)])
+static inline __attribute__((always_inline)) bool t1_no(uint32_t pc24) {
+    const uint32_t kw = T1_KEY(pc24);
+    const T1Memo *const mo = T1_MEMO(kw);
+    return mo->key == kw && mo->at == ~0u;
+}
 /* Tier 1 enters and transfers to its keys freely, but translated code takes
  * no transfer to a target with a compiled body (jit_xfer_ok: the big loop
  * runs that body instead). With any key that has one, Tier 1 stays off. */
-static bool t1_ok(CpuState *cpu) {
+static T1_FN bool t1_ok(CpuState *cpu) {
     if (s_t1_ok < 0) {
         s_t1_ok = 1;
         for (uint32_t i = 0; i < t1_ntable; i++)
@@ -198,15 +220,26 @@ static bool t1_ok(CpuState *cpu) {
  * lean loop's other entry tests are made by the caller. Returns the
  * instructions run (0: none, the caller goes on to the JIT), with in->pc,
  * the registers and g_jit816_prev as translated code leaves them. */
-static uint32_t t1_run(CpuState *cpu, Interp816 *in, uint32_t pc24, long room) {
+static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 *in, uint32_t pc24, long room) {
     /* (room: the steps left before the lean loop's stuck-run cap. Near it,
      * as jit816_run, the interpreter takes the steps one at a time, so the
      * cap falls where it does without Tier 1.) */
     if (!t1_ntable || s_t1_running || room <= (long)kJitRunMax + 2 * kJitMaxInsns || !t1_ok(cpu) || !cpu_wram_store_plain() || !g_snes->cart || cart_has_sa1(g_snes->cart)) return 0;
-    const uint32_t kw = (pc24 & 0xffffffu) | cpu_mx() << 24;
-    uint32_t lo = 0, hi = t1_ntable;
-    while (lo < hi) { const uint32_t m = (lo + hi) >> 1; if (t1_table[m].key < kw) lo = m + 1; else hi = m; }
-    if (lo >= t1_ntable || t1_table[lo].key != kw) {
+    const uint32_t kw = T1_KEY(pc24);
+    T1Memo *const mo = T1_MEMO(kw);
+    uint32_t lo;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 103   /* (a deliberate error, never in a real build: a slot's entry taken for any key) */
+    if (mo->key == kw || (mo->key != ~0u && mo->at != ~0u)) lo = mo->at;
+#else
+    if (mo->key == kw) lo = mo->at;
+#endif
+    else {
+        uint32_t hi = t1_ntable; lo = 0;
+        while (lo < hi) { const uint32_t m = (lo + hi) >> 1; if (t1_table[m].key < kw) lo = m + 1; else hi = m; }
+        if (lo >= t1_ntable || t1_table[lo].key != kw) lo = ~0u;
+        mo->key = kw; mo->at = lo;
+    }
+    if (lo == ~0u) {
 #ifdef N64_T1_REPORT
         g_t1_stats[3]++;
 #endif

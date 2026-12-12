@@ -3587,7 +3587,10 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             s_jit_ret_limit = a->ret_limit;
             s_jit_tail = a->tail_frames; s_jit_tail_n = a->tail_n;
 #if SNESRECOMP_TIER1
-            uint32_t jn = t1_run(cpu, in, bpc, a->step_cap - steps - 1);
+            /* (t1_run is not inlined, and jit816_run is as without Tier 1: the
+             * lean loop, whose place in the caches is pinned, grows by a call
+             * and the test for a key known to have no entry) */
+            uint32_t jn = t1_no(bpc) ? 0 : t1_run(cpu, in, bpc, a->step_cap - steps - 1);
             if (!jn) jn = jit816_run(cpu, in, bpc, pg, a->step_cap - steps - 1);
 #else
             const uint32_t jn = jit816_run(cpu, in, bpc, pg, a->step_cap - steps - 1);

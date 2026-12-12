@@ -52,6 +52,7 @@ typedef struct {
   /* OPT_LAYOUT: functions are numbered (and written) hottest first;
    * 0 .. nhot-1 take 90% of the entries (hot), cold_from .. none (cold) */
   uint32_t nhot, cold_from;
+  uint32_t nemit;                          /* functions written (t1p_keep; all by default) */
   uint32_t opt;
   uint32_t (*targets)(void *ctx, uint32_t site_pc24, uint32_t *out, uint32_t max);
   void *ctx;
@@ -60,6 +61,11 @@ typedef struct {
 
 int t1p_build(T1Prog *p, const T1Src *src);
 int t1p_find(const T1Prog *p, uint32_t kw);   /* region index, or -1 */
+/* Write only the hottest functions (OPT_LAYOUT's order) that take permille
+ * thousandths of the coverage runs' region entries: 1000 keeps every
+ * function entered at least once. The others and their keys are left out
+ * (code that reaches them goes to the JIT); returns the functions kept. */
+uint32_t t1p_keep(T1Prog *p, uint32_t permille);
 /* the functions and, unless no_table, the table t1_table / t1_ntable */
 int t1p_emit(const T1Prog *p, FILE *f);
 void t1p_free(T1Prog *p);

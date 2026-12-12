@@ -477,7 +477,7 @@ Tier 1 now runs on the N64 in the HLE draft, behind a build switch:
 make HLEDRAFT=1 TIER1=1 T1COV=<dir with cov.bin, facts.bin, sites.txt> ROM=<rom>
 ```
 
-- **`tools/n64/t1/t1gen`** (`t1gen ROM COV FACTS SITES OUT.c [OPT]`) writes
+- **`tools/n64/t1/t1gen`** (`t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP]]`) writes
   the game's Tier 1 at build time from the ROM and the coverage files,
   into the build directory. It is never committed. Generation uses no
   time (`notime`). A cart that is not plain LoROM gets an empty table.
@@ -578,12 +578,127 @@ to 95% of the 65816's instructions in each 60-frame window
 (`N64_T1_REPORT`).
 
 Not yet validated:
-- SMW and JM2 on the N64 (step 3).
-- Speed (step 4).
+- SMW and JM2 on the N64, and speed: steps 3 and 4, below.
 - The budget counts transfers, not instructions. A chain of forward gotos
   could in principle run past the steps left before the stuck-run cap
   (2,000,000 steps without a write). Tier 1 already refuses to start
   within the JIT's margin of that cap.
+
+## Steps 3 and 4: state and speed on the N64 (2026-12-12)
+
+All three games, HLE draft, ares with console timing (deterministic: a
+rerun of the same image gives the same numbers). Tier 1 builds are
+`TIER1=1`, all passes, `T1KEEP=990`. Pitfall and JM2 use `ROMPAGING=1`.
+
+### What it took
+
+1. **Memory.** All of a game's covered code does not fit. SMW and JM2 ran
+   out of memory at boot ("Out of memory for the RDP frame planes"; SMW
+   also crashed in `cart_load`). `T1KEEP` (thousandths, t1gen's KEEP) now
+   writes only the hottest functions: those holding that share of the
+   coverage runs' region entries, in layout order. Regions of dropped
+   functions leave the table, and their code is the JIT's. SMW boots at
+   990 but not at 995 or 999 (its ROM is loaded whole). 990 is the
+   default.
+
+   | Game | Functions written | Code | Table |
+   |---|---|---|---|
+   | Pitfall | 102 of 431 | 517 KB | 12.6 KB |
+   | SMW | 139 of 1,046 | 553 KB | 18.9 KB |
+   | JM2 | 70 of 1,566 | 453 KB | 12.9 KB |
+
+2. **Keep the rest of the program where it was.** Half a megabyte of
+   generated code moved everything linked after it to other cache lines.
+   So timings measured Tier 1 plus a new layout. Tier 1's code, data and
+   table now have sections of their own (`T1_FN`, `T1_DATA`, `T1_TABLE`).
+   `n64/tier1_order.ld` places them after the pinned code, each padded to
+   whole 16 KB. Every symbol both builds have keeps its 16 KB colour:
+   1,326 of 1,326 in Pitfall and JM2, 1,320 of 1,320 in SMW
+   (`n64/profile` map comparison).
+3. **Keep the lean loop as it was.** Calling `t1_run` grew
+   `bridge_lean_run` past its pinned slot (6,088 > 6,048 bytes). That
+   moved the code after it. A wrapper that called both `t1_run` and
+   `jit816_run` fixed the placement, but took the inlined `jit816_run`
+   out of the pinned loop. That cost about 2% in every window, which an
+   empty-table build showed. `t1_run` is now `noinline` in Tier 1's
+   section, and `jit816_run` stays inlined. With an empty table
+   (`T1KEEP=0`), the Tier 1 build now times the same as the build without
+   it in every window.
+4. **Make a miss cheap.** The lean loop asks for keys with no entry over
+   and over. JM2's boot asks for 154,000 in 60 frames, and Pitfall's title
+   for 56 a frame. Each miss was a call into Tier 1's section plus a
+   binary search across the table. That made JM2's first 60 frames 24%
+   slower. There is now a 64-slot cache of the search's answer, hit or
+   miss (the table never changes). The lean loop tests it inline
+   (`t1_no`) and calls `t1_run` only for a key not known to have no entry.
+   The loop is 5,680 bytes, within its slot.
+
+### State (step 3)
+
+Every frame's WRAM, sound RAM, audio output and sample count were hashed
+in a 40 s run, with and without Tier 1:
+
+| Game | Frames both reached | Frames that differ | 65816 instructions Tier 1 ran |
+|---|---|---|---|
+| Pitfall | 401 | 0 | 72% (783,751 of 1,087,908) |
+| SMW | 253 | 0 | 76% (2,117,868 of 2,791,753) |
+| JM2 | 387 | 0 | 82% (1,708,952 of 2,072,040) |
+
+(Both builds hash every frame, so these runs say nothing about speed. The
+three Tier 1 runs shared the machine, so they reached fewer frames than
+earlier single runs did.)
+
+Plant 103 (a cache slot's entry taken for another key) is caught. Pitfall
+differs from frame 0, and JM2 from frame 1. (A weaker first form, which
+also took a slot's "no entry" for any key, only stopped Tier 1 from
+running and was not caught. It was replaced.)
+
+### Speed (step 4)
+
+These are 60 s runs. The number of frames reached is not the measure.
+The measure is the average time per frame in each 60-frame window: run
+(the 65816 and sound CPU), and frame (run + PPU + present). The table
+compares the Tier 1 build with the same build without Tier 1, from frame
+180 on:
+
+| Game | Windows | Run | Frame |
+|---|---|---|---|
+| Pitfall | 11 | −5.3% | −4.7% |
+| SMW | 6 | −13.6% | −9.9% |
+| JM2 | 14 | −12.4% | −8.2% |
+
+The first windows are faster too:
+- JM2 frames 0-60: −3.7% run.
+- SMW frames 60-120: −18.3% run.
+- Pitfall frames 0-60: −8.0% run.
+
+**Windows that are slower.** These are reported, not offset:
+
+| Game, window | Run | Frame | What runs there |
+|---|---|---|---|
+| Pitfall, frames 60-180 | +1.2%, +1.7% | +1.2%, +0.3% | 195 65816 instructions a frame, 37 of them in 4 Tier 1 runs |
+| SMW, frames 120-180 | +7.4% | +1.6% | |
+| JM2, frames 660-840 | +4.2% to +4.3% | −0.1% to +0.1% | 13 Tier 1 runs a frame, 96% of the instructions |
+| JM2, frames 960-1020 | −5.6% | +2.0% | PPU and present take longer, not run |
+
+- In Pitfall's title, Tier 1 runs a few cold functions a frame. Their code
+  and `t1_run` are not in the cache, and they push out lines of the
+  pinned code that the rest of the frame uses.
+- In JM2's 660-840 windows, Tier 1 runs almost everything and is still
+  slower. The frame time does not change because those frames wait for
+  the display. The cause has not been measured. Likely candidates are
+  I-cache conflicts between Tier 1's hot functions and the pinned runtime
+  code, or code that is cold in Tier 1 where the JIT's buffer is warm.
+  Measuring it needs the I-cache profiler (`n64/profile`). Placing Tier
+  1's hot functions against the pinned layout is layout work (the pinning
+  task), which waits for the owner's go-ahead.
+
+Not yet validated:
+- Real hardware.
+- Games beyond these three.
+- Runs longer than 40 s with hashes, or 60 s for timing.
+- A `T1KEEP` lower than 990 might trade coverage for fewer cold functions.
+  It was not tried.
 
 ## Files
 
@@ -599,5 +714,7 @@ Not yet validated:
 - `tools/n64/t1/t1gen.c`, `t1src.inc`: the build-time generator (and the
   ROM, coverage and facts loading p_test shares).
 - `runner/src/snes/t1_bind.inc`: the N64 binding.
+- `n64/tier1_order.ld`: Tier 1's sections in whole 16 KB blocks, after the
+  pinned code.
 
 Generated C from game code stays out of the repository.

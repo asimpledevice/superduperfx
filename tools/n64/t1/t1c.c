@@ -429,7 +429,7 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
   const char *ex0 = lay ? "__builtin_expect(" : "", *ex1 = lay ? ", 0)" : "";
   if (lay && link->attr) fprintf(f, "%s", link->attr);
   if (entries) {
-    fprintf(f, "int %s(T1Cpu *cpu, int entry) {\n", name);
+    fprintf(f, "T1_FN int %s(T1Cpu *cpu, int entry) {\n", name);   /* (T1_FN: the build's placement) */
     if (budget) fprintf(f, "  int32_t budget = cpu->budget;\n");
     fprintf(f, "  switch (entry) {");
     for (uint32_t ri = 0; ri < n; ri++) fprintf(f, " case %u: goto L%u;", ri, ri);

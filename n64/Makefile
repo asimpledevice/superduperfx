@@ -211,6 +211,11 @@ $(error TIER1=1 needs HLEDRAFT=1)
 endif
 T1COV ?=
 T1OPT ?= 0xff
+# T1KEEP: the hottest functions written, in thousandths of the coverage runs'
+# region entries (t1gen KEEP; 1000: all). The rest is the JIT's: all of SMW's
+# or JM2's covered code does not fit beside the runtime in 8 MB, nor SMW's
+# at 999 (its ROM is loaded whole).
+T1KEEP ?= 990
 HOSTCC ?= gcc
 T1SRC = ../tools/n64/t1
 N64_CFLAGS += -DSNESRECOMP_TIER1=1 -I$(BUILD_DIR)/t1
@@ -221,7 +226,7 @@ $(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RU
 $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
 	$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
-		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT)
+		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP)
 $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/snes/t1_bind.inc
 endif
 
@@ -688,7 +693,8 @@ $(BUILD_DIR)/snesrecomp_interp.elf: $(OBJS)
 # variables pinned at fixed cache positions, from profile/dcache_order.py).
 # ICACHE_ORDER= (empty) links in the default order.
 ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
-$(BUILD_DIR)/cache_order.ld: icache_order.ld data_order.ld
+CACHE_ORDER_PARTS = icache_order.ld $(if $(filter 1,$(TIER1)),tier1_order.ld) data_order.ld
+$(BUILD_DIR)/cache_order.ld: $(CACHE_ORDER_PARTS)
 	@mkdir -p $(dir $@)
 	cat $^ > $@
 ifneq ($(ICACHE_ORDER),)

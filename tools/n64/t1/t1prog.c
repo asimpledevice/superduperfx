@@ -226,7 +226,7 @@ int t1p_build(T1Prog *p, const T1Src *src) {
       }
       p->fn_n[fn] = nfr - first;
     }
-  p->nhot = 0; p->cold_from = p->nfn;
+  p->nhot = 0; p->cold_from = p->nfn; p->nemit = p->nfn;
   if ((src->opt & OPT_LAYOUT) && src->hits) layout(p);
   free(callee); free(lead); free(ok); free(ftin); free(r);
   return 0;
@@ -244,10 +244,19 @@ int t1p_find(const T1Prog *p, uint32_t kw) {
   return -1;
 }
 
+uint32_t t1p_keep(T1Prog *p, uint32_t permille) {
+  uint64_t *heat = calloc(p->nfn ? p->nfn : 1, sizeof *heat), total = 0, run = 0;
+  for (uint32_t i = 0; i < p->nreg; i++) { heat[p->reg[i].fn] += p->reg[i].hits; total += p->reg[i].hits; }
+  uint32_t k = 0;
+  while (k < p->nfn && heat[k] && (permille >= 1000 || run * 1000 < total * permille)) run += heat[k++];
+  free(heat);
+  return p->nemit = k;
+}
+
 static bool where(void *ctx, uint32_t kw, uint32_t *fn, uint32_t *label) {
   const T1Prog *p = ctx;
   const int i = t1p_find(p, kw);
-  if (i < 0) return false;
+  if (i < 0 || p->reg[i].fn >= p->nemit) return false;
   *fn = p->reg[i].fn; *label = p->reg[i].label;
   return true;
 }
@@ -259,12 +268,13 @@ static uint32_t tg(void *ctx, uint32_t site, uint32_t *out, uint32_t max) {
 
 int t1p_emit(const T1Prog *p, FILE *f) {
   fprintf(f, "#ifndef T1_BOUND   /* (the N64 build binds the macros itself: runner/src/snes/t1_bind.inc) */\n#include \"t1_abi.h\"\n#endif\n");
-  for (uint32_t fn = 0; fn < p->nfn; fn++) fprintf(f, "int t1f_%u(T1Cpu *cpu, int entry);\n", fn);
+  fprintf(f, "#ifndef T1_FN   /* (where the build places the functions and the table) */\n#define T1_FN\n#endif\n#ifndef T1_TABLE\n#define T1_TABLE\n#endif\n");
+  for (uint32_t fn = 0; fn < p->nemit; fn++) fprintf(f, "int t1f_%u(T1Cpu *cpu, int entry);\n", fn);
   T1Link link = { p->opt, where, (void *)p, 0, 16, tg, NULL, p->fetch, p->fctx };
   const LiftRegion **rs = malloc(p->nreg * sizeof *rs);
   T1Key *ks = malloc(p->nreg * sizeof *ks);
   T1Facts *fs = malloc(p->nreg * sizeof *fs);
-  for (uint32_t fn = 0; fn < p->nfn; fn++) {
+  for (uint32_t fn = 0; fn < p->nemit; fn++) {
     for (uint32_t i = 0; i < p->fn_n[fn]; i++) {
       const T1Reg *g = &p->reg[p->fn_reg[p->fn_first[fn] + i]];
       rs[i] = g->r; ks[i] = g->key; fs[i] = g->facts;
@@ -274,12 +284,16 @@ int t1p_emit(const T1Prog *p, FILE *f) {
     link.attr = fn < p->nhot ? "__attribute__((hot))\n" : fn >= p->cold_from ? "__attribute__((cold))\n" : NULL;
     if (t1c_function(f, name, rs, ks, p->fn_n[fn], true, fs, &link)) { free(rs); free(ks); free(fs); return -1; }
   }
-  fprintf(f, "const T1Entry t1_table[] = {\n");
+  fprintf(f, "T1_TABLE const T1Entry t1_table[] = {\n");
+  uint32_t nt = 0;
   for (uint32_t i = 0; i < p->nreg; i++) {
     const T1Reg *g = &p->reg[i];
+    if (g->fn >= p->nemit) continue;
     fprintf(f, " {0x%08xu, t1f_%u, %u},\n", t1_kw(g->key.pc24, g->key.mf, g->key.xf), g->fn, g->label);
+    nt++;
   }
-  fprintf(f, "};\nconst unsigned t1_ntable = %u;\n", p->nreg);
+  if (!nt) fprintf(f, " {0, 0, 0},\n");
+  fprintf(f, "};\nconst unsigned t1_ntable = %u;\n", nt);
   free(rs); free(ks); free(fs);
   return 0;
 }

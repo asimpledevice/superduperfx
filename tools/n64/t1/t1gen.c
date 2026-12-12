@@ -1,11 +1,14 @@
 /* t1gen: a game's Tier 1 as C for the N64 build (docs/n64/TIER1_C.md).
  *
- *   t1gen ROM COV FACTS SITES OUT.c [OPT]
+ *   t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP]]
  *
  * From the ROM and the coverage runs' files (cov.bin, facts.bin, sites.txt;
  * FACTS and SITES may be "-" for none) it builds the whole program
  * (t1prog) and writes it as C, without cycle counts (the HLE draft's: the
  * 65816's work costs no clock). OPT is the passes (t1opt.h; default all).
+ * KEEP, in thousandths: write only the hottest functions that take that
+ * share of the coverage runs' region entries (t1p_keep; 1000: every function
+ * entered; default: every function). Code left out goes to the JIT.
  * The N64 build includes OUT.c into interp_bridge.c through
  * runner/src/snes/t1_bind.inc, which binds its macros to the runtime.
  *
@@ -15,7 +18,7 @@
 #include "t1src.inc"
 
 int main(int argc, char **argv) {
-  if (argc < 6) { fprintf(stderr, "usage: t1gen ROM COV FACTS SITES OUT.c [OPT]\n"); return 2; }
+  if (argc < 6) { fprintf(stderr, "usage: t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP]]\n"); return 2; }
   const uint32_t opt = argc > 6 ? (uint32_t)strtoul(argv[6], 0, 0) : OPT_ALL;
   g_t1c_notime = 1;
   T1Src src;
@@ -32,11 +35,12 @@ int main(int argc, char **argv) {
   }
   T1Prog P;
   if (t1p_build(&P, &src)) { fprintf(stderr, "t1gen: build failed\n"); return 2; }
+  if (argc > 7) t1p_keep(&P, (uint32_t)strtoul(argv[7], 0, 0));
   if (t1p_emit(&P, f)) { fprintf(stderr, "t1gen: emit failed\n"); return 2; }
   const long bytes = ftell(f);
   if (fclose(f)) { perror(argv[5]); return 2; }
-  fprintf(stderr, "t1gen: opt %#x, keys %u, regions %u, functions %u, instructions %u, C bytes %ld\n",
-          opt, src.nkeys, P.nreg, P.nfn, P.lifted_insns, bytes);
+  fprintf(stderr, "t1gen: opt %#x, keys %u, regions %u, functions %u (written %u), instructions %u, C bytes %ld\n",
+          opt, src.nkeys, P.nreg, P.nfn, P.nemit, P.lifted_insns, bytes);
   t1p_free(&P);
   return 0;
 }
