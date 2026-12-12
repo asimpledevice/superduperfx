@@ -371,13 +371,113 @@ c_test (800 routines, seed 21): 0 failures.
 The check found one gap, now fixed: a budget-out return (how 3) left the
 last pc stale.
 
-Not yet built: the N64 binding itself (step 2). Plan:
-- `T1Cpu` is loaded from the reserved FPU registers and stored back once
-  a call, with N and Z taken from and put back into the lazy `nz`.
-- WRAM accesses go straight to `g_snes->ram`.
-- ROM reads go through the paging layer.
-- `T1_DUE()` is `s_jit_event <= g_master_cycles`, where an event time of
-  0 counts as due.
+## Step 2, first half: the emitter's side of the N64 binding (2026-12-12)
+
+Owner direction 2026-12-12: the runtime and Tier 1 are both ours, so the
+boundary between them should be as thin as possible. Four changes, plus
+direct register calls. This half changes what the emitter writes and
+checks it on the host; the N64 binding, the build-time generator and the
+lean-loop hook come next.
+
+1. **Leave Tier 1 less often.** C leaves only where the JIT would: the
+   event test after an instruction that made a general access, the
+   return limit, the budget, a guard, or code it does not have. Every
+   register access still gets the event test, because whether it can make
+   the event due depends on runtime state (the handler flag, the known
+   event times); the test is two loads and a compare.
+2. **One home for the registers.** C no longer reads or writes a struct.
+   It reads a register as it was at the region's entry with `T1_IN_<r>()`,
+   and writes the ones it changed at an exit with `T1_OUT_<r>(v)`. On the
+   N64 these become the runtime's own FPU-register accessors. N and Z are
+   written together, in the runtime's lazy form: `T1_OUT_NZ8/16(x)` when
+   both come from one result `x` (as the lifter's `setzn` makes them),
+   else `T1_OUT_NZ(n, z)`. M, X, D and I are written together with
+   `T1_OUT_P`. A flag the liveness pass found dead keeps its entry value
+   in these group stores.
+3. **No cycle counting** in the HLE draft, where the 65816's work costs no
+   clock: `g_t1c_notime` (p_test: `T1_NOTIME=1`) drops `cyc`.
+4. **Direct memory and registers.** WRAM was already direct (`T1_RDW`,
+   `T1_WRW`). A general access at a constant address in the hardware
+   registers ($2100-$5FFF of banks $00-$3F and $80-$BF) is now
+   `T1_RD_REG(adr)` / `T1_WR_REG(adr, v)`. The address is a literal, so
+   the binding can pick the device when the C is compiled, with no
+   decoding at run time. It keeps every side effect of the bus path.
+
+To stand in for the JIT, C must also do what the lean loop sees
+translated code do around calls and returns:
+
+- **The return limit.** Before a return (RTS, RTL) does anything, if it
+  would leave S above the run's limit, C stops there (how 0) with the
+  return not run, as `jit816_run` does: `T1_RET_STOP(S, long)`.
+- **Call records.** Each call and return makes the record the JIT makes
+  for the big loop's tail jumps: `T1_CALL(S after, long, return pc24,
+  target)` and `T1_RET(S before, long)`. A JSL and an RTL are now marked
+  long in the IR (`kLiftOpLong`), and an inlined call's SYNC keeps both
+  marks.
+- **The last pc.** For a call or a return, translated code gives the
+  wait-loop detector the address just below the target, not the
+  instruction itself. For a stop at the return limit, it gives the
+  return. C now does the same. Step 1's rule (always the instruction run
+  last) was wrong for these.
+
+### Checks
+
+p_test gained these checks:
+- Half the tests run with a return limit a little above the start's S.
+  Every stop must be at a return that crosses the limit, and C must
+  never run such a return.
+- The call records C makes must equal those the reference's calls and
+  returns make, in order: S, long or not, return address and target.
+- The last pc must follow the rule above.
+- `T1_DEBUG=1` names the first C call after which the state differs.
+
+The checks found a step-1 bug. The flag-liveness pass (`OPT_IPA_FLAGS`)
+skips storing a flag at an exit that always goes on to a region that
+overwrites the flag first. It did not know about the event exits step 1
+added at an instruction's end. A region reached by such a goto could
+return there, passing on a flag nobody had stored. Pitfall showed this
+as a wrong Z after 1,057 instructions. The pass now treats an
+instruction-end exit (event or return limit) as an exit to unknown code.
+It also no longer counts an exit that has the event test as a sure
+goto; no such exit exists in the three games, so plant 97 has nothing to
+catch.
+
+200 tests, seed 3; all games and passes 0 failures (also with
+`T1_NOTIME=1`, the same numbers as with time):
+
+| Game | Passes | Event exits | Last pcs checked | Call records | Return-limit stops |
+|---|---|---|---|---|---|
+| SMW | all | 1,001 | 1,606 | 6,644 | 261 |
+| SMW | none | 2,471 | 18,144 | 10,652 | 495 |
+| JM2 | all | 929 | 2,009 | 2,588 | 14 |
+| JM2 | none | 2,505 | 9,046 | 4,872 | 100 |
+| Pitfall | all | 1,663 | 2,426 | 237 | 18 |
+| Pitfall | none | 5,073 | 6,395 | 629 | 42 |
+
+Plants (all passes):
+
+| Plant | Error | Game | Failures |
+|---|---|---|---|
+| 91 | no event test | SMW | 28 |
+| 92 | last pc not stored before a goto that can fail first | SMW | 24 |
+| 93 | no return-limit test | SMW, JM2 | 12, 10 |
+| 94 | no call records | SMW | 54 |
+| 95 | N and Z from a result at the other width | SMW | 13 |
+| 96 | a call's or return's last pc is its own | SMW, JM2 | 74, 80 |
+| 97 | an exit with the event test counts as a sure goto | all three | 0 (no such exit) |
+| 98 | liveness ignores the instruction-end exits | Pitfall (SMW: 0) | 1 |
+
+c_test (800 routines, seed 21): 0 failures. lift_test (20,000): 0 failures.
+
+Next (step 2, second half): the N64 binding.
+- `T1_IN`/`T1_OUT` map to the `cpu_*` FPU-register accessors.
+- `T1_RDW`/`T1_WRW` map to `g_ram`, with the write epoch.
+- `T1_RD_REG`/`T1_WR_REG` map to per-device inline functions.
+- `T1_DUE()` is `!s_jit_event || s_jit_event <= g_master_cycles`.
+- The call records map to `jit_tail_call`/`jit_tail_ret`.
+- A generator runs at build time on the ROM and coverage files (never
+  committed), behind a Makefile switch.
+- `t1_run` is called before `jit816_run` in the lean loop.
 
 ## Files
 
@@ -387,7 +487,8 @@ Not yet built: the N64 binding itself (step 2). Plan:
 - `tools/n64/t1/t1opt.h`, `t1opt.c`: the region-level passes.
 - `tools/n64/t1/p_test.c`, `o_test.c`: the program and IR-level tests.
 - `tools/n64/t1/cache_sim.c`: the code cache simulation.
-- `tools/n64/t1/t1_abi.h`: the host ABI (`T1Cpu`, the memory macros).
+- `tools/n64/t1/t1_abi.h`: the host ABI (`T1Cpu`, and the register, memory,
+  event and call-record macros).
 - `tools/n64/t1/c_test.c`, `build.sh`: the test.
 
 Generated C from game code stays out of the repository.

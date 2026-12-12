@@ -101,6 +101,9 @@ uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
 void t1_host_wr(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
 void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
 int t1_host_due(void) { return 0; }
+void t1_host_call(uint32_t s, int lng, uint32_t ret, uint32_t tgt) { (void)s; (void)lng; (void)ret; (void)tgt; }
+void t1_host_ret(uint32_t s, int lng) { (void)s; (void)lng; }
+int t1_host_ret_stop(uint32_t s, int lng) { (void)s; (void)lng; return 0; }
 uint8_t t1_host_rdr(uint32_t a) { return rd(g_cm, a); }
 
 static uint64_t rs;

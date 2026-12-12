@@ -533,7 +533,7 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
             push16(r, K(r, (next - 1) & 0xffff)); tgt = K(r, pb | w); kind = kLiftOpCall; break;
           case 0x22:                                                                         /* JSL abl */
             push8(r, K(r, r->pb)); push16(r, K(r, (next - 1) & 0xffff));
-            tgt = K(r, (uint32_t)ob[2] << 16 | w); kind = kLiftOpCall; break;
+            tgt = K(r, (uint32_t)ob[2] << 16 | w); kind = kLiftOpCall | kLiftOpLong; break;
           case 0x60: {                                                                       /* RTS */
             uint16_t v = pull16(r);
             tgt = OR(r, K(r, pb), ANDK(r, ADDK(r, v, g_lift816_plant == 5 ? 0 : 1), 0xffff)); kind = kLiftOpRet; break;
@@ -541,7 +541,7 @@ static bool lift_one(LiftRegion *r, LiftFetch fetch, void *ctx, bool *ends) {
           case 0x6b: {                                                                       /* RTL */
             uint16_t v = pull16(r);
             uint16_t b = pull8(r);
-            tgt = OR(r, SHL(r, b, 16), ANDK(r, ADDK(r, v, 1), 0xffff)); kind = kLiftOpRet; break;
+            tgt = OR(r, SHL(r, b, 16), ANDK(r, ADDK(r, v, 1), 0xffff)); kind = kLiftOpRet | kLiftOpLong; break;
           }
           case 0x6c:                                                                         /* JMP (abs): bank 0 */
             tgt = OR(r, K(r, pb), rd16(r, K(r, w), K(r, (w + 1) & 0xffff))); break;

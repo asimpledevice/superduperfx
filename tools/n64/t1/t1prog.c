@@ -53,7 +53,9 @@ static void splice(LiftRegion *q, const LiftRegion *c) {
   static uint16_t map[kLiftMaxOps];
   LiftOp *j = &q->op[q->n - 2];
   const LiftSnap at = q->snap[j->c];
-  j->op = g_t1o_plant == 61 ? LO_NOP : LO_SYNC; j->k = c->pc0 & 0xffff; j->a = j->b = 0; j->f = 0;
+  /* (the SYNC keeps the call's flags: the emitter makes the call's record there) */
+  j->op = g_t1o_plant == 61 ? LO_NOP : LO_SYNC; j->k = c->pc0 & 0xffff; j->a = j->b = 0;
+  j->f = (uint8_t)(j->f & (kLiftOpCall | kLiftOpLong));
   q->n--;   /* (the END) */
   const uint32_t s0 = q->nsnap;
   map[0] = 0;

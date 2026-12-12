@@ -55,8 +55,8 @@ enum {
  * $7E/$7F, which the JIT relies on; Tier 1's passes (t1opt) use any. */
 enum { kLiftOpWram = 1 };
 /* LiftOp.f on LO_JUMP: a call (JSR, JSL: the return address was pushed) or
- * a return (RTS, RTL: the target was pulled) */
-enum { kLiftOpCall = 2, kLiftOpRet = 4 };
+ * a return (RTS, RTL: the target was pulled); kLiftOpLong with them: JSL, RTL */
+enum { kLiftOpCall = 2, kLiftOpRet = 4, kLiftOpLong = 0x40 };
 
 typedef struct {
   uint8_t op;

@@ -41,9 +41,50 @@ void t1_host_wr(uint32_t adr24, uint8_t v);
 void t1_host_wram_bad(uint32_t adr);
 uint8_t t1_host_rdr(uint32_t adr24);   /* a read t1opt classed ROM (the host checks it) */
 int t1_host_due(void);                 /* the event is due (tested after an instruction with a general access) */
+/* the run's call records and return limit (the lean loop's; see t1c.c) */
+void t1_host_call(uint32_t s_after, int lng, uint32_t ret_pc24, uint32_t target);
+void t1_host_ret(uint32_t s_before, int lng);
+int t1_host_ret_stop(uint32_t s_before, int lng);
+
+/* The registers: on the host, fields of *cpu. N and Z, and M, X, D and I,
+ * are written together, as the N64 runtime keeps them (T1_OUT_NZ8/16: from
+ * a result of that width, N its top bit and Z its being 0). */
+#define T1_IN_a() cpu->a
+#define T1_IN_x() cpu->x
+#define T1_IN_y() cpu->y
+#define T1_IN_s() cpu->s
+#define T1_IN_d() cpu->d
+#define T1_IN_db() cpu->db
+#define T1_IN_pb() cpu->pb
+#define T1_IN_n() cpu->n
+#define T1_IN_v() cpu->v
+#define T1_IN_mf() cpu->mf
+#define T1_IN_xf() cpu->xf
+#define T1_IN_df() cpu->df
+#define T1_IN_i() cpu->i
+#define T1_IN_z() cpu->z
+#define T1_IN_c() cpu->c
+#define T1_OUT_a(v) (cpu->a = (v))
+#define T1_OUT_x(v) (cpu->x = (v))
+#define T1_OUT_y(v) (cpu->y = (v))
+#define T1_OUT_s(v) (cpu->s = (v))
+#define T1_OUT_d(v) (cpu->d = (v))
+#define T1_OUT_db(v) (cpu->db = (v))
+#define T1_OUT_pb(v) (cpu->pb = (v))
+#define T1_OUT_v(v_) (cpu->v = (v_))
+#define T1_OUT_c(v) (cpu->c = (v))
+#define T1_OUT_NZ(n_, z_) do { uint8_t n1_ = (n_) & 1, z1_ = (z_) & 1; cpu->n = n1_; cpu->z = z1_; } while (0)
+#define T1_OUT_NZ8(x_) do { uint32_t x1_ = (x_); cpu->n = (x1_ >> 7) & 1; cpu->z = (x1_ & 0xffu) == 0; } while (0)
+#define T1_OUT_NZ16(x_) do { uint32_t x1_ = (x_); cpu->n = (x1_ >> 15) & 1; cpu->z = (x1_ & 0xffffu) == 0; } while (0)
+#define T1_OUT_P(m_, x_, d_, i_) do { uint8_t m1_ = (m_) & 1, x1_ = (x_) & 1, d1_ = (d_) & 1, i1_ = (i_) & 1; \
+    cpu->mf = m1_; cpu->xf = x1_; cpu->df = d1_; cpu->i = i1_; } while (0)
 
 #define T1_RD(adr) t1_host_rd(adr)
 #define T1_WR(adr, v) t1_host_wr(adr, v)
+/* a general access at a constant register address (on N64 the device's own
+ * call, chosen when the C is compiled) */
+#define T1_RD_REG(adr) t1_host_rd(adr)
+#define T1_WR_REG(adr, v) t1_host_wr(adr, v)
 /* an access the lifter proved is WRAM (kLiftOpWram): the first 8 KB of any
  * bank $00-$3F or $80-$BF (a mirror of $7E:0000-$1FFF), or $7E-$7F; the
  * host only checks it */
@@ -52,5 +93,8 @@ int t1_host_due(void);                 /* the event is due (tested after an inst
 #define T1_RDR(adr) t1_host_rdr(adr)
 #define T1_DUE() t1_host_due()
 #define T1_WRW(a, v) do { if (!T1_WRAM_OK(a)) t1_host_wram_bad(a); t1_host_wr((a) & 0xffffffu, v); } while (0)
+#define T1_CALL(s, lng, ret, tgt) t1_host_call(s, lng, ret, tgt)
+#define T1_RET(s, lng) t1_host_ret(s, lng)
+#define T1_RET_STOP(s, lng) t1_host_ret_stop(s, lng)
 
 #endif
