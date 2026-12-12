@@ -12,6 +12,10 @@
 # Timing: the console-calibrated CPU clock (ares-console-timing.patch,
 # docs/n64/ARES_TIMING.md) is on by default. ARES_STOCK_TIMING=1 gives ares's
 # own clock, which overstates CPU time by 7 to 11 per cent.
+#
+# Audio output is off (Audio/Driver=None): ares can otherwise hang at start-up
+# connecting to PulseAudio. Console timing is unaffected (a JM2 image gave the
+# same per-window timings both ways).
 set -u
 ROM="$1"; OUT="$2"; TIMES="$3"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,7 +35,7 @@ XPID=$!
 for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 "$ARES" --system "Nintendo 64" --no-file-prompt \
   --setting Audio/Mute=true --setting Audio/Blocking=false \
-  --setting Input/Defocus=Allow --setting Nintendo64/ExpansionPak=true ${ARES_ARGS:-} \
+  --setting Input/Defocus=Allow --setting Nintendo64/ExpansionPak=true --setting Audio/Driver=None ${ARES_ARGS:-} \
   "$ROM" > "$OUT/stdout.log" 2> "$OUT/isviewer.log" &
 APID=$!
 start=$(date +%s)
