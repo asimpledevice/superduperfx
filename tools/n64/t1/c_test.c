@@ -104,12 +104,14 @@ void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
 static uint64_t rs;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)(rs >> 11); }
 
+static uint32_t g_assume;   /* T1_CTL=1: kLiftCtl */
 static bool usable(uint8_t op) {
   switch (op) {
     case 0x00: case 0x02: case 0x40: case 0x44: case 0x54: case 0xcb: case 0xdb: case 0xfb:
+      return false;
     case 0x20: case 0x22: case 0x4c: case 0x5c: case 0x6c: case 0x7c: case 0xdc: case 0xfc:
     case 0x60: case 0x6b: case 0x80: case 0x82:
-      return false;
+      return (g_assume & kLiftCtl) != 0;
     default: return true;
   }
 }
@@ -127,10 +129,14 @@ static LiftRegion R[MAXREG];
 static const LiftRegion *RP[MAXREG];
 
 /* the target key of an exit, if its widths are known */
-static bool exit_key(const LiftRegion *r, const T1Key *k0, const LiftSnap *s, uint32_t pc, T1Key *out) {
+static bool exit_key(const LiftRegion *r, const T1Key *k0, const LiftOp *o, T1Key *out) {
+  const LiftSnap *s = &r->snap[o->c];
   const LiftOp *m = &r->op[s->r[LR_MF]], *x = &r->op[s->r[LR_XF]];
   if (m->op != LO_CONST || x->op != LO_CONST) return false;
-  out->pc24 = (k0->pc24 & 0xff0000u) | (pc & 0xffff); out->mf = m->k & 1; out->xf = x->k & 1;
+  if (o->op == LO_JUMP) {
+    if (r->op[o->a].op != LO_CONST) return false;
+    out->pc24 = r->op[o->a].k & 0xffffff;
+  } else out->pc24 = (k0->pc24 & 0xff0000u) | (o->k & 0xffff); out->mf = m->k & 1; out->xf = x->k & 1;
   return true;
 }
 static int find(const Test *t, const T1Key *k) {
@@ -142,24 +148,24 @@ static int find(const Test *t, const T1Key *k) {
 static void gather(Test *t) {
   t->n = 1;
   for (uint32_t i = 0; i < t->n; i++) {
-    const uint32_t got = lift816_region_at(&R[i], t->key[i].pc24, t->key[i].mf, t->key[i].xf, fetch, NULL, 128, 0);
+    const uint32_t got = lift816_region_at(&R[i], t->key[i].pc24, t->key[i].mf, t->key[i].xf, fetch, NULL, 128, g_assume);
     if (!got) { if (i == 0) { t->skip = true; return; } t->n = i; break; }
     for (uint32_t j = 0; j < R[i].n && t->n < MAXREG; j++) {
       const LiftOp *o = &R[i].op[j];
-      if (o->op != LO_EXITIF && o->op != LO_END) continue;
+      if (o->op != LO_EXITIF && o->op != LO_END && o->op != LO_JUMP) continue;
       T1Key k;
-      if (!exit_key(&R[i], &t->key[i], &R[i].snap[o->c], o->k, &k) || find(t, &k) >= 0) continue;
+      if (!exit_key(&R[i], &t->key[i], o, &k) || find(t, &k) >= 0) continue;
       if (g_rom && !tier1(k.pc24, k.mf, k.xf)) continue;
       /* only keys whose first instruction lifts */
       static LiftRegion probe;
-      if (!lift816_region_at(&probe, k.pc24, k.mf, k.xf, fetch, NULL, 1, 0)) continue;
+      if (!lift816_region_at(&probe, k.pc24, k.mf, k.xf, fetch, NULL, 1, g_assume)) continue;
       t->key[t->n++] = k;
     }
   }
 }
 static void lift_all(const Test *t) {
   for (uint32_t i = 0; i < t->n; i++) {
-    lift816_region_at(&R[i], t->key[i].pc24, t->key[i].mf, t->key[i].xf, fetch, NULL, 128, 0);
+    lift816_region_at(&R[i], t->key[i].pc24, t->key[i].mf, t->key[i].xf, fetch, NULL, 128, g_assume);
     RP[i] = &R[i];
   }
 }
@@ -185,6 +191,7 @@ int main(int argc, char **argv) {
   const int budget0 = argc > 4 ? atoi(argv[4]) : 40;
   const char *tmp = getenv("T1_TMP") ? getenv("T1_TMP") : "/tmp";
   const char *inc = getenv("T1_INC");   /* -I for t1_abi.h */
+  if (getenv("T1_CTL") && atoi(getenv("T1_CTL"))) g_assume |= kLiftCtl;
   rs = seed * 0x9E3779B97F4A7C15ull + 1;
   static uint8_t ops[256]; int nops = 0;
   for (int i = 0; i < 256; i++) if (usable((uint8_t)i)) ops[nops++] = (uint8_t)i;
@@ -204,7 +211,7 @@ int main(int argc, char **argv) {
       long lifted = 0, ins = 0, ops = 0, full = 0;
       static uint32_t hist[8];
       for (uint32_t i = 0; i < nkeys; i++) {
-        const uint32_t n = lift816_region_at(&R[0], keys[i] & 0xffffff, keys[i] >> 25 & 1, keys[i] >> 24 & 1, fetch, NULL, 128, 0);
+        const uint32_t n = lift816_region_at(&R[0], keys[i] & 0xffffff, keys[i] >> 25 & 1, keys[i] >> 24 & 1, fetch, NULL, 128, g_assume);
         if (!n) continue;
         lifted++; ins += n; ops += R[0].n; if (n == 128) full++;
         hist[n < 2 ? 0 : n < 4 ? 1 : n < 8 ? 2 : n < 16 ? 3 : n < 32 ? 4 : n < 64 ? 5 : n < 128 ? 6 : 7]++;
@@ -225,7 +232,7 @@ int main(int argc, char **argv) {
         const uint32_t a = keys[i] & 0xffffff, st = keys[i] >> 24;
         if (covered[a] >> st & 1) continue;
         T1Key k = { a, (uint8_t)(st >> 1 & 1), (uint8_t)(st & 1) };
-        const uint32_t n = lift816_region_at(&R[0], a, k.mf, k.xf, fetch, NULL, 128, 0);
+        const uint32_t n = lift816_region_at(&R[0], a, k.mf, k.xf, fetch, NULL, 128, g_assume);
         if (!n) continue;
         /* the instructions it runs into at the same widths (until a REP, SEP or PLP) */
         for (uint32_t j = 0; j < R[0].ninsn; j++) {
@@ -292,6 +299,12 @@ int main(int argc, char **argv) {
         code[p++] = op;
         for (int k = 0; k < n; k++) code[p++] = (uint8_t)rnd();
         if (is_branch(op)) code[p - 1] = (uint8_t)(int8_t)((int)(rnd() % 97) - 48);
+        /* half the absolute jumps and calls go to an earlier instruction */
+        if ((op == 0x4c || op == 0x20 || op == 0x5c || op == 0x22) && i && rnd() % 2) {
+          const uint32_t to = starts[rnd() % (uint32_t)i];
+          code[p0 + 1] = (uint8_t)to; code[p0 + 2] = (uint8_t)(to >> 8);
+          if (op == 0x5c || op == 0x22) code[p0 + 3] = CODE_BANK;
+        }
         if ((op == 0xc2 || op == 0xe2) && rnd() % 2) code[p - 1] = (uint8_t)(0x10 << (rnd() % 2));
         /* half the branches go back to an earlier instruction (loops) */
         if (is_branch(op) && i && rnd() % 2) {
@@ -344,7 +357,9 @@ int main(int argc, char **argv) {
         LiftEvalResult er = lift816_eval(&R[cur], &E, rd, wr, &me);
         eins += er.insns; ecyc += er.cycles; ewb += er.wram_bad;
         if (er.how == 2) { ehow = 2; break; }
-        T1Key k = { (t->key[cur].pc24 & 0xff0000u) | E.pc, E.mf, E.xf };
+        /* (a jump goes on only to a constant target) */
+        if (R[cur].op[er.at].op == LO_JUMP && R[cur].op[R[cur].op[er.at].a].op != LO_CONST) { ehow = er.how; break; }
+        T1Key k = { (uint32_t)E.pb << 16 | E.pc, E.mf, E.xf };
         const int j = find(t, &k);
         if (j < 0) { ehow = er.how; break; }
         if (--eb < 0) { ehow = 3; break; }
@@ -372,7 +387,7 @@ int main(int argc, char **argv) {
                  C.a, E.a, C.x, E.x, C.y, E.y, C.s, E.s, C.d, E.d, C.db, E.db);
       else if (C.n != E.n || C.v != E.v || C.mf != E.mf || C.xf != E.xf || C.df != E.df || C.i != E.i || C.z != E.z || C.c != E.c)
         snprintf(why, sizeof why, "flags C/eval");
-      else if (C.pc != E.pc) snprintf(why, sizeof why, "pc C %04x / eval %04x", C.pc, E.pc);
+      else if (C.pc != E.pc || C.pb != E.pb) snprintf(why, sizeof why, "pc C %02x:%04x / eval %02x:%04x", C.pb, C.pc, E.pb, E.pc);
       else if (C.insns != eins || C.cycles != ecyc) snprintf(why, sizeof why, "insns %u/%u cycles %u/%u", C.insns, eins, C.cycles, ecyc);
       else if (C.budget != eb && ehow == 3) snprintf(why, sizeof why, "budget %d/%d", C.budget, eb);
       else if (mc.wram_bad != ewb) snprintf(why, sizeof why, "wram %u/%u", mc.wram_bad, ewb);
@@ -382,7 +397,7 @@ int main(int argc, char **argv) {
       /* the evaluator against the reference */
       else if (cpu->a != E.a || cpu->x != E.x || cpu->y != E.y || cpu->sp != E.s || cpu->dp != E.d || cpu->db != E.db ||
                cpu->n != E.n || cpu->v != E.v || cpu->mf != E.mf || cpu->xf != E.xf || cpu->d != E.df || cpu->i != E.i ||
-               cpu->z != E.z || cpu->c != E.c || cpu->pc != E.pc)
+               cpu->z != E.z || cpu->c != E.c || cpu->pc != E.pc || cpu->k != E.pb)
         snprintf(why, sizeof why, "eval/interp state");
       else if (icyc != ecyc) snprintf(why, sizeof why, "cycles interp %u / eval %u", icyc, ecyc);
       else if (mi.nlog != me.nlog || memcmp(mi.log, me.log, sizeof(Acc) * (mi.nlog < MAXLOG ? mi.nlog : MAXLOG)))

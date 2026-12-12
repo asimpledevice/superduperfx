@@ -9,6 +9,7 @@
  *   for (r = entry;;) {
  *     res = lift816_eval(r, ...);            (insns, cycles added)
  *     if (res.how == 2) return 2;
+ *     if (it left at a jump whose target is not a constant) return 0;
  *     r = the set's region for (bank of r : pc, M, X), else return res.how;
  *     if (--budget < 0) return 3;
  *   }
@@ -25,6 +26,10 @@ typedef struct T1Cpu {
   uint32_t insns, cycles;
   int32_t budget;
 } T1Cpu;
+
+/* a program's table (t1prog): key word (pc24 | (M << 1 | X) << 24), sorted */
+typedef int (*T1Fn)(T1Cpu *cpu, int entry);
+typedef struct { uint32_t key; T1Fn fn; int entry; } T1Entry;
 
 uint8_t t1_host_rd(uint32_t adr24);
 void t1_host_wr(uint32_t adr24, uint8_t v);

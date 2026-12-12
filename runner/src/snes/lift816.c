@@ -624,13 +624,14 @@ uint32_t lift816_region_at(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
 
 LiftEvalResult lift816_eval(const LiftRegion *r, LiftCpu *cpu, LiftRead rd, LiftWrite wr, void *ctx) {
   static uint32_t v[kLiftMaxOps];
-  LiftEvalResult res = {0, 0, 0, 0};
+  LiftEvalResult res = {0, 0, 0, 0, 0};
   const uint32_t in[LR_COUNT] = { cpu->a, cpu->x, cpu->y, cpu->s, cpu->d, cpu->db,
     cpu->n, cpu->v, cpu->mf, cpu->xf, cpu->df, cpu->i, cpu->z, cpu->c };
   const LiftSnap *last = NULL;
   uint32_t lastpc = cpu->pc;
   for (uint32_t i = 0; i < r->n; i++) {
     const LiftOp *o = &r->op[i];
+    res.at = i;
     uint32_t x = 0;
     switch (o->op) {
       case LO_NOP: break;

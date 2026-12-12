@@ -139,6 +139,7 @@ typedef struct {
   uint32_t cycles;    /* CPU cycles, as interp816_runOpcode returns them, summed */
   int how;            /* 0 end, 1 a taken exit, 2 a failed guard */
   uint32_t wram_bad;  /* accesses marked kLiftOpWram whose address is not WRAM (a lifter error) */
+  uint32_t at;        /* the op it left at */
 } LiftEvalResult;
 
 LiftEvalResult lift816_eval(const LiftRegion *r, LiftCpu *cpu, LiftRead rd, LiftWrite wr, void *ctx);
