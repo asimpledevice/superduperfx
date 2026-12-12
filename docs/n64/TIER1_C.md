@@ -206,7 +206,16 @@ Planted errors, each shown to fail:
 With facts on, plant 37 did not show (0 of 200 at 0x7f): the few extra
 skipped stores it causes were not reached. Its check is the 0x7c run.
 
-JM2 and Pitfall runs on the rerun coverage are in progress; results follow here.
+JM2 (35,425 keys, 6,364 regions, 1,566 functions), 200 tests each:
+
+| Opt word | Failures | Notes |
+|---|---|---|
+| 0x00 | 0 | 740,645 ops |
+| 0x5b | 0 | 415,240 ops |
+| 0x7c | 0 | C calls 5,834 → 1,669; 6,694 exit stores skipped |
+| 0xff | 0 | 258 small-leaf calls, 84 inlined |
+
+Pitfall: its coverage rerun is in progress.
 
 ### What the passes give (SMW)
 
