@@ -700,6 +700,77 @@ Not yet validated:
 - A `T1KEEP` lower than 990 might trade coverage for fewer cold functions.
   It was not tried.
 
+### Where the frame goes, and what an instruction costs (2026-12-12)
+
+Measurement builds with `N64_TIME_CATS`, Tier 1 on and off, ares console
+timing. The categories are exclusive time per frame (`[tcat]`). "Other"
+holds the PPU and present. The 65816's code is `opcodes`: the JIT or Tier
+1, with nested I/O and sound CPU time charged to their own categories.
+
+| Per frame | JM2, frames 1500-1560 | SMW, 1560-1620 (no Tier 1) | Pitfall, 1560-1620 |
+|---|---|---|---|
+| whole frame | 28 ms | 35 ms | 109 ms |
+| 65816 code, off → on | 4.6 → 3.7 ms | 13.2 ms | 41.4 → 39.8 ms |
+| sound CPU | 7.8 ms | 8.9 ms | 45.8 ms |
+| PPU + present | about 13 ms | about 8 ms | about 9 ms |
+
+The SMW Tier 1 run reached only frame 1,020: runs are fixed in wall time,
+and how many frames they reach depends on the machine's load. In the
+windows both SMW runs reached, 65816 code went 13.3 → 9.8 ms (frames
+720-780) and 18.1 → 15.7 ms (frames 960-1020). Comparing profiles needs
+runs that stop at a fixed frame, not after a fixed time.
+
+So the 65816's code is 13-38% of the frame. Even making it free could not
+give much more than that.
+
+The cost per 65816 instruction (VR4300 at 93.75 MHz):
+
+| Game | With Tier 1 | Without |
+|---|---|---|
+| JM2 | about 79 cycles | about 95 |
+| SMW, frames 960-1020 | about 190 | about 215 |
+| Pitfall | about 650 | |
+
+These are not the instruction counts. Tier 1's code is about 10-12 MIPS
+instructions (40-50 bytes) per 65816 instruction. On top of that come:
+- the runtime functions it calls;
+- load-use stalls;
+- probably instruction-cache misses on code that runs once a frame (not
+  yet measured: `n64/profile/ares-icache-profiler.patch` would show it).
+
+Pitfall's figure suggests something heavier inside its 65816 time,
+perhaps ROM paging. That is not measured either.
+
+**Where the MIPS instructions go.** From SMW's hottest function, `t1f_0`,
+disassembled. The guest's own arithmetic is usually 2-4 MIPS instructions
+per 65816 instruction. The rest is the contract Tier 1 keeps so that it
+can hand over to the JIT and interpreter at any instruction:
+
+1. **Entry guards, about 12 instructions per entry.** D = 0, DB = 0, the
+   decimal flag and S = $1FF, each an `mfc1` and a branch, at every
+   entry point.
+2. **Registers in FPU homes** (`$f17`-`$f24`). Every use needs an `mfc1`
+   and every change an `mtc1`. They are read again after every call.
+3. **General accesses, about 20 instructions on the fast path.** For an
+   address not proven WRAM (for example `$7F8002+X`): a range check, a
+   bank check, then a call to `jit_wr16` with about six spills and six
+   reloads around it.
+4. **The event test after each general access**, 4 instructions
+   (`dmfc1`, `ld`, `dsubu`, `blez`).
+5. **The write epoch**, a 64-bit `ld`/`daddiu`/`sd` for WRAM stores.
+   GCC merges these within a straight run.
+6. **Calls, about 30 instructions plus two runtime calls.** A `JSR` calls
+   `cpu_dispatch_inline_arg_bytes` and `jit_tail_call` for the call
+   records, then the target's function, then checks how it ended.
+   `t1f_0` has 21 `jal`s.
+7. **Exit bookkeeping**: pc, the instruction count, the last pc, the
+   budget and the registers, at every exit.
+
+**ares note.** ares can hang at start-up connecting to PulseAudio (it
+printed only its OpenGL lines and never loaded the image). Running it with
+`ARES_ARGS="--setting Audio/Driver=None"` fixes this. A JM2 image rerun
+that way gave exactly its earlier per-window timings.
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.
