@@ -64,6 +64,48 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 | Open bus | Last bus value kept by the CPU core | T | exact, generic path | Only matters for reads of unmapped addresses |
 | WRAM port ($2180-$2183) | Generic bus function | L / B | exact, generic path | Inline; as a DMA target, one copy |
 
+### Where the N64's 8 MB of RDRAM goes (draft builds, 2026-12-12)
+
+Measured at frame 300 with `N64_MEM_REPORT` and an allocation trace, SMW
+(cartridge in RAM) and Joe & Mac 2 (paged, `ROMPAGING=1`; Pitfall the same
+as JM2), today's draft defaults. KB.
+
+| | SMW | JM2 |
+|---|---|---|
+| Program code (text, read-only data) | 1,208 | 1,208 |
+| Static data | 2,879 | 2,879 |
+| Heap in use | 3,031 | 2,708 |
+| Heap holes (SMW: the freed ROM loading buffer) | 393 | 20 |
+| Free above the heap | 680 | 1,376 |
+
+Static data:
+
+| | KB |
+|---|---|
+| 65816 translator: code buffer 384, entry table 256, the rest 172 | 812 |
+| Stacks: the host's and the blue thread's, 256 each | 512 |
+| SPC700 translator (code, blocks, pages) | 406 |
+| PPU and picture | 303 |
+| S-DSP on the RSP (slots 170, sample ring 64, shadow 32) | 267 |
+| WRAM | 128 |
+| APU | 96 |
+| A debug trace buffer (`recomp_apuram_trace_tick`, env-gated, never on) | 64 |
+| Everything else | about 190 |
+
+Heap:
+
+| | SMW | JM2 |
+|---|---|---|
+| PPU frame descriptions (a frame record and 12 planes) | 782 | 782 |
+| Cartridge ROM (SMW whole; JM2 a 192 KB window) | 512 | 192 |
+| Tile cache (RSP) | 451 | 451 |
+| N64 frame buffers (2 x 320 x 240 x 16 bit) | 300 | 300 |
+| 32-bit SNES picture (`s_pixels`; whether RENDER=1 needs it is not checked) | 224 | 224 |
+| PPU, APU and S-DSP state | 374 | 374 |
+| VRAM copies (closed frames) | 128 | 128 |
+| libdragon (audio, RSP queue) | 156 | 156 |
+| RSP overlays' buffers (scene, compositor, BG) | 89 | 89 |
+
 ## 3. CPU-side registers ($4016, $4200-$421F)
 
 | Register | What it does | Class | Status | Left to do |

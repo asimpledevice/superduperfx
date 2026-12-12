@@ -62,6 +62,27 @@ fixed-point position kept in three byte tables. The templates make roughly
 
 ## Pipeline
 
+### The recomp pipeline (owner direction, 2026-12-12)
+
+```
+SNES ROM -> superset disassembly -> code lifting -> Tier 1 / Tier 2+
+
+Tier 1  -> IR optimization -> lowering to C -> GCC (MIPS) -> baked into the shipped N64 ROM
+Tier 2+ -> hints and metadata that are cheap for the recomp to find and
+           expensive for the JIT, so the JIT does as little as possible
+           when it translates that code
+```
+
+Tier 1 is code the coverage runs executed; Tier 2+ is everything else
+([COVERAGE_RECOVERY.md](COVERAGE_RECOVERY.md)). (These tiers name classes
+of code. The "tier one" and "tier two" below are the console translator's
+two translations, template and lifting.) The IR, lifter and evaluator are
+shared by the recomp and the JIT; Tier 1's lowering is a C back end of the
+same IR. The JIT and the interpreter stay the reference, and the C tier is
+a build flag (HLE policy).
+
+### Inside the console translator
+
 ```
 65816 bytes --decode--> instructions --lift--> IR --optimize--> IR --lower--> MIPS
 ```
