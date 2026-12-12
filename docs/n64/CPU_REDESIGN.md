@@ -208,8 +208,8 @@ call with the new layout (JITIOKEEP not in these timings):
 
 The loading scenes are 0.7% slower summed, from the layout (the same
 with chaining off); accepted by the owner as immaterial at 200 ms a
-frame, which later work is aimed at. `JITSOFT` stays off: its torture run
-predates the stronger ROM.
+frame, which later work is aimed at. `JITSOFT` stayed off (its torture run
+predated the stronger ROM) and was removed on 2026-12-12 as unused.
 
 The census (`n64/tools/jit816_census.py`) on the torture ROM showed it
 chains 23 times a frame against 439 in Joe & Mac 2: its programs reach a

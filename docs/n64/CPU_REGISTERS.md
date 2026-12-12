@@ -133,8 +133,8 @@ work inside an instruction cheaper.
 | Stage | Switch | What it does | Exact | Planted error caught by | Timing, us a frame (run) |
 |---|---|---|---|---|---|
 | R3 | `JITSRUN` (`SNESRECOMP_JIT_STEP_RUN`) | The step count once per straight run. The shared exit adds what an instruction's run still owes (bits 27-31 of its table word). An entry in the middle of a run starts the count below zero by what it skipped; that number is kept in the entry (`JitEntry.n` bits 12-16) and taken off by `jit816_run`'s prologue or the chaining code. | Yes: state and the bridge's step count per frame (`N64_STATE_STEPS`) equal in SMW, Joe & Mac 2 and Pitfall; torture IO seed 4, IND+IO seed 2 | Plant 28 (an entry takes off one step too few): step count differs from frame 0 | SMW 23,288 -> 22,971 (-317), Joe & Mac 2 12,899 -> 12,817 (-82), Pitfall 15,466 -> 15,428 (-38). **On in the draft.** |
-| R1 | `JITNZL` (`SNESRECOMP_JIT_NZ_LEAN`) | An 8-bit result with nothing above its byte (loads, pulls, index registers, XBA) goes into N/Z with one shift; branches on N or Z test the shifted or masked register without making it 0 or 1 first. | Yes (same checks) | Plant 29 (A's high byte taken as clear): torture seed 4, 1,935 of 2,080 frames differ (SMW shows nothing) | On top of R3: SMW -9, Joe & Mac 2 +22, Pitfall -106. Off. |
-| R2 | `JITCREG` (`SNESRECOMP_JIT_C_REG`) | The carry in s4 inside blocks (free in the draft), written back with A, X and Y; compares by `sltu`; branches, ADC/SBC and the shifts use s4 directly. | Yes (same checks) | Plant 30 (C clear when equal): SMW RAM differs from frame 0; torture 1,855 of 1,996 frames | On top of R3: SMW -105, Joe & Mac 2 +27, Pitfall +124. Off. |
+| R1 | `JITNZL` (`SNESRECOMP_JIT_NZ_LEAN`) | An 8-bit result with nothing above its byte (loads, pulls, index registers, XBA) goes into N/Z with one shift; branches on N or Z test the shifted or masked register without making it 0 or 1 first. | Yes (same checks) | Plant 29 (A's high byte taken as clear): torture seed 4, 1,935 of 2,080 frames differ (SMW shows nothing) | On top of R3: SMW -9, Joe & Mac 2 +22, Pitfall -106. Off; **removed 2026-12-12** as unused. |
+| R2 | `JITCREG` (`SNESRECOMP_JIT_C_REG`) | The carry in s4 inside blocks (free in the draft), written back with A, X and Y; compares by `sltu`; branches, ADC/SBC and the shifts use s4 directly. | Yes (same checks) | Plant 30 (C clear when equal): SMW RAM differs from frame 0; torture 1,855 of 1,996 frames | On top of R3: SMW -105, Joe & Mac 2 +27, Pitfall +124. Off; **removed 2026-12-12** as unused. |
 
 R3's first form gave every mid-run instruction a two-word entry stub. It
 was exact but slower (SMW +993, Pitfall +140, Joe & Mac 2 -32), most
@@ -145,7 +145,8 @@ code to the block.
 R1 and R2 each save under half a word per instruction. Their timings move
 by about as much as a change in code placement moves a frame on its own
 (see the 512 KB result in `CPU_INVENTORY.md`), in both directions, so the
-saving is not measurable at this size. All three together, before R3 was a
+saving is not measurable at this size, and both were removed on
+2026-12-12 (plants 29 and 30 with them). All three together, before R3 was a
 default: SMW -378, Joe & Mac 2 -105, Pitfall +161.
 
 What this says about "de-emulating" the 65816 registers: inside the

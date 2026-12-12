@@ -239,7 +239,7 @@ lean loop); at 512 slots, 8 KB, about 30%. 65816 time, matching windows:
 SMW -4.9%, JM2 -2.6%, Pitfall -5.4% (whole run -2.7, -1.6, -2.5%; 1024
 slots again slower for SMW, +11.7%). Game RAM, sound RAM, S-DSP output and
 pictures equal on SMW 436, JM2 674, Pitfall 599 frames, with and without
-`JITLIFT=4`; JM2 and Pitfall step counts equal. SMW runs 86 fewer 65816
+`JITLIFT=4` (since removed); JM2 and Pitfall step counts equal. SMW runs 86 fewer 65816
 instructions a frame from frame 156 on: a wait loop whose blocks now chain
 is seen as a wait a few laps sooner, laps that cost no clock in the draft.
 Torture (I/O form) against the draft at 256 slots: seeds 15 and 16 pass.

@@ -69,12 +69,7 @@ typedef struct {
   uint16_t r[LR_COUNT];   /* the value of each register */
 } LiftSnap;
 
-/* (a build may lower them: the JIT lifts short runs, LIFT816_SMALL) */
-#ifdef LIFT816_SMALL
-enum { kLiftMaxOps = 1024, kLiftMaxSnaps = 48, kLiftMaxInsns = 40 };
-#else
 enum { kLiftMaxOps = 4096, kLiftMaxSnaps = 256, kLiftMaxInsns = 128 };
-#endif
 
 typedef uint8_t (*LiftFetch)(void *ctx, uint32_t adr24);   /* a code byte (no side effects) */
 

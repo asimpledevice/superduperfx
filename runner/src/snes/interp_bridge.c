@@ -3576,7 +3576,6 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             /* (set for each run: a run nested in a settle -- an interrupt
              * handler's -- has its own) */
             s_jit_ret_limit = a->ret_limit;
-            s_jit_soft_autoq = a->auto_quiescent; s_jit_soft_thresh = a->apu_flush_thresh;
             s_jit_tail = a->tail_frames; s_jit_tail_n = a->tail_n;
             const uint32_t jn = jit816_run(cpu, in, bpc, pg, a->step_cap - steps - 1);
             tcat_leave(jtcat);

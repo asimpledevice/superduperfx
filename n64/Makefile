@@ -367,7 +367,7 @@ PORTKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 # JITLINE=1: the refresh pause is not an event for translated code; it is
 # put in the clock where the clock is looked at (SNESRECOMP_JIT_LAZY_REFRESH,
-# interp_bridge.c; step 1b's first part). 0 is the reference. Not with JITSOFT.
+# interp_bridge.c; step 1b's first part). 0 is the reference.
 # On by default by owner decision of 2026-12-03.
 JITLINE ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
@@ -390,10 +390,6 @@ N64_CFLAGS += -DSNESRECOMP_JIT_DEAD_FLAGS=$(JITDEAD)
 # Pitfall loading 228, 226 -> 208, 208 and 222, 265 -> 203, 242 ms a frame, play level).
 PORTNOWALK ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_READ_NO_WALK=$(PORTNOWALK)
-# JITSOFT=1: a refresh line due inside a block is charged there and the
-# block goes on (SNESRECOMP_JIT_SOFT_REFRESH, jit816.inc); 0 is the reference.
-JITSOFT ?= 0
-N64_CFLAGS += -DSNESRECOMP_JIT_SOFT_REFRESH=$(JITSOFT)
 # JITCHAIN=1: translated blocks jump to the next block at a forward exit
 # when no event is due (docs/n64/CPU_REDESIGN.md step 1a); 0 is the reference.
 # On by default by owner decision, 2026-12-01.
@@ -465,32 +461,6 @@ else
 JITSRUN ?= 0
 endif
 N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
-# JITNZL=1 (HLE draft): a branch on N or Z tests the lazy register without
-# a 0/1 step (SNESRECOMP_JIT_NZ_LEAN, jit816.inc; docs/n64/CPU_REGISTERS.md
-# R1). 0 is the reference.
-JITNZL ?= 0
-N64_CFLAGS += -DSNESRECOMP_JIT_NZ_LEAN=$(JITNZL)
-# JITLIFT=1 (HLE draft): runs of register and immediate instructions lifted
-# to the IR and lowered as one piece, entries only at a run's start
-# (SNESRECOMP_JIT_LIFT, jit816_lift.inc; docs/n64/LIFTING_TRANSLATOR.md
-# stage 1b). JITLIFT=2: and compare-and-branch fusion, flag liveness
-# through the block's branches (stage 2). JITLIFT=3: and flags read only
-# where a fused branch leaves the block written on that way out (stage 3).
-# JITLIFT=4: and, in dense blocks, plain-WRAM loads, stores and
-# read-modify-writes inside runs (stage 4). 0 is the reference. To time
-# lifting itself, build twice with EXTRA_CFLAGS=-DN64_LIFT_AB=0 and =1
-# (on and off as it runs, the same layout).
-JITLIFT ?= 0
-N64_CFLAGS += -DSNESRECOMP_JIT_LIFT=$(JITLIFT)
-ifneq ($(JITLIFT),0)
-N64_CFLAGS += -DLIFT816_SMALL
-RUNNER_SRCS += snes/lift816.c
-endif
-# JITCREG=1 (HLE draft): the carry in s4 inside blocks, compares by sltu
-# (SNESRECOMP_JIT_C_REG, jit816.inc; docs/n64/CPU_REGISTERS.md R2). 0 is the
-# reference.
-JITCREG ?= 0
-N64_CFLAGS += -DSNESRECOMP_JIT_C_REG=$(JITCREG)
 # JITCHASH=1: the chain table's slot from the address folded, not its low
 # bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
 # by default in the draft (2026-12-10: equal on the three games, torture seed 3;

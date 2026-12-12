@@ -1063,23 +1063,6 @@ static int host_main(void) {
                 { extern uint32_t g_jit816_deadflags[4];
                   n64_platform_log("[jit816-dead] flag writes left out, blocks made: N/Z %lu, C %lu, V %lu; of %lu register and immediate instructions that write one\n",
                                    (unsigned long)g_jit816_deadflags[0], (unsigned long)g_jit816_deadflags[1], (unsigned long)g_jit816_deadflags[2], (unsigned long)g_jit816_deadflags[3]); }
-#if SNESRECOMP_JIT_LIFT
-                { extern uint32_t g_jit816_lift[8];
-                  n64_platform_log("[jit816-mid] blocks made %lu, of them at an instruction inside a lowered run %lu; such instructions %lu\n",
-                                   (unsigned long)g_jit816_lift[7], (unsigned long)g_jit816_lift[5], (unsigned long)g_jit816_lift[6]); }
-                { extern uint32_t g_jit816_lift[8];
-                  n64_platform_log("[jit816-lift] runs lowered %lu (%lu instructions, %lu words), refused %lu, branches fused %lu (blocks made)\n",
-                                   (unsigned long)g_jit816_lift[0], (unsigned long)g_jit816_lift[1], (unsigned long)g_jit816_lift[3], (unsigned long)g_jit816_lift[2],
-                                   (unsigned long)g_jit816_lift[4]); }
-#ifdef N64_JIT_REPORT
-                { extern uint32_t g_jl_tick[8];
-                  #define JLUS(k) (unsigned long)((uint64_t)g_jl_tick[k] * 64 / 3000)
-                  n64_platform_log("[jit816-lift] lowerings tried %lu, %lu us in all, of it lifting %lu us\n", (unsigned long)g_jl_tick[0], JLUS(1), JLUS(2));
-                  n64_platform_log("[jit816-lift] by phase, us: checks %lu, rewrite %lu, needs %lu, operations %lu, write-back %lu\n", JLUS(3), JLUS(4), JLUS(5), JLUS(6), JLUS(7));
-                  #undef JLUS
-                }
-#endif
-#endif
                 { extern uint32_t g_jit816_bothctx; n64_platform_log("[jit816-bothctx] blocks good for both contexts, made once: %lu\n", (unsigned long)g_jit816_bothctx); } } }
             { extern uint32_t g_jit816_words[6];
               n64_platform_log("[jit816-words] work %lu, step end %lu, exit stubs %lu, branches %lu, transfers %lu, tails %lu (all translations so far)\n",
@@ -1110,10 +1093,6 @@ static int host_main(void) {
                                  (unsigned long)g_jit816_nochain[4], (unsigned long)g_jit816_nochain[5], (unsigned long)g_jit816_nochain[6]);
                 memset(g_jit816_nochain, 0, sizeof g_jit816_nochain); }
               g_jit816_chained = 0; }
-            { extern uint32_t g_jit816_soft[2];
-              n64_platform_log("[jit816-soft] refresh lines charged in a block since the last report: %lu; left to the settle %lu\n",
-                               (unsigned long)g_jit816_soft[0], (unsigned long)g_jit816_soft[1]);
-              g_jit816_soft[0] = g_jit816_soft[1] = 0; }
             { extern uint32_t g_jit816_make[2];
               n64_platform_log("[jit816-make] since the last report: %lu blocks made or refused, %lu us in all, %lu us each\n",
                                (unsigned long)g_jit816_make[1], (unsigned long)((uint64_t)g_jit816_make[0] * 64 / 3000),

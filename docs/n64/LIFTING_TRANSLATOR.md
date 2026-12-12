@@ -430,6 +430,13 @@ its own, in the order above.
 
 ## Progress (2026-12-11)
 
+**Removed 2026-12-12 (owner decision).** The JIT's lifting stages below
+showed no value that could be measured apart from code placement, and
+Tier 1 (`TIER1_C.md`) now does this work ahead of time. The switch,
+`jit816_lift.inc` and `tools/n64/lift/lower_test.c` are gone; the lifter
+and `lift_test` stay, since Tier 1 is built on them. The record below is
+kept as history.
+
 Build flag `JITLIFT` (HLE draft only; 0 is the reference):
 
 | Level | What it adds |
