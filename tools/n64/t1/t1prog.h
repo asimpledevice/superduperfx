@@ -24,6 +24,7 @@ typedef struct {
   LiftRegion *r;
   uint32_t fn, label;
   T1Facts facts;    /* entry facts used (OPT_STATE_FACTS) */
+  uint32_t hits;    /* times the coverage runs entered it (OPT_LAYOUT) */
 } T1Reg;
 
 typedef struct {
@@ -35,6 +36,10 @@ typedef struct {
   /* the observed facts at a pc (OPT_STATE_FACTS); false: none */
   bool (*facts)(void *ctx, uint32_t pc24, T1Facts *out);
   const T1Map *map;                       /* the address map (OPT_MEM_CLASS) */
+  /* the targets seen at a computed jump, hottest first (OPT_DISPATCH) */
+  uint32_t (*targets)(void *ctx, uint32_t site_pc24, uint32_t *out, uint32_t max);
+  /* the times the coverage runs entered pc (OPT_LAYOUT) */
+  uint32_t (*hits)(void *ctx, uint32_t pc24);
 } T1Src;
 
 typedef struct {
@@ -43,7 +48,13 @@ typedef struct {
   uint32_t leaders, lifted_insns;
   T1OptStats st;
   uint32_t with_facts;
+  uint32_t inline_tried, inlined;          /* OPT_INLINE: calls of small leaves, spliced */
+  /* OPT_LAYOUT: functions are numbered (and written) hottest first;
+   * 0 .. nhot-1 take 90% of the entries (hot), cold_from .. none (cold) */
+  uint32_t nhot, cold_from;
   uint32_t opt;
+  uint32_t (*targets)(void *ctx, uint32_t site_pc24, uint32_t *out, uint32_t max);
+  void *ctx;
 } T1Prog;
 
 int t1p_build(T1Prog *p, const T1Src *src);

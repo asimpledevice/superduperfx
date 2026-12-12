@@ -39,8 +39,10 @@ uint8_t t1_host_rdr(uint32_t adr24);   /* a read t1opt classed ROM (the host che
 
 #define T1_RD(adr) t1_host_rd(adr)
 #define T1_WR(adr, v) t1_host_wr(adr, v)
-/* an access the lifter proved is WRAM (kLiftOpWram); the host only checks it */
-#define T1_WRAM_OK(a) ((a) < 0x2000u || ((a) >= 0x7E0000u && (a) < 0x800000u))
+/* an access the lifter proved is WRAM (kLiftOpWram): the first 8 KB of any
+ * bank $00-$3F or $80-$BF (a mirror of $7E:0000-$1FFF), or $7E-$7F; the
+ * host only checks it */
+#define T1_WRAM_OK(a) (((a) < 0x1000000u && !((a) & 0x400000u) && ((a) & 0xffffu) < 0x2000u) || ((a) >= 0x7E0000u && (a) < 0x800000u))
 #define T1_RDW(a) (T1_WRAM_OK(a) ? 0 : (t1_host_wram_bad(a), 0), t1_host_rd((a) & 0xffffffu))
 #define T1_RDR(adr) t1_host_rdr(adr)
 #define T1_WRW(a, v) do { if (!T1_WRAM_OK(a)) t1_host_wram_bad(a); t1_host_wr((a) & 0xffffffu, v); } while (0)

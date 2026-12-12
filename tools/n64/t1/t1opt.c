@@ -44,8 +44,10 @@ static Bo bo(const W *w, uint16_t v, int depth) {
   if (depth > 12) return self;
   if (o->op == LO_CONST) { Bo b = { 0, o->k, 0xffffffffu, false }; return b; }
   uint32_t K;
-  if (o->op == LO_AND && w->r->op[o->b].op == LO_CONST && lowmask(K = w->r->op[o->b].k)) {
-    Bo t = bo(w, o->a, depth + 1);
+  if (o->op == LO_AND && (w->r->op[o->b].op == LO_CONST || w->r->op[o->a].op == LO_CONST)) {   /* (either side: value numbering orders operands) */
+    const bool bk = w->r->op[o->b].op == LO_CONST;
+    if (!lowmask(K = w->r->op[bk ? o->b : o->a].k)) return self;
+    Bo t = bo(w, bk ? o->a : o->b, depth + 1);
     if ((t.m & K) != K) return self;
     t.m = K; t.pend = false; t.k &= K;
     return t;
@@ -67,6 +69,8 @@ static Bo bo(const W *w, uint16_t v, int depth) {
 /* the address key, normalized; false when it is not an address form */
 static bool addr_key(const W *w, uint16_t v, Bo *out) {
   Bo b = bo(w, v, 0);
+  /* an add after the mask: the same as masked again when the value is within the mask */
+  if (b.pend && w->rg[v].hi <= b.m) b.pend = false;
   if (b.pend) { b.x = v; b.k = 0; b.m = 0xffffffffu; b.pend = false; }
   if (b.m != 0xffffffffu) {
     b.k &= b.m;

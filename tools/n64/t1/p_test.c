@@ -14,10 +14,11 @@
  * E, cycles and every data access in order must be equal.
  *
  * T1_OPT: the passes (t1opt.h bits, default none); T1_FACTS=facts.bin, the
- * explorer's observed facts (OPT_STATE_FACTS); most starts then satisfy the
+ * explorer's observed facts (OPT_STATE_FACTS); T1_SITES=sites.txt, its
+ * computed jumps' targets (OPT_DISPATCH); most starts then satisfy the
  * start pc's facts. WRAM reads are not compared, as passes may remove them
  * (they have no side effect; writes and other reads are compared in order).
- * T1_PLANT=n builds an emitter plant (t1c.h; 11, 21, 71: t1opt.h) into the
+ * T1_PLANT=n builds an emitter plant (t1c.h; 11, 21, 61, 71, 81: t1opt.h) into the
  * program; the test must then fail. The temporary C is the game's code; it
  * is deleted. */
 #include <stdio.h>
@@ -109,6 +110,26 @@ static const uint8_t *fact_rec(uint32_t pc24) {
   }
   return NULL;
 }
+/* the explorer's sites.txt: computed jumps' (site, target) */
+typedef struct { uint32_t site, target, hits; } Site;
+static Site *g_sites; static uint32_t g_nsites;
+static int site_cmp(const void *a, const void *b) {
+  const Site *x = a, *y = b;
+  if (x->site != y->site) return x->site < y->site ? -1 : 1;
+  return x->hits > y->hits ? -1 : x->hits < y->hits ? 1 : 0;
+}
+static uint32_t get_targets(void *ctx, uint32_t site, uint32_t *out, uint32_t max) {
+  (void)ctx;
+  uint32_t lo = 0, hi = g_nsites, n = 0;
+  while (lo < hi) { const uint32_t m = (lo + hi) / 2; if (g_sites[m].site < site) lo = m + 1; else hi = m; }
+  for (; lo < g_nsites && g_sites[lo].site == site && n < max; lo++) out[n++] = g_sites[lo].target;
+  return n;
+}
+static uint32_t get_hits(void *ctx, uint32_t pc24) {
+  (void)ctx;
+  const uint8_t *r = fact_rec(pc24);
+  return r ? (uint32_t)r[12] | (uint32_t)r[13] << 8 | (uint32_t)r[14] << 16 | (uint32_t)r[15] << 24 : 0;
+}
 static bool get_facts(void *ctx, uint32_t pc24, T1Facts *f) {
   (void)ctx;
   const uint8_t *r = fact_rec(pc24);
@@ -171,9 +192,24 @@ int main(int argc, char **argv) {
   T1Prog P;
   const uint32_t opt = getenv("T1_OPT") ? (uint32_t)strtoul(getenv("T1_OPT"), 0, 0) : 0;
   if (getenv("T1_FACTS")) { long fsz; g_facts = load(getenv("T1_FACTS"), &fsz); g_nfacts = (uint32_t)(fsz / 16); }
-  if (g_t1c_plant == 11 || g_t1c_plant == 21 || g_t1c_plant == 71) { g_t1o_plant = g_t1c_plant; g_t1c_plant = 0; }
+  if (g_t1c_plant == 11 || g_t1c_plant == 21 || g_t1c_plant == 61 || g_t1c_plant == 71 || g_t1c_plant == 81) { g_t1o_plant = g_t1c_plant; g_t1c_plant = 0; }
   static const T1Map map = { map_cls, map_rom, NULL };
-  T1Src src = { fetch, NULL, keys, nkeys, 0, 0, opt, g_facts ? get_facts : NULL, &map };
+  if (getenv("T1_SITES")) {
+    FILE *sf = fopen(getenv("T1_SITES"), "r");
+    if (!sf) { perror("T1_SITES"); return 2; }
+    unsigned a, b, c; uint32_t cap = 1024;
+    g_sites = malloc(cap * sizeof *g_sites);
+    while (fscanf(sf, "%x %x %x", &a, &b, &c) == 3) {
+      if (g_nsites == cap) { cap *= 2; g_sites = realloc(g_sites, cap * sizeof *g_sites); }
+      const uint8_t *fr = g_facts ? fact_rec(b) : NULL;
+      g_sites[g_nsites].site = a; g_sites[g_nsites].target = b;
+      g_sites[g_nsites].hits = fr ? (uint32_t)(fr[12] | fr[13] << 8 | fr[14] << 16 | (uint32_t)fr[15] << 24) : 0;
+      g_nsites++;
+    }
+    fclose(sf);
+    qsort(g_sites, g_nsites, sizeof *g_sites, site_cmp);
+  }
+  T1Src src = { fetch, NULL, keys, nkeys, 0, 0, opt, g_facts ? get_facts : NULL, &map, g_nsites ? get_targets : NULL, g_facts ? get_hits : NULL };
   if (t1p_build(&P, &src)) { fprintf(stderr, "build failed\n"); return 2; }
   char cpath[512], sopath[512], cmd[2048];
   snprintf(cpath, sizeof cpath, "%s/p_test_%d.c", tmp, (int)getpid());
@@ -185,6 +221,9 @@ int main(int argc, char **argv) {
   long ops = 0; for (uint32_t i = 0; i < P.nreg; i++) for (uint32_t j = 0; j < P.reg[i].r->n; j++) ops += P.reg[i].r->op[j].op != LO_NOP;
   printf("opt %#x: Tier 1 keys %u, leaders %u, regions %u (%u with facts), functions %u, instructions lifted %u, ops %ld, C bytes %ld\n",
          opt, nkeys, P.leaders, P.nreg, P.with_facts, P.nfn, P.lifted_insns, ops, cbytes);
+  if (opt & OPT_IPA_FLAGS) printf("  flag liveness: exit stores skipped %u, budget checks dropped %u\n", g_t1c_stats.stores_skipped, g_t1c_stats.budget_checks_dropped);
+  if (opt & OPT_LAYOUT) printf("  layout: %u hot functions (90%% of entries), %u cold\n", P.nhot, P.nfn - P.cold_from);
+  if (opt & OPT_INLINE) printf("  calls of small leaves %u, inlined %u\n", P.inline_tried, P.inlined);
   printf("  folded %u, renamed %u, loads reused %u, stores forwarded %u, ROM folded %u, guards removed %u, accesses WRAM %u ROM %u other %u\n",
          P.st.folded, P.st.nops, P.st.loads_reused, P.st.stores_forwarded, P.st.rom_folded, P.st.guards_removed, P.st.wram, P.st.rom, P.st.other);
   fflush(stdout);
@@ -195,6 +234,14 @@ int main(int argc, char **argv) {
   const T1Entry *table = dlsym(so, "t1_table");
   const unsigned ntable = *(const unsigned *)dlsym(so, "t1_ntable");
   if (!getenv("T1_KEEP")) unlink(cpath);
+  if (getenv("T1_HEAT")) {   /* each function's entries in the coverage runs: "t1f_<n> <entries>" */
+    FILE *hf = fopen(getenv("T1_HEAT"), "w");
+    uint64_t *heat = calloc(P.nfn, sizeof *heat);
+    for (uint32_t i = 0; i < P.nreg; i++) heat[P.reg[i].fn] += P.reg[i].hits;
+    for (uint32_t i = 0; hf && i < P.nfn; i++) fprintf(hf, "t1f_%u %llu\n", i, (unsigned long long)heat[i]);
+    if (hf) fclose(hf);
+    free(heat);
+  }
   unlink(sopath);
 
   Interp816 *sys = interp816_init(&ms, rd, wr), *ref = interp816_init(&mr, rd, wr);
@@ -215,11 +262,11 @@ int main(int argc, char **argv) {
     st.n = rnd() & 1; st.v = rnd() & 1; st.d = (rnd() % 8) == 0; st.i = rnd() & 1; st.z = rnd() & 1; st.c = rnd() & 1;
     st.pc = (uint16_t)k;
     { T1Facts F;   /* most starts satisfy the start's facts */
-      if (g_facts && rnd() % 4 && get_facts(NULL, k & 0xffffff, &F)) {
-        if (F.known & T1K_D) st.dp = F.d;
-        if (F.known & T1K_DB) st.db = F.db;
-        if (F.known & T1K_BIN) st.d = false;
-        if (F.known & T1K_S) st.sp = (uint16_t)(F.smin + rnd() % (F.smax - F.smin + 1u));
+      if (g_facts && get_facts(NULL, k & 0xffffff, &F)) {   /* (each one alone, so a guard's every check is met) */
+        if ((F.known & T1K_D) && rnd() % 4) st.dp = F.d;
+        if ((F.known & T1K_DB) && rnd() % 4) st.db = F.db;
+        if ((F.known & T1K_BIN) && rnd() % 4) st.d = false;
+        if ((F.known & T1K_S) && rnd() % 4) st.sp = (uint16_t)(F.smin + rnd() % (F.smax - F.smin + 1u));
       } }
     /* the system */
     memset(&ms, 0, sizeof ms); g_cm = &ms;

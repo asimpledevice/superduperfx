@@ -62,9 +62,11 @@ typedef struct {
 /* the region-level passes in opt; facts may be NULL */
 void t1o_region(LiftRegion *r, uint32_t opt, const T1Facts *facts, const T1Map *map, T1OptStats *st);
 
-/* 0 none; 11 the DB fact used without its guard (t1prog), 21 two WRAM
- * addresses with different bases never alias, 71 value numbering ignores
- * a shift's amount */
+/* 0 none; 11 the DB fact used without its guard (t1c), 21 two WRAM
+ * addresses with different bases never alias, 61 an inlined call's own
+ * instruction is not counted (t1prog), 71 value numbering ignores a shift's
+ * amount, 81 the layout's new function numbers are not given to the
+ * regions (t1prog) */
 extern int g_t1o_plant;
 
 #endif

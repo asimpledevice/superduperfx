@@ -31,10 +31,81 @@ static uint32_t exit_kw(const LiftRegion *r, uint32_t pc24, const LiftOp *o) {
 /* the next pc of a region that ends at a jump (its END's k), with its bank */
 static uint32_t after_jump(const LiftRegion *r) { return (uint32_t)r->pb << 16 | (r->op[r->n - 1].k & 0xffff); }
 
+/* OPT_INLINE: the region a call ending q goes to, when it is a small leaf
+ * (its one region ends at a return) in q's bank and the splice fits */
+static int leaf_callee(const T1Prog *p, const LiftRegion *q, uint32_t pc24) {
+  if (q->n < 2) return -1;
+  const LiftOp *j = &q->op[q->n - 2];
+  if (j->op != LO_JUMP || !(j->f & kLiftOpCall)) return -1;
+  const int t = t1p_find(p, exit_kw(q, pc24, j));
+  if (t < 0) return -1;
+  const LiftRegion *c = p->reg[t].r;
+  if (c->n < 2 || c->op[c->n - 2].op != LO_JUMP || !(c->op[c->n - 2].f & kLiftOpRet) || c->ninsn > 24) return -1;
+  if ((c->pc0 >> 16) != (pc24 >> 16)) return -1;   /* (exits take the region's bank) */
+  if (q->n + c->n > kLiftMaxOps || q->nsnap + c->nsnap > kLiftMaxSnaps || q->ninsn + c->ninsn > kLiftMaxInsns) return -1;
+  return t;
+}
+
+/* splice callee c into q at the call that ends q: the call becomes an
+ * instruction's end (a SYNC to c's entry) and c's inputs are q's values at
+ * the call; q then ends as c does */
+static void splice(LiftRegion *q, const LiftRegion *c) {
+  static uint16_t map[kLiftMaxOps];
+  LiftOp *j = &q->op[q->n - 2];
+  const LiftSnap at = q->snap[j->c];
+  j->op = g_t1o_plant == 61 ? LO_NOP : LO_SYNC; j->k = c->pc0 & 0xffff; j->a = j->b = 0; j->f = 0;
+  q->n--;   /* (the END) */
+  const uint32_t s0 = q->nsnap;
+  map[0] = 0;
+  for (uint32_t i = 1; i < c->n; i++) {
+    const LiftOp *o = &c->op[i];
+    if (o->op == LO_IN) { map[i] = at.r[o->k]; continue; }
+    LiftOp n = *o;
+    n.a = map[o->a]; n.b = map[o->b];
+    if (o->op == LO_SEL) n.c = map[o->c];
+    else if (o->op == LO_SYNC || o->op == LO_EXITIF || o->op == LO_GUARD || o->op == LO_END || o->op == LO_JUMP) n.c = (uint16_t)(o->c + s0);
+    map[i] = (uint16_t)q->n;
+    q->op[q->n++] = n;
+  }
+  for (uint32_t s = 0; s < c->nsnap; s++)
+    for (int k = 0; k < LR_COUNT; k++) q->snap[s0 + s].r[k] = map[c->snap[s].r[k]];
+  q->nsnap += c->nsnap;
+  for (uint32_t i = 0; i < c->ninsn; i++) q->insn_pc[q->ninsn++] = c->insn_pc[i];
+}
+
+/* OPT_LAYOUT: renumber the functions by their regions' entries, hottest
+ * first, so they are written (and placed) in that order */
+static uint64_t *s_heat;
+static int by_heat(const void *a, const void *b) {
+  const uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+  if (s_heat[x] != s_heat[y]) return s_heat[x] > s_heat[y] ? -1 : 1;
+  return x < y ? -1 : x > y;
+}
+static void layout(T1Prog *p) {
+  const uint32_t nf = p->nfn;
+  uint64_t *heat = calloc(nf, sizeof *heat), total = 0;
+  uint32_t *order = malloc(nf * sizeof *order), *newid = malloc(nf * sizeof *newid);
+  uint32_t *first = malloc(nf * sizeof *first), *cnt = malloc(nf * sizeof *cnt);
+  for (uint32_t i = 0; i < p->nreg; i++) { heat[p->reg[i].fn] += p->reg[i].hits; total += p->reg[i].hits; }
+  for (uint32_t f = 0; f < nf; f++) order[f] = f;
+  s_heat = heat; qsort(order, nf, sizeof *order, by_heat);
+  uint64_t run = 0;
+  for (uint32_t i = 0; i < nf; i++) {
+    newid[order[i]] = i; first[i] = p->fn_first[order[i]]; cnt[i] = p->fn_n[order[i]];
+    if (run * 10 < total * 9) p->nhot = i + 1;
+    run += heat[order[i]];
+    if (!heat[order[i]] && p->cold_from == nf) p->cold_from = i;
+  }
+  memcpy(p->fn_first, first, nf * sizeof *first); memcpy(p->fn_n, cnt, nf * sizeof *cnt);
+  if (g_t1o_plant != 81) for (uint32_t i = 0; i < p->nreg; i++) p->reg[i].fn = newid[p->reg[i].fn];
+  free(heat); free(order); free(newid); free(first); free(cnt);
+}
+
+static void dbg_line(const char *l, void *c) { (void)c; fprintf(stderr, "%s\n", l); }
 int t1p_build(T1Prog *p, const T1Src *src) {
   memset(p, 0, sizeof *p);
   const uint32_t nk = src->nkeys, assume = src->assume | kLiftCtl, maxfn = src->maxfn ? src->maxfn : 64;
-  p->opt = src->opt;
+  p->opt = src->opt; p->targets = src->targets; p->ctx = src->ctx;
   uint8_t *lead = calloc(nk, 1), *ok = calloc(nk, 1);
   uint32_t *ftin = calloc(nk, sizeof *ftin);
   LiftRegion *r = malloc(sizeof *r);
@@ -88,8 +159,29 @@ int t1p_build(T1Prog *p, const T1Src *src) {
     p->lifted_insns += q->ninsn;
     memset(&g->facts, 0, sizeof g->facts);
     if ((src->opt & OPT_STATE_FACTS) && src->facts && src->facts(src->ctx, pc24, &g->facts) && g->facts.known) p->with_facts++;
-    t1o_region(q, src->opt, &g->facts, src->map, &p->st);
+    g->hits = src->hits ? src->hits(src->ctx, pc24) : 0;
   }
+  /* OPT_INLINE: small leaf callees spliced into their callers (all regions
+   * are still as lifted: a callee is a leaf, so never spliced itself) */
+  if (src->opt & OPT_INLINE) {
+    LiftRegion *t = malloc(sizeof *t), *u = malloc(sizeof *u);
+    for (uint32_t i = 0; i < p->nreg; i++) {
+      LiftRegion *q = p->reg[i].r;
+      const int c = leaf_callee(p, q, p->reg[i].key.pc24);
+      if (c < 0) continue;
+      p->inline_tried++;
+      memcpy(t, q, sizeof *t);
+      splice(t, p->reg[c].r);
+      memcpy(u, t, sizeof *u);
+      T1OptStats dummy;
+      t1o_region(u, src->opt, &p->reg[i].facts, src->map, &dummy);
+      /* kept when the return's target is then known: a goto, not a return to the dispatcher */
+      if (u->op[u->op[u->n - 2].a].op == LO_CONST) { memcpy(q, t, sizeof *q); p->inlined++; }
+      else if (getenv("T1_DBG_INLINE") && p->inline_tried < 4) { fprintf(stderr, "== %06x facts %x S %x-%x\n", p->reg[i].key.pc24, p->reg[i].facts.known, p->reg[i].facts.smin, p->reg[i].facts.smax); lift816_dump(u, dbg_line, NULL); }
+    }
+    free(t); free(u);
+  }
+  for (uint32_t i = 0; i < p->nreg; i++) t1o_region(p->reg[i].r, src->opt, &p->reg[i].facts, src->map, &p->st);
   /* functions: call targets first, then the other regions, in key order */
   uint8_t *callee = calloc(p->nreg, 1);
   for (uint32_t i = 0; i < p->nreg; i++) {
@@ -124,7 +216,7 @@ int t1p_build(T1Prog *p, const T1Src *src) {
                 const int k = t1p_find(p, ret | (uint32_t)st << 24);
                 if (k >= 0 && p->reg[k].fn == ~0u && !callee[k]) { p->reg[k].fn = fn; p->reg[k].label = nfr - first; p->fn_reg[nfr++] = (uint32_t)k; }
               }
-            } else if (!(o->f & kLiftOpRet)) t = t1p_find(p, exit_kw(q, g->key.pc24, o));
+            } else t = t1p_find(p, exit_kw(q, g->key.pc24, o));   /* (a return only when its target is known) */
             j = q->n;
           }
           if (t >= 0 && p->reg[t].fn == ~0u && !callee[t]) { p->reg[t].fn = fn; p->reg[t].label = nfr - first; p->fn_reg[nfr++] = (uint32_t)t; }
@@ -132,6 +224,8 @@ int t1p_build(T1Prog *p, const T1Src *src) {
       }
       p->fn_n[fn] = nfr - first;
     }
+  p->nhot = 0; p->cold_from = p->nfn;
+  if ((src->opt & OPT_LAYOUT) && src->hits) layout(p);
   free(callee); free(lead); free(ok); free(ftin); free(r);
   return 0;
 }
@@ -156,10 +250,15 @@ static bool where(void *ctx, uint32_t kw, uint32_t *fn, uint32_t *label) {
   return true;
 }
 
+static uint32_t tg(void *ctx, uint32_t site, uint32_t *out, uint32_t max) {
+  const T1Prog *p = ctx;
+  return p->targets ? p->targets(p->ctx, site, out, max) : 0;
+}
+
 int t1p_emit(const T1Prog *p, FILE *f) {
   fprintf(f, "#include \"t1_abi.h\"\n");
   for (uint32_t fn = 0; fn < p->nfn; fn++) fprintf(f, "int t1f_%u(T1Cpu *cpu, int entry);\n", fn);
-  T1Link link = { p->opt, where, (void *)p, 0, 16 };
+  T1Link link = { p->opt, where, (void *)p, 0, 16, tg, NULL };
   const LiftRegion **rs = malloc(p->nreg * sizeof *rs);
   T1Key *ks = malloc(p->nreg * sizeof *ks);
   T1Facts *fs = malloc(p->nreg * sizeof *fs);
@@ -170,6 +269,7 @@ int t1p_emit(const T1Prog *p, FILE *f) {
     }
     char name[32]; snprintf(name, sizeof name, "t1f_%u", fn);
     link.self = fn;
+    link.attr = fn < p->nhot ? "__attribute__((hot))\n" : fn >= p->cold_from ? "__attribute__((cold))\n" : NULL;
     if (t1c_function(f, name, rs, ks, p->fn_n[fn], true, fs, &link)) { free(rs); free(ks); free(fs); return -1; }
   }
   fprintf(f, "const T1Entry t1_table[] = {\n");

@@ -20,6 +20,10 @@
 
 typedef struct { uint32_t pc24; uint8_t mf, xf; } T1Key;
 
+/* what the emitter's own passes did (OPT_IPA_FLAGS) */
+typedef struct { uint32_t stores_skipped, budget_checks_dropped; } T1cStats;
+extern T1cStats g_t1c_stats;
+
 /* reg[i] was lifted at key[i]; region 0 is the function's entry. The regions
  * must have been lifted without assumptions (assume 0), since a goto does not
  * check them. Returns 0, or -1 if the IR has something the emitter does not
@@ -38,6 +42,10 @@ typedef struct {
   void *ctx;
   uint32_t self;   /* this function's number; functions are named t1f_<n> */
   uint32_t maxdepth;
+  /* OPT_DISPATCH: the targets (pc24) seen at a computed jump's pc, hottest first */
+  uint32_t (*targets)(void *ctx, uint32_t site_pc24, uint32_t *out, uint32_t max);
+  /* OPT_LAYOUT: written before the function (a GCC attribute), or NULL */
+  const char *attr;
 } T1Link;
 int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
                  const T1Facts *facts, const T1Link *link);
@@ -45,7 +53,8 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
 /* Deliberate errors for the host test (never in a real build): 0 none,
  * 1 a taken exit does not count its instruction, 2 SEL's operands swapped,
  * 3 the budget runs out one transfer late, 4 a transfer ignores X,
- * 41 a native call's return is not checked against the return address. */
+ * 41 a native call's return is not checked against the return address,
+ * 51 a computed jump takes its first known target without comparing. */
 extern int g_t1c_plant;
 
 #endif
