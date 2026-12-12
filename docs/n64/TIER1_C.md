@@ -254,6 +254,65 @@ Pitfall (10,714 keys, 1,821 regions, 432 functions), 200 tests each:
   they are one 14 KB run, inside the 16 KB instruction cache. Entry counts
   are a proxy for time: a wait loop counts every lap.
 
+### A code cache for Tier 1 (simulated, 2026-12-12)
+
+Tier 1 is built ahead of time, so it can sit in the cartridge and be loaded
+into a least-recently-used cache in RDRAM when entered. A miss need not
+stall: the JIT runs the function exactly while it loads.
+
+The trace:
+- `cov ROM OUT 0 5 36000` with `T1TRACE`/`T1TRACE_MAP` runs 10 minutes from
+  reset: scripted Start and A to frame 2,400, then random input. It records
+  every entry into a different Tier 1 function, per frame.
+- The map comes from `p_test`'s `T1_MAP` for the default build (all eight
+  passes).
+- Function sizes are that build's VR4300 code (`-Os`).
+
+`tools/n64/t1/cache_sim.c` replays the trace. Load time assumes the
+cartridge DMA rate ares gave the earlier code cache (3.7 MB/s) and leaves
+out any fixed cost per load.
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Function entries a frame | 332 | 114 | 6,170 |
+| Tier 1 code entered in 10 min | 974 KB of 1,806 | 772 KB of 2,021 | 540 KB of 608 |
+
+Loads in 10 minutes. Worst frame and average are load time per frame.
+
+| Cache | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| 256 KB | 1,648,741 loads (thrashes) | 66,402 | 215,197 (thrashes) |
+| 400 KB | 10,541, avg 0.14 ms | 843, avg 0.01 ms | 909, avg 0.01 ms |
+| 600 KB | 3,354 (5.9 MB), avg 0.045 ms | 540 | 356 (only first loads) |
+| 800 KB | 833 | 511 (only first loads) | 356 |
+| 1,000 KB | 523 (only first loads) | 511 | 356 |
+
+From 600 KB in JM2 and Pitfall, and from about 1 MB in SMW, nearly every
+load is a function's first.
+
+The worst frame does not depend on the cache size: it is a scene change
+loading many new functions at once.
+- Whole run: SMW 235 KB (65 ms), JM2 104 KB (29 ms), Pitfall 82 KB (23 ms).
+- After the first minute, at 600 KB: SMW 135 KB (37 ms), JM2 35 KB
+  (10 ms), Pitfall under 1 KB.
+
+Those frames are what the JIT fallback (or loading a scene's functions ahead)
+is for.
+
+Free RAM in today's draft (`HARDWARE_MAP.md`) for comparison:
+- SMW: 680 KB above the heap plus a 393 KB hole from the freed ROM loading
+  buffer.
+- JM2: about 1.4 MB.
+
+So 600 KB serves JM2 and Pitfall, and SMW wants about 800 KB to 1 MB, which
+the hole and the free space together cover.
+
+Limits:
+- The input is random, not real play.
+- Earlier, real SMW play (a TAS) entered about three times the code the
+  attract demo did, at routine granularity.
+- Code outside Tier 1 goes to the JIT and is not counted here.
+
 None of this has run on N64 yet. Time on hardware or ares is the next
 measure, once Tier 1 links into a build.
 
@@ -264,6 +323,7 @@ measure, once Tier 1 links into a build.
   and layout.
 - `tools/n64/t1/t1opt.h`, `t1opt.c`: the region-level passes.
 - `tools/n64/t1/p_test.c`, `o_test.c`: the program and IR-level tests.
+- `tools/n64/t1/cache_sim.c`: the code cache simulation.
 - `tools/n64/t1/t1_abi.h`: the host ABI (`T1Cpu`, the memory macros).
 - `tools/n64/t1/c_test.c`, `build.sh`: the test.
 

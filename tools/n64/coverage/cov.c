@@ -11,6 +11,7 @@
  * Then static tracing from what ran, and superset scoring of the rest.
  *
  *   cov ROM OUTDIR SECONDS
+ *   cov ROM OUTDIR 0 MODE FRAMES    one plain run from reset (T1TRACE: below)
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -555,6 +556,29 @@ static bool apply_action(const Job *j) {
 
 /* ---------------- running ---------------- */
 static double now_(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+/* T1TRACE=out with T1TRACE_MAP=map (p_test's T1_MAP: pc24, function as
+ * uint32 pairs): each entry into a different Tier 1 function as a uint16
+ * function number, 0xFFFF at each new frame, 0xFFFE on leaving Tier 1 */
+static uint16_t *g_t1map; static FILE *g_t1trace; static uint32_t g_t1cur = 0xFFFF;
+static void t1trace_open(void) {
+  const char *m = getenv("T1TRACE_MAP"), *o = getenv("T1TRACE");
+  if (!m || !o) return;
+  FILE *f = fopen(m, "rb");
+  if (!f) { perror(m); exit(2); }
+  g_t1map = calloc(1u << 24, sizeof *g_t1map);
+  uint32_t rec[2];
+  while (fread(rec, 4, 2, f) == 2) g_t1map[rec[0] & 0xFFFFFF] = (uint16_t)(rec[1] + 1);
+  fclose(f);
+  g_t1trace = fopen(o, "wb");
+}
+static inline void t1trace_insn(uint32_t pc24) {
+  const uint32_t v = g_t1map[pc24];
+  const uint32_t fn = v ? v - 1 : 0xFFFE;
+  if (fn == g_t1cur) return;
+  g_t1cur = fn;
+  const uint16_t w = (uint16_t)fn;
+  fwrite(&w, 2, 1, g_t1trace);
+}
 static void run_job(const Job *j) {
   const double tj = now_();
   st_load(&POOL[j->snap]);
@@ -570,6 +594,7 @@ static void run_job(const Job *j) {
     if (armed && S.frame - f0 > (uint32_t)j->maxwait) break;
     if (S.frame != lastf) {
       lastf = S.frame;
+      if (g_t1trace) { const uint16_t w = 0xFFFF; fwrite(&w, 2, 1, g_t1trace); }
       if (now_() > SH->deadline) break;
       if (S.frame - g_win_frame >= WIN_FRAMES) win_start();
     }
@@ -606,6 +631,7 @@ static void run_job(const Job *j) {
       break;
     }
     g_icount++;
+    if (g_t1trace) t1trace_insn(pc24);
     if (g_hist && S.frame >= g_histfrom) g_hist[pc24]++;
     record(pc24, op, st);
     g_fetch_lo = pc24; g_fetch_hi = pc24 + 4;
@@ -1005,9 +1031,11 @@ int main(int argc, char **argv) {
     g_wbuf = malloc(sizeof(State));
     SH->deadline = now() + 1e6;
     if (getenv("PCHIST")) { g_hist = calloc(1 << 24, 4); g_histfrom = (uint32_t)atoi(getenv("PCHIST")); }
+    t1trace_open();
     SH->job_n = 0;
     add_job((Job){ .snap = 0, .seed = 3, .frames = atoi(argv[5]), .trig_pc = NOTRIG, .method = M_PLAIN, .reseed = 1, .mode = (uint8_t)atoi(argv[4]) });
     run_job(&SH->job[0]);
+    if (g_t1trace) fclose(g_t1trace);
     if (argc >= 7) { SH->job_n = 0; add_job((Job){ .snap = atoi(argv[6]), .seed = 5, .frames = 600, .trig_pc = NOTRIG, .method = M_FUZZ, .reseed = 1, .mode = 1 });
       const double t1 = now(); run_job(&SH->job[0]); printf("fuzz from snap %s: 600 frames %.2fs\n", argv[6], now() - t1); }
     if (getenv("PCDUMP") && g_hist) { FILE *pf = fopen(getenv("PCDUMP"), "wb");

@@ -234,6 +234,21 @@ int main(int argc, char **argv) {
   const T1Entry *table = dlsym(so, "t1_table");
   const unsigned ntable = *(const unsigned *)dlsym(so, "t1_ntable");
   if (!getenv("T1_KEEP")) unlink(cpath);
+  if (getenv("T1_MAP")) {   /* each lifted pc24 and its function (uint32 pairs); a region's own pcs first */
+    FILE *mf = fopen(getenv("T1_MAP"), "wb");
+    uint8_t *set = calloc(1u << 24, 1);
+    for (int pass = 0; mf && pass < 2; pass++)
+      for (uint32_t i = 0; i < P.nreg; i++) {
+        const LiftRegion *r = P.reg[i].r;
+        for (uint32_t k = 0; k < r->ninsn; k++) {
+          const uint32_t a = r->insn_pc[k] & 0xffffff, rec[2] = { a, P.reg[i].fn };
+          if (set[a] || (pass == 0 && k)) continue;
+          set[a] = 1; fwrite(rec, 4, 2, mf);
+        }
+      }
+    if (mf) fclose(mf);
+    free(set);
+  }
   if (getenv("T1_HEAT")) {   /* each function's entries in the coverage runs: "t1f_<n> <entries>" */
     FILE *hf = fopen(getenv("T1_HEAT"), "w");
     uint64_t *heat = calloc(P.nfn, sizeof *heat);
