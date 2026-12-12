@@ -215,7 +215,13 @@ JM2 (35,425 keys, 6,364 regions, 1,566 functions), 200 tests each:
 | 0x7c | 0 | C calls 5,834 → 1,669; 6,694 exit stores skipped |
 | 0xff | 0 | 258 small-leaf calls, 84 inlined |
 
-Pitfall: its coverage rerun is in progress.
+Pitfall (10,714 keys, 1,821 regions, 432 functions), 200 tests each:
+
+| Opt word | Failures | Notes |
+|---|---|---|
+| 0x00 | 0 | 239,309 ops |
+| 0x7c | 0 | C calls 3,669 → 1,655; 2,848 exit stores skipped |
+| 0xff | 0 | 125,827 ops (53%); 94 small-leaf calls, 15 inlined |
 
 ### What the passes give (SMW)
 
