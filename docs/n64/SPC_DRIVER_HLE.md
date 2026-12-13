@@ -317,7 +317,7 @@ on the same port writes:
 |---|---|---|---|
 | Super Mario World | 247,076 | the same, each at the same SPC cycle | 0 |
 | Joe & Mac 2 | 471,050 | the same, each at the same SPC cycle | 87 |
-| Pitfall | 455,919 | **differs** from event 24,367 on; the C side makes 165,162 | 14 |
+| Pitfall | 455,919 | the same, each at the same SPC cycle | 397 |
 
 - SMW: the description found is `smw.json`'s main loop, wait and table
   (`0d44`: 25 entries at `0f90`), without its hook: the driver's own
@@ -330,17 +330,16 @@ on the same port writes:
   hand-overs out of ordinary play.
 - Joe & Mac 2: why it hands over 87 times is not looked into (no
   `HLE_LOST` is generated: the causes are at run time).
-- Pitfall does not work. Its main loop polls (head `$071e`), its
-  routines read `ENDX` and S-DSP registers each turn, it has code in
-  page 0, staged loaders, and two instructions that rewrite their own
-  operands. The cause of the difference is not found. Seen at the
-  first difference (SPC cycle $4aae56, where the music starts): the
-  routine at `$14af` reads a byte through the pointer at `$3c` and
-  branches on its sign at `$14d0`; the SPC700 takes the noise path
-  (`FLG`, then `NON` = $80), the C the other (`NON` = 0). Which of the
-  values read differs has not been traced. (Ruled out by reading the
-  runtime: that the polling model misses S-DSP register changes. A read
-  of `$F3` already counts as a change.)
+- Pitfall: its main loop polls (head `$071e`); it has code in page 0,
+  staged loaders and two instructions that rewrite their own operands,
+  all left to the SPC700 (hence the 397 hand-overs, not looked into one
+  by one). It first differed where the music starts: the driver reads
+  the boot ROM's last byte through a pointer of `$FFFD`, and the C read
+  sound RAM there. `RD` now reads the boot ROM while `$F1` has it
+  mapped (`spc_hle.h`).
+- Hand-overs are exact in these three runs, but the first SMW try above
+  shows they need not be: each game's hand-overs want reading before
+  the C is trusted in play the run did not cover.
 
 Not done: the N64 build with an automatic description (`SPCHLE=` takes a
 JSON and the ROM, not an image); ares state hashes and times; the 900 s

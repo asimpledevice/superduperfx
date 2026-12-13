@@ -83,6 +83,7 @@ class Gen:
     def page(self): return '0x100 | ' if self.p else ''
     def rd_const(self, a):
         if 0xf0 <= a <= 0xff: return f'IOR(0x{a:02x})'
+        if a >= 0xffc0: return f'RD(0x{a:04x})'   # the boot ROM, while it is mapped
         return f'RAM[0x{a:04x}]'
     def wr_const(self, a, v):
         if 0xf0 <= a <= 0xff: return f'IOW(0x{a:02x}, {v});'

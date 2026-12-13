@@ -189,11 +189,11 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   sound emulation on the three games (`spc_check`,
   [TESTING.md](TESTING.md), section 4); `auto.py` makes the driver
   description from that record, and on the host the C made from it is
-  the same as the SPC700 for SMW and Joe & Mac 2 over 7200 frames
+  the same as the SPC700 on the three games over 7200 frames
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md), "Descriptions made
-  automatically"). Next: Pitfall (differs; cause not found), Joe & Mac
-  2's 87 hand-overs, the N64 build from an image, then ares hashes and
-  times on the three games. Seen in 60 s trial runs: SMW's most-run
+  automatically"). Next: the N64 build from an image, ares hashes and
+  times on the three games, then the hand-overs (Joe & Mac 2 87,
+  Pitfall 397 in 7200 frames) and the boot upload by the runtime. Seen in 60 s trial runs: SMW's most-run
   instruction is the timer 0 read at $0549, the wait `smw.json` names;
   Joe & Mac 2's and Pitfall's most-run instructions are work loops, and
   Pitfall's main loop polls port 2 with no timer wait; Pitfall runs two

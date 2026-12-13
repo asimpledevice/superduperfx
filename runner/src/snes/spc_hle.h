@@ -94,6 +94,9 @@ static inline void spc_hle_wm(uint16_t a, uint8_t v) {
 #define WM(a, v) spc_hle_wm((uint16_t)(a), (uint8_t)(v))
 static inline uint8_t spc_hle_rd(uint16_t a) {
   if ((unsigned)(a - 0xf0u) < 0x10u) return spc_hle_io_read(a);
+  /* (The boot ROM, while $F1 has it mapped: Pitfall reads its last byte
+   * through a pointer of $FFFD.) */
+  if (__builtin_expect(a >= 0xffc0u, 0)) return apu_cpuRead(g_spc_hle_apu, a);
   return apu_spcReadRam(g_spc_hle_apu, a);
 }
 static inline void spc_hle_wr(uint16_t a, uint8_t v) {
