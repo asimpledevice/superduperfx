@@ -235,9 +235,12 @@ ifneq ($(SPCHLE),)
 SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
 N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=$(SPCHLE_NAME)
 OBJS += $(BUILD_DIR)/spc_hle_driver.o
-$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) ../tools/n64/spc_hle/spc2c.py
+# SPCHLE_IMAGE=<sound RAM image, .bin>: the C is made from that image (a
+# description made by tools/n64/spc_hle/auto.py), not from the ROM's upload.
+SPCHLE_IMAGE ?=
+$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) $(SPCHLE_IMAGE) ../tools/n64/spc_hle/spc2c.py
 	@mkdir -p $(dir $@)
-	python3 ../tools/n64/spc_hle/spc2c.py $(ROM) $(SPCHLE) $@
+	python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
 $(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
 	$(CC) -c $(CFLAGS) -O2 -o $@ $<
 endif
