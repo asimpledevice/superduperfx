@@ -10,11 +10,12 @@ runner/src/snes/spc_hle.h. The output is derived from a game's ROM and is
 never committed.
 
   spc2c.py ROM.sfc|ARAM.bin DRIVER.json OUT.c
-  spc2c.py --ir=OPT ROM.sfc|ARAM.bin DRIVER.json OUT.c
+  spc2c.py --ir=OPT[,SPC_COV.bin] ROM.sfc|ARAM.bin DRIVER.json OUT.c
 
 --ir: the C is written by spcir (spcir.c, built by build.sh here or named
 by SPCIR_TOOL) through Tier 1's IR with the passes in OPT
-(docs/n64/SPC_LIFT_IR.md); this file then only reads the description.
+(docs/n64/SPC_LIFT_IR.md; SPC_COV.bin: the coverage explorer's record, for
+the layout pass); this file then only reads the description.
 """
 import json, re, sys
 
@@ -493,7 +494,7 @@ def run_ir(g, desc, mem, out, opt):
     open(out + '.desc', 'w').write('\n'.join(L) + '\n')
     open(out + '.image', 'wb').write(bytes(mem[:0x10000]).ljust(0x10000, b'\0'))
     tool = os.environ.get('SPCIR_TOOL') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'spcir')
-    subprocess.run([tool, out + '.image', out + '.desc', out, opt], check=True)
+    subprocess.run([tool, out + '.image', out + '.desc', out] + opt.split(',', 1), check=True)
 
 if __name__ == '__main__':
     ir = None

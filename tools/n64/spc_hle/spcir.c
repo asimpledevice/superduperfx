@@ -9,13 +9,16 @@
  *              (t1opt's OPT_GVN)
  *   SPO_FLAGS  a register or flag is written back at an exit only if
  *              something after it can read it, routines included
+ *   SPO_LAYOUT with the coverage explorer's record (spc_cov.bin): routines
+ *              and regions in the order of how often they ran, what
+ *              never ran marked cold and last
  * With none of them the C does what spc2c.py's does, an instruction at a
  * time. In every case: registers and flags are C locals inside a region
  * (a straight run of instructions) and are written back where it ends;
  * the SPC's cycles are added up to where time is looked at (an I/O
  * register, a call, a region's end).
  *
- *   spcir IMAGE.bin DESC.txt OUT.c [OPT]
+ *   spcir IMAGE.bin DESC.txt OUT.c [OPT [SPC_COV.bin]]
  * DESC.txt is written by spc2c.py --ir from a driver's description. The
  * output is made from a game's ROM and is never committed. */
 #include <stdio.h>
@@ -24,7 +27,7 @@
 #include "liftspc.h"
 #include "t1opt.h"
 
-enum { SPO_CLASS = 1, SPO_GVN = 2, SPO_FLAGS = 4, SPO_ALL = 7 };
+enum { SPO_CLASS = 1, SPO_GVN = 2, SPO_FLAGS = 4, SPO_LAYOUT = 8, SPO_ALL = 15 };
 /* Deliberate errors (never in a real build), beside liftspc's 1-3:
  * 11 a flag the next region reads is taken as not read (SPO_FLAGS),
  * 12 an I/O register is plain memory (SPO_CLASS),
@@ -43,6 +46,8 @@ static char g_name[64] = "driver";
 static uint32_t g_lenient, g_poll, g_timers, g_timer, g_xfer_ptr, g_xfer_ctl, g_opt = 0;
 static LiftRegion *reg[NK];
 static uint32_t live_in[NK];
+static uint32_t hits[0x10000];   /* times the explorer's runs ran the instruction at an address */
+static bool g_hits;
 static uint32_t *work; static uint32_t nwork;
 
 static const Table *table_at(uint32_t pc) {
@@ -270,7 +275,7 @@ static void emit_region(uint32_t key) {
   for (int k = 0; k < LR_COUNT; k++) home[k] = (uint16_t)(1 + k);
   pend = 0;
   g_st.regions++; g_st.insns += r->ninsn;
-  fprintf(F, "  L_%s: {\n", nm(key, b));
+  fprintf(F, "  L_%s: %s{\n", nm(key, b), g_hits && (g_opt & SPO_LAYOUT) && !hits[key & 0xffff] ? "__attribute__((cold)); " : "");
   for (uint32_t i = 0; i < r->n; i++) {
     const LiftOp *o = &r->op[i];
     static const char *bin[] = { [LO_ADD] = "+", [LO_SUB] = "-", [LO_AND] = "&", [LO_OR] = "|", [LO_XOR] = "^", [LO_GEU] = ">=" };
@@ -376,7 +381,7 @@ static void emit_routine(uint32_t e) {
   static uint8_t seen[NK];
   char b[8];
   e_entry = e; e_root = is_root(e);
-  fprintf(F, "static void f_%s(void) {\n", nm(e, b));
+  fprintf(F, "%sstatic void f_%s(void) {\n", g_hits && (g_opt & SPO_LAYOUT) && !hits[e & 0xffff] ? "__attribute__((cold)) " : "", nm(e, b));
   if (!entry_ok(e) || !reach[e]) {   /* a call of something left to the SPC700 */
     fprintf(F, "  "); transfer(e, false); fprintf(F, "\n}\n");
     return;
@@ -398,7 +403,18 @@ static void emit_routine(uint32_t e) {
     }
   }
   emit_region(e);
-  for (uint32_t k = 0; k < NK; k++) if (seen[k] && k != e) emit_region(k);
+  if (g_hits && (g_opt & SPO_LAYOUT)) {
+    /* the regions that ran, most often first; then the others */
+    for (;;) {
+      uint32_t best = ~0u;
+      for (uint32_t k = 0; k < NK; k++)
+        if (seen[k] == 1 && k != e && hits[k & 0xffff] && (best == ~0u || hits[k & 0xffff] > hits[best & 0xffff])) best = k;
+      if (best == ~0u) break;
+      seen[best] = 2;
+      emit_region(best);
+    }
+  }
+  for (uint32_t k = 0; k < NK; k++) if (seen[k] == 1 && k != e) emit_region(k);
   fprintf(F, "}\n");
 }
 
@@ -443,6 +459,14 @@ int main(int argc, char **argv) {
   read_desc(argv[2]);
   g_opt = argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 0) : SPO_ALL;
   if (getenv("SPCIR_PLANT")) g_plant = atoi(getenv("SPCIR_PLANT"));
+  if (argc > 5 && (f = fopen(argv[5], "rb"))) {
+    /* spc_cov.bin: 16 bytes an instruction, its address first and its run count at byte 8 */
+    uint8_t rec[16];
+    while (fread(rec, 1, 16, f) == 16)
+      hits[rec[0] | rec[1] << 8] += (uint32_t)rec[8] | (uint32_t)rec[9] << 8 | (uint32_t)rec[10] << 16 | (uint32_t)rec[11] << 24;
+    fclose(f);
+    g_hits = true;
+  }
   if (g_plant >= 1 && g_plant <= 3) g_liftspc_plant = g_plant;
   work = malloc(sizeof(uint32_t) * (1u << 22));
   memset(lines, 0xff, sizeof lines);   /* (until the code is known: every line may hold some) */
@@ -480,7 +504,19 @@ int main(int argc, char **argv) {
   fprintf(F, "};\n");
   char b[8];
   for (uint32_t k = 0; k < NK; k++) if (wanted[k] || is_root(k)) { fprintf(F, "static void f_%s(void);\n", nm(k, b)); nfn++; }
-  for (uint32_t k = 0; k < NK; k++) if (wanted[k] || is_root(k)) emit_routine(k);
+  if (g_hits && (g_opt & SPO_LAYOUT)) {
+    /* the routines that ran, most often first; then the others */
+    static uint8_t done[NK];
+    for (;;) {
+      uint32_t best = ~0u;
+      for (uint32_t k = 0; k < NK; k++)
+        if ((wanted[k] || is_root(k)) && !done[k] && (best == ~0u || hits[k & 0xffff] > hits[best & 0xffff])) best = k;
+      if (best == ~0u) break;
+      done[best] = 1;
+      emit_routine(best);
+    }
+  } else
+    for (uint32_t k = 0; k < NK; k++) if (wanted[k] || is_root(k)) emit_routine(k);
   fprintf(F, "static const uint16_t (*code_runs(unsigned *n, uint32_t *hash))[2] { *n = sizeof s_code_runs / sizeof s_code_runs[0]; "
              "*hash = CODE_HASH; return s_code_runs; }\n");
   uint32_t wait = 0xffff;

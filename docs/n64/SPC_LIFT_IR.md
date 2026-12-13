@@ -140,3 +140,86 @@ A pass that does not measure faster is removed (owner direction
 - The game-memory differences on the exact build
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)) are unsolved and should be
   understood first: a faster driver that is not right is no use.
+
+## What is built (2026-12-13)
+
+### Step 0: the driver's share
+
+`APUTIME=1` builds log the time a frame inside the driver's passes
+(`[spchle] time a frame`). HLE draft, ares, `spc2c.py`'s C, after the
+title screens:
+
+| | in the driver's passes | of it S-DSP sample edges |
+|---|---|---|
+| Super Mario World | 5.3 to 5.7 ms | 0.8 to 0.9 ms |
+| Joe & Mac 2 | 6.1 to 6.5 ms | 0.8 to 1.0 ms |
+| Pitfall | 5.7 to 6.6 ms | 0.9 to 1.1 ms |
+
+That time includes what the driver's code calls: the S-DSP front end when
+a store finds it due, the I/O registers, the catch-up of SPC time. A PC
+sampling profile of Joe & Mac 2 (`PROFILE=1`, 300 frames, 18,147
+samples) puts 7.2 % of all samples in the generated routines
+themselves: about 2.2 ms a frame, some 50 CPU cycles an SPC700
+instruction. So the estimate above (0.3 to 0.5 ms) was too low by a
+factor of about five, and the driver's own code is worth working on.
+(Super Mario World's profile build does not start: with the profiler's
+buffer the ROM no longer fits. Pitfall's was not read.)
+
+### Step 2 and passes 1 to 3
+
+- `tools/n64/spc_hle/liftspc.c`: the SPC700 lifter. It takes the
+  instructions `spc2c.py` takes and writes Tier 1's operations. P is part
+  of an instruction's key, not a value. H is not kept (as in `spc2c.py`).
+- `tools/n64/spc_hle/spcir.c`: routines and regions (a region is a
+  straight run of instructions from a place something jumps to; a branch
+  is an exit with a snapshot), the passes, and the C. The C uses the same
+  runtime as `spc2c.py`'s (`spc_hle.h`). Inside a region the registers
+  and flags are C locals; they are written back at its exits. Cycles are
+  added up to where time is looked at: an I/O register (or an access
+  that may be one), a call, an exit.
+- `tools/n64/t1/t1opt.c` takes a flat address map and the registers'
+  ranges from its caller; the 65816's stay the default.
+- `spc2c.py --ir=OPT[,spc_cov.bin]`, `check.sh` with `IR=`, and the N64
+  build with `SPCIR=OPT` (and `SPCHLE_COV=` for the layout). Off by
+  default: `spc2c.py`'s own generator is the reference.
+
+The passes (`OPT` is their sum):
+
+| bit | pass | what it does to Joe & Mac 2's driver (1,668 instructions) |
+|---|---|---|
+| 1 | memory classes (`t1opt`) | an access that cannot be an I/O register skips that test |
+| 2 | value numbering, folding, load reuse, store forwarding (`t1opt`) | 11,626 operations written become 7,613; 55 stores forwarded |
+| 4 | register and flag liveness, routines included | 2,195 register writes become 1,273 |
+| 8 | layout by the explorer's run counts | routines and regions hottest first; 28 of 289 regions never ran and are marked cold |
+
+What the design called passes 4 and 3's store checks: cycles are summed
+in every setting (it is how the emitter works), and a store's code check
+is dropped only for a fixed address, as before.
+
+### Checks
+
+`check.sh` (every S-DSP write and port reply with its SPC cycle, against
+the SPC700, 7200-frame explorer runs):
+
+| | `IR=0` | `IR=3` | `IR=7` |
+|---|---|---|---|
+| Super Mario World (247,076 events) | same | same | same |
+| Joe & Mac 2 (471,050) | same | same | same |
+| Pitfall (455,919) | same | same | same |
+
+Planted errors (`SPCIR_PLANT=`, with `IR=7`): 1 ADC without its carry,
+2 a taken branch's cycles not counted, 3 a push that does not move SP,
+11 Z taken as not read by the next region, 12 an I/O register classed
+plain memory, 13 cycles not brought up to date before an I/O access.
+On Super Mario World 1, 2, 3, 11 and 13 differ and 12 differed in a first
+run (its second run did not finish in time and is being repeated). On
+Joe & Mac 2 a first run had 1, 2, 3, 12 and 13 differ and 11 the same:
+11 is no check there. Pitfall's planted runs are not finished.
+
+Not yet checked: the layout pass (bit 8) and the lifter's symbolic SP
+(pushes and pulls counted from one value, so that a pull after a push
+names the push's address) are written, and their host checks and all
+N64 timings are still running.
+
+`tests/run_c_tests.sh` passes with the `t1opt` change (Tier 1's own
+tests are in it).

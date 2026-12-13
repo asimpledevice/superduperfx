@@ -11,6 +11,9 @@ typedef struct {
   bool chk;                /* the instruction stored where code may be */
   bool bad;                /* the instruction is not taken */
   uint32_t used[4], nused; /* live operand bytes the instruction read from sound RAM */
+  /* SP as a value and the pushes and pulls since (mod 256): a pull after
+   * a push then names the same address as the push, for the passes */
+  uint16_t sp_base; uint32_t sp_delta;
 } L;
 
 /* ---------------------------------------------------------------- building */
@@ -137,12 +140,16 @@ static void setzn(L *l, uint16_t v) {   /* v: a byte value */
   CUR(SR_Z) = EQ0(l, B8(l, v));
   CUR(SR_N) = BIT(l, v, 7);
 }
+static void sp_move(L *l, uint32_t by) {
+  l->sp_delta = (l->sp_delta + by) & 0xff;
+  CUR(SR_SP) = l->sp_delta ? B8(l, ADDK(l, l->sp_base, l->sp_delta)) : l->sp_base;
+}
 static void push(L *l, uint16_t v) {
   st(l, ORK(l, CUR(SR_SP), 0x100), v, kLiftOpWram | kSpcRaw | kSpcNoCode);
-  if (g_liftspc_plant != 3) CUR(SR_SP) = B8(l, ADDK(l, CUR(SR_SP), 0xff));
+  if (g_liftspc_plant != 3) sp_move(l, 0xff);
 }
 static uint16_t pop(L *l) {
-  CUR(SR_SP) = B8(l, ADDK(l, CUR(SR_SP), 1));
+  sp_move(l, 1);
   return ldraw(l, ORK(l, CUR(SR_SP), 0x100));
 }
 /* dst n= val (n: OR AND EOR CMP ADC SBC); the result, or 0 for CMP */
@@ -309,7 +316,7 @@ static uint32_t insn(L *l, uint32_t pc, Ctl *ctl) {
     case 0xdd: CUR(SR_A) = CUR(SR_Y); setzn(l, CUR(SR_A)); return 1;
     case 0xfd: CUR(SR_Y) = CUR(SR_A); setzn(l, CUR(SR_Y)); return 1;
     case 0x9d: CUR(SR_X) = CUR(SR_SP); setzn(l, CUR(SR_X)); return 1;
-    case 0xbd: CUR(SR_SP) = CUR(SR_X); return 1;
+    case 0xbd: CUR(SR_SP) = l->sp_base = CUR(SR_X); l->sp_delta = 0; return 1;
     case 0x2d: push(l, CUR(SR_A)); return 1;
     case 0x4d: push(l, CUR(SR_X)); return 1;
     case 0x6d: push(l, CUR(SR_Y)); return 1;
@@ -437,6 +444,7 @@ uint32_t liftspc_region(LiftRegion *r, uint32_t key, const SpcLiftSrc *s) {
   for (int k = 0; k < LR_COUNT; k++) r->cur[k] = emit(r, kSpcRegs >> k & 1 ? LO_IN : LO_CONST, 0, 0, 0, kSpcRegs >> k & 1 ? (uint32_t)k : 0);
   uint32_t pc = key & 0xffff;
   l->p = key >> 16 & 1;
+  l->sp_base = r->cur[SR_SP];
   for (;;) {
     const uint32_t k = pc | l->p << 16;
     if (r->ninsn && (s->stop[k] || r->ninsn >= s->maxinsns || r->ninsn >= kLiftMaxInsns ||
@@ -445,7 +453,8 @@ uint32_t liftspc_region(LiftRegion *r, uint32_t key, const SpcLiftSrc *s) {
       break;
     }
     /* the state before the instruction, to go back to if it is not taken */
-    const uint32_t n0 = r->n, s0 = r->nsnap, p0 = l->p;
+    const uint32_t n0 = r->n, s0 = r->nsnap, p0 = l->p, d0 = l->sp_delta;
+    const uint16_t b0 = l->sp_base;
     uint16_t cur0[LR_COUNT];
     memcpy(cur0, r->cur, sizeof cur0);
     Ctl ctl = { C_NONE, 0, 0, 0 };
@@ -462,6 +471,7 @@ uint32_t liftspc_region(LiftRegion *r, uint32_t key, const SpcLiftSrc *s) {
     }
     if (l->bad || r->overflow) {
       r->n = n0; r->nsnap = s0; l->p = p0; r->overflow = false;
+      l->sp_base = b0; l->sp_delta = d0;
       memcpy(r->cur, cur0, sizeof cur0);
       const uint16_t e = emit(r, LO_END, 0, 0, snap(l), k);
       r->op[e].f = kSpcLost;
