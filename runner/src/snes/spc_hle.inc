@@ -420,7 +420,11 @@ static void spc_hle_lle(Apu *apu) {
   if (!s_hle.seek && (++s_hle.tries & 7u)) { apu_runCycles_native(apu, left); return; }
   s_hle.seek = s_hle.seek > left ? s_hle.seek - left : 0;
   while (apu->cycles < s_hle.run_end) {
+    const uint64_t was = apu->cycles;
     apu_runCycles_native(apu, 1);
+    /* (The HLE draft: the run stops where the 65816 side's wait is over,
+     * g_apu_draft_stop, and takes no time until that is cleared.) */
+    if (apu->cycles == was) return;
     if (apu->spc->pc == d->wait && !apu->cpuCyclesLeft) {
       spc_hle_rejoin(apu);
       if (s_hle.active) return;
