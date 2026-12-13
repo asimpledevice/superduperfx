@@ -7,23 +7,23 @@
  * Execution policy for optimized (HLE) replacements layered over the faithful
  * LLE floor.
  *
- * The vocabulary is fixed by recomp-ai-rules/OPTIMIZATION.md §2 — every
- * optimization surface across the recomp ecosystem uses these same five
- * values, so a per-project spelling is a bug. Two rules from that section are
- * implemented here rather than left to each caller:
+ * The vocabulary is fixed: every optimization surface uses these same five
+ * values, so another spelling is a bug. Two rules are implemented here
+ * rather than left to each caller:
  *
- *   - "Startup output must print the effective policy."
- *   - "Keep a master force-floor control even after individual optimizations
- *      become default-on."
+ *   - Startup output prints the effective policy.
+ *   - A master force-floor control stays even after individual optimizations
+ *     become default-on.
  *
- * PRINCIPLES.md ("LLE Is the Faithful Floor") is what makes the floor
- * mandatory in the SHIPPED binary, not merely in a dev build: the faithful
- * mode "may cease to be the normal play path after a replacement is promoted,
- * but it remains buildable, forceable, and authoritative." A compile-time-only
- * split cannot satisfy that — a release binary with the floor compiled out has
- * nothing to fall back to on a miss and nothing to force when arbitrating a
- * player's bug report. Hence a runtime policy; the build only picks its
- * default (SNESRECOMP_EXECUTION_DEFAULT).
+ * The floor is mandatory in the SHIPPED binary, not merely in a dev build:
+ * the faithful mode may cease to be the normal play path after a
+ * replacement is promoted, but it remains buildable, forceable and
+ * authoritative.
+ *
+ * A compile-time-only split cannot satisfy that: a release binary with the
+ * floor compiled out has nothing to fall back to on a miss and nothing to
+ * force when arbitrating a player's bug report. Hence a runtime policy; the
+ * build only picks its default (SNESRECOMP_EXECUTION_DEFAULT).
  */
 typedef enum SnesrecompExecutionMode {
   /* Force the faithful floor. No promoted replacement runs. */
@@ -114,8 +114,8 @@ unsigned snesrecomp_execution_optimization_count(void);
 /*
  * Record that a promoted path could not handle an input and the floor ran
  * instead. `what` names the subsystem/entry (stable, greppable). Never let a
- * miss be silent — PRINCIPLES.md "HLE Dispatch Is an Allowlist — Make Misses
- * Loud". Returns the running total for that call site's convenience.
+ * miss be silent: HLE dispatch is an allowlist, and its misses are loud.
+ * Returns the running total for that call site's convenience.
  */
 unsigned snesrecomp_execution_note_fallback(const char *what);
 

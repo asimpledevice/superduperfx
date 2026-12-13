@@ -10,7 +10,7 @@
  * coprocessor id $F "custom") with the $FFBF sub-type byte $10.
  *
  * This is INSTRUCTION-LEVEL emulation: the DSP fetches and executes the Cx4
- * program out of cartridge ROM, so it is the faithful floor per PRINCIPLES.md
+ * program out of cartridge ROM, so it is the faithful floor
  * rather than a host-side reimplementation of what that program computes.
  * There is consequently no "unknown command" surface — whatever the game's own
  * Cx4 code does, the core runs.

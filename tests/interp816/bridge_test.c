@@ -899,8 +899,8 @@ int main(void) {
      * garbage into InvalidInterrupt_Crash on the next frame.
      *
      * This test exists because the fix was lost once in a rebase and nothing
-     * failed (recomp-ai-rules/PRINCIPLES.md, "Enforce the Rule in the
-     * Artifact"). If it starts passing with the exemption removed, the
+     * failed: a rule that matters is enforced by a test that can fail.
+     * If it starts passing with the exemption removed, the
      * harness has stopped modelling g_recomp_stack_top -- check that first. */
     { bus_clear(); init_cpu(); g_aot_called = 0;
       g_aot_rewrites_return = 1;

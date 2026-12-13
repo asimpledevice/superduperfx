@@ -181,7 +181,7 @@ uint64_t interp816_cycles_total(void) { return s_interp816_cycles; }
  * class. This is the instrument that names the class BEFORE the work.
  *
  * Accumulated from instruction zero in every configuration, Release included
- * (PRINCIPLES.md, "Always-On Rings, Never Arm-and-Hope"): a probe queries the
+ * (rings are always on, never armed and hoped for): a probe queries the
  * window it cares about, it never arms a recorder and re-runs a workload.
  * Page granularity (pc24 >> 8) is 64K counters -- 1 MB of BSS, one indexed
  * 64-bit add per interpreted instruction, which is noise beside the
