@@ -7,8 +7,8 @@ IndentationError before it even reads the ROM.
 
 Nothing caught it because nothing imports these files: the v2 suite tests the
 recompiler package, not the command-line front ends. A syntax check is the
-cheapest possible gate and it would have caught this one
-(recomp-ai-rules/PRINCIPLES.md, "Enforce the Rule in the Artifact").
+cheapest possible gate and it would have caught this one: a rule that
+matters is enforced by a test that can fail.
 """
 import ast
 import pathlib

@@ -1349,7 +1349,7 @@ def main() -> int:
 
     # Auto-detect JSR/JSL INLINE-ARGUMENT routines (no cfg hint — the
     # byte count is a property of the callee's own code; see
-    # detect_inline_arg_bytes / PRINCIPLES "hints are not correctness").
+    # detect_inline_arg_bytes: hints are not correctness).
     # Such a callee reads its return address off the stack, consumes the
     # N bytes after the call site as a parameter, and advances the stacked
     # return address by N. The decoder must skip those N bytes at every

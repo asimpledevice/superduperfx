@@ -1107,7 +1107,7 @@ def _detect_inline_arg_bytes_stack_slot(rom: bytes, bank: int, addr: int,
     N is the count of inline bytes every call site must skip after the
     JSR/JSL (see `_labeled_successors`). Auto-detecting this from the
     callee — rather than a per-target cfg hint — is the correct fix
-    (PRINCIPLES: hints are not correctness; the byte count is a property
+    (hints are not correctness; the byte count is a property
     of the callee's own code). Canonical case: Super Metroid
     APU_UploadBankIP ($80:800A), 3-byte inline ROM pointer.
 

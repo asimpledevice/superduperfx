@@ -2,7 +2,7 @@
 
 tests/interp816/run.sh has existed and passed for a long time while nothing
 invoked it. An unregistered test cannot fail, and a test that cannot fail is
-not a test (recomp-ai-rules/PRINCIPLES.md, "Enforce the Rule in the Artifact").
+not a test.
 
 The cost of that was measured: the scheduler-owner fix in interp_bridge.c --
 the one that keeps Super Metroid from running garbage into

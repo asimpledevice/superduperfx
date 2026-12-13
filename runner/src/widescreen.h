@@ -24,7 +24,7 @@
 // visible margin is derived (SMW: a fixed symmetric border gated on the level
 // game-mode; Zelda: a dynamic per-side margin clamped to live room/scroll
 // state). Policy lives in each game's RtlDrawPpuFrame and calls the helpers
-// below. See recomp-template/ENHANCEMENTS.md (Rule 1/2) for the discipline.
+// below.
 //
 // Attribution: the extra-side-space PPU model is reimplemented from snesrev's
 // zelda3 (https://github.com/snesrev/zelda3, MIT); see THIRD_PARTY_ATTRIBUTION.md.

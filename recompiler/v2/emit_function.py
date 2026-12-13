@@ -2180,7 +2180,7 @@ def emit_function(rom: bytes, bank: int, start: int,
                 # garbage bank ($D1), and the interpreter ran off into
                 # $D1:83DA, corrupting game_state and blanking the screen.
                 #
-                # Bridge honestly instead (PRINCIPLES: no stubs — never
+                # Bridge honestly instead (no stubs: never
                 # synthesize a result to get past uncovered code): tier down to
                 # the interpreter at the fall-through PC. It runs the real
                 # continuation (including the guest RTS/RTL that pops this
