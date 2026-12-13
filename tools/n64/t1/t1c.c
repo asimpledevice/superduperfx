@@ -382,9 +382,11 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
         else fprintf(f, " if (cpu->pc == 0x%04x && T1_IN_pb() == 0x%02x) {", ret & 0xffff, ret >> 16);
         for (uint32_t j = 0; j < n; j++)
           if (key[j].pc24 == ret) {
-            fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) {", key[j].mf, key[j].xf);
-            if (s_loc) { fill(f); edge(j, 0, true); }   /* (the locals equal the homes again) */
-            fprintf(f, " goto L%u; }", j);
+            if (s_loc) {   /* (the locals equal the homes again) */
+              fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) {", key[j].mf, key[j].xf);
+              fill(f); edge(j, 0, true);
+              fprintf(f, " goto L%u; }", j);
+            } else fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) goto L%u;", key[j].mf, key[j].xf, j);
           }
         fprintf(f, " } return h; }");
       } else fprintf(f, " return h; }");
