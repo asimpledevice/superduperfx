@@ -3,6 +3,25 @@
 Open items, by area. Details and measurements live in the design notes
 linked from each item.
 
+## Desktop-only code still in the tree (listed 2026-12-13, not removed)
+
+`AGENTS.md` keeps no desktop targets. These runtime units are not in
+`RUNNER_SRCS` (`n64/Makefile`) and only desktop features use them. Each
+removal should come with an N64 build showing the ROM still builds and
+plays the same; no host build can show that.
+
+| Unit | Lines | How the N64 build leaves it out | Host tests that build it |
+|---|---|---|---|
+| `runner/src/mod_runtime.cpp` | 4,323 | calls in `common_rtl.c`, `snes_other.c`, `content_variant.c` under `SNESRECOMP_ENABLE_MODS`; `mod_audio.c` (built) is the N64 side | `tests/mod_resources/*.cpp` (in `run_c_tests.sh`) |
+| `runner/src/snes_text_xlate.cpp` | 637 | `ppu.c`'s VRAM-write hooks under `SNESRECOMP_ENABLE_MODS` | none |
+| `runner/src/snes/msu1.c` | 573 | `n64/src/n64_stubs.c` stubs the chip off (`<dirent.h>` is missing in libdragon) | `tests/audio/msu_*`, `tests/test_msu_playback_state.py` |
+| `runner/src/data_pack.cpp` | 385 | not referenced by built code | `tests/data_pack/` (not in the standard run) |
+| `runner/src/content_pack.c` | 177 | not referenced by built code | `tests/content_pack/` (not in the standard run) |
+| `runner/src/content_patch.c` | 115 | not referenced by built code | none |
+
+Also desktop-only: `tests/ppu/run_composition_regression.ps1` (PowerShell)
+and the notes in `docs/desktop-era/`.
+
 ## APU (audio split, S-DSP microcode)
 
 See `RED_DESIGN.md` ("The audio split, as built", "The voice-major overlay
