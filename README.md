@@ -28,9 +28,9 @@ Pitfall: The Mayan Adventure. Builds are checked in the
   runs as one step a frame, sound-port traffic is handled as messages, and
   65816 routines are lifted to C at recompile time (`TIER1=1`). Latest
   whole-frame times: Joe & Mac 2 28 ms, Super Mario World 35 ms, Pitfall
-  109 ms (most of it the sound CPU). Its notes are `docs/n64/HLE_DRAFT.md`,
-  `docs/n64/TIER1_C.md` and the testing guide `docs/n64/TESTING.md`, on that
-  branch.
+  109 ms (most of it the sound CPU). See
+  [`docs/n64/HLE_DRAFT.md`](docs/n64/HLE_DRAFT.md) and
+  [`docs/n64/TIER1_C.md`](docs/n64/TIER1_C.md).
 
 The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 
@@ -81,14 +81,16 @@ python3 -m pytest
 
 The first runs the emulation core's C tests on your PC in seconds; the second
 runs the recompiler's tests. `cargo test` in `recompiler-rs/` tests the native
-analyzer. The test ROMs in `n64/rspdsp/test`, `n64/rspdsp/preptest`,
+analyzer. On this branch `run_c_tests.sh` also runs the 65816 lifter and the
+Tier 1 optimizer and C back end against the interpreter. The test ROMs in `n64/rspdsp/test`, `n64/rspdsp/preptest`,
 `n64/rspbg/test` and `n64/hwtest` check the RSP microcode and CPU/RSP
 signalling in ares or on hardware.
 
 Speed and exactness are measured on the N64 (ares, and hardware for hardware
 questions), never on a PC: see [`docs/n64/MEASURING.md`](docs/n64/MEASURING.md)
 for the method, the ares run script and the state-hash check against the
-reference build.
+reference build. [`docs/n64/TESTING.md`](docs/n64/TESTING.md) covers getting ares,
+building and running each check.
 
 ## Documents
 
@@ -107,6 +109,15 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md) | the PPU on the RSP and RDP |
 | [`RED_DESIGN.md`](docs/n64/RED_DESIGN.md) | the APU on the RSP and the CPU/RSP communication model |
 | [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT=1`) |
+| [`TESTING.md`](docs/n64/TESTING.md) | ares setup and every check, step by step |
+| [`HLE_DRAFT.md`](docs/n64/HLE_DRAFT.md) | the HLE draft: frame-step game logic, sound as messages |
+| [`TIER1_C.md`](docs/n64/TIER1_C.md) | Tier 1: 65816 lifted to C at recompile time |
+| [`LIFTING_TRANSLATOR.md`](docs/n64/LIFTING_TRANSLATOR.md) | the lifting translator's design |
+| [`CPU_REGISTERS.md`](docs/n64/CPU_REGISTERS.md) | 65816 registers and flags in translated code |
+| [`CPU_INVENTORY.md`](docs/n64/CPU_INVENTORY.md) | every audio and video job the CPU does in the draft |
+| [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the sound driver as C; how games deliver it |
+| [`COVERAGE_RECOVERY.md`](docs/n64/COVERAGE_RECOVERY.md) | recovering code at recompile time |
+| [`ARES_TIMING.md`](docs/n64/ARES_TIMING.md) | how far ares's clock can be trusted |
 | [`LESSONS.md`](docs/n64/LESSONS.md) | ideas from other N64 projects |
 
 Recompiler and runtime contracts, in [`docs/`](docs/): how native code and
