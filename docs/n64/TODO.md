@@ -1,9 +1,237 @@
 # N64 TODO
 
-Open work, by area. Being rewritten on 2026-12-13 from a review of every
-document; until then the old list, with its measurements, is
-[WORKLOG_2026-11.md](WORKLOG_2026-11.md), and the steps since 2026-12-01 are in
-[CPU_REDESIGN.md](CPU_REDESIGN.md).
+Open work, one line an item, with where it is written up. Rewritten
+2026-12-13 from a review of every document; the old list, with its
+measurements, is [WORKLOG_2026-11.md](WORKLOG_2026-11.md), and the steps
+since 2026-12-01 are in [CPU_REDESIGN.md](CPU_REDESIGN.md). How to measure:
+[MEASURING.md](MEASURING.md). When an item is done, strike it through with
+the date and where the result is written, or remove it.
+
+Every number in the documents is from ares unless it says EverDrive, and
+most predate ares's console-calibrated clock (the default of
+`n64/profile/ares_run.sh` since 2026-12-08, [ARES_TIMING.md](ARES_TIMING.md)).
+ares does not time the RDP.
+
+## 1. On the EverDrive
+
+The defaults of 2026-12-01 to 12-04 (hash, `DMABULK`, `BEAMSPARSE`,
+`PORTKEEP`, the JIT options, `SPCDBT`, `SPCPORT`, `RSPDSP_STREAM`, `SCENE`)
+have been measured only in ares. A new ROM set of the three games is the
+first step for most of these.
+
+- Whole-frame time of the default build, per game, against ares's console
+  clock ([ARES_TIMING.md](ARES_TIMING.md)).
+- RDP and RSP time of the scene: `p` and `t` on the status line, per-tile
+  against groups of 8 (ROMs sent 2026-11-24; [WORKLOG](WORKLOG_2026-11.md),
+  "PPU"), and present's `[present] waited` with `N64_PRESENT_ASYNC`.
+- The audio split (`RSPDSP_STREAM`) and the SPC translator (`SPCDBT`):
+  correctness and frame time against `=0` ([RED_DESIGN.md](RED_DESIGN.md),
+  [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)).
+- Echo prefetch: voice-major with and without `RSPDSP_VM_ECHO_SYNC`, with
+  the `RSPDSP_SCREEN` test ROM ([RED_DESIGN.md](RED_DESIGN.md)).
+- Listen: the RSP S-DSP against the C one; `RSPDSP_PMOD_HLE=1` against the
+  exact default; SPCHLE ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)).
+- A long soak of `JIT816` per game (the register test passed 2026-11-24).
+- Composed lines flicker (EverDrive 2026-11-25); `N64_COMPOSE_POSTCHECK`
+  and `N64_COMPOSE_WAIT` were built to find out why and never reported
+  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), [HARDWARE_MAP.md](HARDWARE_MAP.md)).
+- A CPU store to DMEM that is lost: cause unknown, read-back workaround in
+  place (`rspq_ring_readback_bad`; [BRINGUP_NOTES.md](BRINGUP_NOTES.md),
+  "Hardware freeze").
+- `ROMPAGING`: off until it runs on hardware; re-measure its +3.5 ms run
+  stage ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "ROM paging").
+- hwtest v3 and redtest v2: no results recorded
+  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "Red step 1", "Red phase 1").
+- Stale instruction-cache lines in both translators' flushes: only a
+  console shows them ([ARES_TIMING.md](ARES_TIMING.md)).
+- B2 colour maths on the RDP: facts F1, F4, F5 not established; F2/F3
+  pass in ares, hardware photo pending ([PPU_DESIGN.md](PPU_DESIGN.md), "B").
+- The scene's room-check retries, and the tile cache's times, have only
+  hardware to run on ([PPU_DESIGN.md](PPU_DESIGN.md)).
+- `SAVE=1` has never run: ares self-test, then the EverDrive; the save type
+  is the owner's choice ([HARDWARE_MAP.md](HARDWARE_MAP.md) section 10).
+- DSP-1 builds are LLE and need `dsp1b.rom`: whether the firmware search
+  works on the console is unchecked; no test game uses DSP-1
+  ([DSP1_IMPLEMENTATIONS.md](../DSP1_IMPLEMENTATIONS.md)).
+
+## 2. Owner decisions
+
+- The rule of 2026-12-04 ("a proper design becomes the default; one that
+  measures slower is fixed or removed, not left as an option") against the
+  options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
+  CPU_REDESIGN step 10), `RSPDSP_PREP` (faster in 2026-11, unclear under the
+  split), `RSPDSP_PMOD_HLE` (waits on listening), `SPCHLE` (a trial). Also
+  the coprocessor options with no N64 consumer: `SNESRECOMP_DSP1_HLE`,
+  `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
+- Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
+  Tier 1 on the `hle-draft` branch may replace it.
+- Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
+  3-4): skipped on 2026-12-03; take up or drop.
+- Memory budget work: deferred by the owner (2026-10-29). Waiting on it:
+  SMW runs out of heap with everything on (the code cache now evicts;
+  [WORKLOG](WORKLOG_2026-11.md), "The whole stack together"), code-cache
+  module placement, a 1 MB JIT buffer.
+- Coverage capture: `tier2_capture.c` is compiled in, but nothing turns it
+  on or gets its output off the console. Build an N64 path or drop the
+  capture side ([COVERAGE_FEEDBACK.md](../COVERAGE_FEEDBACK.md)).
+- The dispatch helper's dead scratch (`$0086DF` and the like): the mask is
+  the accepted answer, waiting for sign-off
+  ([LLE_SCHEDULER.md](../LLE_SCHEDULER.md)).
+- `THIRD_PARTY_ATTRIBUTION.md` names removed code (`keybinds.c`,
+  `glsl_shader.c`, `snes/dsp_regs.h`, CMake targets, the CLI package tools,
+  the debug server's `cx4_state`), and has no section for
+  `third_party/newlib`, which is built into every ROM. A licence text:
+  the owner edits it.
+- Documents proposed for removal or merging (2026-12-13 review):
+  `RASTER_REGISTERS.md` with the raster headers no N64 code includes;
+  `CONTENT_VARIANTS.md` with the content-variant units below;
+  `COVERAGE_FEEDBACK.md`'s capture half; `ABSTRACT_INTERPRETATION_GAPS.md`
+  into `ANALYZER_GAPS_INVENTORY.md`; `LLE_SCHEDULER.md` split into
+  `FRAME_MODEL_HOSTS.md` and `MULTI_TIER.md`, its campaigns dropped; the
+  three coprocessor-selection notes into one.
+
+## 3. The 65816 core
+
+See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
+
+- Chaining through indirect jumps (`JSR (a,X)`, `JMP (a)`, `JMP (a,X)`,
+  `JML [a]`; step 1a). `JSR (a,X)` is the most frequent transfer left in
+  Pitfall.
+- Step 2: lazy timed reads (`SNESRECOMP_LAZY_DEVICE_CHECK`) and one
+  timeline. Steps 5 (waits by shape), 6 (layout for a 16 KB cache), 7 (the
+  loop shrinks).
+- Carry in a general register (blocked on steps 5 and 7); `JITDEAD` for
+  memory forms.
+- The opcodes still left to the interpreter (BRK, COP, RTI, WDM, STP, WAI,
+  XCE, MVN/MVP, BRL, PER, PEI, PEA; [WORKLOG](WORKLOG_2026-11.md), "65816
+  JIT" item 1). First find what the interpreter's PEA special case for
+  `#$C2AE` (clears Y; `interp816.c`) is for: it is title code in the shared
+  core, as are the Star Ocean guest-PC cases in the bridge
+  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)); move them to title adapters.
+- The JIT code buffer: why 768 KB with 32,768 entries hangs before the
+  first frame; whether a reference collection's used mark drops blocks
+  reached only by chaining (read from the code, not measured); the ring's
+  longest pause.
+- Compiled C bodies are entered by a bounce; emulation mode and code in RAM
+  are interpreted; rollback must save the timeline (CPU_REDESIGN section 9).
+- Compiled game code density: emitter changes (block charge on a pinned
+  counter, helpers without `cpu`, shared decimal/REP/SEP paths); SMW is the
+  consumer ([WORKLOG](WORKLOG_2026-11.md), "Compiled game code: density").
+- Torture test: more seeds; the write-only latches (window, colour maths,
+  mode registers) are not covered (step 0).
+
+## 4. Sound
+
+- Echo: no test game turns echo writes on, so the split's echo paths
+  (read bits on the ring, diverted stores, conflicts) have not run in a
+  game; find one. Echo-conflict voices are silenced, not exact. Echo
+  buffers at $0000 or past $FFFF in stream mode ([RED_DESIGN.md](RED_DESIGN.md)).
+- SPC instructions still interpreted (CPU_REDESIGN step 9): port access
+  through abs+X, SETP/CLRP, code on lines it stores into, IPL ROM reads
+  through a pointer, PSW push/pop, TCALL/PCALL, BRK/RETI; Pitfall's loading
+  scene runs 1,700 instructions a frame from the direct page ($003C-$0059),
+  below where the translator works.
+- Translated SPC code: keep blocks off the cache lines of the helpers they
+  call (step 8b); density items of about 2% each; the buffer still flushes
+  whole; why `dsp_fe_run` costs what it does in SMW
+  ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)).
+- Live bytes and BBS/BBC on I/O (2026-12-07): on by default, never run on
+  the three games ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md), "Live bytes").
+- Pitfall's own run is not reproducible between builds after about frame
+  800 ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)): find out whether that is
+  a determinism fault.
+- Pitfall's loading scene: the SPC is caught up 5,900 times a frame, a cycle
+  or two each ([WORKLOG](WORKLOG_2026-11.md), "port handshake").
+- `SPCDBT_TEST` runs two APUs and does not cover the split.
+- SPCHLE: descriptions for Pitfall and Joe & Mac 2; SMW past frame 600;
+  save states; a stricter form for drivers that depend on port timing
+  ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). Capturing the whole driver at
+  recompile time ([SPC_DRIVER_SURVEY.md](SPC_DRIVER_SURVEY.md)).
+- Red: phase 2 scheduling and phase G beyond `SCENE_RSP`, deferred until
+  the RSP is loaded; RSP dual-issue interleaving of the tile conversion,
+  the scene command and the S-DSP mix ([RED_DESIGN.md](RED_DESIGN.md)).
+
+## 5. Picture
+
+See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
+
+- Never wait on the RDP: double-buffered tile caches and TLUTs (`rdpq_fence`
+  is still there), frame pacing in Green, an RDP watchdog; step 5 (Green as
+  the closer only).
+- The 256-wide framebuffer (step 2; the display is still 320x240).
+- Software lines left: SMW's world-map lines with palette 4-7 sprites, the
+  title's opening and the mosaic fades; mode 4 direct colour with a palette
+  number; modes 2-6 and mode 7's EXTBG, direct colour and mosaic.
+- Layer colour maths: subtract, halving, a colour window and the OBJ
+  palette 0-3 exemption are coded but no game shows them (write a
+  generated-scene check); maths against a composed subscreen; clip-to-black
+  coverage.
+- Mid-frame VRAM or OAM changes: BG layers draw from one VRAM snapshot a
+  frame with no check; an HDMA write to VRAM in the visible frame reaches BG
+  lines already deferred.
+- Sprite fallback lines (range or time over, priority overlap): an exact
+  answer on the RDP.
+- Smaller: math and black TLUTs on the RSP; one tilemap walk for both
+  priorities; TMEM groups kept across commands; quiet lines in one call; a
+  backdrop-only CGRAM change without a new palette set; the combiner
+  multiply for fades and the point-sampled mosaic.
+- Interlace and mode 5 run at about 1.8 s a frame; the test-ROM sweep was
+  never compared with a real SNES or a reference emulator.
+
+## 6. The rest of the SNES
+
+From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
+
+- HDMA's pause of the CPU is not charged.
+- Block moves (MVN/MVP), the WRAM port and DMA to it go a byte at a time;
+  a host-side test of random DMA set-ups through both DMA paths.
+- `WriteRegWord` to $2118 ignores the VRAM remap and the stamps.
+- The FastROM $420D write has not been seen in a run; overscan on the RDP
+  path is unchecked; the BRK, COP, reset and ABORT paths are unread.
+- Pitfall has no `[ppumem]` reference.
+- A register test ROM covering every row of sections 3-5 (torture `--io`
+  covers part).
+- Out of scope: multitap, mouse, Super Scope, PAL.
+
+## 7. Caches and layout
+
+- Retrain the layout: not retrained since step 1b (SMW +0.2 ms from
+  placement); profile both SPC configurations; make the kernel's layout
+  deterministic ([CPU_REDESIGN.md](CPU_REDESIGN.md),
+  [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md), [BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
+  How: [WORKLOG](WORKLOG_2026-11.md), "Instruction-cache layout".
+- Data cache: one guest-stack line against the ROM page of Pitfall's hot
+  loop (1.4 ms); heap objects placed by allocation offset
+  ([WORKLOG](WORKLOG_2026-11.md), "Data cache"; [BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
+
+## 8. The recompiler (host side)
+
+- Audit Joe & Mac 2 and Pitfall for what the decoder does not model (RTI
+  inside a function, repeated XCE, unbalanced PHP/PLP) and for
+  `_emit_dispatch`'s assumption of SMW's trampoline (SEP #$30); both were
+  checked for SMW only ([ABSTRACT_INTERPRETATION_GAPS.md](../ABSTRACT_INTERPRETATION_GAPS.md)).
+- The entries of [ANALYZER_GAPS_INVENTORY.md](../ANALYZER_GAPS_INVENTORY.md)
+  still OPEN or PARTIAL (D register, PLB, JSL bank, indexed bank carry,
+  generic indirect jumps, phantom entries, wrapper lint); H7 and H8 name
+  functions that no longer exist, so their state is unknown. Is a `p_stack`
+  depth of 8 enough?
+- Native exit proofs (#110): native analysis keeps fallbacks Python proves
+  ([NATIVE_EXIT_PROOF_TRIAGE.md](../NATIVE_EXIT_PROOF_TRIAGE.md)); needs the
+  Metal Marines inputs.
+- [LLE_FIRST_ANALYSIS.md](../LLE_FIRST_ANALYSIS.md)'s acceptance list names
+  the desktop game set; re-base it on the three N64 test games.
+
+## 9. Build, tests, tools
+
+- Build options documented only in `n64/Makefile`'s comments:
+  `PORTNOWALK`, `JITKB`, `INTERPREGS`.
+- `CODECACHE_ASYNC`: a non-local return gap (GameMode08_FileSelect ->
+  HandleMenuCursor returns twice); the deny gate has the same gap
+  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "Code cache: background loading").
+- Tetris Attack: a BRK at boot whose handler's wait loop hits the step cap
+  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
+- libdragon's `rspq_set_syncpoint_hook` is unused since the RSP SPC was
+  removed.
 
 ## Desktop code (2026-12-13)
 
@@ -15,11 +243,11 @@ scripts (the tests only they ran now run in `tests/run_c_tests.sh`), the
 desktop project scaffolder (`snesrecomp_cli.py build`), the desktop
 benchmark tools, and the desktop-era notes. The N64 build links the same
 functions at the same addresses and sizes as before (synthetic PPU test
-ROM, default options).
+ROM, default options; checked again after `n64-bringup` was merged).
 
 **Still compiled into the N64 build, and possibly desktop-only.** Removing
 any of these changes the N64 build's code, so each needs the three games
-run against the reference (`MEASURING.md`) first. Most are discarded by the
+run against the reference ([MEASURING.md](MEASURING.md)) first. Most are discarded by the
 linker in the default interpreter-only build, but some may be used by
 build options or generated code; check before removing.
 
