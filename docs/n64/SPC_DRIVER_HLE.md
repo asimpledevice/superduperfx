@@ -289,6 +289,59 @@ are not a gameplay figure.)
 Not checked: the console; play past frame 600; SMW with the host upload
 path on N64.
 
+## Descriptions made automatically (2026-12-13)
+
+Owner decision 2026-12-13 ([TODO.md](TODO.md), section 2): the lifted
+driver is to become the default path, with no hand-written description
+per game. First step: `tools/n64/spc_hle/auto.py` makes the description
+from the coverage explorer's sound record ([TESTING.md](TESTING.md),
+section 4).
+
+- The main loop: among the instructions seen that no call leads to, the
+  loop that ran most. If it holds a read of a timer counter with a BEQ
+  back to it, the driver waits for that timer; otherwise it is taken as
+  a polling loop and a turn is from the loop's head round to its head.
+- Jump tables: at each `JMP [!a+X]` seen, the entries from the first
+  taken to the last, and on both ways while a word could be a routine.
+- `"lenient"`: what `spc2c.py` cannot convert (an instruction not
+  handled, a jump not described, an instruction whose operand the driver
+  rewrites, code below $0200) is left to the SPC700 where it starts.
+- The C is made from the settled sound RAM image, not from the ROM's
+  upload stream.
+
+Host check (`check.sh` with `IMAGE=`), one explorer run of 7200 frames
+with the menu presser, the C under the runtime's host against the SPC700
+on the same port writes:
+
+| | S-DSP writes and port replies | result | hand-overs |
+|---|---|---|---|
+| Super Mario World | 247,076 | the same, each at the same SPC cycle | 0 |
+| Joe & Mac 2 | 471,050 | the same, each at the same SPC cycle | 87 |
+| Pitfall | 455,919 | **differs** from event 24,367 on; the C side makes 165,162 | 14 |
+
+- SMW: the description found is `smw.json`'s main loop, wait and table
+  (`0d44`: 25 entries at `0f90`), without its hook: the driver's own
+  block transfer runs as C. `smw.json` on the same trace is the same too
+  (5 hand-overs); before this it was checked to frame 600 only.
+- A table with fewer entries than the driver has is not exact: a first
+  try that listed only the entries seen (22 of 25) differed by two S-DSP
+  writes and by a few cycles after the first hand-over. The fallback's
+  hand-over is a few cycles off (above), so a description must keep
+  hand-overs out of ordinary play.
+- Joe & Mac 2: why it hands over 87 times is not looked into (no
+  `HLE_LOST` is generated: the causes are at run time).
+- Pitfall does not work. Its main loop polls (head `$071e`), its
+  routines read `ENDX` and S-DSP registers each turn, it has code in
+  page 0, staged loaders, and two instructions that rewrite their own
+  operands. The cause of the difference is not found. A guess, not
+  checked: the polling model skips a turn that changed nothing until a
+  timer counts or a port is written, and does not know that an S-DSP
+  register the turn reads can change.
+
+Not done: the N64 build with an automatic description (`SPCHLE=` takes a
+JSON and the ROM, not an image); ares state hashes and times; the 900 s
+coverage in place of one 120 s run; the boot upload by the runtime.
+
 ## Use
 
     make ROM=... SPCHLE=../tools/n64/spc_hle/smw.json APUTIME=1

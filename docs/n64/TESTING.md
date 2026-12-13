@@ -240,6 +240,21 @@ the explorer never saw a voice end. The check shares `spc.c` and `dsp.c`
 with the explorer: it covers the explorer's own ports, timers and
 stepping, not those two files.
 
+**The sound driver as C, from the explorer's record**
+(`tools/n64/spc_hle/auto.py`, 2026-12-13). `auto.py COVDIR NAME OUT.json`
+writes the description `spc2c.py` takes with no per-game knowledge (the
+main loop, its wait, the jump tables), and `check.sh` with `IMAGE=` runs
+the C made from it against the SPC700 on the explorer run's port writes:
+
+```bash
+IMG=$(tools/n64/spc_hle/auto.py DIR auto_game DIR/auto.json)
+IMAGE=$IMG tools/n64/spc_hle/check.sh game.sfc DIR/auto.json auto_game DIR/pw.txt DIR/w
+```
+
+(`DIR/summary.txt` must name the settled image: after a one-job run,
+append the "settled image" line of its output.) Results are in
+[SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md), "Descriptions made automatically".
+
 `run_all.sh BUDGET OUTROOT ROM...` runs several ROMs. The current coverage
 was made with a 900 s budget. `cov ROM OUTDIR 0 MODE FRAMES` does one plain
 run from reset (with `T1TRACE`, a trace for `cache_sim`).

@@ -70,7 +70,6 @@ int main(int argc, char **argv) {
   for (uint32_t i = 0; i < s_n; i++) { s_next[i] = (uint32_t)s_head[s_rec[i].pc]; s_head[s_rec[i].pc] = (int32_t)i; }
 
   s_apu = apu_init(); apu_reset(s_apu);
-  s_apu->cpuCyclesLeft = 0;   /* (the explorer's SPC700 starts its first instruction at cycle 0) */
   snprintf(n, sizeof n, "%s/pw.txt", argv[1]);
   f = fopen(n, "r"); if (!f) { perror(n); return 1; }
   char line[256]; unsigned long long end = 0, writes = 0;

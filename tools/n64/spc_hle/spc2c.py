@@ -35,6 +35,10 @@ class Gen:
         self.yields = {int(k, 16) for k in desc.get('yield', [])}
         self.tables = {int(k, 16): v for k, v in desc.get('tables', {}).items()}
         self.lost = {int(k, 16) for k in desc.get('lost', [])}
+        # "lenient" (a description made by auto.py): what cannot be converted
+        # (an instruction not handled, a jump not described, code below
+        # $0200) is left to the SPC700 where it starts, not an error.
+        self.lenient = bool(desc.get('lenient'))
         self.poll = desc.get('poll')
         self.live = set()        # operand bytes the driver's own code stores into: read from sound RAM as they are
         self.hooks = {int(k, 16): v for k, v in desc.get('hooks', {}).items()}
@@ -297,19 +301,26 @@ class Gen:
                 if pc in self.hooks and self.hooks[pc].get('replace'):
                     body[k] = (0, self.hooks[pc]['replace'], [], False, None)
                     break
-                if pc in self.lost:
+                if pc in self.lost or (self.lenient and pc < 0x200):
                     body[k] = (0, f'HLE_LOST(0x{k:05x});', [], False, None)
                     break
                 if k != entry and k in self.funcs_wanted:
                     body[k] = (0, f'{fname(k)}(); return;', [], False, None)
                     break
                 self.p = p
-                n, text, succ, falls, call = self.insn(pc)
+                try:
+                    n, text, succ, falls, call = self.insn(pc)
+                    if 'WM(' in text or 'WR(' in text:
+                        if 'goto' in text and 'HLE_CODECHK' not in text: raise SystemExit(f'store and branch at {pc:04x}: no code check for it')
+                    for i in range(1, n):
+                        if pc + i in self.live and pc + i not in self.live_used:
+                            raise SystemExit(f'the driver changes the operand at {pc + i:04x} (instruction {self.b(pc):02x} at {pc:04x}): not handled')
+                except SystemExit:
+                    if not self.lenient: raise
+                    body[k] = (0, f'HLE_LOST(0x{k:05x});', [], False, None)
+                    break
                 for i in range(n): self.code_bytes.add(pc + i)
                 self.starts.add(pc)
-                for i in range(1, n):
-                    if pc + i in self.live and pc + i not in self.live_used:
-                        raise SystemExit(f'the driver changes the operand at {pc + i:04x} (instruction {self.b(pc):02x} at {pc:04x}): not handled')
                 p2 = self.p
                 if p2: text = re.sub(r'\bL_([0-9a-f]{4})\b', r'L_\1p', text)
                 if entry & 0xffff in self.yields:

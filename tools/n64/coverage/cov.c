@@ -327,27 +327,30 @@ static inline void spc_record(void) {
 }
 
 static FILE *g_spcpw;   /* SPCPW=file, one-job mode: the port writes with the SPC cycle each lands at (spc_check) */
+/* c SPC cycles of the timers and the S-DSP, as runner/src/snes/apu.c steps
+ * them (a driver can read ENVX, OUTX and ENDX, which only the DSP changes,
+ * and the echo writes sound RAM). */
+static void apu_tick(int c) {
+  for (int k = 0; k < c; k++) {
+    if (((S.spcCycles + (unsigned)k) & 0x1f) == 0) dsp_cycle(D);
+    for (int i = 0; i < 3; i++) {
+      Timer *t = &A->timer[i];
+      if (t->cycles == 0) {
+        t->cycles = i == 2 ? 16 : 128;
+        if (t->enabled && ++t->divider == t->target) { t->divider = 0; t->counter = (t->counter + 1) & 0xf; }
+      }
+      t->cycles--;
+    }
+  }
+  S.spcCycles += (unsigned)c;
+}
 static void apu_catchup(void) {
   const uint64_t target = (S.master * 1024000ull) / 21477272ull;
   while (S.spcCycles < target) {
     spc_record();
     int c = spc_runOpcode(P);
     if (c <= 0) c = 2;
-    for (int k = 0; k < c; k++) {
-      /* (The S-DSP, as runner/src/snes/apu.c steps it: a driver can read
-       * ENVX, OUTX and ENDX, which only the DSP changes, and the echo
-       * writes sound RAM.) */
-      if (((S.spcCycles + (unsigned)k) & 0x1f) == 0) dsp_cycle(D);
-      for (int i = 0; i < 3; i++) {
-        Timer *t = &A->timer[i];
-        if (t->cycles == 0) {
-          t->cycles = i == 2 ? 16 : 128;
-          if (t->enabled && ++t->divider == t->target) { t->divider = 0; t->counter = (t->counter + 1) & 0xf; }
-        }
-        t->cycles--;
-      }
-    }
-    S.spcCycles += (unsigned)c;
+    apu_tick(c);
   }
 }
 
@@ -1253,6 +1256,7 @@ int main(int argc, char **argv) {
   C = interp816_init(NULL, bus_read, bus_write); C->brkHookEnabled = false;
   memset(&S, 0, sizeof S);
   interp816_reset(C);
+  apu_tick(7);   /* (the SPC700's reset, as apu_reset has it: S.spcCycles is the full emulation's cycle count) */
   C->sp = 0x1FF;   /* SL is undefined at reset; $01FF is the common value */
   st_save(&POOL[0]); SH->pool_n = 1;
   fprintf(out, "ROM %s: %u KB LoROM, SRAM %u bytes; budget %.0f s, %d workers\n\n", argv[1], g_romsize / 1024, g_sramsize, budget, NW);

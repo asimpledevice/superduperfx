@@ -4,9 +4,10 @@
 # TRACE: the "PW " lines of a run built with -DSNESRECOMP_APU_PORT_TRACE.
 # WORK holds generated C and logs derived from the ROM: keep it outside the
 # repository. PLANT=n builds the C side with a planted error; it must differ.
+# IMAGE=file: the C is made from that sound RAM image (auto.py), not the ROM.
 set -e
 H=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$H/../../.." && pwd); ROM=$1; JSON=$2; NAME=$3; TRACE=$4; W=$5; mkdir -p $W
-python3 $H/spc2c.py $ROM $JSON $W/drv.c
+python3 $H/spc2c.py ${IMAGE:-$ROM} $JSON $W/drv.c
 SRC="$H/harness.c $ROOT/runner/src/snes/spc.c $ROOT/runner/src/snes/dsp.c $ROOT/runner/src/snes/dsp_shadow.c $ROOT/runner/src/snes/audio_shadow.c $ROOT/runner/src/audio_trace.c"
 CC="gcc -std=gnu11 -O2 -w -I $ROOT/runner/src -I $ROOT/runner/src/snes -DSNESRECOMP_APU_NATIVE=1"
 $CC $SRC -lm -o $W/harness_spc
