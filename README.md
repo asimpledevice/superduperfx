@@ -19,16 +19,17 @@ Pitfall: The Mayan Adventure. Builds are checked in the
 [ares](https://github.com/ares-emulator/ares) emulator and on real hardware
 (EverDrive 64).
 
-- **Exact build** (`main`): every game's state matches an interpret-only
-  reference build frame by frame. Time per frame in ares, with the fastest
-  exact options (`JIT816=1 SPCDBT=1 RSPDSP_STREAM=1 SCENE=1`, 2026-11-22):
-  Super Mario World 88.1 ms, Joe & Mac 2 64.5 ms, Pitfall 66.3 ms. A full-speed
-  NTSC frame is 16.7 ms. See [`docs/n64/TODO.md`](docs/n64/TODO.md).
+- **Exact build** (the `n64-bringup` branch, the reference; this branch
+  builds it when `HLEDRAFT=0`): every game's state matches an interpret-only
+  reference build frame by frame. Latest times in ares (2026-12-04, plain
+  builds, run + PPU + present, in play): Super Mario World 46 ms a frame,
+  Joe & Mac 2 31 ms, Pitfall 32 to 42 ms. A full-speed NTSC frame is
+  16.7 ms. `main` is at 2026-12-01 and does not yet have the last week of
+  that branch (the translators and the RSP audio split on by default, JIT
+  1b, ares's console-calibrated clock).
 - **Towards full speed** (the `hle-draft` branch, `HLEDRAFT=1`): game logic
   runs as one step a frame, sound-port traffic is handled as messages, and
-  65816 routines are lifted to C at recompile time (`TIER1=1`). Latest
-  whole-frame times: Joe & Mac 2 28 ms, Super Mario World 35 ms, Pitfall
-  109 ms (most of it the sound CPU). See
+  65816 routines are lifted to C at recompile time (`TIER1=1`). See
   [`docs/n64/HLE_DRAFT.md`](docs/n64/HLE_DRAFT.md) and
   [`docs/n64/TIER1_C.md`](docs/n64/TIER1_C.md).
 
