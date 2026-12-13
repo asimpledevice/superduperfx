@@ -26,20 +26,18 @@ facility or elevate the mechanism into the engine with real consumer validation.
 Keep game-specific scene, asset and camera policy in title adapters. Moving
 game-specific code or adding an unused abstraction is not engine consolidation.
 
-The already-authorized MMX/Super Metroid candidates and brief X2/X3 reuse
-assessment are complete. Keep their new source optimization choices opt-in.
-Current work is the remaining concrete shared-engine R8 questions and existing
-shared DSP-1 consumer validation in SMK. New title-specific adoption is outside
-this engine queue.
-Owner update 2026-10-29 authorizes up to three concurrent item agents, one item
-per agent, with isolated worktrees/evidence and independent result review.
-See the [full native/HLE burndown](docs/NATIVE_HLE_BURNDOWN.md) for the current
-original-list reconciliation and remaining engine work. The nine-item
-[follow-up register](docs/OPTIMIZATION_BURNDOWN.md) is historical context, not
-a completion percentage for the full campaign. Owner direction 2026-10-29:
-reject concrete proposals that show no value; explicitly defer dedicated
-memory-budget work. Non-N64 platforms are out of scope (see Target). Games remain test consumers;
-new title-specific adoption is outside the engine queue. Publish at the end.
+Owner direction 2026-10-29: reject concrete proposals that show no value;
+explicitly defer dedicated memory-budget work. Up to three concurrent item
+agents are authorized, one item per agent, with isolated worktrees/evidence
+and independent result review. Non-N64 platforms are out of scope (see
+Target). Games remain test consumers; new title-specific adoption is outside
+the engine queue. Publish at the end.
+
+The engine queue these directions were first written for (MMX, Super
+Metroid, X2/X3, SMK's DSP-1, the R8 questions, `docs/NATIVE_HLE_BURNDOWN.md`
+and `docs/OPTIMIZATION_BURNDOWN.md`) predates the N64-only target and is
+history. The N64 work list is [`docs/n64/TODO.md`](docs/n64/TODO.md); the
+test games are Super Mario World, Joe & Mac 2 and Pitfall.
 
 ## HLE/LLE policy
 
@@ -53,6 +51,6 @@ algorithms, private state, internal timing and documented minute differences.
 Keep exact-core validation requirements scoped to exact-core changes.
 
 Measure representative whole-title N64 cost and validate affected gameplay
-before promoting HLE defaults. Follow `docs/PERFORMANCE.md` for measurement
-and `docs/DSP1_IMPLEMENTATIONS.md` for DSP-1 build selection. Desktop results
-do not apply.
+before promoting HLE defaults. Follow [`docs/n64/MEASURING.md`](docs/n64/MEASURING.md)
+for measurement and `docs/DSP1_IMPLEMENTATIONS.md` for DSP-1 build selection.
+Desktop results, including those in `docs/PERFORMANCE.md`, do not apply.
