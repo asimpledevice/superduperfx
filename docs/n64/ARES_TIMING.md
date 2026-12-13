@@ -3,7 +3,9 @@
 **Where this ended (2026-12-08):** the full console run is at the bottom.
 Stock ares overstates this project's CPU time by 7 to 11 per cent and counts
 no time at all for the RDP's pixels. `ares-console-timing.patch` adds a switch
-that makes ares match the console on the CPU side. The sections in between
+that makes ares match the console on the CPU side, and since 2026-12-08 it is
+the default of `n64/profile/ares_run.sh` (`ARES_STOCK_TIMING=1` for the stock
+clock). The sections in between
 are the path there, kept as written; the `ARES_DCACHE_HIT_FREE` switch they
 mention was replaced by `ARES_CONSOLE_TIMING`.
 
@@ -68,7 +70,8 @@ and one cycle high for every other load and for every store; the switched
 build is right for those and one cycle low for "load then use at once".
 
 `n64/profile/ares-dcache-hit-free.patch` adds the switch (an environment
-variable read by ares; without it ares behaves as before).
+variable read by ares; without it ares behaves as before). (That patch is no
+longer in the repository; `ares-console-timing.patch`, below, replaced it.)
 
 ## What it is worth
 
@@ -93,6 +96,7 @@ When this was written nothing had been run on a console (see the console run bel
 suite's claim, not a measurement made here. Running `looptime` from the
 EverDrive settles it: 8 loads reading 8 means the suite is right, 16 means
 ares is. Until then the default stays stock ares, the more pessimistic clock.
+(Settled 2026-12-08 below; the console-calibrated clock is now the default.)
 
 Also not modelled by either: the cost of instruction-cache misses and of
 data-cache misses was not compared here beyond the suite's own result (a
@@ -127,7 +131,8 @@ holds only for a load standing alone.
 Stock ares is right or one cycle in sixteen high for dense memory code and
 a third high where accesses are spaced out. The switched build is right for
 spaced-out accesses and far too low for dense ones. Stock ares stays the
-default clock; it errs on the slow side.
+default clock; it errs on the slow side. (Superseded the same day by
+`ARES_CONSOLE_TIMING`, below.)
 
 ## The full ROM (looptime, third version)
 
@@ -289,5 +294,5 @@ trading instructions for spaced-out loads or stores looked worse than it is.
 - Avoid uncached accesses in loops: 35 cycles a load.
 
 Not done: none of the three games has been timed with the switch (no ROMs
-here), the switch is not yet the default of `ares_run.sh`, and the RDP's time
-is not modelled in ares at all.
+here), and the RDP's time is not modelled in ares at all. (The switch became
+the default of `ares_run.sh` later on 2026-12-08, commit bfd4aa5; see above.)
