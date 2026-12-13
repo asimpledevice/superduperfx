@@ -44,6 +44,18 @@ void snes_writeBBus(Snes *snes, uint8_t adr, uint8_t val) {
     bbus_writes++;
 }
 
+/* HDMA from work RAM to the PPU skips the bus (SNESRECOMP_HDMA_DIRECT) and
+ * calls ppu_write; record those writes as B-bus writes, and keep the
+ * register stamps moving as ppu.c does, so a repeated transfer is skipped
+ * only when ppu.c would skip it. */
+uint32_t g_ppu_reg_stamp[0x40];
+static uint32_t ppu_reg_writes;
+void ppu_write(Ppu *ppu, uint8_t adr, uint8_t val) {
+    (void)ppu;
+    g_ppu_reg_stamp[adr & 0x3f] = ++ppu_reg_writes;
+    snes_writeBBus(NULL, adr, val);
+}
+
 static void clear_bus(void) {
     memset(bus, 0, sizeof bus);
     memset(bbus, 0, sizeof bbus);
@@ -52,6 +64,7 @@ static void clear_bus(void) {
 
 static int test_direct_hdma(void) {
     Snes snes = {0};
+    snes.ram = &bus[0x7e0000];   /* WRAM: HDMA reads its tables there without the bus */
     Dma *dma = dma_init(&snes);
     int failures = 0;
     if (!dma) return 1;
@@ -99,6 +112,7 @@ static int test_direct_hdma(void) {
 
 static int test_indirect_hdma(void) {
     Snes snes = {0};
+    snes.ram = &bus[0x7e0000];   /* WRAM: HDMA reads its tables there without the bus */
     Dma *dma = dma_init(&snes);
     int failures = 0;
     if (!dma) return 1;
@@ -135,6 +149,7 @@ static int test_indirect_hdma(void) {
 
 static int test_repeat_skip_hdma(void) {
     Snes snes = {0};
+    snes.ram = &bus[0x7e0000];   /* WRAM: HDMA reads its tables there without the bus */
     Dma *dma = dma_init(&snes);
     int failures = 0;
     if (!dma) return 1;
@@ -177,6 +192,7 @@ static int test_repeat_skip_hdma(void) {
 
 static int test_mid_frame_enable_disable(void) {
     Snes snes = {0};
+    snes.ram = &bus[0x7e0000];   /* WRAM: HDMA reads its tables there without the bus */
     Dma *dma = dma_init(&snes);
     int failures = 0;
     if (!dma) return 1;

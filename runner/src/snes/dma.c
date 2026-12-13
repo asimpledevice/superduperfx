@@ -411,7 +411,8 @@ uint32_t g_hdma_prof[4];
 
 extern uint32_t g_ppu_reg_stamp[0x40];
 #if SNESRECOMP_HDMA_DIRECT
-static struct { uint8_t len, b0, mode, val[4]; uint32_t stamp[4]; } s_hdma_last[8];   /* (len 0: none yet) */
+typedef struct { uint8_t len, b0, mode, val[4]; uint32_t stamp[4]; } HdmaLast;
+static HdmaLast s_hdma_last[8];   /* (len 0: none yet) */
 #endif
 
 /* The host's bytes for [adr, adr + len) of a bank when that is plain work
@@ -463,7 +464,7 @@ void dma_doHdma(Dma* dma) {
            * ports, not MOSAIC, which restarts its line count) the PPU is
            * already as the write would leave it. Most HDMA is this: a
            * window or a colour held over many lines. */
-          typeof(s_hdma_last[0]) *m = &s_hdma_last[i];
+          HdmaLast *m = &s_hdma_last[i];
           bool again = m->len == len && m->b0 == b0 && m->mode == (ch->mode & 7);
           for (int j = 0; again && j < len; j++) {
             const unsigned r = (unsigned)b0 + (unsigned)off[j];

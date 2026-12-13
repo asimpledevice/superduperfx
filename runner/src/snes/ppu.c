@@ -155,7 +155,9 @@ void ppu_saveload(Ppu *ppu, SaveLoadInfo *sli) {
    * so compare what the call left behind. */
   static uint16_t vram_before[0x8000], oam_before[0x100];
   static uint8_t high_before[0x20];
+  static uint16_t cgram_before[0x100];
   memcpy(vram_before, ppu->vram, sizeof(vram_before));
+  memcpy(cgram_before, ppu->cgram, sizeof(cgram_before));
   memcpy(oam_before, ppu->oam, sizeof(oam_before));
   memcpy(high_before, ppu->highOam, sizeof(high_before));
   sli->func(sli, &ppu->cgram, PPU_SAVESTATE_MEM_SIZE);
@@ -166,7 +168,12 @@ void ppu_saveload(Ppu *ppu, SaveLoadInfo *sli) {
   if (memcmp(oam_before, ppu->oam, sizeof(oam_before)) != 0 ||
       memcmp(high_before, ppu->highOam, sizeof(high_before)) != 0)
     ppu->oamWriteCount++;
-  ppu->cgramWriteCount++;   /* (CGRAM is part of the block: whatever is keyed by the counter is stale) */
+  /* CGRAM is part of the block: whatever is keyed by the counter is stale
+   * after a load that changed it. Not on a save, nor on the validation walk
+   * a snapshot load makes before it touches the machine (snapshot_check_guest
+   * walks the live Ppu with a reader that stores nothing). */
+  if (memcmp(cgram_before, ppu->cgram, sizeof(cgram_before)) != 0)
+    ppu->cgramWriteCount++;
 }
 
 void PpuResetWidescreenOamHistory(Ppu *ppu) {
@@ -968,6 +975,10 @@ void ppu_runLine(Ppu* ppu, int line) {
 #define SNESRECOMP_LINE_STATE_FAST 1   /* 0: every state-only line through PpuRunLineJob (the reference) */
 #endif
 static bool ppu_lineStateFast(Ppu *ppu, int line);
+#ifdef SNESRECOMP_SPR_LINES_CHECK
+extern unsigned long g_ppu_spr_lines_checked;
+static bool ppu_evaluateSpritesSlow(Ppu* ppu, int line, bool counts_only);
+#endif
 void ppu_runLineState(Ppu* ppu, int line) {
 #if SNESRECOMP_LINE_STATE_FAST
   if (ppu_lineStateFast(ppu, line)) return;
@@ -3141,8 +3152,24 @@ static bool ppu_lineStateFast(Ppu *ppu, int line) {
       s_wlog_line_frame = (uint32_t)snes_frame_counter;
       ppu->wsOamMotionLastLine = (int16_t)line;
       if (PPU_forcedBlank(ppu)) { ppu->lineHasSprites = false; return true; }
+#ifdef SNESRECOMP_SPR_LINES_CHECK
+      /* The table answers this line without ppu_evaluateSprites: check it
+       * here too, against the full evaluation (as on line 870). */
+      const bool chk_to = ppu->timeOver, chk_ro = ppu->rangeOver;
+#endif
       if (limits && s_spr_lines.tiles[l] > 34) ppu->timeOver = true;
       ppu->lineHasSprites = count != 0;
+#ifdef SNESRECOMP_SPR_LINES_CHECK
+      const bool to = ppu->timeOver, ro = ppu->rangeOver;
+      ppu->timeOver = chk_to; ppu->rangeOver = chk_ro;
+      const bool slow = ppu_evaluateSpritesSlow(ppu, line - 1, true);
+      if (slow != ppu->lineHasSprites || to != ppu->timeOver || ro != ppu->rangeOver) {
+        fprintf(stderr, "[spr-lines] MISMATCH (line-state fast path) line %d fast %d/%d/%d slow %d/%d/%d\n",
+                line, ppu->lineHasSprites, to, ro, slow, ppu->timeOver, ppu->rangeOver);
+        abort();
+      }
+      g_ppu_spr_lines_checked++;
+#endif
       return true;
     }
   }
