@@ -56,6 +56,10 @@ first step for most of these.
 
 ## 2. Owner decisions
 
+Waiting on the owner (listed 2026-12-13). Add new ones here; strike one
+through with the date and the answer once decided.
+
+
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
