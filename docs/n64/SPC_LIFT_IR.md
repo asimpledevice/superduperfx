@@ -218,11 +218,10 @@ plain memory, 13 cycles not brought up to date before an I/O access.
 | 11 | differs | same: no check there | same: no check there |
 | 12 | differed in a first run; the repeat did not end in 15 minutes | differs | differs |
 
-The layout pass (`IR=15,spc_cov.bin`) is the same on all three games. It
-was checked with the lifter as it was before the symbolic SP (pushes and
-pulls counted from one value, so that a pull after a push names the
-push's address and is forwarded); the check with that change is not
-finished.
+With all four passes (`IR=15,spc_cov.bin`) and the lifter's symbolic SP
+(pushes and pulls counted from one value, so that a pull after a push
+names the push's address and is forwarded): the same on all three
+games.
 
 ### On N64 (ares, HLE draft): passes 1 to 3 gain nothing
 
@@ -254,6 +253,20 @@ rest is what they call. Two things follow, neither built:
   sound RAM pointer in fixed MIPS registers for a whole pass (the target
   is N64 only), so that nothing is read or written back at region ends,
   and the layout pass for the cache.
+
+### On N64: with the layout pass and the symbolic SP, a small gain
+
+`SPCIR=15 SPCHLE_COV=spc_cov.bin`, the same measure, the same windows
+(the first seven after the title's, ms a frame):
+
+| | `spc2c.py` | `SPCIR=15` | |
+|---|---|---|---|
+| Super Mario World | 4.39, 5.73, 5.50, 5.64, 5.39, 5.26 | 4.14, 5.44, 5.25, 5.41, 5.16, 5.02 | 4 to 6 % less, about 0.25 ms |
+| Joe & Mac 2 | 4.93, 4.15, 6.24, 6.52, 6.50, 6.30 | 4.50, 3.90, 5.69, 5.98, 6.00, 5.77 | 6 to 9 % less, about 0.5 ms |
+| Pitfall | 6.07, 6.22, 6.18, 6.26, 5.74, 6.60 | 5.89, 6.07, 6.05, 6.16, 5.66, 6.52 | 1 to 3 % less, about 0.1 ms |
+
+Which of the two (layout, symbolic SP) gives it was not separated, and
+whole-frame times were not read.
 
 By the owner's rule a pass that does not measure faster is removed.
 These stay only as a trial behind `SPCIR=` until the owner says.
