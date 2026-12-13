@@ -36,7 +36,13 @@ the engine queue. Publish at the end.
 The engine queue these directions were first written for (MMX, Super
 Metroid, X2/X3, SMK's DSP-1, the R8 questions, and the desktop burndown notes, now removed) predates the N64-only target and is
 history. The N64 work list is [`docs/n64/TODO.md`](docs/n64/TODO.md); the
-test games are Super Mario World, Joe & Mac 2 and Pitfall.
+test games are Super Mario World, Joe & Mac 2 and Pitfall. Questions waiting
+for the owner are listed in its section 2 ("Owner decisions"): do not settle
+one in a change without asking, and add new ones there.
+
+Owner direction 2026-12-04 (`docs/n64/CPU_REDESIGN.md`, step 8): a proper
+design becomes the default; one that measures slower is fixed or removed,
+not left as an option. `0` stays the reference for each default.
 
 ## Orientation for the HLE draft
 
