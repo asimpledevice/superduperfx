@@ -211,15 +211,52 @@ Planted errors (`SPCIR_PLANT=`, with `IR=7`): 1 ADC without its carry,
 2 a taken branch's cycles not counted, 3 a push that does not move SP,
 11 Z taken as not read by the next region, 12 an I/O register classed
 plain memory, 13 cycles not brought up to date before an I/O access.
-On Super Mario World 1, 2, 3, 11 and 13 differ and 12 differed in a first
-run (its second run did not finish in time and is being repeated). On
-Joe & Mac 2 a first run had 1, 2, 3, 12 and 13 differ and 11 the same:
-11 is no check there. Pitfall's planted runs are not finished.
 
-Not yet checked: the layout pass (bit 8) and the lifter's symbolic SP
-(pushes and pulls counted from one value, so that a pull after a push
-names the push's address) are written, and their host checks and all
-N64 timings are still running.
+| planted error | Super Mario World | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| 1, 2, 3, 13 | differs | differs | differs |
+| 11 | differs | same: no check there | same: no check there |
+| 12 | differed in a first run; the repeat did not end in 15 minutes | differs | differs |
+
+The layout pass (`IR=15,spc_cov.bin`) is the same on all three games. It
+was checked with the lifter as it was before the symbolic SP (pushes and
+pulls counted from one value, so that a pull after a push names the
+push's address and is forwarded); the check with that change is not
+finished.
+
+### On N64 (ares, HLE draft): passes 1 to 3 gain nothing
+
+Time inside the driver's passes, ms a frame, in the same 300-frame
+windows (`[spchle] time a frame`):
+
+| | `spc2c.py` | `SPCIR=7` |
+|---|---|---|
+| Super Mario World | 4.39 | 4.08 |
+| Joe & Mac 2 | 3.34, 4.93, 4.15, 6.24 | 3.52, 5.20, 4.48, 6.31 |
+| Pitfall | 1.70, 6.07, 6.22 | 1.64, 5.88, 6.06 |
+
+Level: 3 to 7 % less on two games, 1 to 8 % more on the third. (The
+`SPCIR=7` run covered fewer frames; whole-frame times were not read.)
+The MIPS code is no smaller either (`-O2 -march=vr4300`, bytes:
+59,005 / 45,589 / 93,929 from `spc2c.py`, 61,325 / 48,209 / 100,417 with
+`SPCIR=7`): a region reads the registers it uses when it starts and
+writes the changed ones at every exit, which costs about what the
+passes save.
+
+So what is slow is not the number of operations in a region. Of the 4
+to 6 ms inside the passes about 2.2 ms is the generated routines (Joe &
+Mac 2's profile), at some 50 CPU cycles an SPC700 instruction, and the
+rest is what they call. Two things follow, neither built:
+
+- Where the other 2 to 4 ms go (the front end run from a store, the
+  catch-up at each I/O access) needs a profile with callers.
+- For the generated code itself: the registers, the cycle count and the
+  sound RAM pointer in fixed MIPS registers for a whole pass (the target
+  is N64 only), so that nothing is read or written back at region ends,
+  and the layout pass for the cache.
+
+By the owner's rule a pass that does not measure faster is removed.
+These stay only as a trial behind `SPCIR=` until the owner says.
 
 `tests/run_c_tests.sh` passes with the `t1opt` change (Tier 1's own
 tests are in it).
