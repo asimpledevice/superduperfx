@@ -283,6 +283,49 @@ const char *apu_time_implementation(void);
 uint8_t apu_cpuRead(Apu* apu, uint16_t adr);
 void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val);
 
+/* The game's sound driver run as C in place of the SPC700 (spc_hle.h,
+ * spc_hle.inc; n64: SPCHLE=<driver description>). 0 is the reference, the
+ * SPC700. */
+#ifndef SNESRECOMP_SPC_HLE
+#define SNESRECOMP_SPC_HLE 0
+#endif
+#if SNESRECOMP_SPC_HLE
+bool spc_hle_active(void);
+bool spc_hle_fell(void);                /* the SPC700 has the driver for now */
+bool spc_hle_boot(Apu* apu, uint16_t entry);
+void spc_hle_reset(void);
+void spc_hle_run(Apu* apu, uint32_t clocks);
+void spc_hle_rejoin(Apu* apu);          /* the C takes the driver over again, if it can here */
+uint32_t spc_hle_owed(uint32_t clocks); /* `clocks` less what SPC time is ahead by */
+#endif
+
+/* Idle passes (SNESRECOMP_SPC_IDLE_SKIP, apu_native.inc): a sound driver's
+ * main loop, run from one read of a timer counter back to it, that changed
+ * nothing is not run again while what it read stays the same. The SPC core
+ * reports its reads and writes while one pass is being recorded
+ * (Spc.idleRec); translated code leaves before the reads (apu_idleReadAt
+ * says where they are). 0 runs every pass. */
+#ifndef SNESRECOMP_SPC_IDLE_SKIP
+#define SNESRECOMP_SPC_IDLE_SKIP 0
+#endif
+#if SNESRECOMP_SPC_IDLE_SKIP
+extern const uint8_t kApuIdleRead[256];
+void apu_idleRead(Apu* apu, uint16_t adr, uint8_t val);
+void apu_idleWrite(Apu* apu, uint16_t adr, uint8_t val);
+void apu_idleInsn(Apu* apu);
+void apu_idleCancel(void);
+void apu_idleFrame(void);          /* once a frame */
+int apu_idleReadKind(uint16_t pc);  /* for the translator: 0 nothing, 1 mark a block that starts there, 2 end the block and mark */
+/* Whether the instruction at pc is a MOV or CMP of A, X or Y with a timer
+ * counter ($FD-$FF) by dp (direct page 0) or !abs. */
+static inline bool apu_idleReadAt(const uint8_t* ram, uint16_t pc, bool p) {
+  const unsigned form = kApuIdleRead[ram[pc]];
+  if (form - 1u > 1u || pc >= 0xffbd) return false;   /* (3: the wait skip's CMP dp,#imm) */
+  if (ram[pc + 1] < 0xfd) return false;
+  return form == 1 ? !p : !ram[pc + 2];
+}
+#endif
+
 /* SPC700 dynamic translation (SNESRECOMP_SPC_DBT, the N64 host's
  * n64/src/spc_dbt.c): the runtime's side. The translator runs blocks of SPC
  * code compiled to MIPS from apu_runCycles_native, and they call back here
@@ -307,6 +350,7 @@ uint32_t spc_dbt_run(Apu* apu, uint32_t limit);
 /* The offset (cycles into its block) of the instruction the last run
  * stopped before: 0 when it left at a block boundary. */
 extern uint32_t g_spc_dbt_exit_o;
+extern bool g_spc_dbt_bailed;
 /* Bits by pc: a wait loop the run loop's wait skip handles starts there. */
 extern uint8_t g_spc_dbt_wait[8192];
 extern bool g_spc_dbt_enabled;   /* run-time switch (spc_dbt_test.c) */
@@ -315,6 +359,7 @@ extern uint8_t g_spc_dbt_rpages[32];
 void spc_dbt_flush(void);
 void spc_dbt_code_written(uint16_t adr);
 void spc_dbt_code_page_written(uint16_t adr);
+void spc_dbt_page_marked(uint32_t page);   /* a new sync mark on a page some block reads */
 void spc_dbt_reset_volatile(void);
 /* Bit (adr >> 5) & 7 of byte adr >> 8: a 32-byte line holds translated
  * code. g_spc_dbt_map[page][offset]: NULL not tried yet, (void *)1 not

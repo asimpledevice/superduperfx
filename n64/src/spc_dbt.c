@@ -60,7 +60,12 @@ enum { kCodeWords = 65536, kBlocks = 1536, kMaxInsns = 32, kMapPages = 48 };
 /* On a 16 KB boundary (the instruction cache's size), so the cache lines the
  * translations use are the same in every build: see s_jit_code. */
 static uint32_t s_code[kCodeWords] __attribute__((aligned(16384)));
-static uint32_t s_ncode, s_epilogue, s_exit, s_edge, s_fe, s_enter, s_link, s_dyn, s_wstore, s_edge_fe;
+static uint32_t s_ncode, s_epilogue, s_exit, s_exit_time, s_edge, s_fe, s_enter, s_link, s_dyn, s_wstore, s_edge_fe;
+static uint32_t s_exit_was_time;   /* the run ended at a segment's time test or a batch change */
+/* The last run ended before an instruction its block leaves to the
+ * interpreter (an address it does not handle): the one after it may start a
+ * block (the run loop). */
+bool g_spc_dbt_bailed;
 static void *s_target;   /* the block s_enter starts */
 /* Bumped whenever a block's entry conditions may have changed (page marks,
  * the direct page, translated code): a block validated in the current
@@ -86,6 +91,11 @@ typedef struct {
 } Block;
 static Block s_blocks[kBlocks];
 static uint32_t s_nblocks;
+/* For each block, its read pages as bits (page & 31): which blocks a new
+ * sync mark on a page concerns (spc_dbt_page_marked), without walking the
+ * blocks themselves. */
+static uint32_t s_rsig[kBlocks];
+enum { kStaleEpoch = 0xffffffffu };   /* (g_spc_dbt_epoch never gets there) */
 static void *s_pages[kMapPages][256];   /* map pages, handed out in order */
 static uint32_t s_npages;
 static const uint8_t *s_cyc;
@@ -145,8 +155,33 @@ uint32_t g_spc_dbt_code_flushes;
  * they held translated code. Kept across flushes; cleared with the SPC
  * (spc_dbt_reset_volatile). */
 static uint8_t s_volatile[256];
-void spc_dbt_reset_volatile(void) { memset(s_volatile, 0, sizeof s_volatile); }
 static inline bool volatile_at(uint16_t adr) { return (s_volatile[adr >> 8] >> ((adr >> 5) & 7)) & 1; }
+/* SPC_DBT_LIVE_BYTES=1 (in place of the volatile lines): the bytes of
+ * translated code the program has stored into, a bit each. An instruction
+ * whose opcode is such a byte is not translated. An immediate operand is
+ * read from ARAM when the instruction runs anyway (addr_of: M_IMM), so an
+ * instruction with a live immediate is translated as ever, a store to the
+ * byte drops nothing, and a block that stores to it at a fixed address is
+ * valid (spc_dbt_valid). Any other live operand byte leaves the
+ * instruction to the interpreter. Every block that holds a live byte was
+ * made after the byte was marked (marking drops the translations), so it
+ * holds it as such an operand. 0: the lines (the reference for this). */
+#ifndef SPC_DBT_LIVE_BYTES
+#define SPC_DBT_LIVE_BYTES 1
+#endif
+#if SPC_DBT_LIVE_BYTES
+static uint8_t s_live[8192];
+static inline bool live_at(uint16_t adr) { return (s_live[adr >> 3] >> (adr & 7)) & 1; }
+#else
+static inline bool live_at(uint16_t adr) { (void)adr; return false; }
+#endif
+uint32_t g_spc_dbt_live_stores;   /* stores to live bytes: nothing dropped (statistics) */
+void spc_dbt_reset_volatile(void) {
+  memset(s_volatile, 0, sizeof s_volatile);
+#if SPC_DBT_LIVE_BYTES
+  memset(s_live, 0, sizeof s_live);
+#endif
+}
 uint16_t g_spc_dbt_code_adr[8];   /* the last stores to translated code's lines (diagnostic) */
 void spc_dbt_code_written(uint16_t adr) {
 #ifdef SPC_DBT_DUMP
@@ -156,9 +191,13 @@ void spc_dbt_code_written(uint16_t adr) {
 #else
   (void)adr;
 #endif
+#if SPC_DBT_LIVE_BYTES
+  if (live_at(adr)) { g_spc_dbt_live_stores++; return; }
+  s_live[adr >> 3] |= (uint8_t)(1u << (adr & 7));
+#endif
   g_spc_dbt_code_flushes++;
   g_spc_dbt_code_adr[g_spc_dbt_code_flushes & 7] = adr;
-#if SPC_DBT_VOLATILE_LINES
+#if SPC_DBT_VOLATILE_LINES && !SPC_DBT_LIVE_BYTES
   /* The program stores into its own code here: leave this 32-byte line to
    * the interpreter from now on (translate), so the next store there finds
    * no translated code and costs nothing. */
@@ -166,6 +205,32 @@ void spc_dbt_code_written(uint16_t adr) {
 #endif
   s_flush_why = 3;
   spc_dbt_flush();
+}
+/* A page got a sync mark it did not have: the blocks that read it must be
+ * checked again before they run (spc_dbt_valid: the mark may be stale, or
+ * the block is refused). The other blocks' checks stand: a block's validity
+ * depends on the marks of its own read pages only, so no new epoch.
+ * (SPC_DBT_MARK_EPOCH=1: the old way, a new epoch for every block.) */
+#ifndef SPC_DBT_MARK_EPOCH
+#define SPC_DBT_MARK_EPOCH 0
+#endif
+uint32_t g_spc_dbt_marked[2];   /* marks, and blocks made stale by them (statistics) */
+void spc_dbt_page_marked(uint32_t page) {
+  g_spc_dbt_marked[0]++;
+#if SPC_DBT_MARK_EPOCH
+  g_spc_dbt_epoch += 2;
+#else
+  const uint32_t bit = 1u << (page & 31);
+  for (uint32_t i = 0; i < s_nblocks; i++) {
+    if (!(s_rsig[i] & bit)) continue;
+    Block *const b = &s_blocks[i];
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 15   /* (a deliberate error, never in a real build: only every other block) */
+    if (i & 1) continue;
+#endif
+    for (int k = 0; k < b->npages; k++)
+      if (b->page[k] == (uint8_t)page && (b->pflag[k] & 1)) { b->epoch = kStaleEpoch; g_spc_dbt_marked[1]++; break; }
+  }
+#endif
 }
 /* The S-DSP may write a page that holds translated code (echo). */
 void spc_dbt_code_page_written(uint16_t adr) {
@@ -193,7 +258,14 @@ enum { RSPC = S0, RA_ = S1, RX = S2, RY = S3, RSP_ = S4, RC = S5, RZ = S6, RN = 
 /* The frame (one per entry from C): 32 bytes of argument home, saved
  * registers, then locals. */
 enum { FRAME = 176, F_END = 112, F_LIMIT = 116, F_T8 = 120, F_T9 = 124, F_FE = 128,
-       F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156 };
+       F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156,
+       F_K3 = 164, F_K4 = 168 /* t3 and t4 across the edge routine: an instruction may hold an operand there */ };
+
+/* SNESRECOMP_SPC_PORT_INLINE=1: a read of a CPU port ($F4-$F7) at a fixed
+ * address is a load, not a call into the runtime (rd). 0 is the reference. */
+#ifndef SNESRECOMP_SPC_PORT_INLINE
+#define SNESRECOMP_SPC_PORT_INLINE 0
+#endif
 
 static bool s_full;
 static void put(uint32_t w) {
@@ -252,7 +324,11 @@ static int32_t s_label[kMaxLabels];
 static int s_nlabels;
 static struct { uint32_t at; int label; } s_fix[kMaxFix];
 static int s_nfix;
-static int new_label(void) { s_label[s_nlabels] = -1; return s_nlabels++; }
+static int new_label(void) {
+  if (s_nlabels == kMaxLabels) { s_full = true; return kMaxLabels - 1; }   /* (the block is dropped) */
+  s_label[s_nlabels] = -1;
+  return s_nlabels++;
+}
 static void bind(int l) { s_label[l] = (int32_t)s_ncode; }
 static void br(int op, int rs, int rt, int l) {   /* BEQ 4, BNE 5 */
   if (s_nfix < kMaxFix) { s_fix[s_nfix].at = s_ncode; s_fix[s_nfix].label = l; s_nfix++; }
@@ -313,6 +389,12 @@ static void emit_shared(void) {
   JR(RA);
   ADDIU(SP, SP, FRAME);
 
+  /* exit, for want of time (a segment's time test) or at a batch change
+   * (edge): says so, so that the run loop does not take the instruction
+   * for one the block left to the interpreter (spc_dbt_run) */
+  s_exit_time = s_ncode;
+  li(T1, (uint32_t)(uintptr_t)&s_exit_was_time);
+  SW(T1, 0, T1);                     /* (nonzero) */
   /* exit */
   s_exit = s_ncode;
   SRL(T2, T0, 16);
@@ -351,6 +433,8 @@ static void emit_shared(void) {
   s_edge = s_ncode;
   SW(RA, F_RET, SP);
   SW(T0, F_TMP2, SP);
+  SW(T3, F_K3, SP);                  /* (an operand already read: mov $f3,dp; t3 is used below) */
+  SW(T4, F_K4, SP);
   SW(ZERO, F_FLAG, SP);
   const uint32_t edge_loop = s_ncode;
   LW(T0, F_TMP2, SP);
@@ -387,12 +471,14 @@ static void emit_shared(void) {
   NOP();
   s_code[edge_test] |= (uint32_t)(s_ncode - (edge_test + 1)) & 0xffff;
   LW(T1, F_FLAG, SP);
+  LW(T3, F_K3, SP);
+  LW(T4, F_K4, SP);
   i_(5, T1, ZERO, 3);                /* bne: a batch changed: end the run here */
   LW(RA, F_RET, SP);
   JR(RA);
   NOP();
   LW(T0, F_TMP2, SP);
-  j_(s_exit);
+  j_(s_exit_time);                   /* (not the instruction's doing either) */
   NOP();
 
   /* fe */
@@ -621,6 +707,17 @@ static void add_range(Block *b, uint16_t lo, uint16_t hi, uint8_t flag) {
 
 static inline bool is_io(uint16_t adr) { return (adr & 0xfff0) == 0x00f0; }
 static inline bool is_rom(uint16_t adr) { return adr >= 0xffc0; }
+/* r = nonzero if t0 (0-$FFFF) is in the IPL ROM's range. (Not sltiu with
+ * 0xffc0: the CPU sign-extends the immediate, and the test never fires.) */
+static void rom_test(int r) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 14   /* (a deliberate error, never in a real build: the old test) */
+  SLTIU(r, T0, 0xffc0);
+  XORI(r, r, 1);
+#else
+  ADDIU(r, T0, 0x40);
+  SRL(r, r, 16);
+#endif
+}
 
 /* Call a runtime helper with apu in a0, the instruction's start cycle in
  * a3 (io_write) or a2 (io_read). Callers have set a1/a2. */
@@ -749,13 +846,6 @@ static bool addr_of(Ctx *c, int mode, Addr *a, int *len, uint8_t flag) {
       return true;
     }
     case M_IDX: case M_IDY: {
-      /* SPC_DBT_IDX=1 enables these. Off by default: exact in SMW, Joe &
-       * Mac 2 and the random test (live S-DSP included), but Pitfall's
-       * state diverges from frame ~290 with them on, for a reason not yet
-       * found (docs/n64/SPC_TRANSLATOR.md). */
-#if !defined(SPC_DBT_IDX) || !SPC_DBT_IDX
-      return false;
-#endif
       /* [dp+X] / [dp]+Y: a pointer in the direct page, then anywhere: the
        * target is checked at run time (rd/wr), not by the block's pages.
        * Edges first: rd's slow read calls C, which clobbers t0. */
@@ -813,8 +903,8 @@ static bool addr_of(Ctx *c, int mode, Addr *a, int *len, uint8_t flag) {
         NOP();
       }
       if (wraps || hi >= 0xffc0) {   /* can reach the IPL ROM's range */
-        SLTIU(T1, T0, 0xffc0);
-        BEQ(T1, ZERO, c->bail);
+        rom_test(T1);
+        BNE(T1, ZERO, c->bail);
         c->bail_used = true;
         NOP();
       }
@@ -922,8 +1012,8 @@ static void rd_any(Ctx *c, int dst) {
   SLTIU(T1, T1, 0x10);
   BNE(T1, ZERO, c->bail);
   NOP();
-  SLTIU(T1, T0, 0xffc0);
-  BEQ(T1, ZERO, c->bail);
+  rom_test(T1);
+  BNE(T1, ZERO, c->bail);
   NOP();
   c->bail_used = true;
   SRL(T1, T0, 11);
@@ -934,11 +1024,7 @@ static void rd_any(Ctx *c, int dst) {
   r_(T2, T1, T1, 0, 6);              /* srlv t1, t1, t2 */
   ANDI(T1, T1, 1);
   const int cold = new_label(), back = new_label();
-#ifdef SPC_DBT_IDX_SYNC_BAIL
-  BNE(T1, ZERO, c->bail);   /* (bisection) */
-#else
   BNE(T1, ZERO, cold);
-#endif
   NOP();
   ADDU(T1, RRAM, T0);
   LBU(dst, -0x8000, T1);
@@ -966,6 +1052,21 @@ static void rd(Ctx *c, const Addr *a, int dst) {
   } else if (a->dyn) {
     ADDU(T1, RRAM, T0);
     LBU(dst, -0x8000, T1);
+#if SNESRECOMP_SPC_PORT_INLINE && !defined(N64_APU_PORTSTAT)
+  } else if (a->adr >= 0xf4 && a->adr <= 0xf7) {
+    /* A CPU port: the byte the 65816 last wrote (apu_cpuRead). It changes
+     * only at a queued port write, which is where a run ends: no sample
+     * edge and no call. (Still an I/O access to the loop rules: c->io.) */
+    enum { kPortOff = (int)offsetof(Apu, inPorts) - (int)offsetof(Apu, ram) - 0x8000 - 0x7fff };
+    _Static_assert(kPortOff >= -0x8000 && kPortOff + 3 <= 0x7fff, "inPorts within reach of the ARAM base register");
+    ADDIU(T1, RRAM, 0x7fff);
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 13   /* (a deliberate error, never in a real build: the neighbouring port) */
+    LBU(dst, kPortOff + (int)((a->adr - 0xf4) ^ 1), T1);
+#else
+    LBU(dst, kPortOff + (int)(a->adr - 0xf4), T1);
+#endif
+    c->io = true;
+#endif
   } else if (is_io(a->adr)) {
     edge_sync(c);
     li(A1, a->adr);
@@ -1170,15 +1271,10 @@ static bool emit_generic(Ctx *c, uint8_t op, int *len) {
   const bool store = o == O_MOVS || o == O_MOVSX || o == O_MOVSY;
   const uint8_t flag = (uint8_t)(rmw || store ? 3 : 1);
   if ((rmw || store) && mode == M_IMM) return false;
-#ifdef SPC_DBT_IDX_NOSTORE
-  if ((rmw || store) && (mode == M_IDX || mode == M_IDY)) return false;   /* (bisection) */
-#endif
-  /* RMW of an I/O register: left to the interpreter. */
-  if (rmw && !(mode == M_IND || mode == M_DPX || mode == M_DPY || mode == M_ABX || mode == M_ABY)) {
-    const uint16_t pg = (uint16_t)(c->p << 8);
+  /* (RMW of the IPL ROM's range: left to the interpreter.) */
+  if (rmw && mode == M_ABS) {
     const uint8_t b1 = c->ram[(uint16_t)(c->pc + 1)], b2 = c->ram[(uint16_t)(c->pc + 2)];
-    const uint16_t adr = mode == M_DP ? (uint16_t)(pg | b1) : (uint16_t)(b1 | b2 << 8);
-    if (is_io(adr) || is_rom(adr)) return false;
+    if (is_rom((uint16_t)(b1 | b2 << 8))) return false;
   }
   if (rmw || store) {
     /* A plain store needs the front end caught up first; an I/O store does
@@ -1241,8 +1337,8 @@ static bool emit_generic(Ctx *c, uint8_t op, int *len) {
         case O_INC: ADDIU(T3, T3, 1); ANDI(T3, T3, 0xff); break;
         case O_DEC: ADDIU(T3, T3, -1); ANDI(T3, T3, 0xff); break;
       }
+      set_zn(T3);                   /* (before the store: an I/O store calls C, and t3 does not survive) */
       wr(c, &a, T3);
-      set_zn(T3);
       return true;
     }
   }
@@ -1276,7 +1372,6 @@ static bool emit_dp2(Ctx *c, uint8_t op, int *len) {
   Addr s = { false, imm ? (uint16_t)(c->pc + 1) : (uint16_t)(pg | b1), false, false };
   Addr d = { false, (uint16_t)(pg | b2), false, false };
   const bool store = k != 3;
-  if (store && is_io(d.adr) && (d.adr == 0xf1 || d.adr == 0xf2 || d.adr == 0xf3 || d.adr >= 0xfd)) return false;
   if (store) fe_check(c);
   if (!imm) add_range(c->b, s.adr, s.adr, 1);
   add_range(c->b, d.adr, d.adr, store ? 3 : 1);
@@ -1523,11 +1618,10 @@ static int emit_insn(Ctx *c, uint8_t op, int *len) {
     case 0x2e: case 0xde: {                                  /* cbne dp / dp+x */
       Addr a;
       int l;
-      if (op == 0x2e) {
-        const uint16_t adr = (uint16_t)(c->p << 8 | b1);
-        if (is_io(adr)) return 0;
-      }
-      if (!addr_of(c, op == 0x2e ? M_DP : M_DPX, &a, &l, 1)) return 0;
+      if (op == 0x2e && is_io((uint16_t)(c->p << 8 | b1))) {
+        /* An I/O register (a driver's port debounce): read as a load reads it. */
+        a = (Addr){ false, (uint16_t)(c->p << 8 | b1), false, false };
+      } else if (!addr_of(c, op == 0x2e ? M_DP : M_DPX, &a, &l, 1)) return 0;
       rd(c, &a, T3);
       XOR(T1, RA_, T3);
       branch_end(c, 3, (int8_t)c->ram[(uint16_t)(c->pc + 2)], cyc, true);
@@ -1549,9 +1643,14 @@ static int emit_insn(Ctx *c, uint8_t op, int *len) {
     case 0x03: case 0x23: case 0x43: case 0x63: case 0x83: case 0xa3: case 0xc3: case 0xe3:
     case 0x13: case 0x33: case 0x53: case 0x73: case 0x93: case 0xb3: case 0xd3: case 0xf3: {   /* bbs/bbc */
       const uint16_t adr = (uint16_t)(c->p << 8 | b1);
-      if (is_io(adr)) return 0;
-      add_range(c->b, adr, adr, 1);
-      LBU(T3, (int)adr - 0x8000, RRAM);
+      if (is_io(adr)) {
+        /* A bit of an I/O register (a polling loop's test of a port): read as a load reads it. */
+        const Addr a = { false, adr, false, false };
+        rd(c, &a, T3);
+      } else {
+        add_range(c->b, adr, adr, 1);
+        LBU(T3, (int)adr - 0x8000, RRAM);
+      }
       ANDI(T1, T3, 1 << (op >> 5));
       branch_end(c, 3, (int8_t)c->ram[(uint16_t)(c->pc + 2)], cyc, !(op & 0x10));
       return 2;
@@ -1697,6 +1796,20 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
         APU_DSP_PAGE_BIT(apu->spc->dspWatchSync, (uint16_t)(c.pc + 2))) break;
     /* Nor code on a line the program stores into (s_volatile). */
     if (volatile_at(c.pc) || volatile_at((uint16_t)(c.pc + 2))) break;
+    /* Nor an instruction whose opcode the program has stored into. */
+    if (live_at(c.pc)) break;
+#if SNESRECOMP_SPC_IDLE_SKIP
+    /* A read of a timer counter (idle passes, apu_native.inc): where a
+     * pass is known to start, a block ends before it, and links to the
+     * block that starts with it go through C, as for a wait loop, so the
+     * run loop sees every arrival. Elsewhere only a block that starts at
+     * the read anyway is marked so (apu_idleReadKind). */
+    if (apu_idleReadAt(c.ram, c.pc, p)) {
+      const int kind = apu_idleReadKind(c.pc);
+      if (kind == 2 || (kind == 1 && !n)) g_spc_dbt_wait[c.pc >> 3] |= (uint8_t)(1u << (c.pc & 7));
+      if (kind == 2 && n) break;
+    }
+#endif
     c.bail = new_label();
     c.exit_after = false;
     c.fe_checked = false;
@@ -1716,18 +1829,32 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     s_tr_label[tri] = new_label();
     bind(s_tr_label[tri]);
     s_ntr++;
+    int tbail = -1;
     if (open_seg) {               /* the segment's longest path must fit */
       s_seg_at[s_nseg - 1] = (int32_t)s_ncode;
+      tbail = new_label();
       SLTI(T1, RBUD, 0);
-      BNE(T1, ZERO, c.bail);
+      BNE(T1, ZERO, tbail);
       NOP();
       g_spc_dbt_cat[6] += 3;
-      c.bail_used = true;
     }
     int len = 0;
     c.branch_len = 0;
     int r = emit_insn(&c, op, &len);
     if (c.branch_len) len = c.branch_len;   /* (the branch cases leave len at 1) */
+#if SPC_DBT_LIVE_BYTES
+    /* A live operand byte: only an immediate, which the code made reads
+     * from ARAM as it runs (M_IMM; op dp,#imm; MOV dp,#imm). */
+    if (r) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 20   /* (a deliberate error, never in a real build: any live operand is taken) */
+      const bool imm = true;
+#else
+      const bool imm = s_mode[op] == M_IMM || op == 0x8f || ((op & 0x1f) == 0x18 && op < 0xc0);
+#endif
+      for (int k = 1; k < len; k++)
+        if (live_at((uint16_t)(c.pc + k)) && !(imm && k == 1)) r = 0;
+    }
+#endif
     /* The instruction's code bytes are read from ARAM. */
     if (r) add_range(b, c.pc, (uint16_t)(c.pc + len - 1), 1);
     if (!r && n) {                /* no block can start here: the run loop starts one after it */
@@ -1754,6 +1881,13 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     if (c.bail_used) {
       s_stub[s_nstub].kind = 0;   /* leaving before this instruction */
       s_stub[s_nstub].label = c.bail;
+      s_stub[s_nstub].pc = c.pc;
+      s_stub[s_nstub].o = c.o;
+      s_nstub++;
+    }
+    if (tbail >= 0) {
+      s_stub[s_nstub].kind = 8;   /* leaving before it for want of time */
+      s_stub[s_nstub].label = tbail;
       s_stub[s_nstub].pc = c.pc;
       s_stub[s_nstub].o = c.o;
       s_nstub++;
@@ -1795,9 +1929,9 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     const uint32_t w_stub = s_ncode;
     bind(st->label);
     /* (pc << 16 | o: its low half goes in the jump's delay slot) */
-    if (st->kind == 0) {          /* leave before the instruction */
+    if (st->kind == 0 || st->kind == 8) {   /* leave before the instruction */
       LUI(T0, st->pc);
-      j_(s_exit);
+      j_(st->kind == 8 ? s_exit_time : s_exit);
       ORI(T0, T0, st->o);
     } else if (st->kind == 1 || st->kind == 4 || (st->kind == 2 && st->where)) {
       /* the sample edges before a point (kind 2: and then the front end) */
@@ -1882,9 +2016,16 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
     }
   }
 #endif
-  /* Its read pages: a new sync mark on one starts an epoch (apu_dspMark). */
+  /* Its read pages: a new sync mark on one makes it stale (apu_dspMark,
+   * spc_dbt_page_marked). */
+  uint32_t rsig = 0;
   for (int i = 0; i < b->npages; i++)
-    if (b->pflag[i] & 1) g_spc_dbt_rpages[b->page[i] >> 3] |= (uint8_t)(1u << (b->page[i] & 7));
+    if (b->pflag[i] & 1) {
+      g_spc_dbt_rpages[b->page[i] >> 3] |= (uint8_t)(1u << (b->page[i] & 7));
+      rsig |= 1u << (b->page[i] & 31);
+    }
+  s_rsig[s_nblocks] = rsig;
+  b->epoch = kStaleEpoch;   /* not checked yet */
   /* Mark its code lines, so stores to them flush. */
   uint8_t new_lines = 0;
   for (int i = 0; i < s_ntr; i++)
@@ -1911,6 +2052,12 @@ static bool code_in(uint16_t lo, uint16_t hi) {
   return false;
 }
 
+/* (A store to live bytes only changes no translated code: SPC_DBT_LIVE_BYTES.) */
+static bool all_live(uint16_t lo, uint16_t hi) {
+  if (!SPC_DBT_LIVE_BYTES || (uint16_t)(hi - lo) > 3) return false;
+  for (uint32_t a = lo; a <= hi; a++) if (!live_at((uint16_t)a)) return false;
+  return true;
+}
 /* Whether block b may run with the current page marks and direct page;
  * records the epoch it was checked in. Also called by the shared chain
  * code for a stale successor. */
@@ -1930,7 +2077,7 @@ static int spc_dbt_valid(void *block, Spc *spc) {
     }
   }
   for (int i = 0; i < b->nw; i++)
-    if (code_in(b->wlo[i], b->whi[i])) {
+    if (code_in(b->wlo[i], b->whi[i]) && !all_live(b->wlo[i], b->whi[i])) {
       g_spc_dbt_stats[4]++; g_spc_dbt_refused[3]++;
       if (SPC_DBT_INDEXED_STORE_CHECK && (b->windexed & (1u << i))) {
         /* Code has come to lie in an indexed store's range: forget the
@@ -2004,6 +2151,10 @@ static void *spc_dbt_link(Spc *spc, uint32_t *stub, uint32_t pc, uint32_t budget
 
 uint32_t spc_dbt_run(Apu *apu, uint32_t limit) {
   Spc *const spc = apu->spc;
+  g_spc_dbt_bailed = false;
+#if SNESRECOMP_SPC_IDLE_SKIP
+  if (spc->idleRec) return 0;   /* a pass is being recorded: the interpreter runs it (apu_native.inc) */
+#endif
   const uint16_t pc = spc->pc;
   void **pg = map_page((uint8_t)(pc >> 8));
   if (!pg) return 0;
@@ -2025,7 +2176,9 @@ uint32_t spc_dbt_run(Apu *apu, uint32_t limit) {
   extern uint32_t g_spc_dbt_edges;
   const uint32_t e0 = g_spc_dbt_edges;
 #endif
+  s_exit_was_time = 0;
   const uint32_t used = ((EnterFn)(void *)&s_code[s_enter])(spc, c0, edge0, limit);
+  g_spc_dbt_bailed = !s_exit_was_time && (g_spc_dbt_exit_o != 0 || !used);
   if (g_spc_dbt_trace_runs) {
     extern void n64_platform_log(const char *fmt, ...);
     extern uint16_t g_spc_dbt_watch[3];

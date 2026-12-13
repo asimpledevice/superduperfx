@@ -164,11 +164,19 @@ built:
   built, `JITBACK`, off until the game state hashes pass (torture `--io`
   seeds 3 and 7 pass). Indirect calls and jumps (`JSR (a,X)`, `JMP (a)`,
   `JMP (a,X)`, `JML [a]`): queued next, as their own option.
-- **1b. The block-level time test.** Time checked once a block when
-  enough is left, instead of three words on every instruction. Not
-  started. It is where the code-size gain of this step is.
-  **Parked by the owner, 2026-12-01.** Design notes for when it is
-  taken up: (1) it needs refresh not to be an event first, because a
+- **1b. The block-level time test.** Built in three parts: the refresh
+  pause is not an event for translated code (`JITLINE`); each instruction
+  carries a bound, the dearest cost of the run of untested instructions
+  from it to the next one that tests the time, and a block is entered
+  only with more time than that left (`JITBT`); instructions that cannot
+  reach C drop their own test (`JITBT=2`). **On by default by owner
+  decision of 2026-12-03**, as the proper structure and not on its
+  timings: in plain builds on the committed layout Joe & Mac 2 gains
+  0.3 to 0.5 ms a frame, Super Mario World loses 0.2, Pitfall 0.2 in
+  play and 0.7 later, and Pitfall's loading 5 to 14. Each instruction
+  still pays its cost subtraction and its count; batching those is next.
+  The notes below are the design as it was written before the build.
+  (Parked by the owner on 2026-12-01, taken up on 2026-12-02.) Design notes: (1) it needs refresh not to be an event first, because a
   block's bound is of the order of a scanline and a refresh falls every
   line; refresh is a function of the clock and can be applied wherever
   the clock is observed. (2) With that, the events needing an exact
@@ -531,12 +539,269 @@ time-keeping; 8a shrinks the code as well as the stop count.
 
 **Expectation.** Roughly 2 to 3 ms of the 10, mostly from 8a, with 8b on
 top. Held loosely: the front-end lag was estimated at more than it gave.
+(Measured since: 8a costs time. See "Step 8: what was built and measured"
+below.)
 
 **Rules.** The per-edge path stays as the reference behind a build option.
 Check with the SPC state hashes (`dbpair.sh`) on all three games, and
 listen in ares, before any default changes. Porting the SPC onto the
 65816's block cache and linker is a later question, and only if 8a to 8c
 leave duplicated mechanism worth sharing.
+
+### Step 8: what was built and measured (2026-12-03 and 04)
+
+**8a, lazy sample edges: built, exact, slower. Removed.**
+Two forms were built behind a build option (`SPCLAZY`). The code was taken
+out again on the owner's decision of 2026-12-04; it is in the history of
+the `spc-lazy-edges` branch (commit e6e5b36).
+
+1. Edges run in one C call when a store or an I/O access asks, at the
+   run's end, or at a block end past an edge that starts or ends a batch.
+2. As 1, and a store asks only at the edge after which the front end has
+   a sample to process (`DspFrontEnd.next`) or at a batch edge; a store to
+   a watched page runs the edges in its slow path; while a voice is
+   untracked a store asks at every edge.
+
+Both match the SPC interpreter (`SPCDBT=0`) on Pitfall, Joe & Mac 2 and
+Super Mario World (state lines and audio marks, no differences). In Joe &
+Mac 2 form 2 stops about 300 times a frame (217 for stores, 85 for I/O)
+against 533.
+
+ares, ms a frame (run + PPU + present), same flags otherwise:
+
+| Game | Per-edge | Form 1 | Form 2 | Per-edge, layout retrained for form 2 | Form 2, same layout |
+|---|---|---|---|---|---|
+| Super Mario World, play | 46.30 | 47.70 | 47.72 | 45.99 | 46.41 |
+| Joe & Mac 2, play | 31.48 | 32.75 | 33.21 | 31.53 | 31.95 |
+| Joe & Mac 2, late | 36.51 | 38.17 | 38.28 | 36.45 | 36.76 |
+| Pitfall, play | 32.25 | 34.96 | 34.52 | 33.05 | 33.76 |
+| Pitfall, later | 42.79 | 44.95 | 45.05 | 42.99 | 43.85 |
+
+On the committed layout most of the loss is two pairs of functions on the
+same cache lines (`spc_dbt_settle` with `dsp_fe_run`, `spc_dbt_marks` with
+`apu_feBlock`: about 1,050 misses a frame each way in Joe & Mac 2; 11,700
+-> 15,300 misses a frame in emulation). With the layout retrained on the
+lazy build that goes away, and lazy edges are still 0.3 to 0.9 ms slower.
+
+Why: a per-edge stop is a short stub and a small C function that stay in
+the cache; what costs is the front end, which runs as often either way.
+The marks the lazy form keeps (after every helper call) cost more than the
+stops it removes. The expectation above (2 to 3 ms, mostly from 8a) was
+wrong; the evidence already listed there (`SNESRECOMP_FE_EDGE_FLAG` saved
+nothing) pointed this way. The retrained layout was not installed.
+
+**Defaults from 2026-12-04 (owner decision).** `SPCDBT`, `JIT816`,
+`RSPDSP_STREAM` and `SCENE` are on in `n64/Makefile`: the configuration
+every measurement in this document was made in is now the build with no
+flags. `0` stays the reference for each (`SPCDBT=0` is the SPC
+interpreter, the reference for everything in this step). The per-game
+options (`CODECACHE`, `ROMPAGING`) are still given per game. The rule
+going forward: a proper design becomes the default; one that measures
+slower is fixed or removed, not left as an option.
+
+**A fault found on the way (fixed in both modes).** The shared edge
+routine used `t3`; `mov dp,dp` with an I/O destination (`mov $F3,dp`)
+holds its operand there across the edge test. With an edge due at that
+instruction the wrong byte went to the register. The per-edge build seldom
+has an edge due there, so its hashes had not shown it; the lazy build did,
+in Pitfall (key-on written as 00). The routine now keeps `t3` and `t4`.
+
+**What the checks do and do not show.** Planted errors: an I/O access or
+run end seeing the edges a sample late fails on Joe & Mac 2 and Pitfall;
+the front end asked for a sample late fails on Pitfall and is not seen on
+Joe & Mac 2; a run not ending at a batch's first edge is not seen in any
+of the three (that rule is kept from the reference, not shown needed).
+
+**8b/8c, CPU port reads inline (`SPCPORT`, default 1).** In the per-edge
+build `apu_cpuRead` and translated code evict each other about 330 times a
+frame each way in Joe & Mac 2: the driver polls the ports. A read of
+$F4-$F7 at a fixed address is now a two-instruction load from
+`Apu.inPorts` (the byte changes only at a queued port write, where a run
+already ends), with no edge test and no call.
+Checked against the SPC interpreter: Pitfall 70 state lines / 33 audio
+marks, Joe & Mac 2 44 / 21, Super Mario World 46 / 22, no differences; a
+planted error (the neighbouring port) fails on Joe & Mac 2 and Pitfall.
+ares, ms a frame, off -> on: Super Mario World 46.30 -> 46.11; Joe & Mac 2
+31.48 -> 31.28, late 36.51 -> 36.34; Pitfall 32.25 -> 32.01, later 42.79
+-> 42.54; about 250 fewer instruction-cache misses a frame in Joe & Mac 2.
+Default on from 2026-12-04 (a load where a call was; `SPCPORT=0` is the
+reference). Not run on hardware.
+
+**Still open in 8b.** The remaining evictions in translated SPC code are
+between blocks and the helpers they call. The fix that fits is for the
+block buffer to leave out the cache lines of those helpers (their
+addresses are known at link time); not built.
+
+### Step 9: why the SPC interpreter still ran (2026-12-04)
+
+With the translator on, the interpreter still executed 155 instructions a
+frame in Super Mario World, 130 in Pitfall and 41 in Joe & Mac 2 in play
+(`-DSNESRECOMP_SPC_PC_PROFILE` now prints `[spcwhy]`: the interpreter's
+instructions by reason and opcode). Reasons, instructions a frame:
+
+| Reason | Super Mario World | Pitfall | Joe & Mac 2 |
+|---|---|---|---|
+| [dp+X] / [dp]+Y not translated | 11 | 61 | 15 |
+| Tail: after one handed-over instruction, on to the next jump | 99 | 33 | 19 |
+| Port access through abs+X (`SPC_DBT_DYN_IO` is 0) | 23 | 0 | 0 |
+| SETP / CLRP | 15 | 0 | 0 |
+| Code on a 32-byte line the program stores into | 17 | 9 | 0 |
+| op dp,dp / op dp,#imm writing an I/O register | 0 | 8 | 0 |
+| No time left for the block at the end of a slice | 5 | 8 | 4 |
+
+Built:
+
+1. **The IPL ROM range test.** `sltiu t1, t0, 0xffc0` never fires (the CPU
+   sign-extends the immediate), so translated code read ARAM where the SPC
+   reads the ROM. Pitfall keeps the ROM readable and reads through a
+   pointer up there: that was its divergence with [dp+X]/[dp]+Y on. The
+   same test sat in the default build's abs+X/abs+Y path. Fixed
+   (`rom_test`); those modes are now always translated.
+   `SNESRECOMP_PLANT=14` (the old test) fails on Pitfall.
+2. **No tails.** When a block leaves an instruction to the interpreter at
+   run time, the instruction after it may start a block. Leaving for want
+   of time or at a batch change does not count.
+3. **I/O registers as destination** of op dp,dp, op dp,#imm and
+   read-modify-write.
+4. **A new sync mark makes only the blocks that read the page stale**
+   (`spc_dbt_page_marked`; `SPC_DBT_MARK_EPOCH=1` is the old way, a new
+   epoch for every block). Pitfall gets such a mark about 0.8 times a
+   frame in play; each made every block re-check through the slow link
+   path (about 0.9 ms a frame in its profile). Now 15 blocks per mark.
+
+All four match the SPC interpreter on the three games (state lines and
+audio marks, no differences; the last build: Pitfall 67 / 32, Joe & Mac 2
+74 / 35, Super Mario World 53 / 25). The random differential test
+(`SPCDBT_TEST=1`, without the audio split) passed its first 96 programs in
+the eight minutes it was given.
+
+What the checks do not show: neither skipping every other block in 4
+(`SNESRECOMP_PLANT=15`) nor making no block stale at all changes Pitfall's
+or Joe & Mac 2's hashes. In these games a block is never refused for a
+sync mark in play (the mark is stale and the exact test clears it), so 4
+rests on the argument (a block's validity depends on its own read pages'
+marks only), not on the hashes. No planted error was tried for 3.
+
+ares, ms a frame (run + PPU + present), same frames on each side:
+
+| Game, frames | Before | 1 and 2 | 1 to 4 |
+|---|---|---|---|
+| Pitfall, 1000-1600 | 32.78 | 32.08 | 31.53 |
+| Pitfall, 2400-3660 | 42.60 | 41.53 | 41.15 |
+| Joe & Mac 2, 1300-2620 | 31.27 | 31.09 | 31.01 |
+| Joe & Mac 2, 3060-3840 | 35.16 | 34.80 | 34.76 |
+| Super Mario World, 900-1560 | 46.18 | 46.11 | 46.31 |
+| Super Mario World, 1560-2040 | 49.39 | 49.28 | 49.39 |
+
+Super Mario World's +0.2 ms with 4 is code placement, not behaviour: it
+has no such marks in play; the same build with `SPC_DBT_MARK_EPOCH=1`
+reads 46.26 and 49.40; with 1 to 3 only it reads 46.10 and 49.29; and a
+variant that only moves 4's table to the heap reads 46.33 and 48.98. The
+layout has not been retrained since step 1b; that is the fix for it.
+
+What this showed about cost. The instructions moved out of the
+interpreter cost about as much translated as interpreted in Super Mario
+World (its profile: interpreter functions -0.4 ms, translated code +0.4).
+Code that runs a few times a frame pays for cache misses whoever runs it.
+The SPC side's cost is the cost per instruction of translated code (about
+1 microsecond, some 90 CPU cycles, per SPC instruction) and the front end,
+not the interpreter's share.
+
+Still interpreted, and not built: port access through abs+X (Super Mario
+World, 23 a frame), SETP/CLRP (15), code on lines the program stores into
+(17 and 9), reads of the IPL ROM through a pointer (Pitfall, 13), block
+ends for want of time (about 30 with their tails). Pitfall's loading
+scene (frames 1800-2400, 85 ms a frame) runs its SPC code from the direct
+page ($003C-$0059), which the translator does not cover (below $0200):
+1,700 interpreted instructions a frame there.
+
+### Step 10: idle passes (2026-12-06; built, exact, off by default)
+
+`SNESRECOMP_SPC_IDLE_SKIP` (apu.h, default 0; the code is in
+`runner/src/snes/apu_native.inc`).
+
+**What it is for.** The wait skip handles a driver that spins on a timer
+counter (Super Mario World at $0549). Pitfall's driver does not spin: its
+main loop runs from a timer read at $072F round to it again, 887 cycles
+and 235 instructions when there is nothing to do, comparing 21 shadow
+values with S-DSP registers and polling a port. About eight such passes a
+frame, some 40% of its SPC cycles. Joe & Mac 2's driver is never idle.
+
+**The mechanism.** One pass is recorded while the interpreter runs it (the
+SPC core reports every read and write through `Spc.idleRec`): the
+registers at the read, the cells read before they were written with their
+values, the cells written first with their last values, the ports, the
+S-DSP registers the S-DSP does not change, $F2, and each timer read with
+its cycle. The pass is idle if it returns to the read with the same
+registers and changed no cell it had read. A later arrival at the read
+with those registers and values in place is the same pass as long as its
+timer reads return what a recorded pass saw (worked out in closed form
+from the timers), and is skipped: time moves on, the cells written first
+get their values, the timers the state the reads leave, the S-DSP its
+sample edges. A skip never crosses a queued CPU write or the end of the
+run. Nothing is assumed about the code.
+
+**Where translated code stops.** At a timer read with a record a block
+ends, and the block that starts there asks C before it runs, as for a
+wait loop. At other timer reads nothing changes, except that a block
+which happens to start at one is marked the same way until the read has
+led nowhere often enough (then it is left alone for a doubling number of
+frames). A read that never starts a block is never found.
+
+**What is checked.** The three games match the SPC-interpreter reference
+with the skip on: state lines / audio marks Pitfall 41 / 19, Super Mario
+World 36 / 17, Joe & Mac 2 56 / 26, no differences. Two planted errors
+are caught: every third cell unchecked (`SNESRECOMP_PLANT=16`) and any
+counter values accepted (`SNESRECOMP_PLANT=17`): Pitfall differs with
+both (2 and 42 state lines), Super Mario World with the second (40);
+Joe & Mac 2 with neither, having no pass to skip. The default build
+(skip off) matches too.
+Not checked: hardware, listening, the random differential test ROM, save
+states taken while a pass is being recorded.
+
+**What it gives.** Pitfall in play: 1.3 to 2.1 million SPC cycles skipped
+per 300 frames (4,000 to 7,000 of about 17,000 a frame), in 1,500 to
+2,400 passes. Joe & Mac 2 and Super Mario World: nothing to skip.
+
+ares, ms a frame (run + PPU + present), same frames on each side. "First"
+ended a block at every timer read; "last" is the code as committed:
+
+| Game, frames | Before | First | Last |
+|---|---|---|---|
+| Pitfall, 1000-1600 | 31.53 | 30.76 | 31.26 |
+| Pitfall, 1800-2400 | 84.86 | 85.82 | 86.23 |
+| Joe & Mac 2, 1300-2620 | 31.01 | 31.36 | 31.05 |
+| Joe & Mac 2, 3060-3900 | 35.97 | 36.31 | 36.80 |
+| Super Mario World, 900-1560 | 46.31 | 45.53 | 45.73 |
+
+**Why it is off.** The gain is one game's, at most 0.8 ms a frame, and
+not steady: five variants of where blocks end moved every row by 0.3 to
+1 ms in both directions, including rows where the variants run the same
+SPC code (Joe & Mac 2 in play, where every read is left alone, measured
+from 30.85 to 31.36). That is the size of the effect of code placement,
+so these runs cannot show that the other games do not lose, and
+Pitfall's second scene lost in four variants of five. Four costs were
+measured on the way:
+
+- Growing the run loop by 540 bytes made it share I-cache lines with
+  `snes_advance_beam`: +13% in Pitfall's loading scene. The run loop is
+  now the size it was (0xa84 bytes); the work is in the wait skip's call
+  and in the SPC core's hooks.
+- Ending a block at every timer read, with the block after it asking C
+  each time: about 0.6 ms a frame in Joe & Mac 2, 1 ms in Pitfall's
+  second scene.
+- Making translated code again when a read changes state: about 30 ms a
+  flush (300 blocks). Removed.
+- A look at an arrival that goes past the quick test costs about 12,000
+  CPU count ticks (0.26 ms): it checks up to six records of a few hundred
+  cells. Pitfall pays 0.5 to 0.8 ms a frame for it, against roughly 2 ms
+  of translated code not run.
+
+**What would make it worth turning on.** A cheaper look (one record per
+state, cells checked by 16-byte line, or stores into the cells a record
+depends on marked the way S-DSP pages are), and a measurement that
+separates the mechanism from code placement: counts of SPC cycles run
+and host ticks in the SPC, not frame times.
 
 ## 7. Order and size
 
@@ -680,6 +945,164 @@ dynamic binary translation" (IEEE, PowerPC to Alpha), D. Sharp's Tarmac
 report (an ARM dynamic recompiler), the apple-one-jit project (6502 to
 AArch64), and A. Kelley's account of statically recompiling NES games
 through LLVM, which concludes for a dynamic approach.
+
+### Step 11: the sound driver as C (2026-12-07; a trial, off by default)
+
+The game's sound driver converted to C at build time and called once for
+each count of its timer, in place of the SPC700 translator. SMW in ares:
+46.31 to 41.98 ms a frame. One game, not listened to, not on hardware.
+See [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md).
+
+A fallback was added the same day: where the C cannot go on (a jump or
+return the generator did not know, a store into the driver's code) the
+SPC700 goes on from that instruction, and the C takes over again at the
+main loop's wait once the code is as generated. Checked on the host
+with a made-up driver only; no game has been run with it.
+
+A second driver, the homebrew Terrific Audio Driver, runs as C too
+(polling main loop, passes that stop at a catch-up's end, operands the
+driver rewrites): the same S-DSP writes and port replies at the same SPC
+cycles as the SPC700 on the host, equal S-DSP output hashes in ares, and
+9.08 to 1.51 ms a frame in SPC catch-ups.
+
+### Steps 3 and 4 and block-making: what was built (2026-12-01 and 02)
+
+All on by default by owner decision, 2026-12-02; 0 selects each reference.
+
+- **Step 3, `JITDENSE`: direct forms.** In the dense context (D = 0, a
+  data bank that shows WRAM's first 8 KB, plain stores) loads, stores and
+  read operations at a WRAM address known when the block is made go to
+  the host address; so do read-modify-write instructions, the same with
+  an 8-bit index, pushes and pulls (S tested as the instruction runs, the
+  general form out of line), and the pointer of `(dp)`, `(dp),Y`,
+  `(dp,X)`, `[dp]`, `[dp],Y`. Dense blocks chain. A block with no dense
+  form is entered under both contexts and made once. Still general:
+  16-bit indexed, `(sr,S),Y`, 16-bit register accesses.
+- **Step 3, `JITREG`: registers.** A byte access to a hardware register
+  from a block goes through register-only bus functions (no page lookup,
+  no ROM or stable-memory classification, no decode in `cpu_read8` /
+  `cpu_write8`). Decided where the access arrives in C, so computed
+  addresses are covered; the in-block page test for fixed registers is
+  left to step 6.
+- **Step 4, `JITNZ`: the lazy N/Z value in a general register** (a3)
+  inside a block. The count that chose it (`[jit816-fpr]`): 1,446 of
+  about 3,000 moves between FPU and general registers in the blocks Joe &
+  Mac 2 keeps. Carry and the rest wait for a free register (the
+  instruction count's goes with 1b). Dead flag work goes with 1b too.
+- **Step 4, `JITDEAD`: dead flag writes left out** (2026-12-03, on by
+  default). Inside a run of instructions that cannot leave the block
+  (1b: no bus access, no time test), a write of N/Z, C or V is not
+  emitted when a later instruction of the run writes the flag again
+  before anything reads it. No way out and no C function can fall
+  between the two, and an entry in the middle of the run only skips the
+  write, so it is exact by construction. Any instruction not in the
+  table of flag uses reads everything; any instruction that can leave
+  makes everything live. Limit: only register and immediate forms are
+  in such runs for this purpose, because whether a memory form can leave
+  is known only while it is translated (a second pass over the block
+  would lift that; not built). Joe & Mac 2's blocks: 627 N/Z writes,
+  112 C and 1 V left out, of 1,681 such instructions that write a flag.
+  Checked: torture `--io` seeds 3 and 7; the planted error (`PLANT=9`,
+  every such write taken as dead) fails on every frame; the three
+  games' hashes without differences.
+- **Step 4, carry in a general register: waits for a register.** Every
+  general register a block may use is taken. The instruction count's
+  (s1) is the candidate, but the count cannot be estimated or dropped
+  yet: the big loop's wait detector indexes its history by the step
+  count (`steps & 63`, `steps - old->step`), so a different count
+  changes which waits are found. It comes free when waits no longer
+  depend on step counts (steps 5 and 7).
+- **Batching the cost subtraction: designed, not built** (skipped by the
+  owner, 2026-12-03). A run's known costs summed and subtracted once, at
+  the tested instruction that ends it. Every instruction is an entry, so
+  an entry in the middle of a run needs a correction: from C, in the
+  entry record's spare bits; from a branch inside the block, in the
+  branch's own subtraction; from a chained exit, either a word more in
+  the chain table and two instructions on every chained exit, or (the
+  recommendation) chain only to entries with no correction and start a
+  new block at a chained target that has one.
+- **Block-making, `JITRING`: the code buffer as a ring with a second
+  chance.** Nothing is moved; only the new block is written to the
+  caches. A block that ran since the hand last passed is stepped over
+  (marks from `jit816_run`, and from one store in the chained exit); the
+  hand may not go round within `kJitHoldSteps` of its last start, and
+  when it would, or finds everything in use, nothing is made for a while.
+  Two forms before this were measured and wrong, and are in the history:
+  eviction by age alone (127 blocks made a frame where collections made
+  1.2) and marks without the rate limit (219). Two generations, promoted
+  by being asked for twice, made it worse and was dropped.
+
+Joe & Mac 2, frames 3,060-3,900, report builds, per frame, and the longest
+single search for room in a 60-frame interval:
+
+| | frame | made | finding room | interpreted | longest |
+|---|---|---|---|---|---|
+| collections, 192 KB | 52.6 ms | 1.2 | 0.96 ms | 589 | 18.7 ms |
+| ring, 192 KB | 52.9 | 0.5 | 0.64 | 519 | 4.6 |
+| collections, 384 KB | 40.5 | 0.5 | 0.08 | 88 | 34.3 |
+| ring, 384 KB | 40.4 | 0.4 | 0.09 | 88 | 4.2 |
+
+Plain builds on the layout trained with all four on (seed 6; Super Mario
+World, Pitfall play and Pitfall loading traces, Joe & Mac 2 held out), ms
+a frame; "before" is the defaults and layout of 2026-12-01:
+
+| | before | off, new layout | on, new layout |
+|---|---|---|---|
+| Super Mario World | 45.88 | 46.14 | 46.03 |
+| Joe & Mac 2 (1300-2620) | 31.77 | 32.41 | 31.67 |
+| Joe & Mac 2 late (3060-3900) | not measured | 38.29 | 36.75 |
+| Pitfall play (840-1680) | 32.39 | 32.50 | 31.95 |
+| Pitfall later play (2160-4000) | 42.40 | 42.62 | 42.01 |
+| Pitfall loading (660, 720) | 225, 224 | 228, 227 | 228, 226 |
+| Pitfall loading (1860, 1920) | 220, 259 | 222, 265 | 223, 265 |
+
+Loading is about 1.5% slower than before, from the layout (the options
+make no difference to it); accepted as immaterial at 200 ms a frame.
+**Joe & Mac 2 has a second timing window, frames 3,060-3,900**: the scene
+past the first window where the code no longer fitted 192 KB, never timed
+before 2026-12-01.
+
+Exact with all four on: torture `--io` seeds 3 and 7 (also with a 64 KB
+buffer, 3,552 trips round in one run); Joe & Mac 2, Super Mario World and
+Pitfall states, S-DSP marks and video memory against the earlier defaults
+(also Joe & Mac 2 and Pitfall with 96 KB). Report builds count each dense
+form: the torture ROM reaches all of them.
+
+**The ring's longest pause: tried and not taken (2026-12-02, branch
+`small-ring-spread`).** Making room before a block is translated, 48
+blocks a call, cut the longest search for room from about 4.5 ms to 1.2,
+exact, but the frame was slower: 52.9 -> 67.8 ms at 192 KB and 40.4 ->
+44.5 at 384. The block's length is not known before it is translated, so
+room was cleared for a generous length, and every block that had to stay
+inside that stretch was stepped over with the space before it abandoned;
+the ring wrapped ten times as often and tripped its own rate limit. To do
+it properly the length must be known before the hand moves: hold a
+translated block aside until there is room, or let the hand keep a reserve
+of free space in small steps apart from block-making.
+
+### The code buffer: owner notes (2026-12-01)
+
+- **384 KB now** (default). 192 KB held the timed windows, but Joe & Mac 2
+  past frame 3,000 runs more code than that: 54.4 -> 42.1 ms a frame over
+  frames 3,060-4,380 in report builds. That scene is past the end of the
+  game's timing window (2,620); a second window for it is to be added.
+- **A megabyte later.** Once RDRAM use is being optimised, the owner wants
+  the translator's code to have a lot of room, about 1 MB to itself. To do
+  first: find why 768 KB with 32,768 entries hung before the first frame.
+- **A ring, then two generations** (`JITRING`, opt-in; block-making, item
+  4). The buffer as a ring: the oldest code is written over, nothing is
+  moved, no pause longer than making one block. Then two rings: a block
+  is first made in the young one; evicted and asked for again, it is made
+  in the old one. Being asked for twice is the evidence that code is hot,
+  and the translator already keeps it (the table of addresses translated
+  before), so nothing is marked in generated code. Considered and not
+  taken: second chance (a used mark, stepped over by the ring), because
+  chained blocks never pass through C, so marking would need a store on
+  every block entry.
+- **To check:** the reference collections rely on a used mark set only
+  when a block is entered from C. With chaining on by default, blocks
+  entered only from other blocks may look unused and be dropped. Read
+  from the code, not measured.
 
 ## 9. Open questions
 

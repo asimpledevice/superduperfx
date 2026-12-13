@@ -62,6 +62,9 @@ $(BUILD_DIR)/rsp_snesdsp.o $(BUILD_DIR)/rsp_snesdsp_ne.o: rspdsp/rsp_snesdsp.S r
 # RSPDSP_BLOCKS=1: the S-DSP microcode takes BRR blocks and key-on starts
 # from records the S-DSP front end makes inline with the SPC
 # (runner/src/snes/dsp_frontend.c), not from ARAM (docs/n64/RED_DESIGN.md).
+# (RSPDSP_STREAM, described below, implies it. Default on, owner decision
+# 2026-12-04; 0 is the reference.)
+RSPDSP_STREAM ?= 1
 ifeq ($(RSPDSP_STREAM),1)
 RSPDSP_BLOCKS := 1
 endif
@@ -78,7 +81,6 @@ RSPDSP_ECHO_IN_PLACE ?= 0
 # RSPDSP_STREAM=1: the audio split (docs/n64/RED_DESIGN.md). The S-DSP on Red
 # owns its state, runs from batches Blue posts and never joins, writes its
 # audio to the ring Green plays from. Implies the two options above.
-RSPDSP_STREAM ?= 0
 ifeq ($(RSPDSP_STREAM),1)
 RSPDSP_ECHO_IN_PLACE := 1
 N64_CFLAGS := $(filter-out -DSNESRECOMP_DSP_LAUNCH_HOOK=% -DSNESRECOMP_DSP_JOIN_HOOK=%,$(N64_CFLAGS))
@@ -182,13 +184,36 @@ ifeq ($(APUTIME),1)
 N64_CFLAGS += -DSNESRECOMP_APU_TIME
 endif
 
-# SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c),
-# prototype; off by default.
-SPCDBT ?= 0
+# SPCHLE=<description>: the game's sound driver runs as C in place of the
+# SPC700 (runner/src/snes/spc_hle.inc). The C is generated here from ROM
+# and a description of the driver (tools/n64/spc_hle/*.json). Unset: the
+# SPC700, the reference.
+SPCHLE ?=
+ifneq ($(SPCHLE),)
+SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
+N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=$(SPCHLE_NAME)
+OBJS += $(BUILD_DIR)/spc_hle_driver.o
+$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) ../tools/n64/spc_hle/spc2c.py
+	@mkdir -p $(dir $@)
+	python3 ../tools/n64/spc_hle/spc2c.py $(ROM) $(SPCHLE) $@
+$(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
+	$(CC) -c $(CFLAGS) -O2 -o $@ $<
+endif
+
+# SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c).
+# Default on (owner decision 2026-12-04); 0 is the reference, the SPC
+# interpreter.
+SPCDBT ?= 1
 ifeq ($(SPCDBT),1)
 N64_CFLAGS += -DSNESRECOMP_SPC_DBT=1
 OBJS += $(BUILD_DIR)/spc_dbt.o
 endif
+# SPCPORT=1 (with SPCDBT=1): translated SPC code reads a CPU port ($F4-$F7)
+# at a fixed address with a load instead of a call into the runtime
+# (SNESRECOMP_SPC_PORT_INLINE, src/spc_dbt.c; step 8b/8c). Default on from
+# 2026-12-04; 0 is the reference.
+SPCPORT ?= 1
+N64_CFLAGS += -DSNESRECOMP_SPC_PORT_INLINE=$(SPCPORT)
 # SPCDBT_TEST=1 (with SPCDBT=1): the ROM runs the translator's differential
 # test (src/spc_dbt_test.c: random SPC programs, translated against
 # interpreted) and prints the result instead of starting the game.
@@ -201,7 +226,8 @@ endif
 # SCENE=1: the scene builder (docs/n64/PPU_DESIGN.md step 4): main-screen
 # BG layers drawn from the tile cache (n64/rsptile) as texture rectangles.
 # Needs RSPBG=1 (the VRAM snapshot) and the frame description.
-SCENE ?= 0
+# Default on (owner decision 2026-12-04); 0 is the reference.
+SCENE ?= 1
 ifeq ($(SCENE),1)
 N64_CFLAGS += -DN64PPU_SCENE=1 -DN64PPU_DESC=1 -Irsptile
 OBJS += $(BUILD_DIR)/n64_ppu_scene.o $(BUILD_DIR)/rsptile/tile_cache.o \
@@ -309,7 +335,8 @@ N64_CFLAGS += -DSNESRECOMP_CPU_REGS_FPU=$(CPUFPU)
 # struct core, which only coprocessors then call, goes to plain .text.
 # JIT816=1: the 65816 JIT (runner/src/snes/jit816.inc). It runs inside the lean
 # interpreter loop and uses the registers of INTERPREGS=1, so it turns both on.
-JIT816 ?= 0
+# Default on (owner decision 2026-12-04); 0 is the reference, the interpreter.
+JIT816 ?= 1
 ifeq ($(JIT816),1)
 INTERPREGS := 1
 N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
@@ -322,6 +349,31 @@ N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
 # (SNESRECOMP_PORT_REPLAY_KEEP_EVENT, interp_bridge.c); 0 is the reference.
 PORTKEEP ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
+# JITLINE=1: the refresh pause is not an event for translated code; it is
+# put in the clock where the clock is looked at (SNESRECOMP_JIT_LAZY_REFRESH,
+# interp_bridge.c; step 1b's first part). 0 is the reference. Not with JITSOFT.
+# On by default by owner decision of 2026-12-03.
+JITLINE ?= 1
+N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
+# JITBT: a block's time tested on the way in (SNESRECOMP_JIT_BLOCK_TIME,
+# jit816.inc; step 1b's second and third parts). 1: the test; 2: and
+# instructions that cannot reach C drop their own. 0 is the reference.
+# 2 by default by owner decision of 2026-12-03.
+JITBT ?= 2
+N64_CFLAGS += -DSNESRECOMP_JIT_BLOCK_TIME=$(JITBT)
+# JITDEAD=1: a flag an instruction writes is not computed when nothing can
+# read it before it is written again, inside a run of instructions that
+# cannot leave the block (SNESRECOMP_JIT_DEAD_FLAGS, jit816.inc; step 4).
+# Needs JITBT=2. 0 is the reference. On by default (2026-12-03: the owner's
+# rule that the proper structure is the default once it is shown exact).
+JITDEAD ?= 1
+N64_CFLAGS += -DSNESRECOMP_JIT_DEAD_FLAGS=$(JITDEAD)
+# PORTNOWALK=1: a sound port's read does not walk the beam to now first
+# (SNESRECOMP_PORT_READ_NO_WALK, interp_bridge.c); 0 is the reference.
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games;
+# Pitfall loading 228, 226 -> 208, 208 and 222, 265 -> 203, 242 ms a frame, play level).
+PORTNOWALK ?= 1
+N64_CFLAGS += -DSNESRECOMP_PORT_READ_NO_WALK=$(PORTNOWALK)
 # JITSOFT=1: a refresh line due inside a block is charged there and the
 # block goes on (SNESRECOMP_JIT_SOFT_REFRESH, jit816.inc); 0 is the reference.
 JITSOFT ?= 0
@@ -345,10 +397,29 @@ N64_CFLAGS += -DSNESRECOMP_JIT_IO_KEEP_EVENT=$(JITIOKEEP)
 # JITNZ=1: the lazy N/Z value in a general register inside a block
 # (SNESRECOMP_JIT_NZ_REG, jit816.inc; docs/n64/CPU_REDESIGN.md step 4).
 # 0 is the reference.
-JITNZ ?= 0
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITNZ ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_NZ_REG=$(JITNZ)
+# JITREG=1: byte accesses to hardware registers from translated blocks go
+# through register-only bus functions (SNESRECOMP_JIT_REG_DIRECT,
+# interp_bridge.c; docs/n64/CPU_REDESIGN.md step 3). 0 is the reference.
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITREG ?= 1
+N64_CFLAGS += -DSNESRECOMP_JIT_REG_DIRECT=$(JITREG)
+# JITKB=n: the JIT's code buffer in KB (SNESRECOMP_JIT_CODE_KB; the default
+# is jit816.inc's). A small one makes a test fill it many times.
+ifneq ($(JITKB),)
+N64_CFLAGS += -DSNESRECOMP_JIT_CODE_KB=$(JITKB)
+endif
+# JITRING=1: the JIT's code buffer as a ring -- the oldest code is written
+# over, nothing is moved (SNESRECOMP_JIT_RING, jit816.inc). 0 is the
+# reference (collections that keep what ran).
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITRING ?= 1
+N64_CFLAGS += -DSNESRECOMP_JIT_RING=$(JITRING)
 # JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
-JITDENSE ?= 0
+# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
+JITDENSE ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
 # With the JIT, both exact and faster on all three test games: the wait
 # detector behind its one-word filter, and the SPC caught up once a field

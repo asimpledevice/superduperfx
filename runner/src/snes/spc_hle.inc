@@ -1,0 +1,585 @@
+/* A sound driver run as C in place of the SPC700 (SNESRECOMP_SPC_HLE;
+ * included by apu.c). spc_hle.h says what the generated driver is; this is
+ * its host in the runtime.
+ *
+ * Time. The emulated SPC runs the driver's main loop round and round, and
+ * most passes find the timer has not counted. Here nothing runs between
+ * passes: spc_hle_run moves SPC time forward (the S-DSP gets its sample
+ * edges, the CPU's queued port writes land at their cycles) to the cycle
+ * at which the loop's read of the timer would have found a count, and
+ * calls `iter` with that count. The generated code keeps the SPC700's
+ * cycle count as it goes (g_spc_hle_cyc), so a pass takes the SPC time it
+ * takes on the SPC700: before each access to an I/O register SPC time is
+ * moved up to the instruction (spc_hle_sync), and the loop is back at its
+ * timer read when the pass's cycles have gone by. A pass that is long
+ * finds a count of 2 or more next time, as on the SPC700.
+ *
+ * The timer is the SPC's own (apu->timer): a pass starts with the read of
+ * its counter that the loop would make, so the timer is in the state the
+ * SPC700 would have it in.
+ *
+ * Handing over. The C is the driver only as far as the generator saw it.
+ * It keeps everything the SPC700 would need to go on: the registers, the
+ * stack with its return addresses, the timer, SPC time. When the code
+ * comes to something the generator did not see -- a jump through a table
+ * to an address not listed, a routine that returns somewhere else than
+ * after its call, a store into the driver's own code, a block transfer
+ * that changed it -- the SPC700 (the translator, the interpreter) goes on
+ * from that instruction, in the middle of the pass (spc_hle_lost). When it
+ * is next at the main loop's timer read, with the driver's code as the C
+ * was made from, the C takes over again (spc_hle_rejoin).
+ *
+ * A pass that is not done when a catch-up ends stops there, at its next
+ * access to an I/O register, and goes on in the next catch-up: the driver's
+ * code runs on a small stack of its own for that (spc_hle_co_*). So every
+ * I/O access is made at its SPC cycle. Plain stores to sound RAM between
+ * two I/O accesses are all made at the first.
+ *
+ * A main loop that polls (SpcHleDriver.poll: the ports and several timers
+ * each turn, no wait) is run a turn at a time; a turn that changed nothing
+ * is not run again until a timer it reads counts or a port it reads is
+ * written (spc_hle_poll_due).
+ *
+ * What differs from the reference (SNESRECOMP_SPC_HLE = 0, the SPC700):
+ * the timer wait of a driver that waits takes the turns kHleSpin says, not
+ * the driver's own; the H flag is not kept (the SPC700 has it as it was
+ * when the C last took over); a polling loop's turn in which a port write
+ * lands between two reads of that port is taken for a quiet one.
+ *
+ * The driver's own block transfer (a hook in its description) is not run:
+ * the runtime copies the blocks, as it does with the SPC700, and does the
+ * routine's last steps here.
+ */
+#if SNESRECOMP_SPC_HLE
+#if !SNESRECOMP_APU_NATIVE
+#error "SNESRECOMP_SPC_HLE needs SNESRECOMP_APU_NATIVE (the timers in closed form)"
+#endif
+#include <setjmp.h>
+#include "spc_hle.h"
+extern const SpcHleDriver SNESRECOMP_SPC_HLE_DRIVER;
+SpcHleRegs g_spc_hle_regs;
+Apu *g_spc_hle_apu;
+uint32_t g_spc_hle_cyc;
+uint16_t g_spc_hle_ret;
+uint8_t g_spc_hle_dirty;
+uint8_t g_spc_hle_changed;
+static const uint8_t s_hle_no_lines[256];
+const uint8_t *g_spc_hle_lines = s_hle_no_lines;
+/* Hosts that run the SPC to absolute cycles (the test harness) set this:
+ * time a pass or the start-up ran ahead is then not taken off later runs. */
+bool g_spc_hle_absolute;
+static struct {
+  bool active, fell, in_transfer, in_pass;
+  uint64_t ready;              /* the cycle the main loop is back at its timer read */
+  uint64_t base;               /* the cycle g_spc_hle_cyc counts from */
+  uint64_t run_end;            /* the catch-up's end: SPC time does not pass it */
+  uint32_t debt;               /* cycles SPC time is ahead of what it was asked to run */
+  uint32_t tries;
+  /* A polling loop (SpcHleDriver.poll): the last turn changed nothing
+   * (`quiet`), took `period` cycles and read these port values; a turn
+   * like it is not run again until something it reads has changed. */
+  bool quiet;
+  uint8_t port_seen, port_val[4];   /* (a bit for each port the turn read) */
+  uint32_t port_first[4];           /* (how far into the turn it first read each) */
+  uint64_t base_at;                 /* a turn that is started after its start: where it started (0: now) */
+  uint32_t period;
+  uint32_t seek;               /* cycles the SPC700 is still stepped an instruction at a time, to stop at `wait` */
+  /* The driver's code runs on a stack of its own (below), so that a pass
+   * can stop where SPC time runs out and go on in the next catch-up. */
+  bool co_ready, suspended, job_done;
+  uint8_t job_kind;
+  int job_r;
+  void (*job_fn)(void), (*job_then)(void);
+  uint16_t job_then_pc;
+  SpcHleRegs before;
+  jmp_buf out;
+} s_hle;
+enum { kJobPlain, kJobTimerPass, kJobPollTurn };
+
+/* ---- The driver's own stack -------------------------------------------- */
+#ifndef SPC_HLE_STACK_SIZE
+#define SPC_HLE_STACK_SIZE (32 * 1024)
+#endif
+static void spc_hle_co_main(void);
+#if defined(__mips__)
+/* The side not running keeps s0-s8 and ra in a frame on its stack, and its
+ * sp in g_spc_hle_co_sp; the same call goes either way (as the Blue
+ * thread's switch, runner/src/blue_thread.c). The frame is written below
+ * the stack pointer it is found by, so an interrupt at any point finds a
+ * valid stack. */
+uintptr_t g_spc_hle_co_sp;
+void spc_hle_co_swap(void);
+__asm__(
+    ".text\n"
+    ".set push\n.set noreorder\n.set noat\n"
+    ".globl spc_hle_co_swap\n.type spc_hle_co_swap, @function\n"
+    "spc_hle_co_swap:\n"
+    "  daddiu $29, $29, -80\n"
+    "  sd $16, 0($29)\n  sd $17, 8($29)\n  sd $18, 16($29)\n  sd $19, 24($29)\n"
+    "  sd $20, 32($29)\n  sd $21, 40($29)\n  sd $22, 48($29)\n  sd $23, 56($29)\n"
+    "  sd $30, 64($29)\n  sd $31, 72($29)\n"
+    "  lui $8, %hi(g_spc_hle_co_sp)\n"
+    "  lw $9, %lo(g_spc_hle_co_sp)($8)\n"
+    "  sw $29, %lo(g_spc_hle_co_sp)($8)\n"
+    "  or $29, $9, $0\n"
+    "  ld $16, 0($29)\n  ld $17, 8($29)\n  ld $18, 16($29)\n  ld $19, 24($29)\n"
+    "  ld $20, 32($29)\n  ld $21, 40($29)\n  ld $22, 48($29)\n  ld $23, 56($29)\n"
+    "  ld $30, 64($29)\n  ld $31, 72($29)\n"
+    "  jr $31\n"
+    "  daddiu $29, $29, 80\n"
+    ".size spc_hle_co_swap, .-spc_hle_co_swap\n"
+    ".set pop\n");
+static uint64_t s_hle_stack[SPC_HLE_STACK_SIZE / 8];
+static void spc_hle_co_init(void) {
+  uint64_t *f = &s_hle_stack[SPC_HLE_STACK_SIZE / 8 - 8 /* argument space */ - 10];
+  memset(f, 0, 80);
+  f[9] = (uint64_t)(int64_t)(int32_t)(uintptr_t)spc_hle_co_main;   /* ra */
+  g_spc_hle_co_sp = (uintptr_t)f;
+}
+#define spc_hle_co_enter() spc_hle_co_swap()
+#define spc_hle_co_leave() spc_hle_co_swap()
+#else
+#include <ucontext.h>
+static ucontext_t s_hle_uc_main, s_hle_uc_co;
+static uint64_t s_hle_stack[4 * SPC_HLE_STACK_SIZE / 8];
+static void spc_hle_co_init(void) {
+  getcontext(&s_hle_uc_co);
+  s_hle_uc_co.uc_stack.ss_sp = s_hle_stack;
+  s_hle_uc_co.uc_stack.ss_size = sizeof s_hle_stack;
+  s_hle_uc_co.uc_link = NULL;
+  makecontext(&s_hle_uc_co, spc_hle_co_main, 0);
+}
+#define spc_hle_co_enter() swapcontext(&s_hle_uc_main, &s_hle_uc_co)
+#define spc_hle_co_leave() swapcontext(&s_hle_uc_co, &s_hle_uc_main)
+#endif
+
+/* [0] passes, [1] transfers, [2] counts above 1 (a polling loop: quiet turns not
+ * run), [3] hand-overs to the
+ * SPC700, [4] times the C took over again, [5] stores into driver code. */
+uint32_t g_spc_hle_stats[6];
+/* Set once the host has done a boot upload for the driver (spc_hle_boot):
+ * it then does the driver's later block transfers too, and a description's
+ * hook may stand in for the driver's transfer routine. In a build where the
+ * game's own upload code runs against the SPC, the routine has to run. */
+uint8_t g_spc_hle_host_transfer;
+enum { kHleSpin = 8, kHleRead = 6 };   /* a turn of the timer wait; the read that ends it and the branch */
+/* After a hand-over the SPC700 is stepped an instruction at a time for this
+ * many cycles, so that it is caught at the main loop's `wait`; after that
+ * only one catch-up in eight is stepped. */
+enum { kHleSeek = 40000 };
+
+static void spc_hle_advance(Apu *apu, uint32_t n);
+/* SPC time up to the instruction the driver's code is at (not past the
+ * catch-up's end), with the CPU's port writes that land on the way. */
+static void spc_hle_sync(void) {
+  Apu *apu = g_spc_hle_apu;
+  if (!s_hle.in_pass) return;
+  const uint64_t to = s_hle.base + g_spc_hle_cyc;
+  for (;;) {
+    const uint64_t lim = to < s_hle.run_end ? to : s_hle.run_end;
+    while (apu->cycles < lim) {
+      uint64_t n = lim - apu->cycles;
+      if (apu->portQHead != apu->portQTail) {
+        const ApuPortWrite *write = &apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)];
+        if (write->target_cycle <= apu->portClock) { apu_drainPortQueue(apu); continue; }
+        const uint64_t distance = write->target_cycle - apu->portClock;
+        if (distance < n) n = distance;
+      }
+      spc_hle_advance(apu, (uint32_t)n);
+    }
+    apu_drainPortQueue(apu);
+    if (to <= s_hle.run_end) return;
+    /* The catch-up ends before the instruction: the pass stops here and
+     * goes on in a later one (spc_hle_run). */
+    s_hle.suspended = true;
+    spc_hle_co_leave();
+  }
+}
+bool spc_hle_active(void) { return s_hle.active; }
+bool spc_hle_fell(void) { return s_hle.fell; }
+uint8_t spc_hle_io_read(unsigned adr) {
+  spc_hle_sync();
+  const uint8_t v = apu_cpuRead(g_spc_hle_apu, (uint16_t)adr);
+  /* (A polling loop's turn: a count read from a timer or a register of the
+   * S-DSP's is a change; a port's value is kept to compare.) */
+  if (adr >= 0xfd) g_spc_hle_changed |= v;
+  else if (adr == 0xf3) g_spc_hle_changed = 1;
+  else if (adr >= 0xf4 && adr <= 0xf7) {
+    const unsigned i = adr - 0xf4;
+    if ((s_hle.port_seen >> i & 1) && s_hle.port_val[i] != v) g_spc_hle_changed = 1;   /* it changed during the turn */
+    if (!(s_hle.port_seen >> i & 1)) s_hle.port_first[i] = g_spc_hle_cyc;
+    s_hle.port_seen |= (uint8_t)(1u << i);
+    s_hle.port_val[i] = v;
+  }
+  return v;
+}
+void spc_hle_io_write(unsigned adr, uint8_t val) {
+  spc_hle_sync();
+  g_spc_hle_changed = 1;
+  apu_cpuWrite(g_spc_hle_apu, (uint16_t)adr, val);
+}
+void spc_hle_yield(int code) { longjmp(s_hle.out, code + 1); }
+static bool spc_hle_code_ok(const Apu *apu) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  unsigned n; uint32_t want, h = 2166136261u;
+  const uint16_t (*runs)[2] = d->code_runs(&n, &want);
+  for (unsigned r = 0; r < n; r++)
+    for (unsigned a = runs[r][0]; a < runs[r][1]; a++) h = (h ^ apu->ram[a]) * 16777619u;
+  return h == want;
+}
+void spc_hle_code_store(unsigned adr) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  unsigned n; uint32_t want;
+  const uint16_t (*runs)[2] = d->code_runs(&n, &want);
+  for (unsigned r = 0; r < n; r++)
+    if (adr >= runs[r][0] && adr < runs[r][1]) { g_spc_hle_dirty = 1; g_spc_hle_stats[5]++; return; }
+}
+/* The SPC700 goes on at pc_p (pc, and P in bit 16) from the driver's state
+ * as the C has it, at the SPC time the C's cycles come to. */
+static void spc_hle_handover(unsigned pc_p) {
+  Apu *apu = g_spc_hle_apu;
+  Spc *spc = apu->spc;
+  g_spc_hle_stats[3]++;
+  spc_hle_sync();
+  spc->a = g_spc_hle_regs.a; spc->x = g_spc_hle_regs.x; spc->y = g_spc_hle_regs.y; spc->sp = g_spc_hle_regs.sp;
+  spc->c = g_spc_hle_regs.c != 0; spc->z = g_spc_hle_regs.z == 0; spc->n = (g_spc_hle_regs.n & 0x80) != 0;
+  spc->v = g_spc_hle_regs.v != 0;
+  spc->p = (pc_p >> 16) & 1;
+  spc->pc = (uint16_t)pc_p;
+  apu->cpuCyclesLeft = 0;
+  s_hle.active = s_hle.in_pass = s_hle.in_transfer = false;
+  s_hle.fell = true;
+  s_hle.tries = 0;
+  s_hle.seek = kHleSeek;
+}
+void spc_hle_lost(unsigned pc_p) {
+  spc_hle_handover(pc_p);
+  longjmp(s_hle.out, 100);
+}
+static int spc_hle_call(void (*fn)(void)) {
+  const int r = setjmp(s_hle.out);
+  if (r) return r - 1;
+  fn();
+  return 0;
+}
+void spc_hle_reset(void) {
+  s_hle.active = s_hle.fell = s_hle.in_transfer = s_hle.in_pass = false;
+  s_hle.co_ready = s_hle.suspended = false;   /* (a pass that was stopped is dropped with its stack) */
+  s_hle.debt = 0;
+  s_hle.quiet = false;
+  s_hle.seek = 0;
+  g_spc_hle_dirty = 0;
+  g_spc_hle_lines = s_hle_no_lines;
+  /* The driver starts on the SPC700 (the boot loader, a loader of its own,
+   * its start-up) and is taken over at its main loop, unless spc_hle_boot
+   * is called for it first: only an upload done by the host calls that, and
+   * an emulated boot (the game's own upload code running against the IPL
+   * ROM) never does. */
+  s_hle.fell = true;
+}
+/* Cycles SPC time is ahead, off a run that is asked for (apu_runCycles). */
+uint32_t spc_hle_owed(uint32_t clocks) {
+  const uint32_t d = s_hle.debt < clocks ? s_hle.debt : clocks;
+  s_hle.debt -= d;
+  return clocks - d;
+}
+/* The SPC700 has the driver (after a hand-over): if it is at the main
+ * loop's timer read with the code the C was made from, the C has it again. */
+void spc_hle_rejoin(Apu *apu) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  const Spc *spc = apu->spc;
+  if (!s_hle.fell || apu->cpuCyclesLeft || spc->pc != d->wait || spc->p || spc->stopped) return;
+  /* The SPC700 may have changed the driver's code meanwhile: it must be
+   * the code the C was made from. (Once it is known not to be, it is
+   * looked at again only now and then.) */
+  if (g_spc_hle_dirty && (s_hle.tries++ & 63u)) return;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 18)   /* (a deliberate error, never in a real build: no look) */
+  if (!spc_hle_code_ok(apu)) { g_spc_hle_dirty = 1; return; }
+#endif
+  g_spc_hle_dirty = 0;
+  g_spc_hle_apu = apu;
+  g_spc_hle_lines = d->code_lines;
+  s_hle.quiet = false;
+  g_spc_hle_regs.a = spc->a; g_spc_hle_regs.x = spc->x; g_spc_hle_regs.y = spc->y; g_spc_hle_regs.sp = spc->sp;
+  g_spc_hle_regs.c = spc->c; g_spc_hle_regs.z = !spc->z; g_spc_hle_regs.n = spc->n ? 0x80 : 0; g_spc_hle_regs.v = spc->v;
+  s_hle.fell = false;
+  s_hle.active = true;
+  s_hle.ready = apu->cycles;
+  g_spc_hle_stats[4]++;
+}
+/* SPC time forward by n cycles: the sample edges at the multiples of 32 in
+ * [cycles, cycles + n), as the wait skip gives them. */
+static void spc_hle_advance(Apu *apu, uint32_t n) {
+  const uint32_t to_edge = (32u - (apu->cycles & 31u)) & 31u;
+  if (n > to_edge) {
+    for (uint32_t e = (n - 1u - to_edge) / 32u + 1u; e; --e) {
+#if SNESRECOMP_APU_DEFER_DSP
+      apu_dspEdge(apu);
+#else
+      dsp_cycle(apu->dsp);
+      APU_FE_EDGE(apu);
+#endif
+    }
+  }
+  apu->cycles += n;
+  apu->portClock += n;
+}
+/* The driver's stack: one stretch of its code after another. */
+static void spc_hle_co_main(void) {
+  for (;;) {
+    int r = spc_hle_call(s_hle.job_fn);
+    if (!r && s_hle.job_then) {
+      if (g_spc_hle_ret != s_hle.job_then_pc) { spc_hle_handover(g_spc_hle_ret); r = 99; }
+      else r = spc_hle_call(s_hle.job_then);
+    }
+    s_hle.job_r = r;
+    s_hle.job_done = true;
+    spc_hle_co_leave();
+  }
+}
+/* A stretch has come to its end (99: handed over, the SPC700 has it). */
+static void spc_hle_pass_done(Apu *apu) {
+  const int r = s_hle.job_r;
+  s_hle.job_done = false;
+  if (r == 99) return;
+  s_hle.in_pass = false;
+  s_hle.ready = s_hle.base + g_spc_hle_cyc;
+  if (r == 1) {                  /* the driver's block transfer: ready */
+    apu->outPorts[0] = 0xaa;
+    apu->outPorts[1] = 0xbb;
+    s_hle.in_transfer = true;
+  }
+  if (s_hle.job_kind == kJobPollTurn) {
+    s_hle.period = (uint32_t)(s_hle.ready - s_hle.base);
+    s_hle.quiet = !g_spc_hle_changed && !memcmp(&s_hle.before, &g_spc_hle_regs, sizeof s_hle.before) && s_hle.period;
+  }
+}
+/* A stretch of the driver's code with its cycles counted from here: fn,
+ * and then `then` if fn returned to then_pc. It runs as far as SPC time
+ * goes in this catch-up (s_hle.suspended: the rest later). */
+static void spc_hle_pass(Apu *apu, void (*fn)(void), void (*then)(void), uint16_t then_pc, int kind) {
+  if (!s_hle.co_ready) { spc_hle_co_init(); s_hle.co_ready = true; }
+  s_hle.base = s_hle.base_at ? s_hle.base_at : apu->cycles;
+  s_hle.base_at = 0;
+  g_spc_hle_cyc = 0;
+  s_hle.in_pass = true;
+  s_hle.job_fn = fn; s_hle.job_then = then; s_hle.job_then_pc = then_pc; s_hle.job_kind = (uint8_t)kind;
+  s_hle.job_done = false;
+  s_hle.before = g_spc_hle_regs;
+  spc_hle_co_enter();
+  if (s_hle.job_done) spc_hle_pass_done(apu);
+}
+/* The boot upload has put a driver in sound RAM and would start the SPC at
+ * `entry`: if it is the driver the C was generated from, the C runs it from
+ * here on. Its start-up code runs now, with its cycles: SPC time is ahead
+ * by them afterwards, and the catch-ups that follow are shorter by as much. */
+bool spc_hle_boot(Apu *apu, uint16_t entry) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  spc_hle_reset();
+  if (entry != d->entry || !spc_hle_code_ok(apu)) return false;
+  g_spc_hle_apu = apu;
+  g_spc_hle_lines = d->code_lines;
+  memset(&g_spc_hle_regs, 0, sizeof g_spc_hle_regs);
+  g_spc_hle_regs.sp = apu->spc->sp;
+  g_spc_hle_regs.z = 1;
+  s_hle.active = true;
+  s_hle.fell = false;
+  g_spc_hle_host_transfer = 1;
+  s_hle.run_end = UINT64_MAX;
+  const uint64_t c0 = apu->cycles;
+  spc_hle_pass(apu, d->boot, NULL, 0, kJobPlain);   /* (run_end: all of it now) */
+  if (s_hle.active) {
+    s_hle.in_pass = true; spc_hle_sync(); s_hle.in_pass = false;   /* SPC time to the main loop's first timer read */
+  }
+  if (!g_spc_hle_absolute) s_hle.debt += (uint32_t)(apu->cycles - c0);
+  apu_native_timers_sync(apu);
+  return s_hle.active;
+}
+/* The cycle at which the driver's timer next has a count for the loop's
+ * read (now, if it has one); false: never, as things are. */
+static bool spc_hle_fire(Apu *apu, uint64_t *at) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  apu_native_timers_sync(apu);
+  const Timer *t = &apu->timer[d->timer];
+  *at = apu->cycles;
+  if (t->counter) return true;
+  if (!t->enabled) return false;
+  /* (apu_native_timer: the first tick comes cycles + 1 clocks on, a count
+   * at the tick that brings the divider to the target.) */
+  const uint32_t first = ((uint32_t)(t->target - t->divider - 1u) & 0xffu) + 1u;
+  *at += (uint64_t)t->cycles + 1u + ((uint64_t)(first - 1u) << (d->timer == 2 ? 4 : 7));
+  return true;
+}
+/* The SPC700 has the driver: it runs to the catch-up's end, or (stepped,
+ * while that is worth its cost) until it is at the main loop's `wait` and
+ * the C can take over. */
+static void spc_hle_lle(Apu *apu) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  if (apu->cycles >= s_hle.run_end) return;
+  const uint32_t left = (uint32_t)(s_hle.run_end - apu->cycles);
+  if (!s_hle.seek && (++s_hle.tries & 7u)) { apu_runCycles_native(apu, left); return; }
+  s_hle.seek = s_hle.seek > left ? s_hle.seek - left : 0;
+  while (apu->cycles < s_hle.run_end) {
+    apu_runCycles_native(apu, 1);
+    if (apu->spc->pc == d->wait && !apu->cpuCyclesLeft) {
+      spc_hle_rejoin(apu);
+      if (s_hle.active) return;
+    }
+  }
+}
+/* A polling loop's turns. One is run when it is due (the loop is back at
+ * `wait`) unless the last one was quiet and what it read is as it was:
+ * then the turns that follow are that same turn, until the one in which a
+ * timer counts or that reads a port the CPU has written. That turn is run
+ * from where it started, which may be some cycles ago: what it reads up to
+ * now is what the quiet turn read. (Only a port write that lands between
+ * two of a turn's reads of that port is not followed: the next turn sees
+ * it, as if that one had been quiet.)
+ * 0: asleep (*wake: the next count); 1: due; 2: due, a port has changed. */
+static int spc_hle_poll_due(Apu *apu, uint64_t *wake) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  *wake = UINT64_MAX;
+  if (!s_hle.quiet) return 1;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 19)   /* (a deliberate error, never in a real build: the ports are not looked at) */
+  for (unsigned i = 0; i < 4; i++)
+    if ((s_hle.port_seen >> i & 1) && apu->inPorts[i] != s_hle.port_val[i]) return 2;
+#endif
+  apu_native_timers_sync(apu);
+  for (unsigned i = 0; i < 3; i++) {
+    if (!(d->timers >> i & 1)) continue;
+    const Timer *t = &apu->timer[i];
+    if (t->counter) return 1;
+    if (!t->enabled) continue;
+    const uint32_t first = ((uint32_t)(t->target - t->divider - 1u) & 0xffu) + 1u;
+    const uint64_t at = apu->cycles + (uint64_t)t->cycles + 1u + ((uint64_t)(first - 1u) << (i == 2 ? 4 : 7));
+    if (at < *wake) *wake = at;
+  }
+  return 0;
+}
+static void spc_hle_poll_turn(Apu *apu) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  g_spc_hle_changed = 0;
+  s_hle.port_seen = 0;
+  s_hle.quiet = false;
+  g_spc_hle_stats[0]++;
+  spc_hle_pass(apu, d->iter, NULL, 0, kJobPollTurn);
+}
+void spc_hle_run(Apu *apu, uint32_t clocks) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+  s_hle.run_end = apu->cycles + clocks;
+  for (;;) {
+    if (!s_hle.active) {
+      /* Handed over: the SPC700 runs what is left of this catch-up. */
+      spc_hle_lle(apu);
+      if (!s_hle.active) return;
+    }
+    if (s_hle.suspended) {
+      /* A pass stopped at the end of the last catch-up: on with it. */
+      s_hle.suspended = false;
+      spc_hle_co_enter();
+      if (s_hle.job_done) spc_hle_pass_done(apu);
+      if (s_hle.suspended) return;       /* (it used all of this one too) */
+      continue;
+    }
+    apu_drainPortQueue(apu);
+    uint64_t next = s_hle.run_end, at;
+    if (s_hle.in_transfer) {
+      if (apu->inPorts[0] == 0xcc) {
+        /* The end of the driver's transfer routine: the address it was sent
+         * goes to its pointer, port 0 is answered, the control register is
+         * written, and it returns into the pass it was called from. */
+        apu->ram[d->xfer_ptr] = apu->inPorts[2];
+        apu->ram[(uint8_t)(d->xfer_ptr + 1)] = apu->inPorts[3];
+        apu->outPorts[0] = apu->inPorts[0];
+        g_spc_hle_regs.x = d->xfer_control;
+        apu_cpuWrite(apu, 0xf1, d->xfer_control);
+        s_hle.in_transfer = false;
+        g_spc_hle_stats[1]++;
+        uint16_t ret = apu->ram[0x100 | (uint8_t)(g_spc_hle_regs.sp + 1)];
+        ret |= (uint16_t)(apu->ram[0x100 | (uint8_t)(g_spc_hle_regs.sp + 2)] << 8);
+        g_spc_hle_regs.sp = (uint8_t)(g_spc_hle_regs.sp + 2);
+        /* (The blocks may have replaced driver code: then it is not the
+         * C's driver any more, until it is again.) */
+        if (!spc_hle_code_ok(apu)) { g_spc_hle_dirty = 1; spc_hle_handover(ret); continue; }
+        if (ret != d->after_pc) { spc_hle_handover(ret); continue; }
+        spc_hle_pass(apu, d->after_transfer, d->iter_rest, d->rest_pc, kJobPlain);
+        if (s_hle.suspended) return;
+        continue;
+      }
+    } else if (d->poll) {
+      if (apu->cycles >= s_hle.ready) {
+        const int due = spc_hle_poll_due(apu, &at);
+        if (due) {
+          if (s_hle.quiet) {
+            /* Quiet turns went by meanwhile. The one running now: */
+            const uint64_t k = (apu->cycles - s_hle.ready) / s_hle.period;
+            const uint64_t start = s_hle.ready + k * s_hle.period;
+            const uint32_t off = (uint32_t)(apu->cycles - start);
+            bool from_start = due == 2;
+            for (unsigned i = 0; i < 4 && from_start; i++)
+              if ((s_hle.port_seen >> i & 1) && apu->inPorts[i] != s_hle.port_val[i] && s_hle.port_first[i] < off) from_start = false;
+            s_hle.quiet = false;
+            if (from_start || !off) {
+              g_spc_hle_stats[2] += (uint32_t)k;
+              s_hle.ready = start;
+              s_hle.base_at = start;
+            } else {
+              /* (It has read what it reads: the next one.) */
+              g_spc_hle_stats[2] += (uint32_t)k + 1u;
+              s_hle.ready = start + s_hle.period;
+              if (s_hle.ready < next) next = s_hle.ready;
+              goto advance;
+            }
+          }
+          spc_hle_poll_turn(apu);
+          if (s_hle.suspended) return;
+          continue;
+        }
+        /* Asleep until the turn a timer's count falls in. */
+        if (at != UINT64_MAX) {
+          at = s_hle.ready + (at - s_hle.ready) / s_hle.period * s_hle.period;
+          if (at <= apu->cycles) {
+            g_spc_hle_stats[2] += (uint32_t)((at - s_hle.ready) / s_hle.period);
+            s_hle.ready = at;
+            s_hle.base_at = at;
+            spc_hle_poll_turn(apu);
+            if (s_hle.suspended) return;
+            continue;
+          }
+          if (at < next) next = at;
+        }
+      } else if (s_hle.ready < next) next = s_hle.ready;
+    } else if (spc_hle_fire(apu, &at)) {
+      /* The timer read that finds a count: the first of the loop's reads
+       * (one every kHleSpin cycles from `ready`) at or after the count. */
+      if (at < s_hle.ready) at = s_hle.ready;
+      else at = s_hle.ready + (at - s_hle.ready + kHleSpin - 1u) / kHleSpin * kHleSpin;
+      if (apu->cycles >= at) {
+        const uint8_t count = apu_cpuRead(apu, (uint16_t)(0xfd + d->timer));
+        if (!count) { s_hle.ready = at + kHleSpin; continue; }
+        if (count > 1) g_spc_hle_stats[2]++;
+        g_spc_hle_regs.y = g_spc_hle_regs.z = g_spc_hle_regs.n = count;
+        g_spc_hle_stats[0]++;
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 20   /* (a deliberate error, never in a real build: the pass dated at the read) */
+        s_hle.base_at = at;
+#else
+        s_hle.base_at = at + kHleRead;   /* the pass starts after the read and its branch */
+#endif
+        spc_hle_pass(apu, d->iter, NULL, 0, kJobTimerPass);
+        if (s_hle.suspended) return;
+        continue;
+      }
+      if (at < next) next = at;
+    }
+  advance:
+    if (apu->cycles >= s_hle.run_end) return;
+    uint64_t n = next - apu->cycles;
+    if (apu->portQHead != apu->portQTail) {
+      const ApuPortWrite *write = &apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)];
+      const uint64_t distance = write->target_cycle - apu->portClock;
+      if (distance < n) n = distance;
+    }
+    spc_hle_advance(apu, (uint32_t)n);
+  }
+}
+#endif

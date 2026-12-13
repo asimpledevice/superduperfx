@@ -8,12 +8,23 @@
 # Env: ARES (binary path), XDISP (X display number, default 77),
 # ARES_ARGS (extra ares arguments, e.g. "--setting General/ForceInterpreter=true").
 # The run ends after the last screenshot time.
+#
+# Timing: the console-calibrated CPU clock (ares-console-timing.patch,
+# docs/n64/ARES_TIMING.md) is on by default. ARES_STOCK_TIMING=1 gives ares's
+# own clock, which overstates CPU time by 7 to 11 per cent.
 set -u
 ROM="$1"; OUT="$2"; TIMES="$3"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARES="${ARES:-$HERE/../../../ares/build/rundir/bin/ares}"
 [ -x "$ARES" ] || { echo "ares not found at $ARES (set ARES=...)" >&2; exit 1; }
 mkdir -p "$OUT"
+if [ "${ARES_STOCK_TIMING:-0}" = 1 ]; then
+  unset ARES_CONSOLE_TIMING; echo "timing: stock ares" | tee "$OUT/timing.txt" >&2
+elif grep -q ARES_CONSOLE_TIMING "$ARES"; then
+  export ARES_CONSOLE_TIMING=1; echo "timing: console" > "$OUT/timing.txt"
+else
+  echo "WARNING: this ares lacks ares-console-timing.patch; timing: stock ares" | tee "$OUT/timing.txt" >&2
+fi
 export LD_LIBRARY_PATH=/opt/sdl3/lib SDL_AUDIODRIVER=dummy DISPLAY=":${XDISP:-77}"
 Xvfb "$DISPLAY" -screen 0 1024x768x24 >/dev/null 2>&1 &
 XPID=$!

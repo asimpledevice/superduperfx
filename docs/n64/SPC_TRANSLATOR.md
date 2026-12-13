@@ -106,11 +106,11 @@ makes later timings comparable.
    block start. [dp+X] and [dp]+Y are written (targets checked at run
    time: I/O and IPL ROM leave the block, sync-marked pages read through
    the runtime, stores to translated code lines leave the block, MOV's
-   dummy read syncs like the interpreter's) but **opt-in**
-   (`EXTRA_CFLAGS=-DSPC_DBT_IDX=1`): exact in SMW, Joe & Mac 2 and the
-   random test with a live S-DSP, yet Pitfall's ARAM diverges from frame
-   ~290 with them on (same SPC cycle count, so a real difference; not
-   reproduced by the random test, even with Pitfall's loop code in it).
+   dummy read syncs like the interpreter's). They were opt-in while
+   Pitfall diverged with them on; the cause was the IPL ROM range test
+   (sltiu with 0xffc0, which the CPU sign-extends: it never fired, and
+   Pitfall reads the ROM through a pointer). Fixed 2026-12-04, and the
+   modes are always translated (docs/n64/CPU_REDESIGN.md, step 9).
    Computed I/O through the helpers (`SPC_DBT_DYN_IO=1`) was exact but
    neutral (21.01 vs 21.02 ms SPC time): off. Left: PSW push/pop,
    TCALL/PCALL, BRK/RETI, SETP/CLRP (blocks are kept per pc, not per
@@ -377,3 +377,49 @@ themselves do is about a fifth.
   about 2 ms, is not reachable by trimming: 45% of a block is the time
   machinery (edges every 32 cycles, the front end, the budget, linking),
   and that is the design, not slack.
+
+## Idle passes and block ends (2026-12-06)
+
+`SNESRECOMP_SPC_IDLE_SKIP` (default 0) skips a driver's main-loop passes
+that change nothing; see Step 10 in [CPU_REDESIGN.md](CPU_REDESIGN.md).
+With it on, `translate()` asks `apu_idleReadKind` at each read of a timer
+counter: a block ends before a read that has a recorded pass, and the
+block starting there keeps its `g_spc_dbt_wait` bit, so links to it go
+through C. `spc_dbt_run` returns at once while a pass is being recorded
+(the interpreter runs it). Measured on the way: a block end at every
+timer read costs about 0.6 ms a frame in Joe & Mac 2, and a flush costs
+about 30 ms (300 blocks made again).
+
+## Live bytes and I/O bit tests (2026-12-07)
+
+Found with a homebrew driver (the Terrific Audio Driver's sound test,
+tools/n64/spc_hle/tad): its main loop polls the ports and two timers
+every 44 cycles and tests a port bit with `BBC`, and its tick rewrites
+the immediate operands of two `CMP X,#`.
+
+- **`BBS`/`BBC` and `CBNE dp` on an I/O register** were left to the
+  interpreter, which ended a run every turn of that loop (350 runs a
+  frame). They now read the register as a load does.
+- **Live bytes (`SPC_DBT_LIVE_BYTES`, default 1; 0 is the volatile lines
+  as before).** A store into translated code used to leave its whole
+  32-byte line to the interpreter for good. Now the byte is marked. An
+  instruction whose opcode is marked is not translated. A marked
+  immediate changes nothing: the code made reads immediates from ARAM as
+  it runs, so a later store to the byte drops no translations, and a
+  block that stores to it at a fixed address is valid. An instruction
+  with any other marked operand byte is left to the interpreter.
+
+Cost, time in SPC catch-ups a frame (ares, frames 400 to 1500): one song
+playing 9.08 to 4.24 ms; a session with three song loads 13.18 to 7.87 ms.
+
+Checked: the session against the SPC interpreter (`SPCDBT=0`) with
+`-DN64_STATE_HASH`: equal at all 21 frames compared; with the
+neighbouring port read (`SNESRECOMP_PLANT=13`) it differs. The random
+differential test has a self-modifying loop as its first two programs
+now: it passes, and with any marked operand taken as translatable
+(`SNESRECOMP_PLANT=20`) it fails at the first step. The first 32 random
+programs pass.
+Not checked: Super Mario World, Pitfall and Joe & Mac 2 (no ROMs in the
+container when this was made): both changes are on by default and those
+games have not been run or timed with them. Hardware.
+
