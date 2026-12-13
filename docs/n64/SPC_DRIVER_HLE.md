@@ -347,19 +347,54 @@ quiet, since each reads an S-DSP register; not confirmed).
   shows they need not be: each game's hand-overs want reading before
   the C is trusted in play the run did not cover.
 
-On the N64 build it does **not** work yet (2026-12-13, ares, `HLEDRAFT=1
-SPCHLE=auto.json SPCHLE_IMAGE=image APUTIME=1`, Tier 1 off). All three
-games build and start, then stop without a message: SMW right after
-"entering main loop" (it starts with 552 KB free, under the build's own
-640 KB warning), Joe & Mac 2 and Pitfall after the frame-60 report. The
-same builds without `SPCHLE` ran past frame 3200 in the same time. Not
-looked into: whether it is a hang in the driver's C (the hand-written
-`smw.json` hands the block transfer to the SPC700; the automatic
-description runs it as C, waiting on the ports) or memory. So there are
-no state hashes and no times for the automatic descriptions.
+### On the N64 build (ares, 2026-12-13)
 
-Not done: the above; the 900 s coverage in place of one 120 s run (the
-record exists, not yet used); the boot upload by the runtime.
+`SPCHLE=auto.json SPCHLE_IMAGE=image` (n64/Makefile). Tier 1 off.
+
+With `HLEDRAFT=1` the builds first stopped without a message: the loop
+that steps the SPC700 to the main loop's wait (`spc_hle_lle`) never ended
+once the draft had stopped the sound run (`g_apu_draft_stop`: the native
+run then takes no time). Fixed. SPCHLE had not been run with the HLE
+draft before.
+
+**The exact build (`HLEDRAFT=0`)**, state hashes every 30 frames, the C
+driver against the SPC700 translator, frames both reached:
+
+| | frames | WRAM differs | S-DSP output differs | sound RAM differs |
+|---|---|---|---|---|
+| Super Mario World | 83 (to 2460) | 2 (150, 240) | 1 (1890: one sample more or less counted) | 57 |
+| Joe & Mac 2 | 110 (to 3270) | 0 | 0 | 76 |
+| Pitfall | 64 (to 1890) | 27, on and off from 360 | 0 | 35 |
+
+Sound RAM differing at a frame's end is known (plain stores are made
+ahead of their cycle inside a pass). WRAM differing is not explained:
+in each case it is equal again at later frames, so the game does not go
+another way, but what differs has not been looked at. So on N64 the C
+driver is close to the translator, not equal to it, for SMW and Pitfall.
+
+**The HLE draft (`HLEDRAFT=1 APUTIME=1 -DN64_TIME_CATS`)**, windows of 60
+frames from 420 that both runs reached, ms per frame, translator -> C:
+
+| | sound (median) | sound (mean) | run (median) | run (mean) | whole frame (median) |
+|---|---|---|---|---|---|
+| Super Mario World (46 windows) | 8.56 -> 5.73 | 8.63 -> 5.80 | 27.8 -> 26.2 | 28.5 -> 26.4 | 36.1 -> 33.9 |
+| Joe & Mac 2 (63) | 7.64 -> 6.28 | 7.56 -> 6.17 | 15.8 -> 14.7 | 18.0 -> 16.9 | 28.7 -> 28.8 |
+| Pitfall (60) | 7.83 -> 6.84 | 10.79 -> 11.19 | 17.7 -> 17.2 | 25.0 -> 26.7 | 24.9 -> 25.4 |
+
+- What is left in "sound" is mostly the S-DSP front end.
+- Pitfall's mean is worse with the C driver (its heavy windows are
+  heavier); not looked into. Pitfall on the exact build with the C
+  driver showed sound at about 130 ms a frame around frame 660.
+- The whole frame does not follow the run figure for Joe & Mac 2 and
+  Pitfall (present differs between the builds); not looked into.
+- Under the HLE draft the two builds are not comparable by state: sound
+  time is by rule there, the sample counts drift apart (up to 7,884
+  samples in SMW by frame 2850) and WRAM differs for SMW and Pitfall.
+  Neither build is the reference there.
+
+Not done: the WRAM differences above; Pitfall's heavy windows; the 900 s
+coverage in place of one 120 s run (the record exists, not yet used);
+the boot upload by the runtime; listening; the console.
 
 ## Use
 
