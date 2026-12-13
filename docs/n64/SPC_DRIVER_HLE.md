@@ -333,10 +333,14 @@ on the same port writes:
 - Pitfall does not work. Its main loop polls (head `$071e`), its
   routines read `ENDX` and S-DSP registers each turn, it has code in
   page 0, staged loaders, and two instructions that rewrite their own
-  operands. The cause of the difference is not found. A guess, not
-  checked: the polling model skips a turn that changed nothing until a
-  timer counts or a port is written, and does not know that an S-DSP
-  register the turn reads can change.
+  operands. The cause of the difference is not found. Seen at the
+  first difference (SPC cycle $4aae56, where the music starts): the
+  routine at `$14af` reads a byte through the pointer at `$3c` and
+  branches on its sign at `$14d0`; the SPC700 takes the noise path
+  (`FLG`, then `NON` = $80), the C the other (`NON` = 0). Which of the
+  values read differs has not been traced. (Ruled out by reading the
+  runtime: that the polling model misses S-DSP register changes. A read
+  of `$F3` already counts as a change.)
 
 Not done: the N64 build with an automatic description (`SPCHLE=` takes a
 JSON and the ROM, not an image); ares state hashes and times; the 900 s
