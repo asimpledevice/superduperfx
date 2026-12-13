@@ -7,7 +7,7 @@ other thing: keep what the game can observe, drop the clock.
 Branches: `n64-bringup` is the exact reference and stays as it is (it was
 brought up to `spc-hle-fallback` at dc4b9d2 before this branch was cut).
 `hle-draft` holds everything below, behind `HLEDRAFT=1`; without the switch
-the build is the reference.
+the build is the reference. (2026-12-13: `main` now holds `n64-bringup`.)
 
 ## Where it stands (summary, 2026-12-13)
 
@@ -159,6 +159,13 @@ reads them) can go. The code of this trial was reverted; step 1 stands.
    order between them, each write left long enough to be seen).
 6. **RAM without the bus** where the translator does not already do it.
 
+(2026-12-13: 3 was overtaken: the 65816's work costs no clock at all
+("Step 1 of that order on the N64"). 4 became "Device time by rule"; the
+beam walk stays. 5 is not done as written (what was built instead: "The game's
+port writes as a list", "Sound time belongs to the frame"; ticks by real
+time are under "Later"). 6 is not done as a step of its own; Tier 1's
+proved WRAM accesses are direct ([TIER1_C.md](TIER1_C.md)).)
+
 | What the game asks | The draft's answer |
 |---|---|
 | in vblank? ($4212, $4210) | yes inside the NMI handler; otherwise what ends the asking loop |
@@ -218,6 +225,11 @@ So the CPU is on N+1 while the RSP is on N and the RDP follows it. For 3 to
 frame's end, so that frame N+1's writes do not reach what the RSP is
 drawing (owner's choice; the memory it costs is part of the deferred
 memory-budget work). Not started.
+
+(2026-12-13: steps 2 and 1 were done on 2026-12-08, and step 3's hand-over
+(the closed frame) on 2026-12-09; the CPU still does the drawing stage
+before the game's next frame. See the sections below and the summary at
+the top.)
 
 Inside the game's run the SPC700 runs only when the game makes it:
 
