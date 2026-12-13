@@ -140,7 +140,9 @@ The levers, for the next steps:
 - **Regions that stop at other regions' entries.** Today 58,656 instructions
   are lifted for 44,620 keys, because superblocks overlap. With true entry
   points from the explorer (its ENT map, not yet saved), regions can stop
-  there and use a goto instead.
+  there and use a goto instead. (2026-12-13: the explorer saves it as `ent.bin`
+  since 2026-12-12; nothing reads it yet. The whole-program builder below
+  cuts regions at leaders instead.)
 - **Routine-sized functions.** One frame for several regions.
 
 ## The whole program and its passes (2026-12-12)

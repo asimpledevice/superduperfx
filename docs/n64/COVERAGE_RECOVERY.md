@@ -14,7 +14,8 @@ of concept in `tools/n64/coverage/`; nothing here runs on the N64.
   code (94.8% correct).
 - Over half of what ran in SMW was reached only by state mutation, and it is
   as accurate as the rest.
-- Proposed cutover (owner discussion, not decided as policy): code that ran
+- Proposed cutover (owner discussion, not decided as policy; adopted
+  2026-12-12, see "Tier cutover"): code that ran
   (Tier 1) is translated at recomp time; everything else (Tier 2 and
   unknown) goes to the JIT.
 - Loop optimization is kept in reserve: a census found little long-loop
@@ -49,7 +50,9 @@ presser, 3 menu presser then random, 4 random without Start/Select,
 
 Outputs per ROM: `summary.txt`, `classes.bin` (per ROM byte: 1 ran,
 2 reached statically, 3 data, 4 padding, 0 unknown) and `cov.bin`
-(instruction starts by address and width state). Never commit outputs:
+(instruction starts by address and width state). (Since 2026-12-12 also
+`ent.bin` (entries), `facts.bin` (D, DB and stack facts) and `sites.txt`
+(indirect jump targets), which Tier 1 reads; see TIER1_C.md.) Never commit outputs:
 they are derived from the ROM.
 
 ## Methods
@@ -132,6 +135,10 @@ are compressed graphics, levels and scripts. The attract demo already
 plays gameplay, so getting into the game found almost no new native code.
 
 ## Tier cutover (proposal)
+
+(2026-12-13: adopted as the recomp pipeline by the owner on 2026-12-12 and
+built behind `TIER1=1`; see [TIER1_C.md](TIER1_C.md) and the pipeline in
+[LIFTING_TRANSLATOR.md](LIFTING_TRANSLATOR.md).)
 
 Tier 1 (code that ran) is translated at recomp time with the full lifting
 pipeline; Tier 2 and unknown code go to the JIT. Conditions:

@@ -64,6 +64,14 @@ Each patch's header says what to add by hand (one line in the IS-Viewer
 handler) and which environment variables turn it on (`ARES_ICPROF`,
 `ARES_DCPROF`, …).
 
+(Checked 2026-12-13: only the instruction-cache patch has such a header.
+The data-cache patch has none; it makes its IS-Viewer changes itself,
+including the stderr line the `sed` above adds, so it does not apply after
+that `sed`. On a clean v148 checkout this order applies: the data-cache
+patch, then the timing patch, then the instruction-cache patch, then its
+`icprof::message(c);` line by hand. `ARES_DCPROF` is read in the patch's
+`dcprof.hpp`.)
+
 **Running a ROM.**
 
 ```bash

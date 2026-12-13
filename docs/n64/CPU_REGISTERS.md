@@ -2,6 +2,8 @@
 
 Status: built and measured, 2026-12-10 (see "What was built" at the end). R3 is on in the draft; R1 and R2 are built, exact and off.
 
+Status (2026-12-13): R3 (`JITSRUN`) is on in the draft and 0 in the exact build. R1 (`JITNZL`) and R2 (`JITCREG`) were removed on 2026-12-12 as unused (commit 1eb68f0).
+
 The owner's aim: get the 65816's results without paying, at every
 instruction, for keeping its registers and flags in their exact form. The
 SPC700 translator already works this way (`docs/n64/SPC_TRANSLATOR.md`:
@@ -168,3 +170,5 @@ against a fresh baseline): R1 SMW +164, Joe & Mac 2 -9, Pitfall -94; R1+R2
 SMW -220, Joe & Mac 2 -48, Pitfall +33. Each form still has a game that
 measures slower, so neither is a default; they are the candidates to
 measure again once block placement no longer moves frames by this much.
+(Both were removed on 2026-12-12, see the table above; this paragraph is
+kept as written.)

@@ -1,6 +1,14 @@
 # Lifting translator for the 65816 (design draft, 2026-12-10)
 
-Status: design only. Nothing here is built. Numbers marked "measured" come
+Status (2026-12-13): no longer design only. The lifter
+(`runner/src/snes/lift816.c`, `tools/n64/lift/lift_test.c`) and Tier 1 with
+whole-program passes 1 to 8 are built and tested ([TIER1_C.md](TIER1_C.md);
+`tests/run_c_tests.sh`, "lifter against interp816" and "Tier 1 optimizer
+and C back end against interp816"). The console's own lifting stages
+(`JITLIFT`, "Progress" below) were built and then removed on 2026-12-12.
+Loop passes are deferred. The rest of this page is the design as written.
+
+Status at writing (2026-12-10): design only. Nothing here is built. Numbers marked "measured" come
 from `docs/n64/CPU_REGISTERS.md` and `docs/n64/CPU_INVENTORY.md`; the rest
 are estimates and say so.
 
@@ -380,7 +388,8 @@ As for every translator stage so far:
 - The differential torture ROM (`n64/tools/jit816_torture.sh`) with I/O and
   with the `--ind` form, equal to tier one.
 - A planted error per combining rule and per pass, shown to fail.
-- Timing: `$V/cmpw.py`-style windows against a freshly built baseline,
+- Timing: `$V/cmpw.py`-style windows (a session scratch script; the
+  committed equivalent is `n64/profile/window_cmp.py`, TESTING.md) against a freshly built baseline,
   "run" µs per frame, in ares; whole-title cost before any default change.
 - No game may regress; gains elsewhere do not offset a regression.
 
