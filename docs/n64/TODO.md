@@ -93,6 +93,27 @@ through with the date and the answer once decided.
   into `ANALYZER_GAPS_INVENTORY.md`; `LLE_SCHEDULER.md` split into
   `FRAME_MODEL_HOSTS.md` and `MULTI_TIER.md`, its campaigns dropped; the
   three coprocessor-selection notes into one.
+- The project rules, reviewed 2026-12-13 (`AGENTS.md`, `MEASURING.md`):
+  - The truth build's flags. Since the defaults changed, `make` alone is
+    not the reference; write the `=0` set down once (or add one make
+    switch for it) so every exactness check uses the same reference.
+  - The HLE policy that `AGENTS.md` follows lives in another repository
+    (`mstan/recomp-ai-rules`, `HLE.md`) and returned 404 from a cloud
+    session; agents here cannot read it. Copy it into this repository, or
+    make the link reachable.
+  - "Optimization scope" (2026-10-28) speaks of an engine queue, custom
+    renderers, title adapters and scene, asset and camera policy: the
+    desktop project's terms. No title adapters exist here, yet title code
+    sits in the shared core (TODO section 3). Restate it for the N64
+    project, or say it stands as written.
+  - "Publish at the end" (2026-10-29): what it asks for now (push, merge to
+    `main`, a pull request?).
+  - "Merge `main` into `hle-draft`, not the other way" was written on
+    2026-12-13 from how the branches are used, not from an owner direction:
+    confirm or change it.
+  - `PERMISSIONS.md` and `CONTRIBUTING.md` speak of SNESRecomp, the
+    upstream project; whether the same grant covers SuperDuperFX's own code
+    is a licence question for the owner.
 
 ## 3. The 65816 core
 

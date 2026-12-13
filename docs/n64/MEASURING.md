@@ -9,7 +9,9 @@ apply to this project.
 ## Where
 
 - **ares** for everyday numbers: `n64/profile/ares_run.sh ROM OUTDIR "10 30"`
-  runs a ROM headless and keeps the debug log and screenshots.
+  runs a ROM headless and keeps the debug log and screenshots (the times
+  are screenshot times in seconds; the run ends at the last).
+  [`TESTING.md`](TESTING.md) covers setting ares up and the other scripts.
 - **The EverDrive 64** when the question is about the hardware (timing that
   ares may not model, RSP/CPU races, cache behaviour) or before a default
   changes on ares numbers that are close.
@@ -21,10 +23,15 @@ apply to this project.
 
 The reference is the **truth build**: the interpret-only build, with every
 speedup under test off. A change that promises exact behaviour must leave
-game state identical to it:
+game state identical to it. (2026-12-13: since the defaults of 2026-12-01 to
+12-04 the plain build is not the truth build; each speedup's reference is
+its `=0`, for example `JIT816=0 SPCDBT=0 DMABULK=0`. The full set of flags
+for the truth build is not written down anywhere: see `TODO.md`, section 2.
+Until it is, name the flags of the reference build with each result.)
 
-- `EXTRA_CFLAGS=-DN64_STATE_HASH` logs WRAM/ARAM hashes every 60 frames;
-  compare the two builds' logs over the same frames.
+- `EXTRA_CFLAGS=-DN64_STATE_HASH` logs WRAM, ARAM and S-DSP output hashes
+  every 60 frames (`-DN64_STATE_HASH_PERIOD=1`: every frame); compare the
+  two builds' logs over the same frames (`n64/profile/state_cmp.py`).
 - Check all three test games (Super Mario World, Joe & Mac 2, Pitfall).
 - Where a check could pass by accident, plant an error and show the check
   catches it (`PLANT=n` / `SNESRECOMP_PLANT` in the JIT torture test, and
@@ -36,7 +43,10 @@ and say what differs and where it was checked.
 ## Speed
 
 - Report **ms a frame** over a stated frame window (for example SMW frames
-  360-2400), per game.
+  360-2400), per game, and which ares clock: `ares_run.sh` uses the
+  console-calibrated one when ares has the patch and writes which it used
+  to `OUTDIR/timing.txt` ([ARES_TIMING.md](ARES_TIMING.md)). Numbers from the
+  two clocks are not comparable.
 - Compare builds over **the same frames**, using medians, and give the
   window. A table that compares different windows has to say so.
 - Close results: run again, swapping which build runs first. Code layout
@@ -49,6 +59,7 @@ and say what differs and where it was checked.
 ## Deciding
 
 A build option turns on by default only after the owner decides, with its
-numbers on all three games (`AGENTS.md`). A reproducible regression in one
+numbers on all three games; one that measures slower is fixed or removed
+rather than left as an option (owner direction 2026-12-04, `AGENTS.md`). A reproducible regression in one
 game is not offset by gains in another. Keep rejected experiments and their
 numbers in the design notes.
