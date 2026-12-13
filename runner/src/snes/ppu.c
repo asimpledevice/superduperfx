@@ -21,9 +21,6 @@ void ppu_setGuestScope(bool active) {s_guest_scope=active;}
 
 #include "snes.h"
 #include "../debug_server.h"
-#if SNESRECOMP_ENABLE_MODS
-#include "../snes_text_xlate.h"
-#endif
 #include "snes_regs.h"
 #include "ws_shadow.h"
 
@@ -3897,9 +3894,6 @@ static inline void ppu_writeData(Ppu* ppu, uint8_t adr, uint8_t val) {
       debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1), val);
       if (s_vram_write_log_hook)
         s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1), val);
-#if SNESRECOMP_ENABLE_MODS
-      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
-#endif
       WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
                                ppu->vram[vramAdr & 0x7fff]);
       if(!ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
@@ -3914,9 +3908,6 @@ static inline void ppu_writeData(Ppu* ppu, uint8_t adr, uint8_t val) {
       debug_server_on_vram_write(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
       if (s_vram_write_log_hook)
         s_vram_write_log_hook(((uint32_t)(vramAdr & 0x7fff) << 1) + 1, val);
-#if SNESRECOMP_ENABLE_MODS
-      snes_text_xlate_on_vram_write_c((uint16_t)(vramAdr & 0x7fff));
-#endif
       WsShadowOnVramWriteIfAny((uint16_t)(vramAdr & 0x7fff),
                                ppu->vram[vramAdr & 0x7fff]);
       if(ppu->vramIncrementOnHigh) ppu->vramPointer += ppu->vramIncrement;
@@ -3947,10 +3938,6 @@ static inline void ppu_writeData(Ppu* ppu, uint8_t adr, uint8_t val) {
  * registers is journaled or in the write log). dma.c asks ppu_dmaRunOk
  * first; SNESRECOMP_DMA_BULK=0 is the byte-at-a-time reference. */
 bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) {
-#if SNESRECOMP_ENABLE_MODS
-  (void)bAdr; (void)mode;
-  return false;
-#else
   static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
   if (s_vram_write_log_hook) return false;
   for (int k = 0; k < 4; k++) {
@@ -3958,7 +3945,6 @@ bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) {
     if (r != 0x04 && r != 0x18 && r != 0x19 && r != 0x22) return false;
   }
   return true;
-#endif
 }
 void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
                 const uint8_t *ram, struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {

@@ -3,7 +3,7 @@
 How speed and exactness are measured for SuperDuperFX. This collects the
 method the design notes already use (`BRINGUP_NOTES.md`, `TODO.md`,
 `CPU_REDESIGN.md`); details and past numbers stay there. Desktop
-measurements (`docs/desktop-era/PERFORMANCE.md` and the other desktop-era notes) do not
+measurements (the removed desktop-era notes, in git history) do not
 apply to this project.
 
 ## Where

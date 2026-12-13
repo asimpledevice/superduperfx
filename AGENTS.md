@@ -34,8 +34,7 @@ Target). Games remain test consumers; new title-specific adoption is outside
 the engine queue. Publish at the end.
 
 The engine queue these directions were first written for (MMX, Super
-Metroid, X2/X3, SMK's DSP-1, the R8 questions, `docs/desktop-era/NATIVE_HLE_BURNDOWN.md`
-and `docs/desktop-era/OPTIMIZATION_BURNDOWN.md`) predates the N64-only target and is
+Metroid, X2/X3, SMK's DSP-1, the R8 questions, and the desktop burndown notes, now removed) predates the N64-only target and is
 history. The N64 work list is [`docs/n64/TODO.md`](docs/n64/TODO.md); the
 test games are Super Mario World, Joe & Mac 2 and Pitfall.
 
@@ -53,4 +52,4 @@ Keep exact-core validation requirements scoped to exact-core changes.
 Measure representative whole-title N64 cost and validate affected gameplay
 before promoting HLE defaults. Follow [`docs/n64/MEASURING.md`](docs/n64/MEASURING.md)
 for measurement and `docs/DSP1_IMPLEMENTATIONS.md` for DSP-1 build selection.
-Desktop results, including those in `docs/desktop-era/PERFORMANCE.md`, do not apply.
+Desktop results do not apply.

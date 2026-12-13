@@ -3,12 +3,6 @@ build/
 build-cli/
 build-content-packs/
 dist/
-*.exe
-*.obj
-*.pdb
-*.ilk
-*.lib
-*.exp
 
 # ROM files (do not commit copyrighted ROMs)
 *.sfc
@@ -21,12 +15,6 @@ smw_assets.dat
 # Save states
 saves/
 *.srm
-
-# NuGet / VS packages
-packages/
-*.suo
-*.user
-.vs/
 
 # Python bytecode
 __pycache__/
@@ -47,9 +35,6 @@ wramwatch.log
 snesref_audio.wav
 snesref_trace.jsonl
 _refprune_snap_*.json
-
-# launcher dep build artifacts (rebuilt via tools/build_launcher_deps.ps1)
-lib/_build/
 
 # cpu_diff harness generated/built artifacts
 tests/cpu_diff/gen_ops.c

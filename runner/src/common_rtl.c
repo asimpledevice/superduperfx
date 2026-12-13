@@ -28,9 +28,6 @@
 #include "snes/msu1.h"
 #include "mod_audio.h"
 #include "snes/ws_shadow.h"
-#if SNESRECOMP_ENABLE_MODS
-#include "mod_runtime.h"
-#endif
 #include "cpu_state.h"
 #include "cpu_trace.h"
 #include "debug_server.h"
@@ -884,12 +881,6 @@ bool RtlRunFrame(uint32 inputs) {
     rtl_sync_apu_frame_boundary();
   }
 
-#if SNESRECOMP_ENABLE_MODS
-  /* Not on a speculative frame: the player never sees it, so a mod counting
-   * frames must not count it. See RtlSetSpeculativeFrame in common_rtl.h. */
-  if (!g_rtl_speculative_frame)
-    snes_mod_runtime_frame_tick_c();
-#endif
 
 
   /* Axis-2 soak instrumentation: env-gated FPS heartbeat to stderr. Counts
@@ -1716,12 +1707,6 @@ void WriteReg(uint16 reg, uint8 value) {
   } else if (reg >= 0x2100 && reg < 0x2140) {
     ppu_write(g_ppu, reg & 0xff, value);   /* journals itself */
   } else if (reg >= 0x2140 && reg < 0x2180) {
-#if SNESRECOMP_ENABLE_MODS
-    if (!s_guest_scope_active && snes_mod_runtime_filter_apu_write_c(reg, value)) {
-      debug_server_on_reg_write(reg, value);
-      return;
-    }
-#endif
     RtlApuWrite(reg, value);
   } else if (reg >= 0x2180 && reg < 0x2184) {
     snes_writeBBus(g_snes, reg & 0xff, value);
@@ -2514,10 +2499,7 @@ void RtlSetAudioOutputRate(int freq) {
 }
 
 /* Accessor for other consumers that must resample onto the same device rate
- * as rtl_render_native (e.g. msu1_mix's 44.1 kHz track -> device-rate
- * conversion in snes/msu1.c). Declared extern locally there rather than
- * pulled in through a header, matching this file's existing convention for
- * small cross-module hooks (see msu1.c's RtlApuLock/RtlApuUnlock externs). */
+ * as rtl_render_native. */
 int RtlAudioOutputRate(void) {
   return s_render_output_rate;
 }

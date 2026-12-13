@@ -44,7 +44,7 @@ Never claim native execution merely because an address has a registered body.
 - [Disassembly authority](DISASSEMBLY_AUTHORITY.md) separates ROM facts from
   annotations and analysis guesses.
 - Differential co-simulation (not in this repository) describes the internal comparison gates;
-  [benchmarking](desktop-era/BENCHMARKING.md) covers reproducible measurement.
+  desktop benchmarking (removed; in git history) covers reproducible measurement.
 
 HLE/LLE replacement policy and performance-default promotion follow `AGENTS.md`.
 Per-title hook addresses and gameplay adapters belong in each game's project.

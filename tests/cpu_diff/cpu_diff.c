@@ -13,7 +13,7 @@
  * host_return_valid=0 and subtract 2 from cpu->S after the call to recover the
  * opcode's true effect on S (works for stack ops too: TXS sets S then RTS pops).
  *
- * Build/run: tests/cpu_diff/run.ps1 (mingw gcc on Windows).
+ * Build/run: tests/run_c_tests.sh.
  */
 #include <stdio.h>
 #include <stdlib.h>

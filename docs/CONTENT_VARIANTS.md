@@ -1,7 +1,7 @@
 # Program-module and content-selector internals
 
 This is a maintainer reference for the existing module registry, selector,
-and save namespaces. For mod authoring, use [`MOD_AUTHORING.md`](desktop-era/MOD_AUTHORING.md).
+and save namespaces. (The desktop mod runtime that loaded packages has been removed.)
 
 **Recompiling ROM hacks is deprecated.** Do not build new mods by recompiling
 a patched ROM and selecting it through the legacy package patch/variant
@@ -151,4 +151,4 @@ without it.
 - `tests/test_program_module_emit.py` -- descriptor, namespace, identity rules.
 - `tests/program_module/`, `tests/rom_patch/`, `tests/content_variant/` -- C
   unit tests (registry, IPS/BPS with every checksum, save roots + selector
-  state machine), all in `tests/run_c_tests.sh` and each with a `run.ps1`.
+  state machine), all in `tests/run_c_tests.sh`.

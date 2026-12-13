@@ -1,5 +1,5 @@
 /* Exercise the real consumer and DSP FIFO without a device or wall clock.
- * Whole-program LTO omits unrelated host entry points; run audio_delivery/run.ps1. */
+ * Whole-program LTO omits unrelated host entry points; run by tests/run_c_tests.sh. */
 #include <assert.h>
 #include <stdio.h>
 #include <math.h>
