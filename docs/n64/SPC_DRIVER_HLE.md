@@ -319,6 +319,12 @@ on the same port writes:
 | Joe & Mac 2 | 471,050 | the same, each at the same SPC cycle | 87 |
 | Pitfall | 455,919 | the same, each at the same SPC cycle | 397 |
 
+Planted errors: `PLANT=20` (a pass dated at the read) differs on SMW and
+Joe & Mac 2; `PLANT=18` (take back without the hash) differs on Pitfall.
+`PLANT=19` (the ports not looked at while asleep) does **not** differ on
+Pitfall: it is no check there (probably no turn of its loop is ever
+quiet, since each reads an S-DSP register; not confirmed).
+
 - SMW: the description found is `smw.json`'s main loop, wait and table
   (`0d44`: 25 entries at `0f90`), without its hook: the driver's own
   block transfer runs as C. `smw.json` on the same trace is the same too
