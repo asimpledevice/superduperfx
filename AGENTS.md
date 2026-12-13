@@ -65,7 +65,9 @@ one in a change without asking, and add new ones there.
 
 Owner direction 2026-12-04 (`docs/n64/CPU_REDESIGN.md`, step 8): a proper
 design becomes the default; one that measures slower is fixed or removed,
-not left as an option. `0` stays the reference for each default.
+not left as an option. `0` stays the reference for each default. A default
+changes by owner decision, with numbers on all three games
+([`docs/n64/MEASURING.md`](docs/n64/MEASURING.md), "Deciding").
 
 ## HLE/LLE policy
 
