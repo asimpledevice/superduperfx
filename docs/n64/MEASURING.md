@@ -1,7 +1,7 @@
 # Measuring on the N64
 
 How speed and exactness are measured for SuperDuperFX. This collects the
-method the design notes already use (`BRINGUP_NOTES.md`, `TODO.md`,
+method the design notes already use (`BRINGUP_NOTES.md`, `WORKLOG_2026-11.md`,
 `CPU_REDESIGN.md`); details and past numbers stay there. Desktop
 measurements (the removed desktop-era notes, in git history) do not
 apply to this project.

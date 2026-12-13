@@ -3,6 +3,11 @@
 Runs the SPC700 sound driver as MIPS code generated at run time, exactly:
 the state hashes (WRAM, ARAM, S-DSP output) match the interpreter's.
 
+Status (2026-12-13): on by default since 2026-12-04 (`SPCDBT ?= 1`, owner
+decision; `SPCDBT=0` is the reference, the SPC interpreter), with CPU port
+reads inline (`SPCPORT ?= 1`). No EverDrive run is recorded. Later steps
+(8b/8c, 9, 10, 11) are in [CPU_REDESIGN.md](CPU_REDESIGN.md).
+
 ## Where it stands (2026-11-18, SMW attract, ares)
 
 **SPC catch-up time per frame** (`APUTIME=1`, frames 360-1000, builds run
@@ -137,7 +142,9 @@ makes later timings comparable.
    - Not done: EverDrive timing (the owner's hardware).
    - Default: stays off (`SPCDBT=0`) until it has run on the EverDrive:
      the translator writes code and maintains the caches itself, which
-     ares checks but hardware has the last word on.
+     ares checks but hardware has the last word on. (Default on since
+     2026-12-04 by owner decision, before a hardware run; see
+     CPU_REDESIGN.md, "Defaults from 2026-12-04".)
 
 Bugs the test and the games found in this round:
 - The interpreter's store path checked for translated code only in the
@@ -336,7 +343,7 @@ frame there: 420 calls, 605 BRR blocks. What was tried:
   sixth), the entry (an eighth). The copy fits its instruction count and
   two misses; the other two do not add up from instructions and misses,
   and are not explained yet.
-- Batching the calls was tried before (2026-11-22, notes in TODO.md):
+- Batching the calls was tried before (2026-11-22, notes in WORKLOG_2026-11.md):
   exact, no gain.
 
 What would remove it rather than trim it: the S-DSP reading sample data

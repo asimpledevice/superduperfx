@@ -5,6 +5,14 @@ copied code. sodium64 (github.com/Hydr8gon/sodium64, GPL-3.0, MIPS
 assembly; surveyed 2026-11-09 at commit a4c75d3) is a reference for ideas
 only: its code cannot be used in this repository.
 
+Status (2026-12-13): notes from 2026-11-09. Several ideas are built since:
+BG expansion on the RSP pipelined with emulation and the tile cache with
+the scene builder (`RSPBG=1`, `SCENE=1`; [PPU_DESIGN.md](PPU_DESIGN.md)),
+TLB paging of the ROM (`ROMPAGING=1`, off by default), lazy N/Z in the
+65816 JIT (`JITNZ=1`; [CPU_REDESIGN.md](CPU_REDESIGN.md)) and an SPC700
+translator (`SPCDBT=1`; [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)). The work
+list is [TODO.md](TODO.md).
+
 sodium64 aims at "playable", not exact. Many of its speed wins are
 accuracy shortcuts this project does not take (listed at the end so they
 are not mistaken for techniques).
@@ -107,7 +115,8 @@ are not mistaken for techniques).
 - SPC700 "underclock": charge about 2x cycles per SPC instruction while
   timers and the DSP stay on master time; tempo is unchanged and most
   drivers only busy-wait. A possible opt-in speed setting (off by default
-  under the accuracy policy; needs an LLE reference per docs/HLE policy).
+  under the accuracy policy; needs an LLE reference per the HLE policy in
+  AGENTS.md).
 - Timer reads: compare against a precomputed next-overflow time and return
   the cached count (we already have closed-form timers).
 - Envelope steps scheduled as "next global counter value" instead of a
@@ -131,9 +140,10 @@ Status against this project, so the list is not re-evaluated from scratch.
   exactly: confirm any cache-layout win on hardware before promoting it.
 - **Avoid blocking waits; pipeline across units.** Done for audio (async
   RSP DSP batches). Still open: present (~10 ms) waits on the RDP, and the
-  PPU builder runs serially after emulation. Avoid busy-polling RCP
-  registers through KSEG1 in hot loops; prefer interrupts or one check per
-  batch.
+  PPU builder runs serially after emulation. (Present no longer waits for
+  the RDP since 2026-11-24, `N64_PRESENT_ASYNC`; see WORKLOG_2026-11.md.) Avoid
+  busy-polling RCP registers through KSEG1 in hot loops; prefer interrupts
+  or one check per batch.
 - **Coarse timing sync instead of per-instruction sync.** Native code
   charges cycles per block; the interpreter bridge still checks per
   instruction (option 3: one down-counter per line).
@@ -150,9 +160,9 @@ Status against this project, so the list is not re-evaluated from scratch.
 - **Game-specific shortcuts** (HLE of hot routines or the sound driver,
   DMA as a plain block copy, 30 Hz rendering): outside the engine queue
   and the accuracy policy by default. At most opt-in, with an LLE
-  reference (docs/HLE policy). Rendering every other frame would roughly
-  halve the PPU stage's average cost but changes output, so it can only be
-  a user setting.
+  reference (the HLE policy in AGENTS.md). Rendering every other frame
+  would roughly halve the PPU stage's average cost but changes output, so
+  it can only be a user setting.
 
 ## Code placement notes (2026-11-09)
 

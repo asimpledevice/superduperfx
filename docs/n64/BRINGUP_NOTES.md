@@ -3,6 +3,19 @@
 Working notes for running snesrecomp output on the Nintendo 64 with libdragon.
 Target: N64 with Expansion Pak (8 MB RDRAM), VR4300 at 93.75 MHz.
 
+Status (2026-12-13): a dated notebook; the last entry is from 2026-11-25,
+before the 2026-12-04 defaults (JIT816, SPCDBT, RSPDSP_STREAM, SCENE on).
+Build options and their defaults are in `n64/Makefile`
+(`grep -nE '^[A-Z0-9_]+ \?=' n64/Makefile`). Options added after these
+notes are described in [CPU_REDESIGN.md](CPU_REDESIGN.md) (the JIT*
+options, BEAMSPARSE, PORTKEEP, SPCPORT, DMABULK),
+[PPU_DESIGN.md](PPU_DESIGN.md) (SCENE, SCENE_RSP, COMPOSE_RSP),
+[RED_DESIGN.md](RED_DESIGN.md) (RSPDSP_STREAM, RSPDSP_VM, RSPDSP_PMOD_HLE),
+[SPC_TRANSLATOR.md](SPC_TRANSLATOR.md) (SPCDBT),
+[SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md) (SPCHLE) and [WORKLOG_2026-11.md](WORKLOG_2026-11.md)
+(APUFLUSH, PORTPOLL); PORTNOWALK, JITKB and INTERPREGS only in the
+Makefile's comments. The work list is [TODO.md](TODO.md).
+
 ## Toolchain
 
 - `mips64-elf-gcc` 16.2.0 from libdragon's prebuilt `gcc-toolchain-mips64`
@@ -119,6 +132,7 @@ filesystem (`rom:/game.sfc`) at build time and never committed.
 - `n64/src/n64_stubs.c`: empty dispatch tables (interpreter-only) and a
   disabled MSU-1 (the desktop `msu1.c` has since been removed).
 - `n64/include/config.h`: wraps the desktop `config.h` without SDL.
+  (Removed 2026-11-12 with the desktop `config.h`; nothing reads it.)
 
 Controls: stick or D-pad, N64 A = SNES B, B = Y, C-right = A, C-up = X,
 Z = Select, Start, L, R. The bottom line of the screen shows the frame
@@ -367,8 +381,9 @@ comparing ares with real hardware. ares at frame 731: 4756/3072.
 ### Deferred S-DSP (option 2, stage 1)
 
 `SNESRECOMP_APU_DEFER_DSP=1` (native runner only; off by default, including
-on N64 for now) runs the C DSP in batches of up to 256 samples behind the
-SPC. SPC writes to ARAM and DSP registers are logged with the number of
+on N64 for now; on the N64 it is now set by `RSPDSP=1`, the default: see
+"Integration" below) runs the C DSP in batches of up to 256 samples behind
+the SPC. SPC writes to ARAM and DSP registers are logged with the number of
 samples owed; a sync undoes the logged ARAM writes and replays the owed
 samples with the log reapplied in order. Forced syncs: SPC reads of ENVX,
 OUTX, ENDX (other register reads are answered from the log), SPC reads of
@@ -435,7 +450,9 @@ candidate.
 the hottest functions greedily at the 16 KB cache offset where their hot
 lines overlap the least heat already placed (gaps are left empty; minor
 functions may move at most 2 KB). `.boot` stays first. The Makefile uses
-`n64/icache_order.ld` by default (`ICACHE_ORDER=` disables it); it holds
+`n64/icache_order.ld` by default (`ICACHE_ORDER=` disables it; the default
+is now `build/cache_order.ld`, this file joined with `data_order.ld`: see
+"Pinned hot statics" below); it holds
 runtime code only (`--runtime-only`), so it does not depend on one game's
 generated code.
 
@@ -1691,7 +1708,9 @@ The hard parts:
 
 `n64/rspspc`: an rspq overlay (`rsp_spc.S`) runs the SPC700 for a cycle
 budget, as repeated `spc_runOpcode` calls would. Not yet used by the
-emulator.
+emulator. (`n64/rspspc` and the `RSPSPC` options were removed on
+2026-11-15; see "The SPC moves back to the CPU" below. The paths in the
+SPC-on-the-RSP sections are in git history only.)
 
 **Dispatch.** `gen_tables.py` builds the dispatch table from `spc.c`'s
 own cycle, mode and operation tables, and asserts that every opcode is
@@ -2252,10 +2271,11 @@ the CPU becomes integer.
   identical to step 3a (SMW 51, Pitfall 12, JM2 24 frames). One CPU state:
   tests that built their own `CpuState` now run on `g_cpu`; the rollback
   residue copies `g_cpu` and calls `cpu_regs_store`/`cpu_regs_load`.
-- **CPUFPU=1** (opt-in): A..P live in `$f17-$f24` as GCC global register
-  variables. Reads pass through an empty `asm("" : "+r")`, because GCC 16
-  otherwise folds the FPU register into an address and fails (internal
-  compiler error in `mips_load_store_insns`). State hashes identical to
+- **CPUFPU=1** (opt-in; the default since the same day, see below): A..P
+  live in `$f17-$f24` as GCC global register variables. Reads pass
+  through an empty `asm("" : "+r")`, because GCC 16 otherwise folds the
+  FPU register into an address and fails (internal compiler error in
+  `mips_load_store_insns`). State hashes identical to
   step 3a in all three games.
 - **Measured, not adopted.** Generated code grows 8% (JM2 bank $80, -Os):
   a byte of a 16-bit register is one `lbu` from memory but `mfc1` + `andi`
@@ -3020,6 +3040,14 @@ constantly. Any other uncached CPU store to SP memory while the RSP runs
 should be treated as unreliable and verified the same way.
 
 ## Next steps
+
+(Status 2026-12-13: 3 is superseded by the 65816 JIT, `JIT816=1`; 4 is
+built: the tile cache and scene builder, `SCENE=1`, and BG expansion on the
+RSP pipelined with emulation; of 5, mosaic and Mode 7 are drawn natively and
+two-screen colour math is composed on the RSP (`COMPOSE_RSP=1`), see
+[HARDWARE_MAP.md](HARDWARE_MAP.md). In 1, launches and marked pages are
+gone with the audio split, `RSPDSP_STREAM=1`; the check by ear on hardware
+is open, as is 2.)
 
 1. Audio: check the RSP DSP by ear on hardware (output arrives later than
    with the eager DSP). Cheaper launches (fewer marked pages, decode).

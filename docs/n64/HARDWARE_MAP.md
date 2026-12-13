@@ -9,6 +9,14 @@ place, how the access has to be timed, where it stands, and what is left.
 Games are test consumers and tell us which rows are hot; they do not decide
 which rows exist.
 
+Status (2026-12-13): the rows below are as of 2026-11-30 and 2026-12-01.
+Since then, on by default: bulk general DMA to VRAM, OAM and CGRAM
+(`DMABULK=1`, 2026-12-01); register accesses from translated blocks
+through register-only bus functions that keep the slice when they cannot
+move an event (`JITREG=1`, `JITIOKEEP=1`, 2026-12-01/02; see
+[CPU_REDESIGN.md](CPU_REDESIGN.md) steps 2 and 3). Rows still reading
+"generic path" for those cases are older than that.
+
 ## How to read it
 
 **Timing class** -- what an access needs from the rest of the machine at
@@ -60,7 +68,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 |---|---|---|---|---|
 | WRAM, 128 KB | RDRAM; inline loads and stores from blocks | - | native | Unpinned in the data cache (first pages share positions with other hot data) |
 | Cartridge ROM (LoROM, HiROM, mirrors) | Cart ROM through a TLB-paged window (`ROMPAGING`) or linked in | - | native | - |
-| Save RAM | A block of RDRAM (`cart->ram`); nothing in `n64/src` writes it to a save device | - | **gap**: saves are lost at power-off | Owner decision: which N64 save type (SRAM 32 KB fits most carts; FlashRAM 128 KB the rest), then write-back on change |
+| Save RAM | A block of RDRAM (`cart->ram`); nothing in `n64/src` writes it to a save device (since written: `n64_save.c` with `SAVE=1`, default 0, never run; section 10) | - | **gap**: saves are lost at power-off | Owner decision: which N64 save type (SRAM 32 KB fits most carts; FlashRAM 128 KB the rest), then write-back on change |
 | Open bus | Last bus value kept by the CPU core | T | exact, generic path | Only matters for reads of unmapped addresses |
 | WRAM port ($2180-$2183) | Generic bus function | L / B | exact, generic path | Inline; as a DMA target, one copy |
 
@@ -115,7 +123,7 @@ Heap:
 | $4202-$4203 multiplier | 8x8 multiply into $4216-17 | C | exact, generic path | Inline: one multiply |
 | $4204-$4206 divider | 16/8 divide into $4214-17 | C | exact, generic path | Inline: one divide |
 | $4207-$420A H/V timer targets | When the IRQ fires | X | exact, generic path | Control; recompute the next event |
-| $420B MDMAEN | Starts general DMA | B + X | exact, generic path, a byte at a time | Section 4 |
+| $420B MDMAEN | Starts general DMA | B + X | exact, generic path, a byte at a time (to VRAM, OAM, CGRAM: one loop since 2026-12-01, `DMABULK=1`) | Section 4 |
 | $420C HDMAEN | Arms HDMA channels for the frame | X | exact, generic path | Section 4 |
 | $420D MEMSEL | FastROM access speed | L | native: `WriteReg` (the layer above the register file, which every path's `cpu_write8` goes through) keeps the bit in `g_memsel`; the interpreter's region speed, the compiled code's charge (`g_code_speed`) and the JIT (which drops its blocks when the bit changes) all follow it (checked 2026-11-30 by reading the code; Joe & Mac 2, Pitfall and Tetris Attack declare FastROM in their headers, but the write itself has not been logged in a run) | Stay in the block (the JIT must still drop its blocks) |
 | $4210 RDNMI | NMI flag, cleared on read | T | exact, generic path | Derive from the beam clock; stay in the block |
@@ -131,9 +139,9 @@ Heap:
 | SNES feature | N64 counterpart | Class | Status | Left to do |
 |---|---|---|---|---|
 | Channel registers | Plain state | L | exact, generic path | Inline stores |
-| General DMA to VRAM ($2118/19) | Per byte: a PPU register write with its stamp, write log and raster-journal call | B | exact, slow | One copy into VRAM, one dirty range for the tile cache, one journal note |
-| General DMA to OAM ($2104) | Per byte, as above | B | exact, slow | One copy of the sprite table |
-| General DMA to CGRAM ($2122) | Per byte, as above | B | exact, slow | One copy, one palette-dirty mark |
+| General DMA to VRAM ($2118/19) | Per byte: a PPU register write with its stamp, write log and raster-journal call (from work RAM or a plain cartridge: one loop, `DMABULK=1`, default since 2026-12-01) | B | exact, slow (bulk: exact) | One copy into VRAM, one dirty range for the tile cache, one journal note |
+| General DMA to OAM ($2104) | Per byte, as above (bulk as above since 2026-12-01) | B | exact, slow (bulk: exact) | One copy of the sprite table |
+| General DMA to CGRAM ($2122) | Per byte, as above (bulk as above since 2026-12-01) | B | exact, slow (bulk: exact) | One copy, one palette-dirty mark |
 | General DMA to WRAM ($2180) and from the B bus | Per byte | B | exact, slow | One copy |
 | DMA to the sound ports | Per byte, each a port write | T | exact, generic path | Leave generic: rare |
 | DMA's CPU halt (8 master clocks a byte) | Charged before the transfer | - | native | - |
@@ -149,12 +157,12 @@ missing is that the CPU side does not know these are latches.
 
 | Registers | What they do | Class | Status | Left to do |
 |---|---|---|---|---|
-| $2100 brightness and blanking | Fade, forced blank | L | native (RDP combiner; minute fade differences accepted 2026-11-25) | Stay in the block |
+| $2100 brightness and blanking | Fade, forced blank | L | native (brightness in the palettes, TLUTs; a combiner multiply with minute fade differences was accepted 2026-11-25 but is not built) | Stay in the block |
 | $2101, $2102-$2104 sprite size, OAM address and data | Sprite table | L | native | Stay in the block |
 | $2105-$210C modes, mosaic, tilemap and tile bases | Background set-up | L | native | Stay in the block |
 | $210D-$2114 scroll (write twice) | Scroll | L | native | Stay in the block |
 | $2115-$2119 VRAM address and data | Tile and map uploads | L | native (tile cache with dirty tracking) | Stay in the block; bulk through DMA (section 4) |
-| $211A-$2120 Mode 7 matrix | Rotation and scaling | L | native (RSP line sampling) | Stay in the block |
+| $211A-$2120 Mode 7 matrix | Rotation and scaling | L | native (line sampling on the CPU, `mode7_row`; the RSP is not used for it) | Stay in the block |
 | $2121-$2122 CGRAM | Palette | L | native (TLUTs) | Stay in the block |
 | $2123-$212B windows | Window ranges and logic | L | native (scissors) | Stay in the block |
 | $212C-$2133 screens, colour math, fixed colour, video mode | Layer enables and blending | L | partial: two-screen math is composed on the RSP, not blended by the RDP | Stay in the block |
@@ -167,20 +175,20 @@ missing is that the CPU side does not know these are latches.
 
 | SNES feature | N64 counterpart | Status | Left to do |
 |---|---|---|---|
-| Background modes 0-6, 8x8 and 16x16 tiles | RDP textured rectangles from an RSP-built tile cache | native | Per-line CPU work in the PPU stage (5-6 ms a frame) |
-| Mode 7, EXTBG | RSP line sampling | native | - |
-| Offset-per-tile (modes 2, 4, 6) | In the scene builder | native | - |
+| Background modes 0-6, 8x8 and 16x16 tiles | RDP textured rectangles from an RSP-built tile cache (modes 0 and 1 with 8x8 tiles, `SCENE=1`); other modes and 16x16 tiles as plane rows (`rspbg` or CPU row builders) drawn by the RDP | native | Per-line CPU work in the PPU stage (5-6 ms a frame) |
+| Mode 7, EXTBG | Line sampling on the CPU (`mode7_row`), drawn by the RDP | native | The sampler on the RSP, if a game needs it |
+| Offset-per-tile (modes 2, 4, 6) | CPU row builders (`bg_opt_row`, `bg_px_row`), not the scene builder | native | - |
 | Sprites, 128 with size pairs, priority, 32-a-line and 34-tile limits | Tile cache and RDP; exact evaluation in software state | native; sprite expansion still on the CPU | Sprite expansion on the RSP (pending) |
 | Windows | Scissors | native | - |
-| Colour math, fixed colour | RDP blender (its 50% blend is exact; add and subtract are not) | partial | - |
+| Colour math, fixed colour | Folded into the palettes (`tl_math`); the RDP blender's 50% blend is exact, its add and subtract are not | partial | - |
 | Colour math between the two screens | Composed a line at a time on the RSP (`rspcmp`) | native, costly lines | Hardware flicker on the EverDrive is still open |
-| Mosaic | Point-sampled upscale (minute differences accepted) | native | - |
+| Mosaic | Plane rows on the CPU (`bg_mosaic_row`), exact; the point-sampled upscale (minute differences accepted 2026-11-25) is not built | native | - |
 | Direct colour | Mode 7 and mode 3 native; mode 4 with a non-zero palette number is a software line | partial | - |
 | Hi-res (modes 5, 6), pseudo-hires | 256-wide picture; pseudo-hires ignored, as the reference renderer does | partial by decision | Revisit only if a title needs 512 columns |
 | Interlace, sprite interlace | Field rows in modes 5 and 6; sprites from planes | partial | - |
 | Overscan (239 lines) | `ppu_checkOverscan` latches it per frame in the reference PPU; the RDP path not checked | partial | Check the RDP picture on an overscan frame (test ROM) |
 | PAL timing (312 lines, 50 Hz) | none: 262 lines is a constant in the beam code | **gap** (NTSC only) | Out of scope unless a PAL-only title is wanted |
-| Brightness | RDP combiner | native | - |
+| Brightness | Palettes (TLUTs per brightness level); not the RDP combiner | native | - |
 
 ## 7. Sound
 

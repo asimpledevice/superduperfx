@@ -100,7 +100,8 @@ python tools/disassembly_layout.py --authority <validated-authority.json>
 
 The layout contains addresses, lengths, code/data boundaries and source hashes;
 it contains no ROM instruction bytes. Commit it alongside the title's cfgs.
-Both `v2_emit.py` and the launcher/CLI generation path automatically materialize
+Both `v2_emit.py` and the CLI generation path (`snesrecomp_cli.py generate`;
+the desktop launcher that shared it was removed on 2026-11-12) automatically materialize
 the validated authority overlay from the owner's hash-matched ROM and probe the
 approved M/X entry modes. Copier headers are accepted; different ROM revisions
 are rejected. The original cfg files and host-source root remain unchanged.

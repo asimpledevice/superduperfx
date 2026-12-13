@@ -70,6 +70,10 @@ case because the reference relies on 32-bit overflow truncation.
 
 ## Observability
 
+(2026-12-13: the debug server was removed with the desktop build on
+2026-11-12, `dbgprobe.py` is not in this repository, and no `cx4_state`
+command remains. The counters are still kept in `cx4.c`.)
+
 `cx4_state` on the debug server (`dbgprobe.py cx4`):
 
 | field | meaning when it looks wrong |

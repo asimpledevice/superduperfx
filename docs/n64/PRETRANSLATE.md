@@ -13,6 +13,13 @@ this is picked up: code/data logs from standard debugging emulators
 (bsnes-plus usage maps, BizHawk's Code/Data Logger) carry the instruction
 starts and register widths the cfg files are written by hand to give.
 
+Status (2026-12-13): still deferred; none of P1-P5 is built. The console
+translator (`JIT816=1`) is the default build since 2026-12-04, with a
+384 KB buffer and the multiplicative hash (both defaults since
+2026-12-01). A different host-side route, lifting 65816 code to an IR and
+emitting C at recompile time (Tier 1, `TIER1=1`), was later built on the
+`hle-draft` branch; see docs/n64/TIER1_C.md there.
+
 ## 1. What exists
 
 Two ways a game's 65816 code becomes N64 code today.
@@ -243,7 +250,8 @@ case is now start-up and bursts, with the steady state already level.
 
 Not checked: that this build is exact against the interpreter for this
 game (the torture test covers the translator, not this run), and the same
-hash on Joe & Mac 2 and Pitfall, which decides the default.
+hash on Joe & Mac 2 and Pitfall, which decides the default. (The hash
+became the default the same day, commit 64ca1e6.)
 
 ## 5. What the cfg files become
 

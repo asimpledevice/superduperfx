@@ -3,7 +3,9 @@
 `SNESRECOMP_SA1_TIMER_IMPL=REFERENCE` (the default) advances one master clock
 at a time. `NATIVE` computes counter wraps and the first comparator match
 arithmetically. Select the implementation at CMake configure time; there is
-no runtime switch. Both implementations use portable C and the same state.
+no runtime switch. (2026-12-13: CMake was removed on 2026-11-12. The switch is
+now the compile definition `SNESRECOMP_SA1_TIMER_NATIVE=0|1` in
+`runner/src/snes/sa1.c`, default 0; `n64/Makefile` does not set it.) Both implementations use portable C and the same state.
 
 The native algorithm preserves the full H/V counters, increment-before-compare,
 sticky timer IRQ independent of IRQ delivery enable, and `$2302` H/4 and V

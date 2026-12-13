@@ -62,7 +62,7 @@ def main():
         n, want, at, _ = min(moved, key=lambda h: h[1])
         print("placement: %d of %d placed functions are not at their planned address; "
               "the first is %s (planned 0x%x, linked 0x%x). Timings of this build are "
-              "not comparable: regenerate icache_order.ld (docs/n64/TODO.md)."
+              "not comparable: regenerate icache_order.ld (docs/n64/WORKLOG_2026-11.md, \"Instruction-cache layout\")."
               % (len(moved), len(here), n[6:], want, at))
         for n, size, room in over[:8]:
             print("placement:   %s is %d bytes in a %d-byte slot" % (n[6:], size, room))

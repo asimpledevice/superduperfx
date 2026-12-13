@@ -184,6 +184,29 @@ echo "=== DSP-1 bus/core shell ==="
     -o "$OUT/dsp1_hle_host_test"
 (cd "$OUT" && env -u SNESRECOMP_DSP1_ROM ./dsp1_hle_host_test)
 
+# Firmware selection with a synthetic dsp1b.rom present and absent (run by
+# the CMake suite until 2026-11-12).
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/dsp1/dsp1_selection_test.c" \
+    "$ROOT/runner/src/snes/dsp1.c" \
+    "$ROOT/runner/src/snes/dsp1_hle.c" \
+    -lm -o "$OUT/dsp1_selection_test"
+for fixture in present missing; do
+    rm -rf "$OUT/dsp1_sel_$fixture"; mkdir -p "$OUT/dsp1_sel_$fixture"
+    if [ "$fixture" = present ]; then
+        (cd "$OUT/dsp1_sel_$fixture" && SNESRECOMP_DSP1_ROM="$OUT/dsp1_sel_$fixture/dsp1b.rom" "$OUT/dsp1_selection_test" "$fixture")
+    else
+        (cd "$OUT/dsp1_sel_$fixture" && env -u SNESRECOMP_DSP1_ROM "$OUT/dsp1_selection_test" "$fixture")
+    fi
+done
+
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/dsp1/snapshot_identity_test.c" \
+    -lm -o "$OUT/snapshot_identity_test"
+"$OUT/snapshot_identity_test"
+
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/dsp1/dsp1_firmware_test.c" \

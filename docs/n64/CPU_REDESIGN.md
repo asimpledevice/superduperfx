@@ -4,10 +4,21 @@
 interpreted; we now translate. Redesign it for that, in steps. Companion:
 [PRETRANSLATE.md](PRETRANSLATE.md) (translating on the host during
 recompilation). Background: [HARDWARE_MAP.md](HARDWARE_MAP.md), and "The
-loop between blocks" in [TODO.md](TODO.md).
+loop between blocks" in [WORKLOG_2026-11.md](WORKLOG_2026-11.md) (the old TODO).
 
 Nothing here is built. Each step states how it is proved and what would
 make us stop.
+
+Status (2026-12-13): that line was true on 2026-12-01 only. Built and on by
+default in `n64/Makefile` (0 selects each reference): step 1a (`JITCHAIN`,
+`JITBACK`), 1b (`JITLINE`, `JITBT=2`), step 2's first pieces (`BEAMSPARSE`,
+`PORTKEEP`, `JITIOKEEP`), step 3 (`JITDENSE`, `JITREG`), step 4 (`JITNZ`,
+`JITDEAD`), the code ring (`JITRING`), step 8b/8c (`SPCPORT`), and since
+2026-12-04 `JIT816`, `SPCDBT`. Built and off: step 10 (idle passes) and
+step 11 (`SPCHLE`, a trial). Removed: 8a (lazy sample edges). Not built:
+indirect-jump chaining (1a), step 2's lazy timed reads and timeline,
+steps 5 to 7, the cost batching. Each section below keeps the state on
+the day it was written.
 
 ## 1. Why
 
@@ -162,7 +173,7 @@ built:
   C. Forward exits: built, `JITCHAIN`, **on by default by owner decision
   of 2026-12-01**. Backward exits under the lean loop's progress rule:
   built, `JITBACK`, off until the game state hashes pass (torture `--io`
-  seeds 3 and 7 pass). Indirect calls and jumps (`JSR (a,X)`, `JMP (a)`,
+  seeds 3 and 7 pass). (Default on since later on 2026-12-01, below.) Indirect calls and jumps (`JSR (a,X)`, `JMP (a)`,
   `JMP (a,X)`, `JML [a]`): queued next, as their own option.
 - **1b. The block-level time test.** Built in three parts: the refresh
   pause is not an event for translated code (`JITLINE`); each instruction
@@ -239,7 +250,8 @@ was being confirmed.
 - `bridge_lean_run` remains as the slow path and the reference
   (`JITCHAIN=0`).
 
-*Built, first form (2026-12-01, `JITCHAIN=1`, off by default):* the
+*Built, first form (2026-12-01, `JITCHAIN=1`, off by default; on by
+default later that day, above):* the
 shared exit code, after it has set the pc, the last-instruction record and
 the bus latch as it always did, looks the next block up in a small
 direct-mapped table (`s_jit_chain`, filled by `jit816_run` as it enters
@@ -347,7 +359,8 @@ walked beam on every timed read in a check build
 at fixed positions (HDMA, pad read, blank flag); each must be a timeline
 entry before the walk can be skipped.
 
-*Built, first piece (2026-12-01, `BEAMSPARSE=1`, off by default):* what
+*Built, first piece (2026-12-01, `BEAMSPARSE=1`, off by default; default
+on the same day, below):* what
 the stops are, from `[lean-settle]` in Joe & Mac 2: of about 175 a frame,
 105 are the beam's "next event" and 65 a refresh charge for a new line.
 The beam's next event was the next half line (column 1024 of a visible
@@ -378,7 +391,7 @@ a bound; that is the first place to look), so it stays off by default.
 221/260 with the lookup hash alone: its gain, not this change's.)
 
 *The loading scene, explained and fixed (same day, `PORTKEEP=1`, off by
-default).* Profiled, frames 600-780, both builds: the same port reads,
+default; default on the same day, below).* Profiled, frames 600-780, both builds: the same port reads,
 writes and SPC catch-ups to the unit; beam stops 5,900 a second -> 47; wait
 replay 41.8 -> 43.2 ms, lean loop 16.5 -> 17.3. A replayed step that reads
 a sound port walks the beam (`bridge_beam_catchup`), which drops the cached
@@ -543,7 +556,7 @@ top. Held loosely: the front-end lag was estimated at more than it gave.
 below.)
 
 **Rules.** The per-edge path stays as the reference behind a build option.
-Check with the SPC state hashes (`dbpair.sh`) on all three games, and
+Check with the SPC state hashes (`dbpair.sh`; not in the repository) on all three games, and
 listen in ares, before any default changes. Porting the SPC onto the
 65816's block cache and linker is a later question, and only if 8a to 8c
 leave duplicated mechanism worth sharing.
@@ -1086,11 +1099,13 @@ of free space in small steps apart from block-making.
   past frame 3,000 runs more code than that: 54.4 -> 42.1 ms a frame over
   frames 3,060-4,380 in report builds. That scene is past the end of the
   game's timing window (2,620); a second window for it is to be added.
+  (Added: frames 3,060-3,900, in the tables above.)
 - **A megabyte later.** Once RDRAM use is being optimised, the owner wants
   the translator's code to have a lot of room, about 1 MB to itself. To do
   first: find why 768 KB with 32,768 entries hung before the first frame.
 - **A ring, then two generations** (`JITRING`, opt-in; block-making, item
-  4). The buffer as a ring: the oldest code is written over, nothing is
+  4). (`JITRING` is on by default since 2026-12-02, as a ring with a
+  second chance; two generations were tried and dropped, above.) The buffer as a ring: the oldest code is written over, nothing is
   moved, no pause longer than making one block. Then two rings: a block
   is first made in the young one; evicted and asked for again, it is made
   in the old one. Being asked for twice is the evidence that code is hot,

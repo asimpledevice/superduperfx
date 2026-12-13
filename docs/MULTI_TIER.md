@@ -28,7 +28,7 @@ the host caller is known, preventing a guest return from running past its
 matching frame or popping it twice.
 
 The authoritative field/helper contracts are in `runner/src/cpu_state.h`,
-`runner/src/cpu_state.c` and `runner/src/interp_bridge.c`; generated call and
+`runner/src/cpu_state.c` and `runner/src/snes/interp_bridge.c`; generated call and
 return emission lives in `recompiler/v2/`. Regression fixtures cover stack
 balance, width routing, continuations and interpreter/native transitions.
 
@@ -49,4 +49,6 @@ Never claim native execution merely because an address has a registered body.
 HLE/LLE replacement policy and performance-default promotion follow `AGENTS.md`.
 Per-title hook addresses and gameplay adapters belong in each game's project.
 Historical bring-up measurements remain under `docs/validation/`; current
-issues and implementation tasks are tracked in central Beads.
+issues and implementation tasks are tracked in central Beads. (2026-12-13:
+`docs/validation/` is not in this repository. N64 measurements are in
+`docs/n64/`, and the N64 work list is [`n64/TODO.md`](n64/TODO.md).)

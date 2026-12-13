@@ -58,7 +58,9 @@ Ordinary block-clocked raw reads retain their polling step. Selecting this
 scope alone does not establish compiled/interpreted instruction-cycle parity.
 
 `runner/src/beam_frame_driver.h` is the framework's driver for whole-program
-LLE ports, and what `tools/new_project` scaffolds call. One host frame is one
+LLE ports. The N64 host runs every frame through it (`n64/src/n64_host.c`);
+the desktop `tools/new_project` scaffolds that also called it were removed on
+2026-11-12. One host frame is one
 PPU field, ending where the beam reaches V=225; interrupts (raster H/V matches
 and a coprocessor's IRQ line) are taken in the CPU half at the beam position
 they latch at; parked time runs the beam, APU and coprocessors; and the field
@@ -85,7 +87,7 @@ with `ppu_rasterRenderBegin`, `ppu_rasterApplyLine` per line and
 
 Whole-program hosts using the beam driver must wire its `state_save`,
 `state_load`, `state_loaded`, `state_identity` and `state_preflight` callbacks
-into `RtlGameInfo`, as the current scaffold does, and use its reset hook for
+into `RtlGameInfo`, as the scaffold did (removed 2026-11-12), and use its reset hook for
 both session and hardware reset. The device-only RTLS stream does not contain
 the recompiled CPU registers or execution cursor. The guarded beam-driver
 extension preserves those, the bridge's scheduling context and beam debt.
