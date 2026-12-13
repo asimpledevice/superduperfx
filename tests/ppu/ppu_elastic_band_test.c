@@ -58,6 +58,7 @@ uint32_t WsShadowPresentWorldY(int layer, int screen_x) {
     (void)layer; (void)screen_x; return 0;
 }
 uint32_t WsShadowScrollY(int layer) { (void)layer; return 0; }
+unsigned char g_ws_shadow_any; /* ppu.c reads it; the stubs below never shadow */
 void WsShadowOnVramWrite(uint16_t word_adr, uint16_t value) {
     (void)word_adr; (void)value;
 }

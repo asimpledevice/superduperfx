@@ -28,9 +28,14 @@ uint8_t ppu_read(Ppu *ppu, uint8_t adr) {
     return ppu_regs[adr & 0x3f];
 }
 
+/* ppu.c stamps each register write; dma.c's HDMA skips a repeated transfer
+ * only while the stamps are unchanged. */
+uint32_t g_ppu_reg_stamp[0x40];
+static uint32_t ppu_reg_writes;
 void ppu_write(Ppu *ppu, uint8_t adr, uint8_t val) {
     (void)ppu;
     ppu_regs[adr & 0x3f] = val;
+    g_ppu_reg_stamp[adr & 0x3f] = ++ppu_reg_writes;
 }
 
 /* snes.c's save-state and reset paths call into joypad.c, which this harness

@@ -70,7 +70,7 @@ before promoting HLE. LLE remains the default pending that evidence.
 
 ## October 21 follow-up
 
-[Paired Windows evidence](qualification/dsp1-smk-windows-20261021.json) records
+Paired Windows evidence (not in this repository) records
 both current-main-merged builds, real-firmware contract checks and two identical
 5,001-frame replays per backend. Both pass the driving/pause/give-up route with
 zero underruns. Repeated RAM, final video and complete audio captures are exact

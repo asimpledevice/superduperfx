@@ -362,6 +362,6 @@ and personal `state.toml` selections do not belong in the archive.
 | An IPS/BPS file has no effect | Reimplement the hack's features through the game's mod integration; the archive is not an automatic ROM-hack converter. |
 
 For exact APIs and implementation details, see
-[`runner/src/mod_runtime.h`](../runner/src/mod_runtime.h),
-[`runner/src/mod_runtime.cpp`](../runner/src/mod_runtime.cpp), and
+[`runner/src/mod_runtime.h`](../../runner/src/mod_runtime.h),
+[`runner/src/mod_runtime.cpp`](../../runner/src/mod_runtime.cpp), and
 [`docs/MOD_PACKAGES.md`](MOD_PACKAGES.md).

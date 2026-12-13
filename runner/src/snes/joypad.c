@@ -140,7 +140,7 @@ void joypad_set_multitap(int port, int enabled)
      * the 17th bit — so a game that enables a tap after boot would find every
      * new slot empty. Occupied is the useful default; a game that wants an
      * empty slot says so with joypad_set_connected AFTER configuring ports,
-     * which is the order docs/MULTITAP.md documents. */
+     * which is the order docs/desktop-era/MULTITAP.md documents. */
     for (i = 0; i < joypad_player_count(); i++)
         g_jp.connected[i] = 1;
 }

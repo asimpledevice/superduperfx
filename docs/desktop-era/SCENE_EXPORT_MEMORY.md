@@ -30,7 +30,7 @@ full-capacity wrap/order, producer advancement during formatting, all four
 failure classes, cleanup and propagation through the public scene-dump API.
 Production code has no test interposition or new runtime selector.
 
-This change stacks on [compact raster registers](RASTER_REGISTERS.md). The
+This change stacks on [compact raster registers](../RASTER_REGISTERS.md). The
 combined built candidate `8323d781` passes matched MMX/Metroid/SMW correctness
 checks and six five-pair stock/wide CPU/memory profiles. All CPU profiles are
 neutral/inconclusive; actual game BSS/peak-commit costs decrease. Production

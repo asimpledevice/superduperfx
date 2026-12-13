@@ -61,7 +61,7 @@ Matched Windows x64 GCC O3 production Metroid renderer compilation gives:
 
 The renderer object's BSS decreases by 205,440 bytes and text by 640 bytes.
 Compiler stack frames are not process peak memory measurements. The combined
-candidate also includes [bounded scene-export scratch](SCENE_EXPORT_MEMORY.md).
+candidate also includes [bounded scene-export scratch](desktop-era/SCENE_EXPORT_MEMORY.md).
 Matched built-game qualification against engine main `a1c478d1` uses candidate
 `8323d781`: MMX consumer `4fe87d3`, Metroid consumer `64ca06d`, and unchanged
 SMW `324dfc8`.
@@ -87,5 +87,5 @@ Windows x64 results, not original Xbox or linked 32-bit game qualification.
 Commands, source hashes, raw stack reports, sections and fixture results are
 retained under
 `G:/Temp/Codex/snesrecomp/shared-render-registers-20261028/evidence/` and indexed
-in the central campaign. See [the burndown](OPTIMIZATION_BURNDOWN.md) for the
+in the central campaign. See [the burndown](desktop-era/OPTIMIZATION_BURNDOWN.md) for the
 shared-first scope and per-game acceptance rules.

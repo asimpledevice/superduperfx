@@ -26,7 +26,7 @@ for path in (ROOT, ROOT / "recompiler", ROOT / "tools"):
 from snes65816 import detect_rom_mapping, load_rom  # noqa: E402
 from tools import v2_emit  # noqa: E402
 # generate / verify-rom are the documented headless contract
-# (docs/LOCAL_CODEGEN_SDK.md): one JSON object per line on stdout, exit 3 on a
+# (docs/desktop-era/LOCAL_CODEGEN_SDK.md): one JSON object per line on stdout, exit 3 on a
 # ROM digest mismatch. tools/sdk_generate.py is that contract's only
 # implementation -- this front end must not grow a second one, because the copy
 # that lived here shipped without --json-progress and every launcher-driven
@@ -356,7 +356,7 @@ def main() -> int:
     handler = arguments.handler
 
     # The SDK commands own their own ProgressReporter and exit codes (0/1/2/3,
-    # docs/LOCAL_CODEGEN_SDK.md); build is the interactive scaffolder.
+    # docs/desktop-era/LOCAL_CODEGEN_SDK.md); build is the interactive scaffolder.
     if arguments.command in ("generate", "verify-rom"):
         progress = ProgressReporter(
             json_progress=bool(getattr(arguments, "json_progress", False)),

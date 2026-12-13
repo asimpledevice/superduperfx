@@ -18,6 +18,7 @@ uint32_t WsShadowWorldY(int layer) {(void)layer;return 0;}
 uint32_t WsShadowScrollX(int layer) {(void)layer;return 0;}
 uint32_t WsShadowScrollY(int layer) {(void)layer;return 0;}
 uint32_t WsShadowPresentWorldY(int layer,int x) {(void)layer;(void)x;return 0;}
+unsigned char g_ws_shadow_any; /* ppu.c reads it; the stubs below never shadow */
 void WsShadowOnVramWrite(uint16_t address,uint16_t value) {(void)address;(void)value;}
 
 static Ppu p;

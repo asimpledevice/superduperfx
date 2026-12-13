@@ -38,7 +38,7 @@ how many sites happen to trip.
 - [`ABSTRACT_INTERPRETATION_GAPS.md`](./ABSTRACT_INTERPRETATION_GAPS.md)
   is the **M/X-flag spine** of this inventory — category A below
   delegates detail to it. This document is the superset.
-- [`TRIPWIRES.md`](./TRIPWIRES.md) catalogues the runtime tripwires
+- [`TRIPWIRES.md`](desktop-era/TRIPWIRES.md) catalogues the runtime tripwires
   that detect unmodeled constructs. Many entries below cross-
   reference a tripwire.
 - `TROUBLESHOOTING.md` is the operational workflow for when a
