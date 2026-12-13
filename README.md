@@ -9,10 +9,30 @@ It is a fork of [SNESRecomp](https://github.com/RetroPortingToolKit/snesrecomp)
 that targets only the N64 (Expansion Pak required). Everything here builds an
 N64 ROM, or is a tool run on a developer's machine to make one.
 
-**Status:** in development. Super Mario World, Pitfall: The Mayan Adventure
-and Joe & Mac 2 are the test games. Builds are checked in the
+No ROMs or game data are included: you supply your own dump, and nothing
+made from it (generated C, coverage output, screenshots) is ever committed.
+
+## Status
+
+In development. The test games are Super Mario World, Joe & Mac 2 and
+Pitfall: The Mayan Adventure. Builds are checked in the
 [ares](https://github.com/ares-emulator/ares) emulator and on real hardware
-(EverDrive 64). No ROMs or game data are included: you supply your own dump.
+(EverDrive 64).
+
+- **Exact build** (`main`): every game's state matches an interpret-only
+  reference build frame by frame. Time per frame in ares, with the fastest
+  exact options (`JIT816=1 SPCDBT=1 RSPDSP_STREAM=1 SCENE=1`, 2026-11-22):
+  Super Mario World 88.1 ms, Joe & Mac 2 64.5 ms, Pitfall 66.3 ms. A full-speed
+  NTSC frame is 16.7 ms. See [`docs/n64/TODO.md`](docs/n64/TODO.md).
+- **Towards full speed** (the `hle-draft` branch, `HLEDRAFT=1`): game logic
+  runs as one step a frame, sound-port traffic is handled as messages, and
+  65816 routines are lifted to C at recompile time (`TIER1=1`). Latest
+  whole-frame times: Joe & Mac 2 28 ms, Super Mario World 35 ms, Pitfall
+  109 ms (most of it the sound CPU). Its notes are `docs/n64/HLE_DRAFT.md`,
+  `docs/n64/TIER1_C.md` and the testing guide `docs/n64/TESTING.md`, on that
+  branch.
+
+The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 
 ## How it works
 
@@ -24,44 +44,85 @@ and Joe & Mac 2 are the test games. Builds are checked in the
   S-DD1), and the interpreter.
 - **N64 host** (`n64/`): boot, video, audio and input on libdragon; the RDP
   renderer; RSP microcode for the S-DSP (`rspdsp/`) and BG line building
-  (`rspbg/`); ROM paging and a native code cache.
+  (`rspbg/`); the SPC700 translator; ROM paging and a native code cache.
 - **libdragon** (`third_party/libdragon/`): SuperDuperFX's own copy of the N64
   library, built by the N64 Makefiles.
 
 ## Building
 
-You need the `mips64-elf` GCC toolchain (libdragon's toolchain package) and a
-host C compiler. Point `N64_INST` at the toolchain:
+You need the `mips64-elf` GCC toolchain (libdragon's toolchain package), a
+host C compiler and Python 3. Point `N64_INST` at the toolchain:
 
 ```bash
 export N64_INST=/opt/libdragon
 ```
 
-Generate C for a game with the recompiler, then build the ROM:
+Generate C for a game from its ROM and its analysis config (`bank*.cfg`),
+then build the N64 ROM:
 
 ```bash
+python3 snesrecomp_cli.py generate --rom <your .sfc> --cfg-dir <game config> --out-dir <generated C>
 make -C n64 GEN_DIR=<generated C> GEN_INC=<game config> ROM=<your .sfc>
 ```
 
-The first build also builds libdragon into `build/libdragon` (about a
-minute). See [`docs/n64/BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) for
-the toolchain, the build options (`RENDER`, `CODECACHE`, `ROMPAGING`,
-`RSPDSP`, `RSPDSP_PREP`, ...) and the measurements behind each design choice.
+`make -C n64 ROM=<your .sfc>` without generated code builds an
+interpreter-only ROM. The first build also builds libdragon into
+`build/libdragon` (about a minute). See
+[`docs/n64/BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) for the toolchain
+and the build options (`RENDER`, `CODECACHE`, `ROMPAGING`, `RSPDSP`,
+`SPCDBT`, ...).
 
-## Tests
+## Testing
 
 ```bash
 tests/run_c_tests.sh
-```
-
-```bash
 python3 -m pytest
 ```
 
 The first runs the emulation core's C tests on your PC in seconds; the second
-runs the recompiler's tests. The test ROMs in `n64/rspdsp/test`,
-`n64/rspdsp/preptest`, `n64/rspbg/test` and `n64/hwtest` check the RSP microcode
-and CPU/RSP signalling in ares or on hardware.
+runs the recompiler's tests. `cargo test` in `recompiler-rs/` tests the native
+analyzer. The test ROMs in `n64/rspdsp/test`, `n64/rspdsp/preptest`,
+`n64/rspbg/test` and `n64/hwtest` check the RSP microcode and CPU/RSP
+signalling in ares or on hardware.
+
+Speed and exactness are measured on the N64 (ares, and hardware for hardware
+questions), never on a PC: see [`docs/n64/MEASURING.md`](docs/n64/MEASURING.md)
+for the method, the ares run script and the state-hash check against the
+reference build.
+
+## Documents
+
+Start with [`AGENTS.md`](AGENTS.md) (project direction) and
+[`docs/n64/TODO.md`](docs/n64/TODO.md) (open work).
+
+N64 design and measurement, in [`docs/n64/`](docs/n64/):
+
+| Document | Contents |
+|---|---|
+| [`MEASURING.md`](docs/n64/MEASURING.md) | how speed and exactness are measured |
+| [`BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) | toolchain, build options, the measurements behind each choice |
+| [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |
+| [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core, translator first |
+| [`PRETRANSLATE.md`](docs/n64/PRETRANSLATE.md) | translating during recompilation |
+| [`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md) | the PPU on the RSP and RDP |
+| [`RED_DESIGN.md`](docs/n64/RED_DESIGN.md) | the APU on the RSP and the CPU/RSP communication model |
+| [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT=1`) |
+| [`LESSONS.md`](docs/n64/LESSONS.md) | ideas from other N64 projects |
+
+Recompiler and runtime contracts, in [`docs/`](docs/): how native code and
+the interpreter combine ([`MULTI_TIER.md`](docs/MULTI_TIER.md)), what static
+analysis can and cannot prove
+([`ANALYZER_GAPS_INVENTORY.md`](docs/ANALYZER_GAPS_INVENTORY.md),
+[`ABSTRACT_INTERPRETATION_GAPS.md`](docs/ABSTRACT_INTERPRETATION_GAPS.md)),
+and the per-game hooks a port can declare
+([`HLE_FUNC.md`](docs/HLE_FUNC.md), [`ENTRY_HOOK.md`](docs/ENTRY_HOOK.md),
+[`IDLE_POLL.md`](docs/IDLE_POLL.md),
+[`EXIT_WIDTH_CONTRACTS.md`](docs/EXIT_WIDTH_CONTRACTS.md),
+[`HIROM_ALIASES.md`](docs/HIROM_ALIASES.md)). Coprocessor build choices are
+in [`DSP1_IMPLEMENTATIONS.md`](docs/DSP1_IMPLEMENTATIONS.md),
+[`SA1_TIMER_IMPLEMENTATIONS.md`](docs/SA1_TIMER_IMPLEMENTATIONS.md) and
+[`SUPERFX_IDLE_IMPLEMENTATIONS.md`](docs/SUPERFX_IDLE_IMPLEMENTATIONS.md).
+[`CONTRIBUTING.md`](CONTRIBUTING.md) covers contribution licensing.
 
 ## Acknowledgements
 
