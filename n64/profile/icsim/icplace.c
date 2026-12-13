@@ -8,7 +8,7 @@
  * Prints the misses before and after and the chosen offsets.
  * $ICPLACE_W=file writes the fixed code's accesses by line index;
  * $ICPLACE_OFFS=file ("lo offset" lines) evaluates given offsets instead,
- * for trying a placement rule (docs/n64/TODO.md, 2026-11-25). */
+ * for trying a placement rule (docs/n64/WORKLOG_2026-11.md, 2026-11-25). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

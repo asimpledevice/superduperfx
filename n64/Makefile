@@ -567,7 +567,7 @@ snesrecomp_interp.z64: $(BUILD_DIR)/snesrecomp_interp.dfs
 # after it, and that build's timings are not comparable; the check names it.
 # A warning by default; PLACEMENT_STRICT=1 stops the build (use it for builds
 # that are measured or sent to hardware). To regenerate the layout see
-# "Instruction-cache layout" in docs/n64/TODO.md.
+# "Instruction-cache layout" in docs/n64/WORKLOG_2026-11.md.
 PLACEMENT_STRICT ?= 0
 ifneq ($(ICACHE_ORDER),)
 snesrecomp_interp.z64: $(BUILD_DIR)/placement.check
