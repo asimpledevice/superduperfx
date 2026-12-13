@@ -230,6 +230,6 @@ and data through a `.snesmod` against the supported stock ROM. See
 The engine retains legacy manifest parsing for compatibility and reports a
 deprecation warning when a package declares `[[patch]]`. This is not an
 authoring recommendation. The remaining program-module and selector internals
-are described in [Content Variants](CONTENT_VARIANTS.md) for maintainers.
+are described in [Content Variants](../CONTENT_VARIANTS.md) for maintainers.
 Title-specific ingestion/import engines, including Super Mario World's and
 F-Zero Forever's, are separate work and are not deprecated by this notice.

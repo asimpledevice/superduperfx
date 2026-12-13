@@ -53,7 +53,7 @@ check was clean, and the owner accepted all three HLE games at normal speed
 with adaptive widescreen on 2026-10-07.
 
 The measured binaries and exact owner responses are recorded in the
-[qualification evidence](qualification/frame-service-windows-20261007.json).
+qualification evidence (not in this repository).
 Newer title changes are preserved during integration; these measurements and
 playchecks identify the recorded binaries, not every subsequent title revision.
 Foreign PSX compiler activity was present. These are bounded observations on

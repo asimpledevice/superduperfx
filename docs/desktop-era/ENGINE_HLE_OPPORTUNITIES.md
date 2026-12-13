@@ -29,7 +29,7 @@ was warranted by observed run-to-run variation, and the gain held.
 The fresh baseline/LLE/HLE contract check matched all 4,096 cases, and a
 separate HLE presentation showed coherent gameplay, weapon and HUD. Exact
 source/build/ROM/route identities and measurements are in
-[the evidence record](qualification/8bpp-doom-windows-20261009.json).
+the evidence record (not in this repository).
 Normal-paced HLE and LLE binaries are staged for the owner. The owner tried
 the measured HLE build and reported "Looks and plays correctly" on October 9.
 Windows Doom qualification is complete; the shared build still defaults to LLE.
@@ -333,7 +333,7 @@ draw/blend/snapshot/OSD ordering. One actual HLE composed presentation captured
 with adaptive widescreen is coherent, with clean stage margins. This is a
 basic sanity check, not a pixel-perfect image campaign or owner acceptance.
 Binary/ROM/route hashes and exact numbers are in
-[the evidence record](qualification/frame-service-windows-20261007.json).
+the evidence record (not in this repository).
 Local raw logs and finite routes are under
 `build/frame-service-qualification/` in this experiment worktree.
 

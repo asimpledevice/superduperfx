@@ -16,4 +16,4 @@ Metroid adaptive widescreen remains supported. Its sample has camera X=0 and 43 
 
 Workloads: MMX freshboot movement/shooting route, timed frames 2801 through 6000; Metroid stationary room 0x9E9F reached through the native door loader, frames 3601 through 12000; SMW running scrolling level 0x2A, frames 2601 through 3000. Captures and state observations are separate from timed runs. Owner-cleared gameplay checks were not repeated.
 
-Machine-readable summary: [JSON](measurements/2026-10-29-cumulative.json). All 12 cost samples, source/binary/input identities and raw evidence links: [CSV](measurements/2026-10-29-cumulative-samples.csv). Full local evidence and independent audit packets remain at `G:\Temp\Codex\snesrecomp\native-hle-r8-20261029\cumulative-20261030`. Coordinating issues: `beads-8wg.2.185`, `beads-2wy8.1`.
+Machine-readable summary: JSON (not in this repository). All 12 cost samples, source/binary/input identities and raw evidence links: CSV (not in this repository). Full local evidence and independent audit packets remain at `G:\Temp\Codex\snesrecomp\native-hle-r8-20261029\cumulative-20261030`. Coordinating issues: `beads-8wg.2.185`, `beads-2wy8.1`.

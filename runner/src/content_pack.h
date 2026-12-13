@@ -26,7 +26,7 @@ typedef struct CpPack {
 } CpPack;
 typedef struct CpCatalog { CpPack *packs[CP_PACKS]; unsigned count; } CpCatalog;
 
-/* Strict, bounded UTF-8 line format; see docs/content-packs.md. Transactional:
+/* Strict, bounded UTF-8 line format; see docs/desktop-era/content-packs.md. Transactional:
  * malformed/duplicate input never changes an existing catalog or output. */
 int cp_manifest_read(const char *path, CpPack *out, char *error, size_t cap);
 int cp_catalog_add(CpCatalog *catalog, const CpPack *pack, char *error, size_t cap);

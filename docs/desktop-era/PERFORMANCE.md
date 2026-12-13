@@ -1,7 +1,7 @@
 # SNES performance burn-down
 
 For the shared Windows startup stall and optional in-memory presentation
-timing capture, see [Windows startup and frame delivery](WINDOWS_STARTUP_TIMING.md).
+timing capture, see Windows startup and frame delivery (not in this repository).
 
 This work creates uncapped headroom for lower-power hosts, including the
 original Xbox, while maintaining a functioning faithful SNES reference.

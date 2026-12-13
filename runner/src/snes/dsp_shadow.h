@@ -8,7 +8,7 @@
 // mix every output sample. It substitutes only after a proven window and
 // reverts loudly (DEGRADED) on divergence. Off unless SNESRECOMP_AUDIO_SHADOW
 // is set; with it off the output is byte-identical. See PRINCIPLES carve-out
-// and docs/SHADOW_ENHANCEMENTS.md.
+// and docs/desktop-era/SHADOW_ENHANCEMENTS.md.
 //
 // The verifier auto-calibrates a constant gain, so the shadow's absolute scale
 // need not exactly match the canon — only its structure (relative levels +
