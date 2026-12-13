@@ -532,3 +532,31 @@ echo "=== DMA snapshot layouts ==="
     "$ROOT/runner/src/snes/dma.c" \
     -Wl,--gc-sections -lm -o "$OUT/dma_snapshot_test"
 "$OUT/dma_snapshot_test"
+
+# The lifter (runner/src/snes/lift816.c) and Tier 1's optimizer and C back
+# end (tools/n64/t1), each against interp816. Short counts here; the tools
+# take larger ones (see docs/n64/LIFTING_TRANSLATOR.md, TIER1_C.md). Each
+# also runs once with a planted error, which must be caught. p_test needs a
+# ROM and its coverage file, so it is not run here.
+must_fail() {
+    if "$@" >/dev/null 2>&1; then
+        echo "FAIL: planted error not caught: $*" >&2
+        exit 1
+    fi
+}
+echo "=== lifter against interp816 ==="
+bash "$ROOT/tools/n64/lift/build.sh" "$OUT"
+"$OUT/lift_test" 20000 | tail -1
+must_fail "$OUT/lift_test" 500 1 1
+
+echo "=== Tier 1 optimizer and C back end against interp816 ==="
+bash "$ROOT/tools/n64/t1/build.sh" "$OUT"
+"$OUT/o_test" 20000 | tail -1
+must_fail "$OUT/o_test" 2000 1 0x43 21
+mkdir -p "$OUT/t1c"
+export T1_INC="$ROOT/tools/n64/t1" T1_TMP="$OUT/t1c"
+"$OUT/c_test" 60 | tail -1
+# (c_test exits 1 on a wrong result, 2 when it cannot compile or load: only
+# 1 counts as caught.)
+set +e; "$OUT/c_test" 10 1 1 >/dev/null 2>&1; rc=$?; set -e
+if [ "$rc" -ne 1 ]; then echo "FAIL: c_test planted error: exit $rc, want 1" >&2; exit 1; fi
