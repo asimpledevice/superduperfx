@@ -5,6 +5,17 @@ Status: design (2026-11-13). Owner direction from the discussion in
 doorbell and the run flags (step 1), the Phase 0 counters, and Phase 1's
 DMEM command ring with Red spinning instead of halting ("Red phase 1").
 
+Status (2026-12-13): the SPC on the RSP (`n64/rspspc`, the RSPSPC options)
+was built and removed on 2026-11-15; the SPC runs on the CPU ("The SPC
+belongs on the CPU"), so "The APU on Red" and Phases 3-4 below are history.
+The audio split ("The audio split, as built") is the N64 default since
+2026-12-04 (`RSPDSP_STREAM ?= 1` in `n64/Makefile`, with the voice-major
+variant, `RSPDSP_VM=1`); `RSPDSP_PREP` and `RSPDSP_PMOD_HLE` are off by
+default. Phase 2 scheduling is not built; of Phase G, only the RSP
+writing the scene's texture rectangles into rdpq's stream (`SCENE_RSP=1`,
+[PPU_DESIGN.md](PPU_DESIGN.md)). Open audio items are in
+[TODO.md](TODO.md).
+
 Colours: **Blue** and **Green** are the CPU's two threads (the 65816;
 everything else). **Red** is the RSP kernel (rspq, extended). **Yellow** are
 the RSP overlays Red runs.
@@ -223,7 +234,8 @@ Two words, one writer each, for the parked command (CPU "requested", Red
 - Reference first: the C SPC core consumes the same ring and horizon (so the
   protocol is validated before the RSP core uses it).
 
-**Phase 4: the SPC overlay as Red's idle task.**
+**Phase 4: the SPC overlay as Red's idle task.** (Not built: superseded
+2026-11-15, `n64/rspspc` removed; see "The SPC belongs on the CPU".)
 - Rewrite of `n64/rspspc`: slices from the horizon, state kept between
   slices, port ring consumption, progress posts, traps as messages, the DSP
   log written to RDRAM, written-page reports.
@@ -814,7 +826,7 @@ are covered by the synthetic test. A game that turns echo on is wanted.
 
 Owner direction: one ARAM; Yellow writes into it; Blue does none of the
 join or copy work. `SNESRECOMP_DSP_STREAM` (N64: `RSPDSP_STREAM=1`, which
-implies `RSPDSP_BLOCKS` and echo in place). The LLE reference (C S-DSP,
+implies `RSPDSP_BLOCKS` and echo in place; the default since 2026-12-04). The LLE reference (C S-DSP,
 lockstep or deferred) stays selectable at build time.
 
 **The back-end interface** (`apu_dsp_batch.h`, `apu_yellow_*`): start (take
@@ -1231,7 +1243,10 @@ S-DSP knows.
 
 Open: how Yellow returns echo-window bytes for SPC reads (DMA its echo
 writes into Blue's ARAM, which Blue reads uncached in the echo window, or
-a short history of echo writes).
+a short history of echo writes). (Settled by echo in place: Yellow writes
+its ring in the one ARAM and Blue's reads of lines still to be written wait
+and read past the cache; see "Echo in place" and "The audio split, as
+built".)
 
 Built so far: the no-echo variant (`rsp_snesdsp_ne.S`); the front end's
 positions, blocks and ENDX (`dsp_frontend.c`, exact against `dsp_cycle`).
@@ -1244,7 +1259,7 @@ identical); broken copies (key off ignored between events, an off-by-one
 rate) fail.
 
 The front end inline in the SPC loop (2026-11-16): `SNESRECOMP_DSP_FRONTEND`
-(off by default). `Apu.dspEdges` counts the S-DSP's sample edges in every
+(off by default; on in the N64 default build through `RSPDSP_STREAM=1`). `Apu.dspEdges` counts the S-DSP's sample edges in every
 path (reference, native, the native timer-poll skip, the deferred edge),
 which is exactly the samples run when the SPC accesses anything (the
 native loop runs an opcode before the edge at the same cycle). The front
