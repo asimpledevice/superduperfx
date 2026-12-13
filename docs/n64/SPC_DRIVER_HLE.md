@@ -347,9 +347,19 @@ quiet, since each reads an S-DSP register; not confirmed).
   shows they need not be: each game's hand-overs want reading before
   the C is trusted in play the run did not cover.
 
-Not done: the N64 build with an automatic description (`SPCHLE=` takes a
-JSON and the ROM, not an image); ares state hashes and times; the 900 s
-coverage in place of one 120 s run; the boot upload by the runtime.
+On the N64 build it does **not** work yet (2026-12-13, ares, `HLEDRAFT=1
+SPCHLE=auto.json SPCHLE_IMAGE=image APUTIME=1`, Tier 1 off). All three
+games build and start, then stop without a message: SMW right after
+"entering main loop" (it starts with 552 KB free, under the build's own
+640 KB warning), Joe & Mac 2 and Pitfall after the frame-60 report. The
+same builds without `SPCHLE` ran past frame 3200 in the same time. Not
+looked into: whether it is a hang in the driver's C (the hand-written
+`smw.json` hands the block transfer to the SPC700; the automatic
+description runs it as C, waiting on the ports) or memory. So there are
+no state hashes and no times for the automatic descriptions.
+
+Not done: the above; the 900 s coverage in place of one 120 s run (the
+record exists, not yet used); the boot upload by the runtime.
 
 ## Use
 
