@@ -46,10 +46,10 @@ one forwarding stub for each of the four M/X variants:
 ```c
 RecompReturn TextStep_M1X1(CpuState *cpu, uint32 _hrv_in) {
   ...                                       /* name/trace bookkeeping */
-  RecompStackPush("TextStep_M1X1");
+  RecompStackPush("TextStep_M1X1", _hrv_in);
   cpu_take_tailcall_return_context(NULL, NULL);
   ...
-  RecompReturn _r = HleTextStep(cpu);
+  RecompReturn _r = HleTextStep(cpu, _hrv_in);
   RecompStackPop();
   return _r;
 }
@@ -192,8 +192,8 @@ access needs `g_coprocessor_master_cycles` latched first.
 
 ### State
 
-Keep all guest-visible state in guest RAM and `CpuState`, so that save states,
-rewind and netplay digests capture it. Host-side state is acceptable only for
+Keep all guest-visible state in guest RAM and `CpuState`, so that save states
+and rewind capture it. Host-side state is acceptable only for
 presentation that the guest never reads.
 
 ## Delegating to the original

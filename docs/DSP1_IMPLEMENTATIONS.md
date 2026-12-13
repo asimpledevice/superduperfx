@@ -1,5 +1,13 @@
 # DSP-1 builds and caller contract
 
+Status (2026-12-13): the CMake files below (`runner/runner.cmake`,
+`runner/dsp1_backend.cmake`, `tests/dsp1`'s CMake project) were removed with
+the desktop build on 2026-11-12. The selection is now the compile definition
+`SNESRECOMP_DSP1_HLE=0|1` (`runner/src/snes/dsp1.h`, default 0, LLE).
+`n64/Makefile` sets neither, so N64 builds get LLE. The DSP-1 tests run in
+`tests/run_c_tests.sh`; `dsp1_selection_test.c` and `snapshot_identity_test.c`
+are not run by any script. No N64 test game uses the DSP-1.
+
 The DSP-1 implementation is fixed when building. `SNESRECOMP_DSP1_IMPL=LLE`
 is the default; `SNESRECOMP_DSP1_IMPL=HLE` selects the existing firmware-free
 command model. Use distinct build directories. Both expose the same `dsp1.h`
@@ -10,7 +18,7 @@ cmake -S <title> -B build-dsp1-lle -DSNESRECOMP_DSP1_IMPL=LLE
 cmake -S <title> -B build-dsp1-hle -DSNESRECOMP_DSP1_IMPL=HLE
 ```
 
-The shared `runner/runner.cmake` includes `runner/dsp1_backend.cmake`, validates
+(Removed 2026-11-12, see the status line.) The shared `runner/runner.cmake` includes `runner/dsp1_backend.cmake`, validates
 the choice and supplies `SNESRECOMP_DSP1_HLE=0` or `1` consistently to consumers.
 Standalone non-CMake builds default to LLE; pass the same numeric definition to
 all translation units if selecting HLE. The choice is part of the CMake cache
@@ -43,6 +51,9 @@ their existing header and payload. Native game saves are unaffected. Raw device
 the enclosing snapshot identity. Cross-build savestate conversion is unsupported.
 
 ## Focused validation
+
+(2026-12-13: the CMake project is gone. `bash tests/run_c_tests.sh` runs the
+DSP-1 tests; it builds the HLE host test with `-DSNESRECOMP_DSP1_HLE=1`.)
 
 ```text
 cmake -S tests/dsp1 -B build/dsp1-lle -DSNESRECOMP_DSP1_IMPL=LLE

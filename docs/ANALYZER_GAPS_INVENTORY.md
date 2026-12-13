@@ -41,7 +41,7 @@ how many sites happen to trip.
 - `TRIPWIRES.md` (desktop-era, removed; in git history) catalogues the runtime tripwires
   that detect unmodeled constructs. Many entries below cross-
   reference a tripwire.
-- `TROUBLESHOOTING.md` is the operational workflow for when a
+- `TROUBLESHOOTING.md` (upstream; not in this repository) is the operational workflow for when a
   tripwire fires; this document is the structural reference for
   what each tripwire is watching.
 
@@ -401,7 +401,8 @@ reads hit the wrong bank.
 - **Status:** OPEN. Detected by off-rails RomPtr tripwire 2026-05-16
   in `BufferScrollingTiles_Layer1_VerticalLevel_M1X1`. Mirrored to
   safe location at runtime; user did not observe gameplay impact.
-- **Detection:** `offrails_get` TCP cmd; one bucket per `(tag,
+- **Detection:** `offrails_get` TCP cmd (the TCP debug server was removed
+  2026-11-12; `cpu_trace_offrails` stays in `runner/src/cpu_trace.c`); one bucket per `(tag,
   high-16-of-hint)` pair. `[RomPtr-invalid]` tag with hint outside
   $00-$0F bank range.
 
@@ -777,6 +778,10 @@ When a new gap is discovered:
 5. Update the SMW memory log if it's a notable closure.
 
 ## Verification checklist when shipping a new analyzer consumer
+
+(2026-12-13: the runtime checks below were read through the TCP debug server,
+removed on 2026-11-12. The recorders (`cpu_trace_mx_claim_check`,
+`g_mx_async_trip`, `cpu_trace_offrails`) remain in `runner/src/cpu_trace.c`.)
 
 Before any consumer of decoder/CFG/codegen output lands:
 

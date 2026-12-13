@@ -5,6 +5,14 @@ rich (fully compiled) cfg; the C-host HLE scheduler and its per-game task-PC tab
 retired.** This doc records where each configuration stands, why compiled task bodies
 don't yet run under LLE, and the fiber-free design that closes the gap.
 
+Status (2026-12-13): the fiber-free yield unwind, yield-mode bounces and the
+HDMA timeline below are engine code compiled into the N64 build
+(`runner/src/snes/interp_bridge.c`, `runner/src/cpu_state.h`). The per-game
+table, the MMX, Rockman X and SMW campaigns and their co-sim tooling are
+desktop-era history: the co-sim glue and debug server were removed on
+2026-11-12, and the fiber hosts and these games' adapters are not in this
+repository. The N64 test games are SMW, Joe & Mac 2 and Pitfall (`AGENTS.md`).
+
 ## Where each configuration stands
 
 | game | cfg | scheduler | tasks run as | state |
@@ -121,7 +129,8 @@ drillable to the exact opcode with `SNES_COSIM_SYNC_PC`. Gates:
   or region hint. Deferred wall-time scheduling stalls interpreted and compiled
   handshakes (the JP gate-#3 / USA runtime-upload class), so immediate visibility
   is the engine default. `SNESRECOMP_APU_IMMEDIATE_PORTS=0` retains the old
-  scheduler solely as an explicit legacy/audio experiment.
+  scheduler solely as an explicit legacy/audio experiment. (2026-12-13: no
+  such switch exists in this repository's code.)
 - **JP cfg enrichment**: JP is minimal; grow it toward rich with the tier-2 gap
   manifest + `tools/tier2_ingest.py` worklist once bounce is enabled (bounce is what
   makes the manifest see un-compiled task callees as tier-downs).
@@ -235,6 +244,10 @@ removed, is per-dispatcher-site work, and yields **zero live/visible benefit**. 
 pending explicit sign-off; the documented mask is the accepted resolution.
 
 ### Dev tooling added for this drill (dev-only, `#ifdef SNES_COSIM`)
+
+(2026-12-13: not in this repository. The co-sim server was removed on
+2026-11-12, and `interp816.c` has no `SNES_COSIM` ring; `interp_bridge.c` keeps
+an env-gated step-cap trace, `SNESRECOMP_INTERP_TRACE`.)
 
 - `interp816.c`: always-on per-instruction ring (`pc, op, A-in/out, m/x`), dumped via the
   new cosim server command `itrace <path> [n]`; plus `g_interp816_cur_pc` for the

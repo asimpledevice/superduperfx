@@ -26,7 +26,8 @@ The helper performs locked release builds and produces:
 
 CI builds and tests Windows x86-64, Linux x86-64, and macOS arm64 executables.
 Each workflow run publishes downloadable archives; published GitHub releases
-receive the same archives as release assets. A downloaded binary can live
+receive the same archives as release assets. (2026-12-13: that CI workflow was
+removed on 2026-11-12; build the analyzer locally.) A downloaded binary can live
 anywhere when `SNESRECOMP_NATIVE_ANALYZER` points to it; a path named that way
 must exist and is never rebuilt.
 
