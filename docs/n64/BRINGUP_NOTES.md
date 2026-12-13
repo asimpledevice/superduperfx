@@ -117,7 +117,7 @@ filesystem (`rom:/game.sfc`) at build time and never committed.
   `dma_write` and `cart_init`, so the two never share a translation unit,
   and the runtime's copies are renamed with `-D` in the Makefile.
 - `n64/src/n64_stubs.c`: empty dispatch tables (interpreter-only) and a
-  disabled MSU-1 (`msu1.c` needs `<dirent.h>`).
+  disabled MSU-1 (the desktop `msu1.c` has since been removed).
 - `n64/include/config.h`: wraps the desktop `config.h` without SDL.
 
 Controls: stick or D-pad, N64 A = SNES B, B = Y, C-right = A, C-up = X,

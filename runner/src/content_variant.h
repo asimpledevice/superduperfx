@@ -108,8 +108,8 @@ const SnesContentVariant *snes_variant_register_builtin(
     int has_selector_screen, uint32_t selector_wram_addr,
     uint8_t selector_wram_value);
 
-/* A package-declared variant (called by mod_runtime for each `[[variant]]`;
- * a host may also call it for a hand-assembled one). Re-registering an id
+/* A declared variant (the removed desktop mod runtime called this for each
+ * package `[[variant]]`; a host may call it for a hand-assembled one). Re-registering an id
  * replaces the declaration. */
 const SnesContentVariant *snes_variant_register_declared(const SnesVariantDecl *decl);
 
