@@ -1,0 +1,334 @@
+diff --git a/ares/n64/cpu/cpu.cpp b/ares/n64/cpu/cpu.cpp
+index ec4a52d..4f6e1e5 100644
+--- a/ares/n64/cpu/cpu.cpp
++++ b/ares/n64/cpu/cpu.cpp
+@@ -4,6 +4,49 @@
+ namespace ares::Nintendo64 {
+ 
+ CPU cpu;
++
++// Console timing (ARES_CONSOLE_TIMING=1): the costs measured on a real console
++// with superduperfx's n64/profile/looptime, in place of a flat extra cycle on
++// every data-cache hit.
++//  - a cached load or store is one cycle;
++//  - one more when the instruction after a load names the loaded register in
++//    its rs or rt field (also where that field is a destination);
++//  - one more when the instruction after a store is a load or a store;
++//  - the same for a floating-point register written by a load or by an FPU
++//    operation and named in the next instruction's fs or ft field;
++//  - an untaken likely branch still pays for its skipped delay slot;
++//  - a data-cache fill is 37 cycles and a write-back 33.
++static auto consoleTiming() -> bool {
++  static int v = -1;
++  if(v < 0) v = getenv("ARES_CONSOLE_TIMING") ? 1 : 0;
++  return v;
++}
++static auto consoleStall(u32 prev, u32 cur) -> bool {
++  auto isLoad  = [](u32 op) { return (op >= 0x20 && op <= 0x27) || op == 0x1a || op == 0x1b || op == 0x37 || op == 0x30 || op == 0x34; };
++  auto isFLoad = [](u32 op) { return op == 0x31 || op == 0x35; };
++  auto isStore = [](u32 op) { return (op >= 0x28 && op <= 0x2e) || op == 0x3f || op == 0x38 || op == 0x3c || op == 0x39 || op == 0x3d; };
++  const u32 pop = prev >> 26, cop = cur >> 26;
++  const u32 crs = cur >> 21 & 31, crt = cur >> 16 & 31;
++  auto namesGpr = [&](u32 r) -> bool {
++    if(cop == 2 || cop == 3) return false;
++    if(cop == 1) return crs == r;
++    if(cop >= 0x10 && cop <= 0x12) return (crs == 4 || crs == 5 || crs == 6) && crt == r;
++    if(cop == 0x31 || cop == 0x35 || cop == 0x39 || cop == 0x3d || cop == 0x2f) return crs == r;
++    return crs == r || crt == r;
++  };
++  auto namesFpr = [&](u32 f) -> bool {
++    if(cop == 0x11 && crs >= 16) return (cur >> 11 & 31) == f || crt == f;
++    if(cop == 0x11 && crs <= 1) return (cur >> 11 & 31) == f;
++    if(cop == 0x31 || cop == 0x35 || cop == 0x39 || cop == 0x3d) return crt == f;
++    return false;
++  };
++  if(isLoad(pop)) { const u32 r = prev >> 16 & 31; return r && namesGpr(r); }
++  if(isFLoad(pop)) return namesFpr(prev >> 16 & 31);
++  if(pop == 0x11 && (prev >> 21 & 31) >= 16 && (prev & 0x3f) < 0x30) return namesFpr(prev >> 6 & 31);
++  if(isStore(pop)) return isLoad(cop) || isFLoad(cop) || isStore(cop);
++  return false;
++}
++static u32 consolePrev = 0;
+ #include "context.cpp"
+ #include "dcache.cpp"
+ #include "tlb.cpp"
+@@ -164,6 +207,10 @@ auto CPU::instruction() -> bool {
+ 
+   auto data = fetch(access);
+   if (!data) return true;
++  if(consoleTiming()) {
++    if(consoleStall(consolePrev, *data)) step(1 * 2);
++    consolePrev = *data;
++  }
+   pipeline.begin();
+   instructionPrologue(ipu.pc, *data);
+   decoderEXECUTE(*data);
+diff --git a/ares/n64/cpu/dcache.cpp b/ares/n64/cpu/dcache.cpp
+index 5496d75..a1348e8 100644
+--- a/ares/n64/cpu/dcache.cpp
++++ b/ares/n64/cpu/dcache.cpp
+@@ -4,7 +4,7 @@ auto CPU::DataCache::Line::hit(u32 paddr) const -> bool {
+ }
+ 
+ auto CPU::DataCache::Line::fill(u32 paddr) -> void {
+-  cpu.step(40 * 2);
++  cpu.step((consoleTiming() ? 37 : 40) * 2);
+   const u32 tag = paddr & ~0x0000'0fffu;
+   dirty  = 0;
+   tagKey = tag;
+@@ -13,7 +13,7 @@ auto CPU::DataCache::Line::fill(u32 paddr) -> void {
+ }
+ 
+ auto CPU::DataCache::Line::writeBack() -> void {
+-  cpu.step(40 * 2);
++  cpu.step((consoleTiming() ? 33 : 40) * 2);
+   const u32 tag = tagKey & ~0x0000'0fffu;
+   dirty = 0;
+   cpu.busWriteBurst<DCache>(tag | index, words);
+@@ -59,7 +59,7 @@ auto CPU::DataCache::read(u64 vaddr, u32 paddr) -> u64 {
+     line.fill(paddr);
+     self.profile.dcacheMisses++;
+   } else {
+-    cpu.step(1 * 2);
++    if(!consoleTiming()) cpu.step(1 * 2);
+     self.profile.dcacheHits++;
+   }
+   return line.read<Size>(paddr);
+@@ -88,7 +88,7 @@ auto CPU::DataCache::write(u64 vaddr, u32 paddr, u64 data) -> void {
+     line.fill(paddr);
+     self.profile.dcacheMisses++;
+   } else {
+-    cpu.step(1 * 2);
++    if(!consoleTiming()) cpu.step(1 * 2);
+     self.profile.dcacheHits++;
+   }
+   line.write<Size>(paddr, data);
+diff --git a/ares/n64/cpu/interpreter-fpu.cpp b/ares/n64/cpu/interpreter-fpu.cpp
+index 70313c8..f17e810 100644
+--- a/ares/n64/cpu/interpreter-fpu.cpp
++++ b/ares/n64/cpu/interpreter-fpu.cpp
+@@ -418,7 +418,7 @@ auto CPU::fpuCheckInputConv<s64>(f64& f) -> bool {
+ auto CPU::BC1(bool value, bool likely, s16 imm) -> void {
+   if(!fpuCheckStart()) return;
+   if(CF == value) pipeline.branch(pipeline.pc + (imm << 2));
+-  else if(likely) pipeline.skip();
++  else if(likely) { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+   else pipeline.noBranch();
+ }
+ 
+diff --git a/ares/n64/cpu/interpreter-ipu.cpp b/ares/n64/cpu/interpreter-ipu.cpp
+index d260563..beb71a3 100644
+--- a/ares/n64/cpu/interpreter-ipu.cpp
++++ b/ares/n64/cpu/interpreter-ipu.cpp
+@@ -36,7 +36,7 @@ auto CPU::BEQ(cr64& rs, cr64& rt, s16 imm) -> void {
+ 
+ auto CPU::BEQL(cr64& rs, cr64& rt, s16 imm) -> void {
+   if(rs.u64 == rt.u64) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BGEZ(cr64& rs, s16 imm) -> void {
+@@ -53,12 +53,12 @@ auto CPU::BGEZAL(cr64& rs, s16 imm) -> void {
+ auto CPU::BGEZALL(cr64& rs, s16 imm) -> void {
+   RA.u64 = s32(PC + 4);
+   if(rs.s64 >= 0) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BGEZL(cr64& rs, s16 imm) -> void {
+   if(rs.s64 >= 0) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BGTZ(cr64& rs, s16 imm) -> void {
+@@ -68,7 +68,7 @@ auto CPU::BGTZ(cr64& rs, s16 imm) -> void {
+ 
+ auto CPU::BGTZL(cr64& rs, s16 imm) -> void {
+   if(rs.s64 > 0) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BLEZ(cr64& rs, s16 imm) -> void {
+@@ -78,7 +78,7 @@ auto CPU::BLEZ(cr64& rs, s16 imm) -> void {
+ 
+ auto CPU::BLEZL(cr64& rs, s16 imm) -> void {
+   if(rs.s64 <= 0) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BLTZ(cr64& rs, s16 imm) -> void {
+@@ -95,12 +95,12 @@ auto CPU::BLTZAL(cr64& rs, s16 imm) -> void {
+ auto CPU::BLTZALL(cr64& rs, s16 imm) -> void {
+   RA.u64 = s32(PC + 4);
+   if(rs.s64 < 0) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BLTZL(cr64& rs, s16 imm) -> void {
+   if(rs.s64 < 0) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BNE(cr64& rs, cr64& rt, s16 imm) -> void {
+@@ -110,7 +110,7 @@ auto CPU::BNE(cr64& rs, cr64& rt, s16 imm) -> void {
+ 
+ auto CPU::BNEL(cr64& rs, cr64& rt, s16 imm) -> void {
+   if(rs.u64 != rt.u64) pipeline.branch(PC + (imm << 2));
+-  else pipeline.skip();
++  else { if(consoleTiming()) step(1 * 2); pipeline.skip(); }
+ }
+ 
+ auto CPU::BREAK() -> void {
+diff --git a/ares/n64/cpu/recompiler-ipu.cpp b/ares/n64/cpu/recompiler-ipu.cpp
+index 56e9cea..002d7cf 100644
+--- a/ares/n64/cpu/recompiler-ipu.cpp
++++ b/ares/n64/cpu/recompiler-ipu.cpp
+@@ -162,7 +162,7 @@ auto CPU::Recompiler::jitMemoryOpcode(u32 instruction, u32 size, u32 mode,
+   auto cacheMiss = jump(flag_nz);
+ 
+   // Cache hit: account for the hit latency, then read/write the cached value.
+-  emitCpuStep(2);
++  if(!consoleTiming()) emitCpuStep(2);
+   if(system.homebrewMode) {
+     add64(ProfileDcacheHitsMem, ProfileDcacheHitsMem, imm(1));
+   }
+@@ -687,6 +687,14 @@ auto CPU::Recompiler::emitEXECUTE(u32 instruction, bool emitSlowPath, EmitPcMode
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_z);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+@@ -714,6 +722,14 @@ auto CPU::Recompiler::emitEXECUTE(u32 instruction, bool emitSlowPath, EmitPcMode
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_nz);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+@@ -741,6 +757,14 @@ auto CPU::Recompiler::emitEXECUTE(u32 instruction, bool emitSlowPath, EmitPcMode
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_sle);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+@@ -768,6 +792,14 @@ auto CPU::Recompiler::emitEXECUTE(u32 instruction, bool emitSlowPath, EmitPcMode
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_sgt);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+@@ -1885,6 +1917,14 @@ auto CPU::Recompiler::emitREGIMM(u32 instruction, EmitPcMode pcMode) -> EmitExec
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_slt);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+@@ -1912,6 +1952,14 @@ auto CPU::Recompiler::emitREGIMM(u32 instruction, EmitPcMode pcMode) -> EmitExec
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_sge);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+@@ -2069,6 +2117,14 @@ auto CPU::Recompiler::emitREGIMM(u32 instruction, EmitPcMode pcMode) -> EmitExec
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_slt);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+@@ -2097,6 +2153,14 @@ auto CPU::Recompiler::emitREGIMM(u32 instruction, EmitPcMode pcMode) -> EmitExec
+     mov32(reg(1), imm(Pipeline::DelaySlot | Pipeline::EndBlock));
+     cmov32(reg(2), reg(1), reg(0), flag_sge);
+     mov32(PipelineReg(nstate), reg(2));
++    if(consoleTiming()) {
++      // (untaken: nstate is 0) the skipped delay slot still takes a cycle
++      cmp32(reg(2), imm(0), set_z);
++      mov64(reg(0), imm(2));
++      mov64(reg(1), imm(0));
++      cmov64(reg(0), reg(0), reg(1), flag_z);
++      add64(CpuClockMem, CpuClockMem, reg(0));
++    }
+     return EmitExecuteResult::MayBranch;
+   }
+ 
+diff --git a/ares/n64/cpu/recompiler.cpp b/ares/n64/cpu/recompiler.cpp
+index a18ee5f..78d31d8 100644
+--- a/ares/n64/cpu/recompiler.cpp
++++ b/ares/n64/cpu/recompiler.cpp
+@@ -740,6 +740,8 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
+     auto emitResult = emitEXECUTE(instruction, false, emitPcMode);
+     bool branched = emitResult == EmitExecuteResult::MayBranch;
+     u32 instructionCycles = 1 * 2;
++    if(consoleTiming() && idx > 0 && plan.instructions[idx - 1].vaddr + 4 == ii.vaddr
++    && consoleStall(plan.instructions[idx - 1].instruction, instruction)) instructionCycles += 1 * 2;
+     u32 jumpToSelf = 2 << 26 | u32(ii.vaddr >> 2 & 0x3ff'ffff);
+     if(unlikely(instruction == branchToSelf || instruction == jumpToSelf)) {
+       instructionCycles = 64 * 2;

@@ -689,6 +689,16 @@ static int host_main(void) {
   if (rom != s_rom_window) free(rom);  /* else the cartridge reads the window */
   n64_platform_log("[heap] snes %p ppu %p apu %p cart rom %p\n", (void *)g_snes, (void *)g_ppu,
                    (void *)g_snes->apu, (void *)g_snes->cart->rom);
+  /* The RAM left above the heap's break once the machine is set up. What is
+   * allocated later (and the stack) comes out of it; with none left a
+   * malloc fails and the program stops without a word -- how a 768 KB JIT
+   * buffer with a 32,768-entry table "hung before the first frame" in the
+   * Super Mario World seed build: 484 KB left at this point, where about
+   * 540 KB more is allocated by frame 300 (Joe & Mac 2: 1,940 KB here,
+   * 1,400 at frame 300). Said at every start, and loudly when it is short. */
+  { const unsigned long left = (unsigned long)((0x80000000u + (*(volatile uint32_t *)0x80000318) - (uintptr_t)sbrk(0)) / 1024);
+    n64_platform_log("[mem] %lu KB of RAM left above the heap at start\n", left);
+    if (left < 640) n64_platform_log("[mem] WARNING: under 640 KB left; about 540 KB more is allocated in the first frames, so this may stop without a word (a smaller JITKB, or less compiled code)\n"); }
   /* All OAM changes here go through the PPU ports or a save-state load. */
   ppu_set_oam_write_tracking(g_ppu);
 #if N64_SAVE
@@ -915,7 +925,16 @@ static int host_main(void) {
                 if (g_jit816_cls_n[k]) o += snprintf(b + o, sizeof b - (size_t)o, " %d:%lu/%lu", k, (unsigned long)g_jit816_cls_n[k], (unsigned long)g_jit816_cls_w[k]);
               n64_platform_log("[jit816-census] kind:instructions/words%s\n", b);
               { extern uint32_t g_jit816_dense[2];
-                n64_platform_log("[jit816-dense] instructions %lu, words %lu\n", (unsigned long)g_jit816_dense[0], (unsigned long)g_jit816_dense[1]); } }
+                n64_platform_log("[jit816-dense] instructions %lu, words %lu\n", (unsigned long)g_jit816_dense[0], (unsigned long)g_jit816_dense[1]);
+                { extern uint32_t g_jit816_dense_kind[7];
+                  n64_platform_log("[jit816-dense] pointers read dense: %lu\n", (unsigned long)g_jit816_dense_kind[6]);
+                  n64_platform_log("[jit816-dense] by kind: fixed address %lu, its read-modify-write %lu, indexed %lu, indexed read-modify-write %lu, push %lu, pull %lu\n",
+                                   (unsigned long)g_jit816_dense_kind[0], (unsigned long)g_jit816_dense_kind[1], (unsigned long)g_jit816_dense_kind[2],
+                                   (unsigned long)g_jit816_dense_kind[3], (unsigned long)g_jit816_dense_kind[4], (unsigned long)g_jit816_dense_kind[5]); }
+                { extern uint32_t g_jit816_deadflags[4];
+                  n64_platform_log("[jit816-dead] flag writes left out, blocks made: N/Z %lu, C %lu, V %lu; of %lu register and immediate instructions that write one\n",
+                                   (unsigned long)g_jit816_deadflags[0], (unsigned long)g_jit816_deadflags[1], (unsigned long)g_jit816_deadflags[2], (unsigned long)g_jit816_deadflags[3]); }
+                { extern uint32_t g_jit816_bothctx; n64_platform_log("[jit816-bothctx] blocks good for both contexts, made once: %lu\n", (unsigned long)g_jit816_bothctx); } } }
             { extern uint32_t g_jit816_words[6];
               n64_platform_log("[jit816-words] work %lu, step end %lu, exit stubs %lu, branches %lu, transfers %lu, tails %lu (all translations so far)\n",
                                (unsigned long)g_jit816_words[0], (unsigned long)g_jit816_words[1], (unsigned long)g_jit816_words[2],
@@ -958,7 +977,17 @@ static int host_main(void) {
                                  (unsigned long)((uint64_t)g_jit816_make_part[0] * 64 / 3000), (unsigned long)((uint64_t)g_jit816_make_part[1] * 64 / 3000),
                                  (unsigned long)((uint64_t)g_jit816_make_part[2] * 64 / 3000), (unsigned long)((uint64_t)g_jit816_make_part[3] * 64 / 3000));
                 g_jit816_make_part[0] = g_jit816_make_part[1] = g_jit816_make_part[2] = g_jit816_make_part[3] = 0; }
+              { extern uint32_t g_jit816_room_max;
+                n64_platform_log("[jit816-make] longest single search for room since the last report: %lu us\n", (unsigned long)((uint64_t)g_jit816_room_max * 64 / 3000));
+                g_jit816_room_max = 0; }
               g_jit816_make[0] = g_jit816_make[1] = 0; }
+            { extern uint32_t g_jit816_bt[4];
+              n64_platform_log("[jit816-bt] entries from C turned away since the last report: no event known %lu, the event due %lu, within the bound %lu (bound 0: %lu)\n",
+                               (unsigned long)g_jit816_bt[0], (unsigned long)g_jit816_bt[1], (unsigned long)g_jit816_bt[2], (unsigned long)g_jit816_bt[3]);
+              g_jit816_bt[0] = g_jit816_bt[1] = g_jit816_bt[2] = g_jit816_bt[3] = 0; }
+            { extern uint32_t g_jit816_ring[4];
+              n64_platform_log("[jit816-ring] wraps %lu, blocks evicted %lu, stepped over %lu, found full %lu (in all)\n", (unsigned long)g_jit816_ring[0],
+                               (unsigned long)g_jit816_ring[1], (unsigned long)g_jit816_ring[2], (unsigned long)g_jit816_ring[3]); }
             n64_platform_log("[jit816-buffer] collections: blocks dropped %lu, kept %lu (in all); asked for while one ran %lu\n",
                              (unsigned long)g_jit816_stats[6], (unsigned long)g_jit816_stats[7], (unsigned long)g_jit816_nested);
 #ifdef N64_JIT_EXITS
@@ -1059,6 +1088,16 @@ static int host_main(void) {
     if (frame < 8 || frame % 50 == 0)
       n64_platform_log("[n64] frame %lu: run %lu us, ppu %lu us\n", (unsigned long)frame,
                        (unsigned long)(t1 - t0), (unsigned long)(t2 - t1p));
+#if SNESRECOMP_SPC_HLE
+    if (frame % 300 == 299) {   /* the sound driver as C (spc_hle.inc) */
+      extern uint32_t g_spc_hle_stats[6];
+      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu transfers, %lu counts above 1 (a polling loop: quiet turns not run), %lu hand-overs, %lu taken back, %lu code stores\n",
+                       (unsigned long)frame, spc_hle_active() ? "on" : "off (the SPC700 runs)",
+                       (unsigned long)g_spc_hle_stats[0], (unsigned long)g_spc_hle_stats[1],
+                       (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3],
+                       (unsigned long)g_spc_hle_stats[4], (unsigned long)g_spc_hle_stats[5]);
+    }
+#endif
 #ifdef SNESRECOMP_APU_TIME
     { /* SPC catch-up time in this frame (APUTIME=1 builds). */
       extern uint32_t n64_platform_apu_us(void);
@@ -1326,7 +1365,11 @@ static int host_main(void) {
                          (unsigned long)g_spc_dbt_stub_n[2], (unsigned long)g_spc_dbt_stub_words[2]);
       }
       { static uint32_t s_epoch0;
-        n64_platform_log("[spcdbt]   epochs %lu\n", (unsigned long)(g_spc_dbt_epoch - s_epoch0));
+        extern uint32_t g_spc_dbt_marked[2];
+        n64_platform_log("[spcdbt]   epochs %lu; new sync marks on read pages %lu, blocks made stale %lu\n",
+                         (unsigned long)(g_spc_dbt_epoch - s_epoch0), (unsigned long)g_spc_dbt_marked[0],
+                         (unsigned long)g_spc_dbt_marked[1]);
+        g_spc_dbt_marked[0] = g_spc_dbt_marked[1] = 0;
         s_epoch0 = g_spc_dbt_epoch; }
       { extern uint32_t g_spc_dbt_refused[4], g_spc_dbt_code_flushes;
         n64_platform_log("[spcdbt]   refused: direct page %lu, watched read %lu, watched write %lu, code %lu; "
@@ -1351,9 +1394,34 @@ static int host_main(void) {
       g_spc_dbt_total = 0;
     }
 #endif
+#if SNESRECOMP_SPC_IDLE_SKIP && (defined(SNESRECOMP_SPC_PC_PROFILE) || defined(N64_SPC_IDLE_STATS))
+    if (frame % 300 == 299) {   /* idle passes (apu_native.inc): what was skipped, recorded, and why recordings stopped */
+      { extern uint32_t g_spc_idle_stats[8], g_spc_idle_why[16];
+        n64_platform_log("[spcidle] 300 frames: %lu cycles in %lu passes skipped at %lu reads; %lu arrivals, %lu past the quick look; %lu recordings, %lu failed; %lu ticks\n",
+                         (unsigned long)g_spc_idle_stats[0], (unsigned long)g_spc_idle_stats[4],
+                         (unsigned long)g_spc_idle_stats[1], (unsigned long)g_spc_idle_stats[5],
+                         (unsigned long)g_spc_idle_stats[6], (unsigned long)g_spc_idle_stats[2],
+                         (unsigned long)g_spc_idle_stats[3], (unsigned long)g_spc_idle_stats[7]);
+        n64_platform_log("[spcidle] why:");
+        for (int i = 0; i < 16; i++) n64_platform_log(" %lu", (unsigned long)g_spc_idle_why[i]);
+        n64_platform_log("\n");
+#ifdef N64_SPC_IDLE_STATS
+        { extern void apu_idleDump(uint32_t out[5][5]);
+          uint32_t hd[5][5];
+          apu_idleDump(hd);
+          n64_platform_log("[spcidle] reads (pc flags fail wait dormant):");
+          for (int i = 0; i < 5; i++)
+            n64_platform_log(" %04lx %lu %lu %lu %lu;", (unsigned long)hd[i][0], (unsigned long)hd[i][1],
+                             (unsigned long)hd[i][2], (unsigned long)hd[i][3], (unsigned long)hd[i][4]);
+          n64_platform_log("\n"); }
+#endif
+        memset(g_spc_idle_why, 0, sizeof g_spc_idle_why);
+        memset(g_spc_idle_stats, 0, sizeof g_spc_idle_stats); }
+    }
+#endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
     if (frame % 300 == 299) {
-      extern uint32_t g_spc_pc_cycles[0x10000], g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;
+      extern uint32_t g_spc_pc_cycles[0x10000]; extern uint32_t g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;
       n64_platform_log("[spcprof] 300 frames: %lu cycles executed, %lu skipped in %lu skips\n",
                        (unsigned long)g_spc_run_cycles, (unsigned long)g_spc_skip_cycles,
                        (unsigned long)g_spc_skip_count);
@@ -1393,7 +1461,7 @@ static int host_main(void) {
         }
       }
 #endif
-      for (int k = 0; k < 24; k++) {
+      for (int k = 0; k < 44; k++) {
         uint32_t best = 0; int bpc = -1;
         for (int pc = 0; pc < 0x10000; pc++) if (g_spc_pc_cycles[pc] > best) { best = g_spc_pc_cycles[pc]; bpc = pc; }
         if (bpc < 0) break;
@@ -1403,6 +1471,25 @@ static int host_main(void) {
                          (unsigned long)(best * 1000ull / (g_spc_run_cycles ? g_spc_run_cycles : 1) % 10));
         g_spc_pc_cycles[bpc] = 0;
       }
+#if SNESRECOMP_SPC_DBT
+      { extern uint32_t g_spc_why[6][256][2];
+        static const char *const names[6] = { "no block can start here", "not a block start", "no time left",
+                                              "refused or not made", "out of range", "translated code left before it" };
+        for (int w = 0; w < 6; w++) {
+          uint32_t n = 0, cyc = 0;
+          for (int op = 0; op < 256; op++) { n += g_spc_why[w][op][0]; cyc += g_spc_why[w][op][1]; }
+          n64_platform_log("[spcwhy] %s: %lu instructions, %lu cycles:", names[w], (unsigned long)n, (unsigned long)cyc);
+          for (int k = 0; k < 14; k++) {
+            int best = -1; uint32_t bn = 0;
+            for (int op = 0; op < 256; op++) if (g_spc_why[w][op][0] > bn) { bn = g_spc_why[w][op][0]; best = op; }
+            if (best < 0) break;
+            n64_platform_log(" %02x:%lu", best, (unsigned long)bn);
+            g_spc_why[w][best][0] = 0;
+          }
+          n64_platform_log("\n");
+        }
+        memset(g_spc_why, 0, sizeof g_spc_why); }
+#endif
       memset(g_spc_pc_cycles, 0, sizeof g_spc_pc_cycles);
       g_spc_skip_cycles = g_spc_skip_count = g_spc_run_cycles = 0;
     }

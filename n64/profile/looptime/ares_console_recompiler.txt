@@ -1,0 +1,135 @@
+-- CPU: integer
+empty                3.01 M.XI    
+add x8              11.00 II.XX   ||||| |||
+nop x8              11.00 II.XX   ||||| |||
+sll x8              11.00 II.XX   ||||| |||
+sllv x8             11.00 II.XX   ||||| |||
+dsll x8             11.00 II.XX   ||||| |||
+dsllv x8            11.00 II.XX   ||||| |||
+daddu x8            11.00 II.XX   ||||| |||
+slt x8              11.00 II.XX   ||||| |||
+multu                7.99 T.PP    |||||
+mult,mflo            8.99 H.PP    ||||| |
+dmultu              11.00 II.XX   ||||| |||
+divu                40.00 AX.XX   
+div,mflo            40.99 AX.PP   
+ddivu               72.00 TZ.XX   
+-- CPU: branches
+b taken x4          11.00 II.XX   ||||| |||
+bne untaken x4      11.00 II.XX   ||||| |||
+bnel untaken x4     11.00 II.XX   ||||| |||
+beql taken x4       11.00 II.XX   ||||| |||
+j x4                11.00 II.XX   ||||| |||
+jal,jr,b x2         15.00 IS.XX   ||||| ||||| ||
+-- CPU: cached loads and stores
+lw x8               18.00 IH.XX   ||||| ||||| |||||
+lw,nop x4           11.00 II.XX   ||||| |||
+lw,nop2 x4          15.00 IS.XX   ||||| ||||| ||
+lw,lw,nop2 x2       12.99 IZ.PP   ||||| |||||
+lw,add x4           11.00 II.XX   ||||| |||
+lw+use x4           15.00 IS.XX   ||||| ||||| ||
+lw,nop,use x4       14.99 IA.PP   ||||| ||||| ||
+lw,lw,use2 x2       11.00 II.XX   ||||| |||
+lw chase x8         18.00 IH.XX   ||||| ||||| |||||
+lw,nop chase x4     10.99 IX.PP   ||||| |||
+lbu x8              17.99 IT.PP   ||||| ||||| |||||
+lhu x8              17.98 IT.PH   ||||| ||||| |||||
+ld x8               17.99 IT.PP   ||||| ||||| |||||
+lwl,lwr x4          17.99 IT.PP   ||||| ||||| |||||
+sw x8               17.99 IT.PP   ||||| ||||| |||||
+sw,nop x4           10.99 IX.PP   ||||| |||
+sw,add x4           11.00 II.XX   ||||| |||
+sb x8               18.00 IH.XX   ||||| ||||| |||||
+sd x8               18.01 IH.XI   ||||| ||||| |||||
+lw,sw x4            14.00 IA.XX   ||||| ||||| |
+lw,sw it x4         17.99 IT.PP   ||||| ||||| |||||
+sw,lw x4            14.99 IA.PP   ||||| ||||| ||
+sw,lw same x4       14.99 IA.PP   ||||| ||||| ||
+sw,nop,lw,nop x2    10.99 IX.PP   ||||| |||
+lw,lw,sw,sw x2      13.98 IM.PH   ||||| ||||| |
+-- CPU: floating point
+add.s x4            23.00 ZM.XX   ||||| ||||| ||||| |||||
+mul.s x4            22.99 ZZ.PP   ||||| ||||| ||||| |||||
+div.s x4           118.94 IIH.PA  
+sqrt.s x4          122.00 IZZ.XX  
+add.d x4            15.00 IS.XX   ||||| ||||| ||
+mul.d x4            34.98 MA.PH   
+div.d x4           235.02 ZMS.XZ  
+mov.s x8            18.00 IH.XX   ||||| ||||| |||||
+neg.s x8            18.00 IH.XX   ||||| ||||| |||||
+trunc.w.s x4        25.99 ZS.PP   
+cvt.s.w x4          25.99 ZS.PP   
+cvt.d.s x4          10.00 IX.XX   ||||| ||
+c.lt.s,bc1t x4      23.00 ZM.XX   ||||| ||||| ||||| |||||
+mtc1 x8             10.99 IX.PP   ||||| |||
+mfc1 x8             11.00 II.XX   ||||| |||
+mfc1+use x4         11.00 II.XX   ||||| |||
+mtc1,mfc1 x4        11.00 II.XX   ||||| |||
+dmtc1 x8            11.00 II.XX   ||||| |||
+dmfc1 x8            11.00 II.XX   ||||| |||
+lwc1 x8             18.00 IH.XX   ||||| ||||| |||||
+swc1 x8             17.99 IT.PP   ||||| ||||| |||||
+lwc1+add.s x4       33.99 MM.PP   
+ldc1 x8             17.99 IT.PP   ||||| ||||| |||||
+-- CPU: uncached
+lw kseg1 x1          5.02 S.XZ    ||
+lw kseg1 x4         25.98 ZS.PH   
+sw kseg1 x1          4.92 A.PZ    ||
+sw kseg1 x4         25.95 ZS.PS   
+sw kseg1 x8         68.93 bH.PM   
+lw SP_STATUS x1     25.03 ZS.XM   
+-- Caches (cycles a line)
+d read, hit                4.00 A.XX      of 4 instr
+d read, miss              42.08 AZ.XH     clean victim
+d read, miss              74.82 TA.HZ     dirty victim
+d write, hit               4.00 A.XX      of 4 instr
+d write, miss             74.98 TA.PH     dirty victim
+i jump chain, hit          2.32 Z.MZ      of j, nop
+i jump chain, miss        49.93 AP.PM     of j, nop
+-- Overwritten code
+first 1  stored 1  written back 1  flushed 2
+  (a console should say 1 1 1 2)
+-- Memory and cartridge
+memcpy 64 KB            5324.67 SMZA.bT   us
+memset 64 KB            3838.07 MHMH.XT   us
+cart DMA 64 KB         12447.33 IZAAT.MM  us
+cart DMA 512 B           103.98 IXM.PH    us
+write back d 4 KB         32.34 MZ.MA     cycles a line
+invalidate i 4 KB          0.00 X.XX      cycles a line
+one video frame        16713.52 IbTIM.SZ  us
+-- RSP (RSP cycles a turn)
+rsp empty            4.01 A.XI    |
+rsp add x8          12.01 IZ.XI   ||||| ||||
+rsp add chain x8    12.01 IZ.XI   ||||| ||||
+rsp vadd x8         11.01 II.XI   ||||| |||
+rsp vadd chain x8   32.01 MZ.XI   
+rsp vmul,vmac x4    11.01 II.XI   ||||| |||
+rsp lw x8           12.01 IZ.XI   ||||| ||||
+rsp lw+use x4       20.01 ZX.XI   ||||| ||||| ||||| ||
+rsp lqv x8          12.01 IZ.XI   ||||| ||||
+rsp sqv x8          12.01 IZ.XI   ||||| ||||
+rsp lqv+vadd x4     20.01 ZX.XI   ||||| ||||| ||||| ||
+rsp b taken x4      16.01 Ib.XI   ||||| ||||| |||
+rsp vadd,add x4      9.01 P.XI    ||||| |
+SP DMA 4 KB               10.86 IX.Hb     us
+SP DMA 64 B                1.92 I.PZ      us
+-- RDP (a 320x224 picture, microseconds)
+nothing                   75.67 TS.bT     us
+nothing                   68.35 bH.MS     us
+fill, 1 rect              75.43 TS.AM     us
+fill, 8 rects             81.86 HI.Hb     us
+fill, 1120 8x8          2406.06 ZAXb.Xb   us
+fill, 224 lines          555.09 SSS.XP    us
+copy, 1120 8x8          2481.47 ZAHI.AT   us
+copy, 1120 8x8+load    20374.61 ZXMTA.bI  us
+copy, 70 32x32           362.77 MbZ.TT    us
+copy, 70 32x32+load     1641.94 IbAI.PA   us
+copy+alpha, 1120 8x8    2569.98 ZSbP.PH   us
+1cyc tex, 1120 8x8      2553.81 ZSSM.HI   us
+1cyc tex, 70 32x32       381.85 MHI.HS    us
+1cyc tex, 224 lines      744.41 TAA.AI    us
+1cyc flat, 1 rect         77.65 TT.bS     us
+1cyc flat, 8 rects        92.16 PZ.Ib     us
+1cyc blend, 1 rect        82.35 HZ.MS     us
+1cyc blend, 8 rects       96.55 Pb.SS     us
+1cyc tex+blend, 8x8     2536.70 ZSMb.TX   us

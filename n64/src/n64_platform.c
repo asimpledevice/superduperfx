@@ -174,6 +174,16 @@ void n64_platform_audio_pump(void (*render)(int16_t *stereo, int frames)) {
 }
 
 uint32_t n64_platform_read_pad(void) {
+#ifdef N64_INPUT_LIST
+  /* Scripted input for unattended runs (ares), a list: N64_INPUT_LIST is
+   * {frame, buttons}, ... ; each entry is held for 3 frames from its frame. */
+  { static const struct { uint32_t frame, mask; } list[] = { N64_INPUT_LIST };
+    static uint32_t s_frame;
+    const uint32_t f = s_frame++;
+    for (unsigned i = 0; i < sizeof list / sizeof list[0]; i++)
+      if (f >= list[i].frame && f < list[i].frame + 3) return list[i].mask;
+    return 0; }
+#endif
 #ifdef N64_INPUT_SCRIPT
   /* Scripted input for unattended runs (ares): press N64_INPUT_SCRIPT_MASK
    * (default Start) for 3 frames every N64_INPUT_SCRIPT_PERIOD frames
