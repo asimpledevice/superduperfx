@@ -211,6 +211,21 @@ headless and writes the coverage files that Tier 1 and the tests read:
 tools/n64/coverage/cov game.sfc OUTDIR 900
 ```
 
+It also records what the sound CPU ran, for lifting the sound driver
+(2026-12-13; the format is at "SPC700 recording" in `cov.c`):
+- `spc_cov.bin`: each SPC700 instruction that ran, as a place and its bytes,
+  with run counts, whether it was entered by a transfer, and whether it ran
+  in clean state (before any exploration action changed the game's state);
+- `spc_sites.txt`: the targets seen at each `JMP [!a+X]`;
+- `spc_image_N.bin`: sound RAM when the boot ROM jumped to uploaded code,
+  and at the end of each plain run. `summary.txt` lists them, marks the
+  settled image, and lists the most-run instructions (the driver's wait).
+
+The explorer has no S-DSP: its registers read back what was written. A
+driver that waits on a status the S-DSP makes (`ENDX`, `ENVX`, `OUTX`)
+would run differently here than on the console. Not yet checked against
+the full sound emulation.
+
 `run_all.sh BUDGET OUTROOT ROM...` runs several ROMs. The current coverage
 was made with a 900 s budget. `cov ROM OUTDIR 0 MODE FRAMES` does one plain
 run from reset (with `T1TRACE`, a trace for `cache_sim`).

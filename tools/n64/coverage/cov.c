@@ -10,6 +10,9 @@
  * solving (write the RAM value the branch tests, or force the branch).
  * Then static tracing from what ran, and superset scoring of the rest.
  *
+ * The sound CPU's instructions are recorded too ("SPC700 recording" below:
+ * spc_cov.bin, spc_sites.txt, spc_image_N.bin), for lifting the sound driver.
+ *
  *   cov ROM OUTDIR SECONDS
  *   cov ROM OUTDIR 0 MODE FRAMES    one plain run from reset (T1TRACE: below)
  */
@@ -203,9 +206,120 @@ void apu_cpuWrite(Apu *apu, uint16_t adr, uint8_t val) {
   }
   apu->ram[adr] = val;
 }
+/* ---------------- SPC700 recording ---------------- */
+/* What the sound CPU ran, for lifting the sound driver at recompile time
+ * (docs/n64/TODO.md section 4). Sound RAM is loaded and rewritten at run
+ * time, so an instruction is a place and its bytes: (pc, length, bytes).
+ * The same pc with other bytes (a loader, then the driver over it; a patched
+ * operand) is another record. The boot ROM's own code is not recorded.
+ *
+ * spc_cov.bin   16-byte records: pc (2), length, flags (SF_*), the bytes
+ *               (3, unused ones 0), 0, runs (4), runs in clean state (4)
+ * spc_sites.txt the targets of JMP [!a+X]: site target runs
+ * spc_image_N.bin  sound RAM (64 KB) when the boot ROM jumped to uploaded
+ *               code, and at the end of each plain run (summary.txt lists
+ *               them); the settled image is what a lift translates whole
+ * Clean: before any exploration action changed the state (as CLEAN is for
+ * the 65816). A derailed job's SPC records are not rolled back: use the
+ * clean count to tell code the game itself reached. */
+static const char kSpcLenStr[257] =
+  "1123231223323131" "2123233231221133" "1123231223323132" "2123233231221123"
+  "1123231223323132" "2123233231221133" "1123231223323131" "2123233231221121"
+  "1123231223323213" "2123233231221111" "1123231223323211" "2123233231221111"
+  "1123231223323211" "2123233222221131" "1123231223323111" "2123233222321121";
+static inline uint8_t spc_len(uint8_t op) { return (uint8_t)(kSpcLenStr[op] - '0'); }
+/* whether an opcode can go on anywhere but the next instruction: branches
+ * (BPL..BEQ, BRA, BBS/BBC, CBNE, DBNZ), JMP, CALL, PCALL, TCALL, RET, RETI, BRK */
+static inline bool spc_transfers(uint8_t op) {
+  const uint8_t lo = op & 15;
+  return (lo == 0 && (op & 0x10)) || lo == 1 || lo == 3 || op == 0x2f || op == 0x2e || op == 0xde || op == 0x6e || op == 0xfe ||
+         op == 0x5f || op == 0x1f || op == 0x3f || op == 0x4f || op == 0x6f || op == 0x7f || op == 0x0f;
+}
+enum { SF_ENTERED = 1, SF_CLEAN = 2 };   /* reached other than by falling into it; ran in clean state */
+typedef struct { uint16_t pc; uint8_t len, flags, b[3], pad; uint32_t hits, clean; } SpcRec;
+enum { SPC_CAP = 1 << 16, SPC_SITE_CAP = 1 << 12, SPC_IMG_MAX = 16 };
+enum { IMG_BOOT, IMG_PLAIN_END };
+typedef struct { uint16_t entry; uint8_t kind, clean; uint32_t hash, frame; } SpcImgMeta;
+typedef struct {
+  uint64_t key[SPC_CAP]; SpcRec rec[SPC_CAP];
+  uint64_t site_key[SPC_SITE_CAP]; uint32_t site_hits[SPC_SITE_CAP];
+  uint32_t img_n, img_more, full, len_odd;
+  SpcImgMeta img[SPC_IMG_MAX]; uint8_t ram[SPC_IMG_MAX][0x10000];
+} SpcShared;
+static SpcShared *SP;
+static uint32_t g_spc_last[0x10000];     /* per process: pc -> its last record + 1 */
+static bool g_spc_prev_valid, g_spc_prev_boot; static uint16_t g_spc_prev_pc; static uint8_t g_spc_prev_op, g_spc_prev_len;
+
+static void spc_image(int kind, uint16_t entry) {
+  uint32_t h = 2166136261u;
+  for (uint32_t i = 0; i < 0x10000; i++) h = (h ^ A->ram[i]) * 16777619u;
+  const uint32_t n = __atomic_load_n(&SP->img_n, __ATOMIC_RELAXED);
+  for (uint32_t i = 0; i < n && i < SPC_IMG_MAX; i++)
+    if (SP->img[i].hash == h && SP->img[i].kind == kind && SP->img[i].entry == entry) return;
+  const uint32_t idx = __atomic_fetch_add(&SP->img_n, 1, __ATOMIC_RELAXED);
+  if (idx >= SPC_IMG_MAX) { __atomic_fetch_add(&SP->img_more, 1, __ATOMIC_RELAXED); return; }
+  memcpy(SP->ram[idx], A->ram, 0x10000);
+  SP->img[idx] = (SpcImgMeta){ entry, (uint8_t)kind, !g_fired, h, S.frame };
+}
+static void spc_site(uint16_t site, uint16_t target) {
+  const uint64_t key = ((uint64_t)site << 16 | target) + 1;
+  uint32_t h = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 52);
+  for (int probe = 0; probe < 64; probe++, h = (h + 1) & (SPC_SITE_CAP - 1)) {
+    uint64_t cur = __atomic_load_n(&SP->site_key[h], __ATOMIC_RELAXED);
+    if (cur == 0) {
+      uint64_t z = 0;
+      if (__atomic_compare_exchange_n(&SP->site_key[h], &z, key, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) cur = key;
+      else cur = z;
+    }
+    if (cur == key) { __atomic_fetch_add(&SP->site_hits[h], 1, __ATOMIC_RELAXED); return; }
+  }
+}
+/* the instruction the SPC700 is about to run */
+static inline void spc_record(void) {
+  const uint16_t pc = P->pc;
+  const bool boot = A->romReadable && pc >= 0xffc0;
+  if (boot) { g_spc_prev_valid = true; g_spc_prev_boot = true; g_spc_prev_pc = pc; g_spc_prev_op = kBootRom[pc - 0xffc0]; g_spc_prev_len = spc_len(g_spc_prev_op); return; }
+  const uint8_t op = A->ram[pc], len = spc_len(op);
+  const uint8_t b1 = len > 1 ? A->ram[(uint16_t)(pc + 1)] : 0, b2 = len > 2 ? A->ram[(uint16_t)(pc + 2)] : 0;
+  bool entered = false;
+  if (g_spc_prev_valid) {
+    const uint16_t adv_ = (uint16_t)(pc - g_spc_prev_pc);
+    entered = adv_ != g_spc_prev_len;
+    if (entered && !g_spc_prev_boot && !spc_transfers(g_spc_prev_op)) SP->len_odd++;   /* (the length table is wrong for that opcode: see summary) */
+    if (g_spc_prev_boot) spc_image(IMG_BOOT, pc);                              /* the boot ROM jumped to uploaded code */
+    else if (g_spc_prev_op == 0x1f && entered) spc_site(g_spc_prev_pc, pc);    /* JMP [!a+X] */
+  }
+  g_spc_prev_valid = true; g_spc_prev_boot = false; g_spc_prev_pc = pc; g_spc_prev_op = op; g_spc_prev_len = len;
+  SpcRec *r = NULL;
+  const uint32_t l = g_spc_last[pc];
+  if (l && SP->rec[l - 1].b[0] == op && SP->rec[l - 1].b[1] == b1 && SP->rec[l - 1].b[2] == b2) r = &SP->rec[l - 1];
+  else {
+    const uint64_t key = ((uint64_t)pc | (uint64_t)op << 16 | (uint64_t)b1 << 24 | (uint64_t)b2 << 32) + 1;
+    uint32_t h = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 48);
+    for (int probe = 0; probe < 256 && !r; probe++, h = (h + 1) & (SPC_CAP - 1)) {
+      uint64_t cur = __atomic_load_n(&SP->key[h], __ATOMIC_RELAXED);
+      if (cur == 0) {
+        uint64_t z = 0;
+        if (__atomic_compare_exchange_n(&SP->key[h], &z, key, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+          SpcRec *n = &SP->rec[h];
+          n->pc = pc; n->len = len; n->b[0] = op; n->b[1] = b1; n->b[2] = b2;
+          cur = key;
+        } else cur = z;
+      }
+      if (cur == key) { r = &SP->rec[h]; g_spc_last[pc] = h + 1; }
+    }
+    if (!r) { SP->full++; return; }
+  }
+  __atomic_fetch_add(&r->hits, 1, __ATOMIC_RELAXED);
+  uint8_t f = r->flags | (entered ? SF_ENTERED : 0);
+  if (!g_fired) { __atomic_fetch_add(&r->clean, 1, __ATOMIC_RELAXED); f |= SF_CLEAN; }
+  if (f != r->flags) __atomic_fetch_or(&r->flags, f, __ATOMIC_RELAXED);
+}
+
 static void apu_catchup(void) {
   const uint64_t target = (S.master * 1024000ull) / 21477272ull;
   while (S.spcCycles < target) {
+    spc_record();
     int c = spc_runOpcode(P);
     if (c <= 0) c = 2;
     S.spcCycles += (unsigned)c;
@@ -585,6 +699,7 @@ static void run_job(const Job *j) {
   g_method = j->method;
   if (j->reseed) { S.rng = j->seed * 0x9E3779B97F4A7C15ull + 1; S.inputMode = j->mode; S.hold = 0; }
   g_prev_valid = false; g_force_entry = false; g_job_new = 0;
+  g_spc_prev_valid = false;   /* (the SPC700 goes on from the snapshot: its first instruction is not an entry) */
   g_fired = S.tainted; g_derailed = false; g_evn = 0; g_icount = 0;
   g_win_snap = j->snap; g_win_frame = S.frame;
   bool armed = j->trig_pc != NOTRIG;
@@ -641,6 +756,7 @@ static void run_job(const Job *j) {
     g_prev_pc = pc24; g_prev_op = op; g_prev_len = ilen(op, st); g_prev_valid = true;
     advance((uint32_t)c * 7);
   }
+  if (j->method == M_PLAIN && !g_derailed) spc_image(IMG_PLAIN_END, P->pc);   /* the sound RAM a plain run ends with */
   if (getenv("COV_DEBUG")) fprintf(stderr, "job m%d snap %d frames %u in %.2fs new %llu\n", j->method, j->snap, S.frame - f0, now_() - tj, (unsigned long long)g_job_new);
   __atomic_fetch_add(&SH->frames, S.frame - f0, __ATOMIC_RELAXED);
   __atomic_fetch_add(&SH->jobs[j->method], 1, __ATOMIC_RELAXED);
@@ -996,6 +1112,98 @@ static void report(FILE *f, const char *label, double t0) {
   fflush(f);
 }
 
+/* ---------------- SPC700 report and files ---------------- */
+static int cmp_spc_hits(const void *a, const void *b) {
+  const SpcRec *x = *(SpcRec *const *)a, *y = *(SpcRec *const *)b;
+  return x->hits < y->hits ? 1 : x->hits > y->hits ? -1 : (int)x->pc - (int)y->pc;
+}
+/* the timer counter or port an instruction reads to wait on ($F4-$F7,
+ * $FD-$FF), as apu_native.inc's wait loops begin; -1: none */
+static int spc_wait_reg(const SpcRec *r) {
+  static const uint8_t dp1[] = { 0xe4, 0xf8, 0xeb, 0x64, 0x3e, 0x7e }, ab[] = { 0xe5, 0xe9, 0xec, 0x65, 0x1e, 0x5e };
+  int adr = -1;
+  for (unsigned i = 0; i < sizeof dp1; i++) if (r->b[0] == dp1[i]) adr = r->b[1];
+  for (unsigned i = 0; i < sizeof ab; i++) if (r->b[0] == ab[i] && r->b[2] == 0) adr = r->b[1];
+  if (r->b[0] == 0x78) adr = r->b[2];   /* CMP dp,#imm */
+  return (adr >= 0xf4 && adr <= 0xf7) || adr >= 0xfd ? adr : -1;
+}
+static void spc_report(FILE *out, const char *dir) {
+  static SpcRec *list[SPC_CAP];
+  uint32_t n = 0, entered = 0, clean = 0; uint64_t runs = 0;
+  for (uint32_t h = 0; h < SPC_CAP; h++) if (SP->key[h]) {
+    SpcRec *r = &SP->rec[h]; list[n++] = r;
+    entered += r->flags & SF_ENTERED ? 1 : 0; clean += r->flags & SF_CLEAN ? 1 : 0; runs += r->hits;
+  }
+  qsort(list, n, sizeof *list, cmp_spc_hits);
+  /* the settled image: the first clean plain run's end, else the last boot image */
+  const uint32_t ni = SP->img_n < SPC_IMG_MAX ? SP->img_n : SPC_IMG_MAX;
+  int settled = -1;
+  for (uint32_t i = 0; i < ni; i++) if (SP->img[i].kind == IMG_PLAIN_END && SP->img[i].clean && settled < 0) settled = (int)i;
+  for (uint32_t i = 0; i < ni && settled < 0; i++) if (SP->img[i].kind == IMG_PLAIN_END) settled = (int)i;
+  uint32_t in_img = 0, in_img_clean = 0, bytes = 0, versions = 0;
+  static uint8_t seen[0x10000], code[0x10000];
+  for (uint32_t k = 0; k < n; k++) {
+    const SpcRec *r = list[k];
+    if (seen[r->pc]++) versions++;
+    bool same = settled >= 0;
+    for (int b = 0; b < r->len && same; b++) same = SP->ram[settled][(uint16_t)(r->pc + b)] == r->b[b];
+    if (same) { in_img++; if (r->flags & SF_CLEAN) in_img_clean++; for (int b = 0; b < r->len; b++) code[(uint16_t)(r->pc + b)] = 1; }
+  }
+  for (uint32_t a = 0; a < 0x10000; a++) bytes += code[a];
+  uint32_t sites = 0, pairs = 0; static uint8_t site_seen[0x10000];
+  for (uint32_t h = 0; h < SPC_SITE_CAP; h++) if (SP->site_key[h]) { pairs++; const uint16_t st = (uint16_t)((SP->site_key[h] - 1) >> 16); if (!site_seen[st]++) sites++; }
+
+  fprintf(out, "\nSPC700 (the sound CPU; boot ROM code not counted):\n");
+  fprintf(out, "  instructions recorded (place and bytes)   %u   (%u in clean state, %u entered by a transfer, %llu runs)\n",
+          n, clean, entered, (unsigned long long)runs);
+  fprintf(out, "  the same place with other bytes            %u\n", versions);
+  fprintf(out, "  JMP [!a+X] sites / (site, target) pairs    %u / %u\n", sites, pairs);
+  if (SP->full) fprintf(out, "  NOT RECORDED, table full                   %u runs\n", SP->full);
+  fprintf(out, "  instructions that are no transfer and did not go on to the next (0 unless the length table is wrong, or sleep/stop ran): %u\n", SP->len_odd);
+  fprintf(out, "  sound RAM images kept: %u%s\n", ni, SP->img_more ? " (more were seen and not kept)" : "");
+  for (uint32_t i = 0; i < ni; i++)
+    fprintf(out, "    spc_image_%u.bin  %s, pc %04x, frame %u, %s state, hash %08x%s\n", i,
+            SP->img[i].kind == IMG_BOOT ? "boot ROM jumped to uploaded code" : "end of a plain run",
+            SP->img[i].entry, SP->img[i].frame, SP->img[i].clean ? "clean" : "changed", SP->img[i].hash,
+            (int)i == settled ? "  <- the settled image" : "");
+  if (settled >= 0)
+    fprintf(out, "  recorded instructions as they stand in the settled image: %u of %u (%u clean), %u code bytes; the rest ran from bytes since replaced\n",
+            in_img, n, in_img_clean, bytes);
+  else fprintf(out, "  no plain run ended: no settled image\n");
+  fprintf(out, "  most run (the main loop's wait is normally first):\n");
+  for (uint32_t k = 0; k < n && k < 8; k++) {
+    const SpcRec *r = list[k];
+    const int w = spc_wait_reg(r);
+    fprintf(out, "    %04x  %02x", r->pc, r->b[0]);
+    for (int b = 1; b < 3; b++) { if (b < r->len) fprintf(out, " %02x", r->b[b]); else fprintf(out, "   "); }
+    fprintf(out, "  %10u runs", r->hits);
+    if (w >= 0xfd) fprintf(out, "  reads timer %d's counter", w - 0xfd);
+    else if (w >= 0) fprintf(out, "  reads port %d", w - 0xf4);
+    fprintf(out, "\n");
+  }
+
+  char path[512];
+  snprintf(path, sizeof path, "%s/spc_cov.bin", dir);
+  FILE *f = fopen(path, "wb");
+  for (uint32_t k = 0; k < n; k++) {
+    const SpcRec *r = list[k];
+    const uint8_t rec[16] = { (uint8_t)r->pc, (uint8_t)(r->pc >> 8), r->len, r->flags, r->b[0], r->b[1], r->b[2], 0,
+      (uint8_t)r->hits, (uint8_t)(r->hits >> 8), (uint8_t)(r->hits >> 16), (uint8_t)(r->hits >> 24),
+      (uint8_t)r->clean, (uint8_t)(r->clean >> 8), (uint8_t)(r->clean >> 16), (uint8_t)(r->clean >> 24) };
+    fwrite(rec, 1, sizeof rec, f);
+  }
+  fclose(f);
+  snprintf(path, sizeof path, "%s/spc_sites.txt", dir);
+  f = fopen(path, "w");
+  for (uint32_t h = 0; h < SPC_SITE_CAP; h++) if (SP->site_key[h])
+    fprintf(f, "%04x %04x %u\n", (unsigned)((SP->site_key[h] - 1) >> 16), (unsigned)((SP->site_key[h] - 1) & 0xffff), SP->site_hits[h]);
+  fclose(f);
+  for (uint32_t i = 0; i < ni; i++) {
+    snprintf(path, sizeof path, "%s/spc_image_%u.bin", dir, i);
+    f = fopen(path, "wb"); fwrite(SP->ram[i], 1, 0x10000, f); fclose(f);
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) { fprintf(stderr, "cov ROM OUTDIR SECONDS\n"); return 1; }
   FILE *rf = fopen(argv[1], "rb"); if (!rf) { perror("rom"); return 1; }
@@ -1014,6 +1222,7 @@ int main(int argc, char **argv) {
   ORIGIN = shmap(sizeof(uint32_t) << 24); ROMDATA = shmap(g_romsize);
   FD = shmap(2u << 24); FSMIN = shmap(2u << 24); FSMAX = shmap(2u << 24); FDB = shmap(1u << 24); FF = shmap(1u << 24);
   HIT = shmap(4u << 24);
+  SP = shmap(sizeof(SpcShared));
   DISP_DONE = calloc(1u << 24, 1); CODEB = calloc(g_romsize, 1); STAT = calloc(1u << 24, 1);
 
   /* machine */
@@ -1195,6 +1404,7 @@ int main(int argc, char **argv) {
     free(cb_clean);
   }
   fprintf(out, "\nPlain run alone: %llu code bytes, %llu instructions\n", (unsigned long long)cplain.bytes_code, (unsigned long long)cplain.insn_rom);
+  spc_report(out, argv[2]);
   fclose(out);
 
   snprintf(path, sizeof path, "%s/classes.bin", argv[2]);

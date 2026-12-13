@@ -183,7 +183,15 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   section 2): lift the whole settled driver image without a per-game
   description; the boot upload done by the runtime; staged loaders
   (Pitfall) lifted too; the translator as fallback and reference; then
-  numbers on the three games. Not started.
+  numbers on the three games. Done so far (2026-12-13): the coverage
+  explorer records the sound CPU's instructions, jump-table targets and
+  sound RAM images ([TESTING.md](TESTING.md), section 4). Next: check its
+  record against the full sound emulation (the explorer has no S-DSP),
+  then the lift from it. Seen in 60 s trial runs: SMW's most-run
+  instruction is the timer 0 read at $0549, the wait `smw.json` names;
+  Joe & Mac 2's and Pitfall's most-run instructions are work loops, and
+  Pitfall's main loop polls port 2 with no timer wait; Pitfall runs two
+  instructions that rewrite their own operands ($003C, $1A93).
 - SPCHLE: descriptions for Pitfall and Joe & Mac 2; SMW past frame 600;
   save states; a stricter form for drivers that depend on port timing
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). Capturing the whole driver at
