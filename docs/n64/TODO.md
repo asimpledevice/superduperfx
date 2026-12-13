@@ -71,7 +71,9 @@ through with the date and the answer once decided.
   Tier 1 on the `hle-draft` branch may replace it.
 - Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
   3-4): skipped on 2026-12-03; take up or drop.
-- Memory budget work: deferred by the owner (2026-10-29). Waiting on it:
+- Memory budget work: deferred by the owner (2026-10-29; that direction
+  was removed from `AGENTS.md` on 2026-12-13, so whether it still stands is
+  open). Waiting on it:
   SMW runs out of heap with everything on (the code cache now evicts;
   [WORKLOG](WORKLOG_2026-11.md), "The whole stack together"), code-cache
   module placement, a 1 MB JIT buffer.
@@ -97,20 +99,16 @@ through with the date and the answer once decided.
   - The truth build's flags. Since the defaults changed, `make` alone is
     not the reference; write the `=0` set down once (or add one make
     switch for it) so every exactness check uses the same reference.
-  - The HLE policy that `AGENTS.md` follows lives in another repository
-    (`mstan/recomp-ai-rules`, `HLE.md`) and returned 404 from a cloud
-    session; agents here cannot read it. Copy it into this repository, or
-    make the link reachable.
-  - "Optimization scope" (2026-10-28) speaks of an engine queue, custom
-    renderers, title adapters and scene, asset and camera policy: the
-    desktop project's terms. No title adapters exist here, yet title code
-    sits in the shared core (TODO section 3). Restate it for the N64
-    project, or say it stands as written.
-  - "Publish at the end" (2026-10-29): what it asks for now (push, merge to
-    `main`, a pull request?).
-  - "Merge `main` into `hle-draft`, not the other way" was written on
-    2026-12-13 from how the branches are used, not from an owner direction:
-    confirm or change it.
+  - ~~The HLE policy in another repository, unreachable from here.~~
+    2026-12-13: removed from `AGENTS.md`, with the references to it; to be
+    set up again if needed.
+  - ~~"Optimization scope" (2026-10-28), in the desktop project's terms.~~
+    2026-12-13: removed, with the directions of 2026-10-29 in it; to be
+    defined again as the work goes on.
+  - ~~"Publish at the end" (2026-10-29).~~ 2026-12-13: removed.
+  - ~~The merge direction between `main` and `hle-draft`.~~ 2026-12-13:
+    `main` is the main branch; `hle-draft` will be merged into it
+    eventually.
   - `PERMISSIONS.md` and `CONTRIBUTING.md` speak of SNESRecomp, the
     upstream project; whether the same grant covers SuperDuperFX's own code
     is a licence question for the owner.
@@ -132,7 +130,7 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   JIT" item 1). First find what the interpreter's PEA special case for
   `#$C2AE` (clears Y; `interp816.c`) is for: it is title code in the shared
   core, as are the Star Ocean guest-PC cases in the bridge
-  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)); move them to title adapters.
+  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)); move them out of the shared core.
 - The JIT code buffer: why 768 KB with 32,768 entries hangs before the
   first frame; whether a reference collection's used mark drops blocks
   reached only by chaining (read from the code, not measured); the ring's
