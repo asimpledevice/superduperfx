@@ -4,9 +4,9 @@
  * dispatch and RAM-routine guard tables are empty and every guest call runs
  * in the interpreter tier. A generated tree (dispatch_v2.c) replaces these.
  *
- * MSU-1: msu1.c needs <dirent.h>, which libdragon does not provide. These
- * keep the chip permanently disabled, matching msu1.h's documented behaviour
- * when no MSU-1 data is available: reads return 0, writes are ignored. */
+ * MSU-1: the chip is permanently disabled (the desktop implementation,
+ * msu1.c, is gone), matching msu1.h's documented behaviour when no MSU-1
+ * data is available: reads return 0, writes are ignored. */
 #include <stdbool.h>
 #include <stdint.h>
 
