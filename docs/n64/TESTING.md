@@ -221,10 +221,24 @@ It also records what the sound CPU ran, for lifting the sound driver
   and at the end of each plain run. `summary.txt` lists them, marks the
   settled image, and lists the most-run instructions (the driver's wait).
 
-The explorer has no S-DSP: its registers read back what was written. A
-driver that waits on a status the S-DSP makes (`ENDX`, `ENVX`, `OUTX`)
-would run differently here than on the console. Not yet checked against
-the full sound emulation.
+The explorer runs the runner's S-DSP (`dsp.c`) beside the SPC700, with
+its output off: a driver can read `ENDX`, `ENVX` and `OUTX`, which only
+the DSP changes, and the echo writes sound RAM. `spc_check` checks one
+plain run against the full sound emulation (`apu.c`): it replays the
+run's port writes and compares each instruction run, the run counts and
+the sound RAM at the end.
+
+```bash
+SPCPW=DIR/pw.txt tools/n64/coverage/cov game.sfc DIR 0 2 7200
+tools/n64/coverage/spc_check DIR      # exit 0: the same
+```
+
+2026-12-13, 7200 frames with the menu presser: the same on the three
+games (29 to 32 million instructions each). Before the explorer had the
+S-DSP, Pitfall failed this check: its driver reads `ENDX` each tick, and
+the explorer never saw a voice end. The check shares `spc.c` and `dsp.c`
+with the explorer: it covers the explorer's own ports, timers and
+stepping, not those two files.
 
 `run_all.sh BUDGET OUTROOT ROM...` runs several ROMs. The current coverage
 was made with a 900 s budget. `cov ROM OUTDIR 0 MODE FRAMES` does one plain

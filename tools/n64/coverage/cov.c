@@ -29,6 +29,10 @@
 #include <sys/wait.h>
 #include "interp816.h"
 #include "spc.h"
+#include "dsp.h"
+#include <stddef.h>
+/* the S-DSP's simulation state: its registers up to the output ring (which is off) */
+#define DSP_STATE (offsetof(Dsp, sampleBuffer) - offsetof(Dsp, ram))
 #include "tables.h"
 
 #define NW 4                 /* worker processes */
@@ -78,28 +82,34 @@ typedef struct {
   uint64_t spcCycles;
   bool latched, hflip, vflip; uint16_t hlat, vlat;
   uint64_t rng; uint16_t pad, hold; uint8_t inputMode;
-  uint8_t dsp[128];
   bool tainted;   /* an action changed this state (or one it came from) */
 } Sys;
 typedef struct {
   uint8_t ram[0x10000]; bool romReadable; uint8_t dspAdr; uint8_t inPorts[6], outPorts[4];
   Timer timer[3];
+  uint8_t dsp[DSP_STATE];
 } ApuSnap;
 typedef struct { Sys sys; Interp816 cpu; Spc spc; ApuSnap apu; } State;
 
-static Sys S; static Interp816 *C; static Apu *A; static Spc *P;
+/* (what dsp.c's host side links against; none of it runs here) */
+int snes_frame_counter;
+void RtlApuLock(void) {}
+void RtlApuUnlock(void) {}
+static Sys S; static Interp816 *C; static Apu *A; static Spc *P; static Dsp *D;
 
 static void st_save(State *st) {
   st->sys = S; st->cpu = *C; st->spc = *P;
   memcpy(st->apu.ram, A->ram, 0x10000); st->apu.romReadable = A->romReadable; st->apu.dspAdr = A->dspAdr;
   memcpy(st->apu.inPorts, A->inPorts, 6); memcpy(st->apu.outPorts, A->outPorts, 4);
   memcpy(st->apu.timer, A->timer, sizeof A->timer);
+  memcpy(st->apu.dsp, D->ram, DSP_STATE);
 }
 static void st_load(const State *st) {
   S = st->sys; *C = st->cpu; *P = st->spc;
   memcpy(A->ram, st->apu.ram, 0x10000); A->romReadable = st->apu.romReadable; A->dspAdr = st->apu.dspAdr;
   memcpy(A->inPorts, st->apu.inPorts, 6); memcpy(A->outPorts, st->apu.outPorts, 4);
   memcpy(A->timer, st->apu.timer, sizeof A->timer);
+  memcpy(D->ram, st->apu.dsp, DSP_STATE);
 }
 
 /* ---------------- shared exploration state ---------------- */
@@ -180,7 +190,7 @@ uint8_t apu_cpuRead(Apu *apu, uint16_t adr) {
   switch (adr) {
     case 0xf0: case 0xf1: case 0xfa: case 0xfb: case 0xfc: return 0;
     case 0xf2: return apu->dspAdr;
-    case 0xf3: return S.dsp[apu->dspAdr & 0x7f];
+    case 0xf3: return dsp_read(D, apu->dspAdr & 0x7f);
     case 0xf4: case 0xf5: case 0xf6: case 0xf7: case 0xf8: case 0xf9: return apu->inPorts[adr - 0xf4];
     case 0xfd: case 0xfe: case 0xff: { uint8_t r = apu->timer[adr - 0xfd].counter; apu->timer[adr - 0xfd].counter = 0; return r; }
   }
@@ -199,7 +209,7 @@ void apu_cpuWrite(Apu *apu, uint16_t adr, uint8_t val) {
       apu->romReadable = val & 0x80;
       break;
     case 0xf2: apu->dspAdr = val; break;
-    case 0xf3: if (apu->dspAdr < 0x80) S.dsp[apu->dspAdr] = apu->dspAdr == 0x7c ? 0 : val; break;
+    case 0xf3: if (apu->dspAdr < 0x80) dsp_write(D, apu->dspAdr, val); break;
     case 0xf4: case 0xf5: case 0xf6: case 0xf7: apu->outPorts[adr - 0xf4] = val; break;
     case 0xf8: case 0xf9: apu->inPorts[adr - 0xf4] = val; break;
     case 0xfa: case 0xfb: case 0xfc: apu->timer[adr - 0xfa].target = val; break;
@@ -316,14 +326,18 @@ static inline void spc_record(void) {
   if (f != r->flags) __atomic_fetch_or(&r->flags, f, __ATOMIC_RELAXED);
 }
 
+static FILE *g_spcpw;   /* SPCPW=file, one-job mode: the port writes with the SPC cycle each lands at (spc_check) */
 static void apu_catchup(void) {
   const uint64_t target = (S.master * 1024000ull) / 21477272ull;
   while (S.spcCycles < target) {
     spc_record();
     int c = spc_runOpcode(P);
     if (c <= 0) c = 2;
-    S.spcCycles += (unsigned)c;
-    for (int k = 0; k < c; k++)
+    for (int k = 0; k < c; k++) {
+      /* (The S-DSP, as runner/src/snes/apu.c steps it: a driver can read
+       * ENVX, OUTX and ENDX, which only the DSP changes, and the echo
+       * writes sound RAM.) */
+      if (((S.spcCycles + (unsigned)k) & 0x1f) == 0) dsp_cycle(D);
       for (int i = 0; i < 3; i++) {
         Timer *t = &A->timer[i];
         if (t->cycles == 0) {
@@ -332,6 +346,8 @@ static void apu_catchup(void) {
         }
         t->cycles--;
       }
+    }
+    S.spcCycles += (unsigned)c;
   }
 }
 
@@ -533,7 +549,11 @@ static void io_write(uint16_t o, uint8_t v) {
     case 0x420B: do_dma(v); return;
     case 0x420C: S.hdmaen = v; return;
   }
-  if (o >= 0x2140 && o < 0x2180) { apu_catchup(); A->inPorts[o & 3] = v; return; }
+  if (o >= 0x2140 && o < 0x2180) {
+    apu_catchup(); A->inPorts[o & 3] = v;
+    if (g_spcpw) fprintf(g_spcpw, "PW %llx %x %x\n", (unsigned long long)S.spcCycles, o & 3, v);
+    return;
+  }
   if (o >= 0x4300 && o < 0x4380) { S.dma[o & 0x7F] = v; return; }
 }
 
@@ -1227,6 +1247,7 @@ int main(int argc, char **argv) {
 
   /* machine */
   A = calloc(1, sizeof(Apu)); P = spc_init(A); A->spc = P; A->romReadable = true;
+  D = dsp_init(A->ram); dsp_reset(D); dsp_set_output_suppressed(D, true); A->dsp = D;
   for (int i = 0; i < 3; i++) A->timer[i].cycles = 0;
   spc_reset(P);
   C = interp816_init(NULL, bus_read, bus_write); C->brkHookEnabled = false;
@@ -1241,10 +1262,12 @@ int main(int argc, char **argv) {
     SH->deadline = now() + 1e6;
     if (getenv("PCHIST")) { g_hist = calloc(1 << 24, 4); g_histfrom = (uint32_t)atoi(getenv("PCHIST")); }
     t1trace_open();
+    if (getenv("SPCPW")) g_spcpw = fopen(getenv("SPCPW"), "w");
     SH->job_n = 0;
     add_job((Job){ .snap = 0, .seed = 3, .frames = atoi(argv[5]), .trig_pc = NOTRIG, .method = M_PLAIN, .reseed = 1, .mode = (uint8_t)atoi(argv[4]) });
     run_job(&SH->job[0]);
     if (g_t1trace) fclose(g_t1trace);
+    if (g_spcpw) { fprintf(g_spcpw, "END %llx\n", (unsigned long long)S.spcCycles); fclose(g_spcpw); g_spcpw = NULL; spc_report(stdout, argv[2]); }
     if (argc >= 7) { SH->job_n = 0; add_job((Job){ .snap = atoi(argv[6]), .seed = 5, .frames = 600, .trig_pc = NOTRIG, .method = M_FUZZ, .reseed = 1, .mode = 1 });
       const double t1 = now(); run_job(&SH->job[0]); printf("fuzz from snap %s: 600 frames %.2fs\n", argv[6], now() - t1); }
     if (getenv("PCDUMP") && g_hist) { FILE *pf = fopen(getenv("PCDUMP"), "wb");
