@@ -19,7 +19,9 @@ CACHE="$ROOT/build/newlib-src"   # the verified tarball, kept between runs
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
 [ -x "$TOOLCHAIN/bin/mips64-elf-gcc" ] || { echo "mips64-elf-gcc not found in $TOOLCHAIN/bin" >&2; exit 1; }
-FIXED="$(make -s -f "$ROOT/n64/fpu_reserve.mk" print-fixed)"
+# Without the caller's make flags: under `make -C n64` they carry -w, and the
+# "Entering directory" lines would land in FIXED.
+FIXED="$(env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL make -s --no-print-directory -f "$ROOT/n64/fpu_reserve.mk" print-fixed)"
 
 mkdir -p "$CACHE"
 TARBALL="$CACHE/newlib-$VERSION.tar.gz"
