@@ -3,7 +3,10 @@
 `SNESRECOMP_SUPERFX_IDLE_IMPL=LLE` (default) keeps the original six-clock
 `run_one` loop. `NATIVE` drains stopped, empty quanta arithmetically. Both
 implementations use portable C, selected when building; there is no runtime
-switch or host instruction-set requirement.
+switch or host instruction-set requirement. (2026-12-13: that CMake setting
+was removed on 2026-11-12. The switch is now the compile definition
+`SNESRECOMP_SUPERFX_IDLE_NATIVE=0|1` in `runner/src/snes/superfx.c`, default
+0; `n64/Makefile` does not set it.)
 
 With G clear, `run_one` only advances buffered ROM/RAM operations and clock
 credit. The native path retains that scalar operation until both buffers and

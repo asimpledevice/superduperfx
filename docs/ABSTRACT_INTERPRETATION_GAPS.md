@@ -7,6 +7,13 @@ feature that depends on the decoder's static M/X being correct.
 **Status:** living document. Each new soundness-dependent feature is
 audited against this enumeration before landing.
 
+Status (2026-12-13): gaps 1 and 2 below are closed. Non-leaf, per-variant exit
+inference landed 2026-05-16 (`recompiler/v2/exit_mx_autoroute.py`, recorded in
+`exit_mx_at_per_variant`; [`ANALYZER_GAPS_INVENTORY.md`](ANALYZER_GAPS_INVENTORY.md)
+A3). The analysis itself now runs in the native analyzer
+(`recompiler-rs/src/decoder.rs`); the Python decoder is its peer for emission.
+RTI, XCE and unbalanced PHP/PLP remain unmodeled.
+
 ## Why this exists
 
 The v2 decoder performs **abstract interpretation** over the 65816's
@@ -93,6 +100,7 @@ to runtime checks. Silently-wrong static state is the failure mode.
    `GraphicsDecompress` (2026-05-03), reverted to opt-in. With the
    PHP/PLP tracker landed, the regression mechanism may no longer
    exist; re-attempt is in progress on `next/donut-plains-and-beyond`.
+   (Closed 2026-05-16: `exit_mx_autoroute.py` infers non-leaf exits.)
 
 2. **Per-variant `callee_exit_mx` broadcast bug**. Even the leaf
    auto-router records exit as a single tuple per function and
@@ -101,7 +109,8 @@ to runtime checks. Silently-wrong static state is the failure mode.
    preserved). Currently mitigated by manual cfg hints
    (`exit_mx_at 008b2b 0 0` for the M0X0 caller). A per-variant
    `exit_mx_at_per_variant` schema (attempted in 43c0cc6, reverted)
-   would close this. Retry in progress.
+   would close this. Retry in progress. (Closed 2026-05-16: per-variant
+   exits are recorded in `exit_mx_at_per_variant`.)
 
 3. **PHP/PLP across function calls.** The current model assumes a
    function's `p_stack` is internal — JSR/JSL preserves the caller's
@@ -178,7 +187,9 @@ visual (Iggy boss arena platform invisible) and the
 `exit_mx_at 008b2b 0 0` cfg hint are direct consequences.
 
 **Mitigation:** manual cfg hints. The per-variant retry on
-`next/donut-plains-and-beyond` would close this.
+`next/donut-plains-and-beyond` would close this. (Closed 2026-05-16: the
+auto-router now records each variant separately and covers non-leaf
+functions.)
 
 ### `callee_exit_mx` map (decoder.py JSR/JSL handler)
 
@@ -187,7 +198,7 @@ visual (Iggy boss arena platform invisible) and the
 **Sensitivity:** consumes the broadcast tuples from the auto-router.
 
 **Soundness gap:** inherits the per-variant broadcast issue. Plus,
-non-leaf functions are not auto-routed.
+non-leaf functions are not auto-routed. (Both closed 2026-05-16.)
 
 ## How to verify a new consumer is safe
 
@@ -205,7 +216,8 @@ Before landing a feature that depends on the decoder's static `(M, X)`:
    consumer touches.
 
 4. **Run the runtime static-claim verifier** (see
-   `RUNTIME_VERIFIER.md` once it exists) against a known-playable
+   `RUNTIME_VERIFIER.md` once it exists; 2026-12-13: it does not; the
+   recorder is `cpu_trace_mx_claim_check` in `runner/src/cpu_trace.c`) against a known-playable
    region (currently up to Yoshi's Island). The verifier should not
    trip. If it does, you've hit a latent gap that's not yet
    user-visible.

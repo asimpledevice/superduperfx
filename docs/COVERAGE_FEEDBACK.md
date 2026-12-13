@@ -5,6 +5,14 @@ transfer fell back, and which exact entry variants merit fresh analysis.
 It does not certify that generated code is correct. Promotion requires a
 build and a replay comparison, followed by gameplay validation.
 
+Status (2026-12-13): the reading and regeneration side (`tools/tier2_ingest.py`,
+`tools/v2_emit.py --profile-manifest`, historical profiles) is current host
+tooling. The capture side was written for the desktop host: its launcher, INI
+settings, launch flags and CMake option were removed on 2026-11-12, and
+`tools/coverage_replay.py` runs a host game executable that this repository no
+longer builds. The N64 build compiles `runner/src/snes/tier2_capture.c`, but
+nothing in it enables capture or reads a capture off the console.
+
 ## Enable capture
 
 The engine-owned mod `snesrecomp.diagnostics.coverage` is hidden and off by
@@ -20,6 +28,11 @@ Exposure only makes the mod available. Select **Coverage Capture** in the
 launcher to enable it; the title's mod selection persists in `state.toml`.
 This diagnostic selection does not change netplay compatibility or get
 adopted from another player. It is an engine feature, not an installable mod.
+(2026-12-13: the launcher, the INI settings, `--expose-coverage-mod`,
+`--coverage-capture` and the CMake option are gone with the desktop host. What
+remains is the compile definition `SNESRECOMP_EXPOSE_COVERAGE_MOD`, the
+`tier2_capture_configure` / `tier2_capture_set_selection` calls with no caller,
+and the environment variables below.)
 
 For automation use `SNESRECOMP_TIER2_CAPTURE=1` or
 `--coverage-capture=on`. Explicit off is supported. Precedence, highest first:
@@ -31,8 +44,10 @@ offer the launcher controls; environment capture also works in headless hosts.
 
 The default Windows export is
 `%LOCALAPPDATA%/snesrecomp-coverage/<title>/<session>.json`, accompanied by a
-`.jsonl` journal. Set `SNESRECOMP_COVERAGE_DIR` to an existing parent directory
-to redirect sessions. `SNESRECOMP_TIER2_MANIFEST` and
+`.jsonl` journal. (2026-12-13: the code has no Windows path. Without
+`SNESRECOMP_COVERAGE_DIR` it writes under `$XDG_STATE_HOME/snesrecomp-coverage`,
+else `$HOME/.snesrecomp-coverage`, in a `<title>/` directory.) Set
+`SNESRECOMP_COVERAGE_DIR` to an existing parent directory to redirect sessions. `SNESRECOMP_TIER2_MANIFEST` and
 `SNESRECOMP_TIER2_JOURNAL` select explicit files; use fresh paths per process
 when automating. Rematch/reset archives an explicit checkpoint before starting
 a new session. The log prints the destination and which setting enabled it.
@@ -201,6 +216,7 @@ final screenshot cannot prove the whole route. Basic fuzzing supplements an
 attract route; inspect images to confirm the inputs reached meaningful play.
 Passing these routes is limited evidence, not proof of every game state.
 
+(2026-12-13: the shared desktop host described here was removed on 2026-11-12.)
 The shared desktop host accepts `turbo on` and `turbo off` in input scripts.
 They change the same held-Turbo state as the keyboard at the current frame
 boundary, without adding a guest frame. This exercises turbo's presentation

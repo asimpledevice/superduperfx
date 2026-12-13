@@ -3,10 +3,18 @@
 This is a maintainer reference for the existing module registry, selector,
 and save namespaces. (The desktop mod runtime that loaded packages has been removed.)
 
+Status (2026-12-13): these units are still compiled into the N64 build
+(`content_variant.c`, `variant_selector.c`, `program_module.c`, `rom_patch.c`),
+but the N64 host registers no variant and links one module. The TOML
+declarations below were read by the mod runtime, removed 2026-12-13, and the
+CMake helper went with the desktop build on 2026-11-12. Whether to remove the
+units is open in [`n64/TODO.md`](n64/TODO.md) ("Desktop code").
+
 **Recompiling ROM hacks is deprecated.** Do not build new mods by recompiling
 a patched ROM and selecting it through the legacy package patch/variant
 mechanism. Reimplement the hack's behavior and supported data as a `.snesmod`
-against the stock ROM. Legacy patch declarations remain readable with a
+against the stock ROM. (The `.snesmod` loader was removed with the mod runtime
+on 2026-12-13.) Legacy patch declarations remain readable with a
 deprecation warning for compatibility; their authoring example has been
 removed.
 
@@ -45,7 +53,8 @@ includes it first in every translation unit, and copies the module's own
 declarations. A tree generated without a prefix keeps today's symbol names, so
 existing ports change nothing.
 
-The host links an extra module with:
+The host links an extra module with (CMake, removed 2026-11-12; `n64/Makefile`
+has no equivalent):
 
 ```cmake
 snesrecomp_target_program_module(<target> ${CMAKE_SOURCE_DIR}/src/gen-smas OPTIONAL)
@@ -71,7 +80,8 @@ snes_variant_bind_game_info("main", &kSmwGameInfo);
 ```
 
 The existing format-1 registry can also describe an unmodified external
-program in a title that already integrates it. This fragment documents that
+program in a title that already integrates it. (Its reader was the mod runtime,
+removed 2026-12-13; `snes_variant_register_declared` still takes the rows.) This fragment documents that
 integration contract, not a general mod-author workflow:
 
 ```toml

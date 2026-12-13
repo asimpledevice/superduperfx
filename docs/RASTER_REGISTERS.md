@@ -1,5 +1,11 @@
 # Captured raster registers
 
+Status (2026-12-13): the N64 build includes none of the raster job headers
+below; their consumers were the desktop MMX and Super Metroid renderers, which
+are not in this repository. `ppu_register_fields.inc` is used by the N64 build
+(`n64/include/n64_ppu_desc.h`). The qualification section is Windows x64
+history.
+
 Pure raster jobs need register values, not a complete mutable PPU. Include
 `snes/raster_register_jobs.h` or `snes/raster_register_plan.h` and use
 `SnesRenderRegisters` for captured register-only inputs. VRAM, palette and OAM

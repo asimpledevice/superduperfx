@@ -1,7 +1,9 @@
 # Project generation recipes
 
 `generate --cfg-dir recomp` automatically reads `recomp/generate.toml`.
-The setup launcher's Generate & Rebuild uses that same SDK entry point.
+(`snesrecomp_cli.py generate`, `tools/sdk_generate.py`, `tools/generation_recipe.py`.)
+The desktop setup launcher that also used this entry point was removed on
+2026-11-12.
 Game-specific source transformations stay in the game repository; the SDK
 owns identity checking, analysis, hook execution, header synchronization and
 publication. `tools/regen_project.sh --project-root <game> --no-tests` is the
@@ -38,9 +40,9 @@ separate filesystem operations, not a crash-atomic transaction across paths.
 Hooks execute with the SDK's Python interpreter and an argv array, never a
 shell. Supported argument fields are `{rom}`, `{cfg_dir}`, `{out_dir}`, and
 `{project_root}`. Output goes through SDK progress logging, preserving clean
-JSONL for the launcher. The recipe and hook source hashes participate in the
+JSONL for `--json-progress`. The recipe and hook source hashes participate in the
 generation identity; this alone does not establish netplay compatibility.
 
-Identity values supplied by a launcher must agree with the identity file.
+Identity values supplied by a caller must agree with the identity file.
 Recipe paths stay within the project, and missing profiles or scripts fail
 before generation. Projects without a recipe retain the existing SDK behavior.
