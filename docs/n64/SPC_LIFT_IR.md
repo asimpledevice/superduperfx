@@ -1,7 +1,8 @@
 # The sound driver through an IR (design)
 
-Status 2026-12-13: a design, asked for by the owner. Nothing of it is
-built. It follows [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md): the sound driver
+Status 2026-12-13: steps 0 and 2 are done and the first three passes
+are built as a trial (`SPCIR=`, off by default); see "What is built" at
+the end. The design below is as it was written before that. It follows [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md): the sound driver
 is already converted to C ahead of time, one SPC700 instruction at a
 time, with no passes of our own between the SPC700 code and the C.
 

@@ -10,6 +10,11 @@ runner/src/snes/spc_hle.h. The output is derived from a game's ROM and is
 never committed.
 
   spc2c.py ROM.sfc|ARAM.bin DRIVER.json OUT.c
+  spc2c.py --ir=OPT ROM.sfc|ARAM.bin DRIVER.json OUT.c
+
+--ir: the C is written by spcir (spcir.c, built by build.sh here or named
+by SPCIR_TOOL) through Tier 1's IR with the passes in OPT
+(docs/n64/SPC_LIFT_IR.md); this file then only reads the description.
 """
 import json, re, sys
 
@@ -473,7 +478,28 @@ def image_from_blob(rom, im):
     mem[at:at + im['size']] = rom[p:p + im['size']]
     return bytes(mem)
 
+def run_ir(g, desc, mem, out, opt):
+    """The description as spcir reads it (one item a line), and spcir."""
+    import os, subprocess
+    L = [f'name {desc["name"]}', f'lenient {1 if g.lenient else 0}', f'timer {g.timer}',
+         f'xfer {g.xfer[0]:x} {g.xfer[1]:x}',
+         f'poll {1 if g.poll else 0} {sum(1 << t for t in (g.poll or {}).get("timers", []))}']
+    L += [f'root {k} {v:x}' for k, v in g.roots.items()]
+    L += [f'yield {a:x}' for a in sorted(g.yields)] + [f'lost {a:x}' for a in sorted(g.lost)]
+    for pc, h in g.hooks.items():
+        if h.get('replace'): L.append(f'hook {pc:x} {h["replace"]}')
+    for pc in g.tables: L.append(f'table {pc:x} ' + ' '.join(f'{t:x}' for t in g.table_targets(pc)))
+    L.append('cycles ' + ' '.join(str(c) for c in CYCLES))
+    open(out + '.desc', 'w').write('\n'.join(L) + '\n')
+    open(out + '.image', 'wb').write(bytes(mem[:0x10000]).ljust(0x10000, b'\0'))
+    tool = os.environ.get('SPCIR_TOOL') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'spcir')
+    subprocess.run([tool, out + '.image', out + '.desc', out, opt], check=True)
+
 if __name__ == '__main__':
+    ir = None
+    if sys.argv[1].startswith('--ir'):
+        ir = sys.argv[1].partition('=')[2] or '7'
+        del sys.argv[1]
     desc = json.load(open(sys.argv[2]))
     if sys.argv[1].endswith('.bin'):
         mem = open(sys.argv[1], 'rb').read()
@@ -483,6 +509,9 @@ if __name__ == '__main__':
         mem, entry = image_from_rom(open(sys.argv[1], 'rb').read(), desc['upload'])
         if entry != int(desc['roots']['boot'], 16): raise SystemExit(f'the upload starts the driver at {entry:04x}')
     g = Gen(mem, desc)
+    if ir is not None:
+        run_ir(g, desc, mem, sys.argv[3], ir)
+        sys.exit(0)
     done = g.run()
     nb, nf, nl = emit(g, done, sys.argv[3], desc['name'])
     print(f'{desc["name"]}: {nf} routines from {nb} bytes of code, {nl} operand bytes the driver changes', file=sys.stderr)

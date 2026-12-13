@@ -148,6 +148,7 @@ void t1o_region(LiftRegion *r, uint32_t opt, const T1Facts *facts, const T1Map *
       case LO_CONST: rg[i].lo = rg[i].hi = o->k; break;
       case LO_IN: {
         const uint32_t k = o->k;
+        if (map && map->in_hi) { rg[i].lo = 0; rg[i].hi = map->in_hi[k & 15]; break; }
         if (fx && k == LR_D && (facts->known & T1K_D)) { o->op = LO_CONST; o->k = facts->d; rg[i].lo = rg[i].hi = o->k; break; }
         if (fx && k == LR_DB && (facts->known & T1K_DB)) { o->op = LO_CONST; o->k = facts->db; rg[i].lo = rg[i].hi = o->k; break; }
         if (fx && k == LR_DF && (facts->known & T1K_BIN)) { o->op = LO_CONST; o->k = 0; rg[i].lo = rg[i].hi = 0; break; }
@@ -226,7 +227,7 @@ void t1o_region(LiftRegion *r, uint32_t opt, const T1Facts *facts, const T1Map *
         if (!mc) break;
         int cls = T1F_IO;
         if (A.hi <= 0xffffffu) {
-          if (t1o_wram(A.lo, A.hi)) cls = kLiftOpWram;
+          if (!map->flat && t1o_wram(A.lo, A.hi)) cls = kLiftOpWram;
           else cls = map->cls(map->ctx, A.lo, A.hi);
         }
         o->f = (uint8_t)((o->f & ~(kLiftOpWram | T1F_ROM | T1F_IO)) | (uint8_t)cls);
@@ -235,7 +236,7 @@ void t1o_region(LiftRegion *r, uint32_t opt, const T1Facts *facts, const T1Map *
         if (!gvn) break;
         if (cls == T1F_IO || (!ld && cls != kLiftOpWram)) { ncell = 0; break; }
         Bo key; addr_key(&w, o->a, &key);
-        const Rng ph = cls == kLiftOpWram ? phys(A.lo, A.hi) : A;
+        const Rng ph = cls == kLiftOpWram && !map->flat ? phys(A.lo, A.hi) : A;
         if (ld) {
           for (uint32_t c = 0; c < ncell; c++)
             if (same_key(&cell[c].key, &key) && cell[c].cls == cls) {

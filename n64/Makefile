@@ -238,9 +238,17 @@ OBJS += $(BUILD_DIR)/spc_hle_driver.o
 # SPCHLE_IMAGE=<sound RAM image, .bin>: the C is made from that image (a
 # description made by tools/n64/spc_hle/auto.py), not from the ROM's upload.
 SPCHLE_IMAGE ?=
-$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) $(SPCHLE_IMAGE) ../tools/n64/spc_hle/spc2c.py
+# SPCIR=<passes>: the C is written by tools/n64/spc_hle/spcir through Tier
+# 1's IR (docs/n64/SPC_LIFT_IR.md; 0: no passes, 7: all). A trial: empty
+# (spc2c.py's own generator) is the reference.
+SPCIR ?=
+SPCIR_SRC = ../tools/n64/spc_hle/spcir.c ../tools/n64/spc_hle/liftspc.c ../tools/n64/t1/t1opt.c
+$(BUILD_DIR)/spcir: $(SPCIR_SRC) ../tools/n64/spc_hle/liftspc.h ../tools/n64/t1/t1opt.h $(RUNNER)/snes/lift816.h
 	@mkdir -p $(dir $@)
-	python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
+	$(or $(HOSTCC),gcc) -O2 -I$(RUNNER)/snes -I../tools/n64/t1 -o $@ $(SPCIR_SRC)
+$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) $(SPCHLE_IMAGE) ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),$(BUILD_DIR)/spcir)
+	@mkdir -p $(dir $@)
+	$(if $(SPCIR),SPCIR_TOOL=$(BUILD_DIR)/spcir) python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),--ir=$(SPCIR)) $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
 $(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
 	$(CC) -c $(CFLAGS) -O2 -o $@ $<
 endif

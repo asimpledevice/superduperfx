@@ -52,6 +52,12 @@ typedef struct {
   int (*cls)(void *ctx, uint32_t lo, uint32_t hi);
   uint8_t (*rom)(void *ctx, uint32_t adr);
   void *ctx;
+  /* Another machine than the 65816 (the SPC700: tools/n64/spc_hle/spcir.c).
+   * flat: the address space has no WRAM mirrors: cls alone classes it
+   * (kLiftOpWram: plain memory). in_hi: the greatest value of each LO_IN
+   * register (16 entries), in place of the 65816's. */
+  bool flat;
+  const uint32_t *in_hi;
 } T1Map;
 /* the standard class test for WRAM (any bank's mirror of the first 8 KB, or
  * $7E-$7F); a map's cls uses it before its ROM test */

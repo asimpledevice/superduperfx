@@ -123,6 +123,12 @@ static inline void spc_hle_wr(uint16_t a, uint8_t v) {
 /* After an instruction that stored where code may be: on from the next
  * instruction on the SPC700 if it changed code. */
 #define HLE_CODECHK(pc) do { if (__builtin_expect(g_spc_hle_dirty, 0)) spc_hle_lost(pc); } while (0)
+/* MUL YA (tools/n64/spc_hle/spcir.c's output calls it; spc2c.py's has it inline). */
+static inline void hle_mul(void) {
+  const uint32_t r = (uint32_t)Y * A;
+  A = (uint8_t)r; Y = (uint8_t)(r >> 8);
+  fZ = fN = Y;
+}
 /* DIV YA,X as runner/src/snes/spc.c has it. */
 static inline void hle_div(void) {
   const uint16_t value = (uint16_t)(A | Y << 8);

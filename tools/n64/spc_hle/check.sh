@@ -5,9 +5,14 @@
 # WORK holds generated C and logs derived from the ROM: keep it outside the
 # repository. PLANT=n builds the C side with a planted error; it must differ.
 # IMAGE=file: the C is made from that sound RAM image (auto.py), not the ROM.
+# IR=opt: the C is written by spcir through Tier 1's IR with those passes
+# (0: none, 7: all; SPCIR_PLANT=n: with a planted error in it).
 set -e
 H=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$H/../../.." && pwd); ROM=$1; JSON=$2; NAME=$3; TRACE=$4; W=$5; mkdir -p $W
-python3 $H/spc2c.py ${IMAGE:-$ROM} $JSON $W/drv.c
+if [ -n "${IR:-}" ]; then
+  gcc -O2 -w -I $ROOT/runner/src/snes -I $ROOT/tools/n64/t1 -o $W/spcir $H/spcir.c $H/liftspc.c $ROOT/tools/n64/t1/t1opt.c
+  SPCIR_TOOL=$W/spcir python3 $H/spc2c.py --ir=$IR ${IMAGE:-$ROM} $JSON $W/drv.c
+else python3 $H/spc2c.py ${IMAGE:-$ROM} $JSON $W/drv.c; fi
 SRC="$H/harness.c $ROOT/runner/src/snes/spc.c $ROOT/runner/src/snes/dsp.c $ROOT/runner/src/snes/dsp_shadow.c $ROOT/runner/src/snes/audio_shadow.c $ROOT/runner/src/audio_trace.c"
 CC="gcc -std=gnu11 -O2 -w -I $ROOT/runner/src -I $ROOT/runner/src/snes -DSNESRECOMP_APU_NATIVE=1"
 $CC $SRC -lm -o $W/harness_spc
