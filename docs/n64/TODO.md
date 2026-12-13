@@ -64,7 +64,7 @@ first step for most of these.
   the coprocessor options with no N64 consumer: `SNESRECOMP_DSP1_HLE`,
   `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
-  Tier 1 on the `hle-draft` branch may replace it.
+  Tier 1 ([TIER1_C.md](TIER1_C.md), section 10) may replace it.
 - Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
   3-4): skipped on 2026-12-03; take up or drop.
 - Memory budget work: deferred by the owner (2026-10-29). Waiting on it:
@@ -232,6 +232,53 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
   ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
 - libdragon's `rspq_set_syncpoint_hook` is unused since the RSP SPC was
   removed.
+
+## 10. The HLE draft and Tier 1 (this branch, `HLEDRAFT=1`, `TIER1=1`)
+
+See [HLE_DRAFT.md](HLE_DRAFT.md), [TIER1_C.md](TIER1_C.md),
+[CPU_INVENTORY.md](CPU_INVENTORY.md), [COVERAGE_RECOVERY.md](COVERAGE_RECOVERY.md).
+How to check: [TESTING.md](TESTING.md).
+
+- Not at 16.67 ms a frame (measurement builds, 2026-12-12: JM2 28 ms, SMW
+  35 ms, Pitfall 109 ms); not run on the console; the sound never listened
+  to or compared.
+- Sound by real time rather than by logic frame, and throttling to 60 fps:
+  a design for the owner.
+- A frame with NMI off and no polls ends only when the game next waits; a
+  translated loop that neither polls nor parks leaves only by the step cap.
+- A line interrupt may be serviced twice (step 1's "known gaps"); check
+  whether "device time by rule" closed it.
+- The closed frame: unchecked with input, with HDMA writes to CGRAM, OAM or
+  VRAM (flagged, not drawn), past 6,144 writes a field; the RSP needs two
+  closed frames to read across a hand-over; the frame description is not
+  written back from the data cache for the RSP.
+- The frame's order steps 4-5: the RSP runs the S-DSP and the PPU for frame
+  N while the CPU runs N+1. Not done; the CPU still draws first.
+- Unexplained: JM2's present step +1.3 ms with the band change; SMW's
+  hand-over at 2 to 2.5 ms against under 1 ms in the others; the audio
+  pump's 930 us; the game run split into 65816, SPC700 and I/O.
+- `OBJRSP=1` is slower in SMW (+689 us, cause unknown) and is still an
+  option: fix or remove (the rule of 2026-12-04). Planner stages S1 to S3
+  (S3 needs an answer for lines whose sprites the RDP cannot order).
+- Tier 1: slower windows in all three games (causes unmeasured; layout
+  work waits for the owner); the stuck-run budget counts transfers, not
+  instructions; `T1KEEP` below 990 untried; about 11% of keys do not lift
+  (calls, returns, jumps, BRL, interrupts, block moves, mode switches);
+  Pitfall's 650 cycles an instruction; profiles stopped at a fixed frame
+  rather than a fixed wall time; longer runs and other games.
+- Tier 1 levers not taken yet: lazy flags in the JIT's form, inline WRAM,
+  regions that stop at true entries (`ent.bin` is written, nothing reads
+  it), routine-sized functions; a shared facts table the JIT reads.
+- Memory, deferred with the budget work: a code cache for Tier 1 (SMW wants
+  800 KB to 1 MB), precompiled code against the JIT cache, the 512 KB JIT
+  buffer waiting for placement that keeps chained blocks apart.
+- Loop passes (pass 9): deferred 2026-12-11; re-run the loop census on
+  longer play first. Coverage: a `recompiler-rs` static baseline,
+  comparison with what the N64 build runs, ground truth for JM2 and Pitfall.
+- The S-DSP overlay queue in the draft is not reviewed (CPU_INVENTORY A3).
+- [TESTING.md](TESTING.md) lists three functions reported as moved in every
+  build of this branch (`cart_read`, `bridge_bus_read_word.part.0`,
+  `jit_translate`): refresh the placement baseline.
 
 ## Desktop code (2026-12-13)
 
