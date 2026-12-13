@@ -1,9 +1,14 @@
 # Testing: ares and the checks
 
-How to get the emulator, build the N64 host, and run each check used on this
-branch: host-side differential tests, state hashes and timing in ares. For
-the reasoning behind particular checks, see the design documents (for
-example `TIER1_C.md`). This page is the how-to.
+How to get the emulator, build the N64 host, and run each check: host-side
+differential tests, state hashes and timing in ares. For the reasoning
+behind particular checks, see the design documents. This page is the how-to.
+
+The same page is on `main` and `hle-draft`. The HLE draft (`HLEDRAFT`),
+Tier 1 (`TIER1`, `T1COV`), the coverage explorer (`tools/n64/coverage`) and
+the lifter and Tier 1 tests (`tools/n64/lift`, `tools/n64/t1`) exist only on
+`hle-draft` and branches made from it; on `main`, leave those flags out of
+the examples. Everything else applies to both.
 
 **What never goes in the repository** (PolyForm Noncommercial; see
 AGENTS.md):
@@ -29,6 +34,10 @@ Two changes are made to that ares:
   logs reach us;
 - `n64/profile/ares-console-timing.patch` is applied: a CPU clock calibrated
   against the console (`ARES_TIMING.md`).
+
+Check rather than assume: `ares_run.sh` writes `timing: console` or
+`timing: stock ares` to `OUTDIR/timing.txt`. (A session of 2026-12-13 had an
+ares with the IS-Viewer change but without the timing patch.)
 
 To do the same by hand:
 
@@ -103,6 +112,14 @@ From `n64/`, with `N64_INST=/opt/libdragon` and `/opt/libdragon/bin` on
 make -j4 ROM=/path/to/game.sfc HLEDRAFT=1 ROMPAGING=1
 ```
 
+The three test games are built from the ROM alone: no game configuration
+and no generated code. Their 65816 code runs through the interpreter and
+the JIT. A build with recompiled code (`GEN_DIR`, `GEN_INC`, and
+`CODECACHE=1` for SMW) needs the game's analysis config, which is kept with
+the game's port and not in this repository (SMW's came from
+SuperMarioWorldRecomp; `BRINGUP_NOTES.md`, "Measurement 1"). Every other
+option and its default is listed with a comment in `n64/Makefile`.
+
 | Option | Meaning |
 |---|---|
 | `HLEDRAFT=1` | the HLE draft (`HLE_DRAFT.md`) |
@@ -125,8 +142,9 @@ Every build checks that pinned code is at its planned address
 (`profile/check_placement.py`). A warning there means the code layout moved,
 and timings against an earlier build may measure layout rather than the
 change. On `hle-draft`, three functions are already reported misplaced in
-every build (`cart_read`, `bridge_bus_read_word.part.0`, `jit_translate`).
-That is a known, stale baseline.
+every `HLEDRAFT=1` build (`cart_read`, `bridge_bus_read_word.part.0`,
+`jit_translate`; the default build has none, checked 2026-12-13). That is a
+known, stale baseline.
 
 **`n64/profile/build_run.sh`** builds in a temporary copy of the tree, so
 several builds can run at once (`BUILD_DIR=` cannot be used for that: it

@@ -55,18 +55,28 @@ host C compiler and Python 3. Point `N64_INST` at the toolchain:
 export N64_INST=/opt/libdragon
 ```
 
-Generate C for a game from its ROM and its analysis config (`bank*.cfg`),
-then build the N64 ROM:
+Build the N64 ROM for a game from its ROM alone (from the repository root):
+
+```bash
+make -C n64 ROM=<your .sfc>                 # Super Mario World
+make -C n64 ROM=<your .sfc> ROMPAGING=1     # Joe & Mac 2, Pitfall
+```
+
+This is how the three test games are built: their 65816 code runs through
+the interpreter and the JIT, with no game configuration. The first build
+also builds libdragon and the project's newlib (a few minutes; newlib's
+source is downloaded once from sourceware.org).
+
+With recompiled code, generate C from the ROM and the game's analysis
+config (`bank*.cfg`, kept with the game's port, not in this repository),
+then build with it:
 
 ```bash
 python3 snesrecomp_cli.py generate --rom <your .sfc> --cfg-dir <game config> --out-dir <generated C>
 make -C n64 GEN_DIR=<generated C> GEN_INC=<game config> ROM=<your .sfc>
 ```
 
-`make -C n64 ROM=<your .sfc>` without generated code builds an
-interpreter-only ROM. The first build also builds libdragon into
-`build/libdragon` (about a minute). The build
-options and their defaults are listed, with a comment each, in
+The build options and their defaults are listed, with a comment each, in
 [`n64/Makefile`](n64/Makefile); the design notes below explain them, and
 [`docs/n64/BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) covers the
 toolchain and the first options.
@@ -86,20 +96,23 @@ Tier 1 optimizer and C back end against the interpreter. The test ROMs in `n64/r
 signalling in ares or on hardware.
 
 Speed and exactness are measured on the N64 (ares, and hardware for hardware
-questions), never on a PC: see [`docs/n64/MEASURING.md`](docs/n64/MEASURING.md)
-for the method, the ares run script and the state-hash check against the
-reference build. [`docs/n64/TESTING.md`](docs/n64/TESTING.md) covers getting ares,
-building and running each check.
+questions), never on a PC. [`docs/n64/TESTING.md`](docs/n64/TESTING.md) is
+the how-to: getting and patching ares, building, running a ROM headless,
+comparing state hashes and frame times. [`docs/n64/MEASURING.md`](docs/n64/MEASURING.md)
+is the method: what counts as exact, how speed is compared, how a change is
+decided.
 
 ## Documents
 
-Start with [`AGENTS.md`](AGENTS.md) (project direction) and
-[`docs/n64/TODO.md`](docs/n64/TODO.md) (open work).
+Start with [`AGENTS.md`](AGENTS.md) (project direction, branches, rules),
+[`docs/n64/TODO.md`](docs/n64/TODO.md) (open work; section 2 lists what
+waits on the owner) and [`docs/n64/TESTING.md`](docs/n64/TESTING.md).
 
 N64 design and measurement, in [`docs/n64/`](docs/n64/):
 
 | Document | Contents |
 |---|---|
+| [`TESTING.md`](docs/n64/TESTING.md) | ares setup and every check, step by step |
 | [`MEASURING.md`](docs/n64/MEASURING.md) | how speed and exactness are measured |
 | [`BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) | bring-up to 2026-11-25: toolchain, the first build options, the measurements behind them |
 | [`WORKLOG_2026-11.md`](docs/n64/WORKLOG_2026-11.md) | the old TODO: measurements and decisions, 2026-11-13 to 12-01 |
@@ -110,7 +123,6 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`RED_DESIGN.md`](docs/n64/RED_DESIGN.md) | the APU on the RSP and the CPU/RSP communication model |
 | [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT`) |
 | [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the sound driver as C (a trial); how games deliver it |
-| [`TESTING.md`](docs/n64/TESTING.md) | ares setup and every check, step by step |
 | [`HLE_DRAFT.md`](docs/n64/HLE_DRAFT.md) | the HLE draft: frame-step game logic, sound as messages |
 | [`TIER1_C.md`](docs/n64/TIER1_C.md) | Tier 1: 65816 lifted to C at recompile time |
 | [`LIFTING_TRANSLATOR.md`](docs/n64/LIFTING_TRANSLATOR.md) | the lifting translator's design |
