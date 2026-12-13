@@ -4,7 +4,7 @@ Design notes for moving the PPU's work from the CPU to the RSP and RDP.
 Since SuperDuperFX recompiles rather than emulates, HLE is preferred: the
 goal is SNES pictures drawn the way an N64 program draws 2D, with the
 software PPU (`RENDER=0`) kept as the build-time reference
-(`RENDER=2` compares against it; see the shared HLE policy in AGENTS.md).
+(`RENDER=2` compares against it).
 
 Status (2026-12-13): the default build is `RENDER=1` with `RSPBG=1`,
 `SCENE=1` and `SCENE_RSP=1` (default on since 2026-12-04) and

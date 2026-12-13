@@ -37,8 +37,8 @@ Until it is, name the flags of the reference build with each result.)
   catches it (`PLANT=n` / `SNESRECOMP_PLANT` in the JIT torture test, and
   similar).
 
-An HLE change is not exact by design: follow the HLE policy in `AGENTS.md`
-and say what differs and where it was checked.
+An HLE change is not exact by design: say what differs and where it was
+checked.
 
 ## Speed
 
@@ -60,6 +60,5 @@ and say what differs and where it was checked.
 
 A build option turns on by default only after the owner decides, with its
 numbers on all three games; one that measures slower is fixed or removed
-rather than left as an option (owner direction 2026-12-04, `AGENTS.md`). A reproducible regression in one
-game is not offset by gains in another. Keep rejected experiments and their
-numbers in the design notes.
+rather than left as an option (owner direction 2026-12-04, `AGENTS.md`).
+Keep rejected experiments and their numbers in the design notes.

@@ -87,7 +87,7 @@ of code. The "tier one" and "tier two" below are the console translator's
 two translations, template and lifting.) The IR, lifter and evaluator are
 shared by the recomp and the JIT; Tier 1's lowering is a C back end of the
 same IR. The JIT and the interpreter stay the reference, and the C tier is
-a build flag (HLE policy).
+a build flag.
 
 Step 1, the C back end on the host, is in [TIER1_C.md](TIER1_C.md). It is
 checked against the evaluator and interp816, and it gives the size of all of
@@ -102,8 +102,8 @@ error that is shown to fail.
 ```
 
 Tier one is today's template translator, unchanged. It stays the first
-translation of all code and, with the interpreter, the LLE reference for
-the HLE policy. Tier two, the lifting translator, takes regions that tier
+translation of all code and, with the interpreter, the LLE reference.
+Tier two, the lifting translator, takes regions that tier
 one has seen run often and replaces their entry in the block tables.
 
 ## The IR
@@ -288,7 +288,7 @@ tier one. Consequences:
   the stack pointer that are often never read again, but they are RAM.
   Keeping them means the P byte at each `PHP` is built, so the N, V and Z
   values it holds are live there. Dropping such writes would be a
-  documented minute difference under the HLE policy and is the owner's
+  documented minute difference and is the owner's
   decision, not assumed here.
 - **Registers at returns to unknown callers** are materialized unless the
   region includes the caller.

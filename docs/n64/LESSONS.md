@@ -115,8 +115,7 @@ are not mistaken for techniques).
 - SPC700 "underclock": charge about 2x cycles per SPC instruction while
   timers and the DSP stay on master time; tempo is unchanged and most
   drivers only busy-wait. A possible opt-in speed setting (off by default
-  under the accuracy policy; needs an LLE reference per the HLE policy in
-  AGENTS.md).
+  under the accuracy policy; needs an LLE reference).
 - Timer reads: compare against a precomputed next-overflow time and return
   the cached count (we already have closed-form timers).
 - Envelope steps scheduled as "next global counter value" instead of a
@@ -160,7 +159,7 @@ Status against this project, so the list is not re-evaluated from scratch.
 - **Game-specific shortcuts** (HLE of hot routines or the sound driver,
   DMA as a plain block copy, 30 Hz rendering): outside the engine queue
   and the accuracy policy by default. At most opt-in, with an LLE
-  reference (the HLE policy in AGENTS.md). Rendering every other frame
+  reference. Rendering every other frame
   would roughly halve the PPU stage's average cost but changes output, so
   it can only be a user setting.
 

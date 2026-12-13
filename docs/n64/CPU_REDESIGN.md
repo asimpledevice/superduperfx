@@ -58,7 +58,7 @@ are kept, how a register access is emitted, how a wait is recognised, where
 the 65816's state lives, and how code is laid out.
 
 The reference path (interpreter in its present loop, `JIT816=0`) stays
-selectable at build time through every step, as the HLE/LLE policy asks.
+selectable at build time through every step.
 
 ## 3. The contract
 

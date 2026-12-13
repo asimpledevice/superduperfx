@@ -131,7 +131,7 @@ What can go entirely (2026-12-09):
   does not take (interrupt handlers in the draft, code after calls and
   returns, some addressing forms). Code run from RAM and self-modifying
   code need translating on the fly instead. The interpreter stays as the
-  build-time reference (HLE policy), not on the running path.
+  build-time reference, not on the running path.
 - **G8: shrinks, does not go.** Interpreted SPC700 instructions (1-2% of
   the run) go; the run loop, linking and validity checks (2-3%) mostly go;
   the driver's accesses to the S-DSP and ports (1-2%) are its real
