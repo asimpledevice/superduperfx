@@ -67,6 +67,19 @@ through with the date and the answer once decided.
   split), `RSPDSP_PMOD_HLE` (waits on listening), `SPCHLE` (a trial). Also
   the coprocessor options with no N64 consumer: `SNESRECOMP_DSP1_HLE`,
   `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
+- ~~Whether the sound driver as C (`SPCHLE`) becomes the default path.~~
+  2026-12-13, decided: the driver lifted to C at recompile time is to be
+  the default path for sound. The whole driver image is lifted (no
+  hand-written description per game), the runtime does the boot ROM's
+  upload itself, and the SPC700 translator stays in the build as the
+  fallback (code the lift does not cover, or sound RAM that no longer
+  holds the lifted image) and as the reference. No hand-written native
+  player per driver. The default itself changes only with numbers on all
+  three games ([MEASURING.md](MEASURING.md), "Deciding"). The work is in
+  section 4.
+- Sound by real time rather than by logic frame (section 10): raised
+  2026-12-13, not decided. Recommendation given: hold until the game runs
+  at full speed, since it ends frame-for-frame repeatable sound hashes.
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
   Tier 1 ([TIER1_C.md](TIER1_C.md), section 10) may replace it.
 - Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
@@ -166,6 +179,11 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 - Pitfall's loading scene: the SPC is caught up 5,900 times a frame, a cycle
   or two each ([WORKLOG](WORKLOG_2026-11.md), "port handshake").
 - `SPCDBT_TEST` runs two APUs and does not cover the split.
+- The lifted driver as the default path (owner decision 2026-12-13,
+  section 2): lift the whole settled driver image without a per-game
+  description; the boot upload done by the runtime; staged loaders
+  (Pitfall) lifted too; the translator as fallback and reference; then
+  numbers on the three games. Not started.
 - SPCHLE: descriptions for Pitfall and Joe & Mac 2; SMW past frame 600;
   save states; a stricter form for drivers that depend on port timing
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). Capturing the whole driver at
