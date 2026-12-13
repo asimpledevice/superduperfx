@@ -536,4 +536,5 @@ void hang_probe_start(void) {
 uint64_t g_apu_time_ticks;
 uint32_t snesrecomp_apu_ticks(void) { return TICKS_READ(); }
 uint32_t n64_platform_apu_us(void) { return (uint32_t)TICKS_TO_US(g_apu_time_ticks); }
+uint32_t n64_platform_ticks_us(uint64_t t) { return (uint32_t)TICKS_TO_US(t); }
 #endif

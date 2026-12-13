@@ -1229,6 +1229,12 @@ static int host_main(void) {
                        (unsigned long)g_spc_hle_stats[0], (unsigned long)g_spc_hle_stats[1],
                        (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3],
                        (unsigned long)g_spc_hle_stats[4], (unsigned long)g_spc_hle_stats[5]);
+#ifdef SNESRECOMP_APU_TIME
+      { extern uint64_t g_spc_hle_ticks[2]; extern uint32_t n64_platform_ticks_us(uint64_t t); static uint64_t s_last[2];
+        n64_platform_log("[spchle] time a frame, last 300: in the driver's code %lu us, of it S-DSP sample edges %lu us\n",
+                         (unsigned long)(n64_platform_ticks_us(g_spc_hle_ticks[0] - s_last[0]) / 300), (unsigned long)(n64_platform_ticks_us(g_spc_hle_ticks[1] - s_last[1]) / 300));
+        s_last[0] = g_spc_hle_ticks[0]; s_last[1] = g_spc_hle_ticks[1]; }
+#endif
     }
 #endif
 #ifdef SNESRECOMP_APU_TIME

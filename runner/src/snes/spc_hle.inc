@@ -169,6 +169,18 @@ enum { kHleSpin = 8, kHleRead = 6 };   /* a turn of the timer wait; the read tha
 enum { kHleSeek = 40000 };
 
 static void spc_hle_advance(Apu *apu, uint32_t n);
+#ifdef SNESRECOMP_APU_TIME
+/* Measurement builds (APUTIME=1): ticks inside the driver's code (a pass,
+ * from its start or resumption to where it stops), and of those the ticks
+ * in spc_hle_advance (the S-DSP's sample edges, the front end). */
+uint32_t snesrecomp_apu_ticks(void);
+uint64_t g_spc_hle_ticks[2];
+#define HLE_T0() const uint32_t hle_t0 = snesrecomp_apu_ticks()
+#define HLE_T1(k) (g_spc_hle_ticks[k] += (uint32_t)(snesrecomp_apu_ticks() - hle_t0))
+#else
+#define HLE_T0() ((void)0)
+#define HLE_T1(k) ((void)0)
+#endif
 /* SPC time up to the instruction the driver's code is at (not past the
  * catch-up's end), with the CPU's port writes that land on the way. */
 static void spc_hle_sync(void) {
@@ -310,6 +322,10 @@ void spc_hle_rejoin(Apu *apu) {
 /* SPC time forward by n cycles: the sample edges at the multiples of 32 in
  * [cycles, cycles + n), as the wait skip gives them. */
 static void spc_hle_advance(Apu *apu, uint32_t n) {
+#ifdef SNESRECOMP_APU_TIME
+  const bool hle_timed = s_hle.in_pass && !s_hle.suspended;
+  HLE_T0();
+#endif
   const uint32_t to_edge = (32u - (apu->cycles & 31u)) & 31u;
   if (n > to_edge) {
     for (uint32_t e = (n - 1u - to_edge) / 32u + 1u; e; --e) {
@@ -323,6 +339,9 @@ static void spc_hle_advance(Apu *apu, uint32_t n) {
   }
   apu->cycles += n;
   apu->portClock += n;
+#ifdef SNESRECOMP_APU_TIME
+  if (hle_timed) HLE_T1(1);
+#endif
 }
 /* The driver's stack: one stretch of its code after another. */
 static void spc_hle_co_main(void) {
@@ -366,7 +385,7 @@ static void spc_hle_pass(Apu *apu, void (*fn)(void), void (*then)(void), uint16_
   s_hle.job_fn = fn; s_hle.job_then = then; s_hle.job_then_pc = then_pc; s_hle.job_kind = (uint8_t)kind;
   s_hle.job_done = false;
   s_hle.before = g_spc_hle_regs;
-  spc_hle_co_enter();
+  { HLE_T0(); spc_hle_co_enter(); HLE_T1(0); }
   if (s_hle.job_done) spc_hle_pass_done(apu);
 }
 /* The boot upload has put a driver in sound RAM and would start the SPC at
@@ -480,7 +499,7 @@ void spc_hle_run(Apu *apu, uint32_t clocks) {
     if (s_hle.suspended) {
       /* A pass stopped at the end of the last catch-up: on with it. */
       s_hle.suspended = false;
-      spc_hle_co_enter();
+      { HLE_T0(); spc_hle_co_enter(); HLE_T1(0); }
       if (s_hle.job_done) spc_hle_pass_done(apu);
       if (s_hle.suspended) return;       /* (it used all of this one too) */
       continue;
