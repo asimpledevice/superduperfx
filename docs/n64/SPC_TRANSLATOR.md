@@ -343,7 +343,7 @@ frame there: 420 calls, 605 BRR blocks. What was tried:
   sixth), the entry (an eighth). The copy fits its instruction count and
   two misses; the other two do not add up from instructions and misses,
   and are not explained yet.
-- Batching the calls was tried before (2026-11-22, notes in TODO.md):
+- Batching the calls was tried before (2026-11-22, notes in WORKLOG_2026-11.md):
   exact, no gain.
 
 What would remove it rather than trim it: the S-DSP reading sample data

@@ -64,10 +64,11 @@ make -C n64 GEN_DIR=<generated C> GEN_INC=<game config> ROM=<your .sfc>
 
 `make -C n64 ROM=<your .sfc>` without generated code builds an
 interpreter-only ROM. The first build also builds libdragon into
-`build/libdragon` (about a minute). See
-[`docs/n64/BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) for the toolchain
-and the build options (`RENDER`, `CODECACHE`, `ROMPAGING`, `RSPDSP`,
-`SPCDBT`, ...).
+`build/libdragon` (about a minute). The build
+options and their defaults are listed, with a comment each, in
+[`n64/Makefile`](n64/Makefile); the design notes below explain them, and
+[`docs/n64/BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) covers the
+toolchain and the first options.
 
 ## Testing
 
@@ -97,13 +98,16 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | Document | Contents |
 |---|---|
 | [`MEASURING.md`](docs/n64/MEASURING.md) | how speed and exactness are measured |
-| [`BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) | toolchain, build options, the measurements behind each choice |
+| [`BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) | bring-up to 2026-11-25: toolchain, the first build options, the measurements behind them |
+| [`WORKLOG_2026-11.md`](docs/n64/WORKLOG_2026-11.md) | the old TODO: measurements and decisions, 2026-11-13 to 12-01 |
 | [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |
-| [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core, translator first |
+| [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core, translator first; the steps since 2026-12-01 |
 | [`PRETRANSLATE.md`](docs/n64/PRETRANSLATE.md) | translating during recompilation |
 | [`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md) | the PPU on the RSP and RDP |
 | [`RED_DESIGN.md`](docs/n64/RED_DESIGN.md) | the APU on the RSP and the CPU/RSP communication model |
-| [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT=1`) |
+| [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT`) |
+| [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the sound driver as C (a trial); how games deliver it |
+| [`ARES_TIMING.md`](docs/n64/ARES_TIMING.md) | how far ares's clock can be trusted |
 | [`LESSONS.md`](docs/n64/LESSONS.md) | ideas from other N64 projects |
 
 Recompiler and runtime contracts, in [`docs/`](docs/): how native code and

@@ -988,7 +988,7 @@ one line a frame is built in full and takes 1.5 of the build's 2.3 ms
 Two cautions from doing this. A build with `-DN64_PPUSTAGE_PROF` is not
 a build to take totals from: with the timers, the same code ran the
 stage 2 ms slower than without. And the larger effects were not in the
-PPU code at all (see "Data cache" in TODO.md): every VRAM byte stored
+PPU code at all (see "Data cache" in WORKLOG_2026-11.md): every VRAM byte stored
 called the widescreen shadow, which looked at each layer's state and
 shared a cache line's position with the PPU's write counters; and the
 VRAM-dirty words at the end of `Ppu` shared positions with the DMA

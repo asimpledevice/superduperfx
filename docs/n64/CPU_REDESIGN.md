@@ -4,7 +4,7 @@
 interpreted; we now translate. Redesign it for that, in steps. Companion:
 [PRETRANSLATE.md](PRETRANSLATE.md) (translating on the host during
 recompilation). Background: [HARDWARE_MAP.md](HARDWARE_MAP.md), and "The
-loop between blocks" in [TODO.md](TODO.md).
+loop between blocks" in [WORKLOG_2026-11.md](WORKLOG_2026-11.md) (the old TODO).
 
 Nothing here is built. Each step states how it is proved and what would
 make us stop.

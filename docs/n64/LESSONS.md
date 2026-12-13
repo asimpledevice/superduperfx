@@ -141,7 +141,7 @@ Status against this project, so the list is not re-evaluated from scratch.
 - **Avoid blocking waits; pipeline across units.** Done for audio (async
   RSP DSP batches). Still open: present (~10 ms) waits on the RDP, and the
   PPU builder runs serially after emulation. (Present no longer waits for
-  the RDP since 2026-11-24, `N64_PRESENT_ASYNC`; see TODO.md.) Avoid
+  the RDP since 2026-11-24, `N64_PRESENT_ASYNC`; see WORKLOG_2026-11.md.) Avoid
   busy-polling RCP registers through KSEG1 in hot loops; prefer interrupts
   or one check per batch.
 - **Coarse timing sync instead of per-instruction sync.** Native code
