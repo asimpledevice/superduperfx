@@ -73,6 +73,9 @@ static inline __attribute__((always_inline)) void t1_set_nz(uint32_t v) { __asm_
 #define T1_OUT_NZ(n, z) t1_set_nz(((n) & 1u ? 0x10000u : 0u) | ((z) & 1u ? 0u : 1u))
 #define T1_OUT_NZ8(x) t1_set_nz((uint32_t)(uint8_t)(x) << 8)
 #define T1_OUT_NZ16(x) t1_set_nz((uint16_t)(x))
+/* N and Z in the lazy form itself (OPT_LOCALS) */
+#define T1_IN_NZRAW() cpu_nz()
+#define T1_OUT_NZRAW(r) t1_set_nz(r)
 #define T1_OUT_P(m, x, d, i) cpu_set_P_mxid(((m) & 1u) << 5 | ((x) & 1u) << 4 | ((d) & 1u) << 3 | ((i) & 1u) << 2)
 
 /* memory */
@@ -169,21 +172,22 @@ T1_REG_WR(t1_rw, 1, 0) T1_REG_WR(t1_rw_q, 1, 1) T1_REG_WR(t1_rw_p, 2, 0) T1_REG_
  * rule on the same table): not to a port poll's head, and not when A, X and
  * Y have come back to it the same SNESRECOMP_LEAN_BACK_LAPS times in a row.
  * No: the C leaves with the target as pc, and the lean loop decides. */
-static inline __attribute__((always_inline)) int t1_back(uint32_t t) {
+static inline __attribute__((always_inline)) int t1_backv(uint32_t t, uint32_t a, uint32_t x, uint32_t y) {
 #if SNESRECOMP_JIT_CHAIN_BACK && SNESRECOMP_LEAN_BACK_LAPS > 0
 #if SNESRECOMP_PORT_POLL_REPLAY
     if ((s_port_head_mask >> (t & 31u)) & 1u) return 0;
 #endif
-    const uint32_t fp = (t * 0x9E3779B1u) ^ (uint32_t)cpu_A() ^ ((uint32_t)cpu_X() << 8) ^ ((uint32_t)cpu_Y() << 16);
+    const uint32_t fp = (t * 0x9E3779B1u) ^ (uint32_t)(uint16_t)a ^ ((uint32_t)(uint16_t)x << 8) ^ ((uint32_t)(uint16_t)y << 16);
     BridgeLeanBack *const sl = &s_lean_back[(t ^ (t >> 4)) & 15u];
     if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return 1; }
     if (sl->n < (uint32_t)SNESRECOMP_LEAN_BACK_LAPS) { sl->n++; return 1; }
     return 0;
 #else
-    (void)t; return 0;
+    (void)t; (void)a; (void)x; (void)y; return 0;
 #endif
 }
-#define T1_BACK(t) t1_back(t)
+#define T1_BACK(t) t1_backv(t, cpu_A(), cpu_X(), cpu_Y())
+#define T1_BACKV(t, a, x, y) t1_backv(t, a, x, y)   /* (OPT_LOCALS: the registers not stored yet) */
 
 #include "t1_game.c"   /* (the build directory's: t1gen's output) */
 

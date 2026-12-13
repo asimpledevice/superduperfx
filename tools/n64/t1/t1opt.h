@@ -28,7 +28,10 @@
 enum {
   OPT_STATE_FACTS = 1, OPT_MEM_CLASS = 2, OPT_IPA_FLAGS = 4, OPT_NATIVE_CALL = 8,
   OPT_DISPATCH = 16, OPT_INLINE = 32, OPT_GVN = 64, OPT_LAYOUT = 128,
-  OPT_ALL = 255   /* the default (owner direction 2026-12-12: all eight on, size included) */
+  OPT_ALL = 255,  /* the default (owner direction 2026-12-12: all eight on, size included) */
+  /* the registers in C locals across a function's gotos (t1c; trial, not in
+   * OPT_ALL until measured: docs/n64/TIER1_C.md, "Registers in locals") */
+  OPT_LOCALS = 256
 };
 
 /* LiftOp.f on LD8/ST8 beside kLiftOpWram: a ROM read, an access of any

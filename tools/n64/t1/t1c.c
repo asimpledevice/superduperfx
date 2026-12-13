@@ -66,6 +66,61 @@ static bool proves(const LiftRegion *r, uint32_t ri, const LiftSnap *s, uint32_t
 static const char *const kField[LR_COUNT] = { "a", "x", "y", "s", "d", "db",
   "n", "v", "mf", "xf", "df", "i", "z", "c" };
 
+/* OPT_LOCALS: the registers in C locals for the whole function (l_a, ...,
+ * l_nz in the runtime's lazy N/Z form, l_mf/l_xf/l_df/l_i, l_pb), filled
+ * from their homes when the function is entered and after a native call,
+ * written back only where the C leaves. A goto between regions then moves
+ * nothing through the homes, and stores neither pc nor the instruction
+ * count (l_ins). What may differ from the homes on the way into each region
+ * (s_din, by groups: a register's LR bit, N and Z on LR_N, M/X/D/I on
+ * LR_MF, PB on M_PB) comes from a first, silent pass over the function that
+ * records its gotos (s_edge), and a fixed point over them. */
+enum { M_PB = 1u << LR_COUNT };
+static bool s_loc;
+static uint32_t *s_din;          /* per region: groups that may differ from the homes on entry */
+static uint32_t s_cur;           /* the region being written: its s_din */
+static uint32_t s_ri;            /* (its index) */
+typedef struct { uint32_t from, to, mask; bool fresh; } T1Edge;
+static T1Edge *s_edge;
+static uint32_t s_nedge, s_cedge;
+static bool s_record;            /* the first pass: record gotos */
+/* a goto to region to, with the groups the exit wrote (fresh: after a fill) */
+static void edge(uint32_t to, uint32_t mask, bool fresh) {
+  if (!s_record) return;
+  if (s_nedge == s_cedge) { s_cedge = s_cedge ? 2 * s_cedge : 64; s_edge = realloc(s_edge, s_cedge * sizeof *s_edge); }
+  s_edge[s_nedge++] = (T1Edge){ s_ri, to, mask, fresh };
+}
+/* a register's value on entry to the region, as a C expression */
+static const char *in_x(int k, char *b, size_t nb) {
+  if (!s_loc) snprintf(b, nb, "T1_IN_%s()", kField[k]);
+  else if (k == LR_N) snprintf(b, nb, "(l_nz >= 0x8000u)");
+  else if (k == LR_Z) snprintf(b, nb, "((l_nz & 0xffffu) == 0u)");
+  else snprintf(b, nb, "l_%s", kField[k]);
+  return b;
+}
+/* the groups in mask written back to their homes */
+static void spill(FILE *f, uint32_t mask) {
+  for (int k = LR_A; k <= LR_DB; k++) if (mask >> k & 1) fprintf(f, " T1_OUT_%s(l_%s);", kField[k], kField[k]);
+  if (mask >> LR_V & 1) fprintf(f, " T1_OUT_v(l_v);");
+  if (mask >> LR_C & 1) fprintf(f, " T1_OUT_c(l_c);");
+  if (mask >> LR_N & 1) fprintf(f, " T1_OUT_NZRAW(l_nz);");
+  if (mask >> LR_MF & 1) fprintf(f, " T1_OUT_P(l_mf, l_xf, l_df, l_i);");
+  if (mask & M_PB) fprintf(f, " T1_OUT_pb(l_pb);");
+}
+/* every local from its home (GCC drops the ones not read after) */
+static void fill(FILE *f) {
+  for (int k = LR_A; k <= LR_DB; k++) fprintf(f, " l_%s = T1_IN_%s();", kField[k], kField[k]);
+  fprintf(f, " l_pb = T1_IN_pb(); l_nz = T1_IN_NZRAW(); l_v = T1_IN_v(); l_c = T1_IN_c();"
+             " l_mf = T1_IN_mf(); l_xf = T1_IN_xf(); l_df = T1_IN_df(); l_i = T1_IN_i();");
+}
+/* leaving the function (locals): the homes brought up to date, pc and the
+ * instruction count stored (pcx: pc as an expression, NULL: already set) */
+static void leave(FILE *f, uint32_t mask, const char *pcx, uint32_t insns) {
+  spill(f, mask);
+  if (pcx) fprintf(f, " cpu->pc = %s;", pcx);
+  fprintf(f, " cpu->insns += l_ins + %uu;", insns);
+}
+
 /* The guest registers are reached through the build's macros (t1_abi.h):
  * T1_IN_<r>() reads one as it was at the region's entry (nothing is written
  * back before an exit), T1_OUT_<r>(v) writes one. N and Z go together
@@ -76,7 +131,7 @@ int g_t1c_notime;   /* (t1c.h) */
 
 /* a flag's value at an exit: its own entry value (T1_IN), a constant, or v & 1 */
 static void flag_expr(char *b, size_t nb, const LiftRegion *r, int k, uint16_t v) {
-  if (r->op[v].op == LO_IN && r->op[v].k == (uint32_t)k) snprintf(b, nb, "T1_IN_%s()", kField[k]);
+  if (r->op[v].op == LO_IN && r->op[v].k == (uint32_t)k) in_x(k, b, nb);
   else if (r->op[v].op == LO_CONST) snprintf(b, nb, "%uu", (unsigned)(r->op[v].k & 1));
   else snprintf(b, nb, "(v%u & 1)", v);
 }
@@ -101,8 +156,12 @@ static int nz_source(const LiftRegion *r, uint16_t vn, uint16_t vz, uint16_t *x)
   }
   return 0;
 }
-static void put_snap(FILE *f, const LiftRegion *r, uint32_t ri, const T1Key *key, const LiftSnap *s, uint32_t dead) {
+/* the stores of an exit's snapshot; returns the groups written (OPT_LOCALS:
+ * to the locals, which then differ from the homes) */
+static uint32_t put_snap(FILE *f, const LiftRegion *r, uint32_t ri, const T1Key *key, const LiftSnap *s, uint32_t dead) {
   bool nz = false, p = false;
+  uint32_t m = 0;
+  const char *pre = s_loc ? "l_" : "T1_OUT_";
   for (int k = 0; k < LR_COUNT; k++) {
     const uint16_t v = s->r[k];
     if (r->op[v].op == LO_IN && r->op[v].k == (uint32_t)k) continue;
@@ -112,31 +171,41 @@ static void put_snap(FILE *f, const LiftRegion *r, uint32_t ri, const T1Key *key
     if (r->op[v].op == LO_CONST && ((k == LR_MF && r->op[v].k == key->mf) || (k == LR_XF && r->op[v].k == key->xf))) continue;
     if (k == LR_N || k == LR_Z) { nz = true; continue; }
     if (k == LR_MF || k == LR_XF || k == LR_DF || k == LR_I) { p = true; continue; }
-    if (k <= LR_D) fprintf(f, " T1_OUT_%s((uint16_t)v%u);", kField[k], v);
-    else if (k == LR_DB) fprintf(f, " T1_OUT_%s((uint8_t)v%u);", kField[k], v);
-    else fprintf(f, " T1_OUT_%s(v%u & 1);", kField[k], v);
+    m |= 1u << k;
+    const char *cast = k <= LR_D ? "(uint16_t)" : k == LR_DB ? "(uint8_t)" : "";
+    const char *mask = k <= LR_DB ? "" : " & 1";
+    if (s_loc) fprintf(f, " l_%s = %sv%u%s;", kField[k], cast, v, mask);
+    else fprintf(f, " %s%s(%sv%u%s);", pre, kField[k], cast, v, mask);
   }
   /* A group store writes all its flags: a dead one (its value here may be
    * unreliable) keeps its entry value. */
-#define GROUP_FLAG(b, k) do { if (dead >> (k) & 1) snprintf(b, sizeof b, "T1_IN_%s()", kField[k]); \
+#define GROUP_FLAG(b, k) do { if (dead >> (k) & 1) in_x(k, b, sizeof b); \
                               else flag_expr(b, sizeof b, r, k, s->r[k]); } while (0)
   if (nz) {
+    m |= 1u << LR_N;
     uint16_t x; int w = (dead >> LR_N & 1) || (dead >> LR_Z & 1) ? 0 : nz_source(r, s->r[LR_N], s->r[LR_Z], &x);
     if (w && g_t1c_plant == 95) w = 24 - w;   /* (the other width) */
-    if (w) fprintf(f, " T1_OUT_NZ%d(v%u);", w, x);
+    if (w && s_loc) fprintf(f, w == 8 ? " l_nz = (uint32_t)(uint8_t)v%u << 8;" : " l_nz = (uint32_t)(uint16_t)v%u;", x);
+    else if (w) fprintf(f, " T1_OUT_NZ%d(v%u);", w, x);
     else {
-      char bn[32], bz[32];
+      char bn[40], bz[40];
       GROUP_FLAG(bn, LR_N); GROUP_FLAG(bz, LR_Z);
-      fprintf(f, " T1_OUT_NZ(%s, %s);", bn, bz);
+      if (s_loc) fprintf(f, " l_nz = ((%s) & 1u ? 0x10000u : 0u) | ((%s) & 1u ? 0u : 1u);", bn, bz);
+      else fprintf(f, " T1_OUT_NZ(%s, %s);", bn, bz);
     }
   }
   if (p) {
-    char b[4][32];
+    m |= 1u << LR_MF;
+    char b[4][40];
     const int ks[4] = { LR_MF, LR_XF, LR_DF, LR_I };
     for (int j = 0; j < 4; j++) GROUP_FLAG(b[j], ks[j]);
-    fprintf(f, " T1_OUT_P(%s, %s, %s, %s);", b[0], b[1], b[2], b[3]);
+    if (s_loc) {   /* (read all four before writing any) */
+      fprintf(f, " { const uint32_t p0_ = %s, p1_ = %s, p2_ = %s, p3_ = %s; l_mf = p0_ & 1u; l_xf = p1_ & 1u; l_df = p2_ & 1u; l_i = p3_ & 1u; }",
+              b[0], b[1], b[2], b[3]);
+    } else fprintf(f, " T1_OUT_P(%s, %s, %s, %s);", b[0], b[1], b[2], b[3]);
   }
 #undef GROUP_FLAG
+  return m;
 }
 
 /* the target pc24 of an exit op (~0: not known) */
@@ -254,11 +323,18 @@ static bool early_fail(const LiftRegion *const *reg, uint32_t j, bool proven) {
 }
 
 static void put_back(FILE *f, const LiftOp *xo, uint32_t from, uint32_t to) {
-  if (backward(xo, from, to) && g_t1c_plant != 100) fprintf(f, " && T1_BACK(0x%06xu)", to & 0xffffffu);
+  if (backward(xo, from, to) && g_t1c_plant != 100) {
+    if (s_loc) fprintf(f, " && T1_BACKV(0x%06xu, l_a, l_x, l_y)", to & 0xffffffu);   /* (the registers as stored: the locals) */
+    else fprintf(f, " && T1_BACK(0x%06xu)", to & 0xffffffu);
+  }
 }
 
+/* OPT_LOCALS: how an exit leaves the function, for its returns: the groups
+ * that may differ from the homes, pc (an expression) and the instructions */
+typedef struct { uint32_t mask; const char *pcx; uint32_t insns; } T1Leave;
+
 static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const LiftSnap *s, uint32_t pc24,
-                   const T1Key *key, uint32_t n, const LiftOp *xo, const char *lastx, uint32_t from) {
+                   const T1Key *key, uint32_t n, const LiftOp *xo, const char *lastx, uint32_t from, const T1Leave *lv) {
   for (uint32_t j = 0; j < n; j++) {
     if (key[j].pc24 != pc24) continue;
     const bool pv = s_facts && s_facts[j].known && proves(reg[ri], ri, s, j);
@@ -267,8 +343,14 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
     put_back(f, xo, from, pc24);
     fprintf(f, ")");
     if (s_link && (s_link->opt & OPT_IPA_FLAGS) && j > ri) { fprintf(f, " {"); g_t1c_stats.budget_checks_dropped++; }   /* (forward: no budget check) */
+    else if (s_loc) {
+      fprintf(f, " { if (--budget < %d) { cpu->last = %s;", g_t1c_plant == 3 ? -1 : 0, lastx);
+      leave(f, lv->mask, lv->pcx, lv->insns);
+      fprintf(f, " cpu->budget = budget; return 3; }");
+    }
     else fprintf(f, " { if (--budget < %d) { cpu->last = %s; cpu->budget = budget; return 3; }", g_t1c_plant == 3 ? -1 : 0, lastx);
     if (early_fail(reg, j, pv) && g_t1c_plant != 92) fprintf(f, " cpu->last = %s;", lastx);
+    if (s_loc) { fprintf(f, " l_ins += %uu;", lv->insns); edge(j, lv->mask, false); }
     fprintf(f, " goto L%u%s; }", j, pv ? "_in" : "");
   }
   /* OPT_NATIVE_CALL: a call or jump to another function's region is a C call */
@@ -285,7 +367,13 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
       put_back(f, xo, from, pc24);
       fprintf(f, ") {");
       if (g_t1c_plant != 92) fprintf(f, " cpu->last = %s;", lastx);
-      fprintf(f, " if (--budget < 0) { cpu->budget = budget; return 3; }");
+      if (s_loc) {   /* (the callee reads and writes the homes, pc and the count) */
+        fprintf(f, " if (--budget < 0) {");
+        leave(f, lv->mask, lv->pcx, lv->insns);
+        fprintf(f, " cpu->budget = budget; return 3; }");
+        leave(f, lv->mask, lv->pcx, lv->insns);
+        fprintf(f, " l_ins = 0;");
+      } else fprintf(f, " if (--budget < 0) { cpu->budget = budget; return 3; }");
       fprintf(f, " cpu->budget = budget; cpu->depth++; int h = t1f_%u(cpu, %u); cpu->depth--; budget = cpu->budget;", tf, tl);
       if (call) {
         const uint32_t ret = (uint32_t)r->pb << 16 | (r->op[r->n - 1].k & 0xffff);
@@ -293,7 +381,11 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
         if (g_t1c_plant == 41) fprintf(f, " if (1) {");
         else fprintf(f, " if (cpu->pc == 0x%04x && T1_IN_pb() == 0x%02x) {", ret & 0xffff, ret >> 16);
         for (uint32_t j = 0; j < n; j++)
-          if (key[j].pc24 == ret) fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) goto L%u;", key[j].mf, key[j].xf, j);
+          if (key[j].pc24 == ret) {
+            fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) {", key[j].mf, key[j].xf);
+            if (s_loc) { fill(f); edge(j, 0, true); }   /* (the locals equal the homes again) */
+            fprintf(f, " goto L%u; }", j);
+          }
         fprintf(f, " } return h; }");
       } else fprintf(f, " return h; }");
     }
@@ -328,16 +420,27 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
   } else last_after(lastx, sizeof lastx, reg[ri], xo->op == LO_END ? lastsync : NULL, insns);
   fprintf(f, "{");
   const int sn = s_live ? sure_next(reg, ri, xo, key, n) : -1;
-  put_snap(f, reg[ri], ri, &key[ri], s, sn < 0 ? 0 : kIpaRegs & ~s_live[sn]);
-  if (jv) {
-    fprintf(f, " cpu->pc = (uint16_t)v%u;", jv);
-    if (pc24 == ~0u || (pc24 >> 16) != (key[ri].pc24 >> 16)) fprintf(f, " T1_OUT_pb((uint8_t)(v%u >> 16));", jv);
-  } else fprintf(f, " cpu->pc = 0x%04x;", pc24 & 0xffff);
-  fprintf(f, " cpu->insns += %u;%s", insns, g_t1c_notime ? "" : " cpu->cycles += cyc;");
+  uint32_t m = put_snap(f, reg[ri], ri, &key[ri], s, sn < 0 ? 0 : kIpaRegs & ~s_live[sn]);
+  char pcx[24];
+  if (jv) snprintf(pcx, sizeof pcx, "(uint16_t)v%u", jv); else snprintf(pcx, sizeof pcx, "0x%04x", pc24 & 0xffff);
+  if (s_loc) {   /* (pc and the count only where the C leaves) */
+    if (jv && (pc24 == ~0u || (pc24 >> 16) != (key[ri].pc24 >> 16))) { fprintf(f, " l_pb = (uint8_t)(v%u >> 16);", jv); m |= M_PB; }
+  } else {
+    fprintf(f, " cpu->pc = %s;", pcx);
+    if (jv && (pc24 == ~0u || (pc24 >> 16) != (key[ri].pc24 >> 16))) fprintf(f, " T1_OUT_pb((uint8_t)(v%u >> 16));", jv);
+    fprintf(f, " cpu->insns += %u;%s", insns, g_t1c_notime ? "" : " cpu->cycles += cyc;");
+  }
+  const T1Leave lv = { s_cur | m, pcx, insns };
   /* (the instruction that ends here made a general access: the event test) */
-  if (due && g_t1c_plant != 91) fprintf(f, " if (T1_DUE()) { cpu->last = %s;%s return 4; }", lastx, budget ? " cpu->budget = budget;" : "");
+  if (due && g_t1c_plant != 91) {
+    if (s_loc) {
+      fprintf(f, " if (T1_DUE()) { cpu->last = %s;", lastx);
+      leave(f, lv.mask, pcx, insns);
+      fprintf(f, "%s return 4; }", budget ? " cpu->budget = budget;" : "");
+    } else fprintf(f, " if (T1_DUE()) { cpu->last = %s;%s return 4; }", lastx, budget ? " cpu->budget = budget;" : "");
+  }
   const uint32_t from = insns ? reg[ri]->insn_pc[insns - 1] & 0xffffffu : key[ri].pc24;
-  put_go(f, reg, ri, s, pc24, key, n, xo, lastx, from);
+  put_go(f, reg, ri, s, pc24, key, n, xo, lastx, from, &lv);
   /* OPT_DISPATCH: a computed jump (not a return) to the targets seen there */
   if (jv && pc24 == ~0u && s_link && (s_link->opt & OPT_DISPATCH) && s_link->targets && !(xo->f & kLiftOpRet)) {
     uint32_t t[16];
@@ -346,11 +449,13 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
     for (uint32_t i = 0; i < nt; i++) {
       if (g_t1c_plant == 51 && i == 0) fprintf(f, " if (1) {");
       else fprintf(f, " if (v%u == 0x%06xu) {", jv, t[i]);
-      put_go(f, reg, ri, s, t[i], key, n, xo, lastx, from);
+      put_go(f, reg, ri, s, t[i], key, n, xo, lastx, from, &lv);
       fprintf(f, " }");
     }
   }
-  fprintf(f, " cpu->last = %s;%s return %d; }\n", lastx, budget ? " cpu->budget = budget;" : "", how);
+  fprintf(f, " cpu->last = %s;", lastx);
+  if (s_loc) leave(f, lv.mask, pcx, insns);
+  fprintf(f, "%s return %d; }\n", budget ? " cpu->budget = budget;" : "", how);
 }
 
 /* a general access at a constant address in the hardware registers
@@ -403,8 +508,46 @@ int t1c_routine(FILE *f, const char *name, const LiftRegion *const *reg, const T
   return t1c_function(f, name, reg, key, n, false, NULL, NULL);
 }
 
+static int function_body(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
+                         const T1Facts *facts, const T1Link *link);
+
 int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
                  const T1Facts *facts, const T1Link *link) {
+  s_loc = entries && link && (link->opt & OPT_LOCALS) && g_t1c_notime;
+  if (!s_loc) return function_body(f, name, reg, key, n, entries, facts, link);
+  /* OPT_LOCALS: a silent first pass records the gotos; the fixed point gives
+   * what may differ from the homes on the way into each region */
+  s_din = calloc(n ? n : 1, sizeof *s_din);
+  s_nedge = 0;
+  FILE *nul = tmpfile();
+  if (!nul) { free(s_din); s_din = NULL; return -1; }
+  const T1cStats keep = g_t1c_stats;
+  s_record = true;
+  int rc = function_body(nul, name, reg, key, n, entries, facts, link);
+  s_record = false;
+  fclose(nul);
+  g_t1c_stats = keep;
+  if (!rc) {
+    /* (a recorded mask is the exit's own stores: s_din was 0 in the first
+     * pass; the region's s_din is added here, except after a fill) */
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (uint32_t e = 0; e < s_nedge; e++) {
+        const T1Edge *g = &s_edge[e];
+        const uint32_t add = g->fresh ? 0 : g->mask | s_din[g->from];
+        if ((s_din[g->to] | add) != s_din[g->to]) { s_din[g->to] |= add; changed = true; }
+      }
+    }
+    if (g_t1c_plant == 103) for (uint32_t j = 0; j < n; j++) s_din[j] = 0;   /* (nothing written back that came in changed) */
+    rc = function_body(f, name, reg, key, n, entries, facts, link);
+  }
+  free(s_din); s_din = NULL;
+  s_loc = false;
+  return rc;
+}
+
+static int function_body(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
+                         const T1Facts *facts, const T1Link *link) {
   s_facts = facts; s_link = link;
   bool budget = link && (link->opt & OPT_NATIVE_CALL);
   for (uint32_t ri = 0; ri < n; ri++) {
@@ -431,6 +574,11 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
   if (entries) {
     fprintf(f, "T1_FN int %s(T1Cpu *cpu, int entry) {\n", name);   /* (T1_FN: the build's placement) */
     if (budget) fprintf(f, "  int32_t budget = cpu->budget;\n");
+    if (s_loc) {
+      fprintf(f, "  uint32_t l_a, l_x, l_y, l_s, l_d, l_db, l_pb, l_nz, l_v, l_c, l_mf, l_xf, l_df, l_i, l_ins = 0;\n ");
+      fill(f);
+      fprintf(f, "\n");
+    }
     fprintf(f, "  switch (entry) {");
     for (uint32_t ri = 0; ri < n; ri++) fprintf(f, " case %u: goto L%u;", ri, ri);
     fprintf(f, " default: return -1; }\n");
@@ -441,14 +589,18 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
   for (uint32_t ri = 0; ri < n; ri++) {
     const LiftRegion *r = reg[ri];
     fprintf(f, "L%u: { /* %06x M%u X%u */\n", ri, (unsigned)key[ri].pc24, key[ri].mf, key[ri].xf);
+    s_ri = ri; s_cur = s_din ? s_din[ri] : 0;
+    char ib[40];
     if (facts && facts[ri].known) {   /* the entry facts' guard (OPT_STATE_FACTS) */
       const T1Facts *g = &facts[ri];
       fprintf(f, "  if (%s0", ex0);
-      if (g->known & T1K_D) fprintf(f, " || T1_IN_d() != 0x%x", g->d);
-      if ((g->known & T1K_DB) && g_t1o_plant != 11) fprintf(f, " || T1_IN_db() != 0x%x", g->db);
-      if (g->known & T1K_BIN) fprintf(f, " || T1_IN_df()");
-      if (g->known & T1K_S) fprintf(f, " || (uint16_t)(T1_IN_s() - 0x%x) > 0x%x", g->smin, (unsigned)(g->smax - g->smin));
-      fprintf(f, "%s) {%s return 2; }\n", ex1, budget ? " cpu->budget = budget;" : "");
+      if (g->known & T1K_D) fprintf(f, " || %s != 0x%x", in_x(LR_D, ib, sizeof ib), g->d);
+      if ((g->known & T1K_DB) && g_t1o_plant != 11) fprintf(f, " || %s != 0x%x", in_x(LR_DB, ib, sizeof ib), g->db);
+      if (g->known & T1K_BIN) fprintf(f, " || %s", in_x(LR_DF, ib, sizeof ib));
+      if (g->known & T1K_S) fprintf(f, " || (uint16_t)(%s - 0x%x) > 0x%x", in_x(LR_S, ib, sizeof ib), g->smin, (unsigned)(g->smax - g->smin));
+      fprintf(f, "%s) {", ex1);
+      if (s_loc) { char px[8]; snprintf(px, sizeof px, "0x%04x", key[ri].pc24 & 0xffff); leave(f, s_cur, px, 0); }
+      fprintf(f, "%s return 2; }\n", budget ? " cpu->budget = budget;" : "");
       fprintf(f, "L%u_in:;\n", ri);
     }
     if (!g_t1c_notime) fprintf(f, "  uint32_t cyc = 0;\n");
@@ -470,20 +622,25 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
       if (i == ret_at) {
         const bool lng = jo->f & kLiftOpLong;
         char sx[24];
-        if (lastsync) snprintf(sx, sizeof sx, "v%u", r->snap[lastsync->c].r[LR_S]); else snprintf(sx, sizeof sx, "T1_IN_s()");
+        if (lastsync) snprintf(sx, sizeof sx, "v%u", r->snap[lastsync->c].r[LR_S]); else in_x(LR_S, sx, sizeof sx);
         const uint32_t rpc = r->insn_pc[syncs] & 0xffffff;
         if (g_t1c_plant != 93) {
           fprintf(f, "  if (%sT1_RET_STOP(%s, %u)%s) {", ex0, sx, lng, ex1);
-          if (lastsync) put_snap(f, r, ri, &key[ri], &r->snap[lastsync->c], 0);
-          fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u;%s cpu->last = 0x%06xu;%s return 0; }\n",
-                  rpc & 0xffff, syncs, cycs, rpc, budget ? " cpu->budget = budget;" : "");
+          const uint32_t m = lastsync ? put_snap(f, r, ri, &key[ri], &r->snap[lastsync->c], 0) : 0;
+          if (s_loc) {
+            char px[8]; snprintf(px, sizeof px, "0x%04x", rpc & 0xffff);
+            leave(f, s_cur | m, px, syncs);
+            fprintf(f, " cpu->last = 0x%06xu;%s return 0; }\n", rpc, budget ? " cpu->budget = budget;" : "");
+          } else
+            fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u;%s cpu->last = 0x%06xu;%s return 0; }\n",
+                    rpc & 0xffff, syncs, cycs, rpc, budget ? " cpu->budget = budget;" : "");
         }
         fprintf(f, "  T1_RET(%s, %u);\n", sx, lng);
       }
       switch (o->op) {
         case LO_NOP: break;
         case LO_CONST: fprintf(f, "  const uint32_t v%u = 0x%xu;\n", i, (unsigned)o->k); break;
-        case LO_IN: fprintf(f, "  const uint32_t v%u = T1_IN_%s();\n", i, kField[o->k]); break;
+        case LO_IN: fprintf(f, "  const uint32_t v%u = %s;\n", i, in_x((int)o->k, ib, sizeof ib)); break;
         case LO_ADD: fprintf(f, "  const uint32_t v%u = v%u + v%u;\n", i, o->a, o->b); break;
         case LO_SUB: fprintf(f, "  const uint32_t v%u = v%u - v%u;\n", i, o->a, o->b); break;
         case LO_AND: fprintf(f, "  const uint32_t v%u = v%u & v%u;\n", i, o->a, o->b); break;
@@ -532,9 +689,14 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
           if (gen && g_t1c_plant != 91) {
             char lx[96]; last_after(lx, sizeof lx, r, o, syncs);
             fprintf(f, "  if (%sT1_DUE()%s) {", ex0, ex1);
-            put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
-            fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u;%s cpu->last = %s;%s return 4; }\n",
-                    (unsigned)o->k & 0xffff, syncs, cycs, lx, budget ? " cpu->budget = budget;" : "");
+            const uint32_t m = put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
+            if (s_loc) {
+              char px[8]; snprintf(px, sizeof px, "0x%04x", (unsigned)o->k & 0xffff);
+              leave(f, s_cur | m, px, syncs);
+              fprintf(f, " cpu->last = %s;%s return 4; }\n", lx, budget ? " cpu->budget = budget;" : "");
+            } else
+              fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u;%s cpu->last = %s;%s return 4; }\n",
+                      (unsigned)o->k & 0xffff, syncs, cycs, lx, budget ? " cpu->budget = budget;" : "");
           }
           gen = false;
           lastsync = o;
@@ -546,8 +708,11 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
           break;
         case LO_GUARD:
           fprintf(f, "  if (%s!v%u%s) {", ex0, o->a, ex1);
-          put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
-          fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u;%s", (unsigned)o->k & 0xffff, syncs, cycs);
+          {
+            const uint32_t m = put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
+            if (s_loc) { char px[8]; snprintf(px, sizeof px, "0x%04x", (unsigned)o->k & 0xffff); leave(f, s_cur | m, px, syncs); }
+            else fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u;%s", (unsigned)o->k & 0xffff, syncs, cycs);
+          }
           if (syncs) { char lx[96]; last_after(lx, sizeof lx, r, lastsync, syncs); fprintf(f, " cpu->last = %s;", lx); }
           fprintf(f, "%s return 2; }\n", budget ? " cpu->budget = budget;" : "");
           break;

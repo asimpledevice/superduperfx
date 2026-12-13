@@ -76,6 +76,10 @@ int t1_host_ret_stop(uint32_t s_before, int lng);
 #define T1_OUT_NZ(n_, z_) do { uint8_t n1_ = (n_) & 1, z1_ = (z_) & 1; cpu->n = n1_; cpu->z = z1_; } while (0)
 #define T1_OUT_NZ8(x_) do { uint32_t x1_ = (x_); cpu->n = (x1_ >> 7) & 1; cpu->z = (x1_ & 0xffu) == 0; } while (0)
 #define T1_OUT_NZ16(x_) do { uint32_t x1_ = (x_); cpu->n = (x1_ >> 15) & 1; cpu->z = (x1_ & 0xffffu) == 0; } while (0)
+/* N and Z in the runtime's lazy form (OPT_LOCALS keeps them so): N is
+ * r >= 0x8000, Z is (r & 0xFFFF) == 0 */
+#define T1_IN_NZRAW() ((cpu->n ? 0x10000u : 0u) | (cpu->z ? 0u : 1u))
+#define T1_OUT_NZRAW(r_) do { uint32_t r1_ = (r_); cpu->n = r1_ >= 0x8000u; cpu->z = (r1_ & 0xffffu) == 0; } while (0)
 #define T1_OUT_P(m_, x_, d_, i_) do { uint8_t m1_ = (m_) & 1, x1_ = (x_) & 1, d1_ = (d_) & 1, i1_ = (i_) & 1; \
     cpu->mf = m1_; cpu->xf = x1_; cpu->df = d1_; cpu->i = i1_; } while (0)
 
@@ -115,5 +119,7 @@ static inline uint32_t t1_host_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
  * lets it go on (the registers are stored by then); 0: the C leaves */
 int t1_host_back(uint32_t target, uint16_t a, uint16_t x, uint16_t y);
 #define T1_BACK(t) t1_host_back(t, cpu->a, cpu->x, cpu->y)
+/* the same with the registers given (OPT_LOCALS: they are not stored yet) */
+#define T1_BACKV(t, a_, x_, y_) t1_host_back(t, (uint16_t)(a_), (uint16_t)(x_), (uint16_t)(y_))
 
 #endif

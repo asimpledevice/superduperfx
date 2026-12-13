@@ -67,7 +67,9 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
  * 99 a general read's latch is the byte after the instruction's last,
  * 100 a transfer that is not forward does not ask T1_BACK,
  * 101 the halves of a word access are made as two byte accesses,
- * 102 a transfer that is not forward counts as a sure goto (OPT_IPA_FLAGS). */
+ * 102 a transfer that is not forward counts as a sure goto (OPT_IPA_FLAGS),
+ * 103 OPT_LOCALS writes back only what the region's own exit changed, not
+ * what came into the region changed. */
 extern int g_t1c_plant;
 /* 1: no cycle counts (the HLE draft, where the 65816's work costs no clock) */
 extern int g_t1c_notime;
