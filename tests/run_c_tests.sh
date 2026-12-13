@@ -31,13 +31,6 @@ echo "=== DSP capture cursor ==="
     -o "$OUT/audio_capture_cursor_test"
 "$OUT/audio_capture_cursor_test"
 
-echo "=== MSU soundtrack routing ==="
-"$CC" -std=c11 -Wall -Wextra -O1 \
-    -D_POSIX_C_SOURCE=200809L -I "$ROOT/runner/src" \
-    "$ROOT/tests/audio/msu_track_resolver_test.c" \
-    "$ROOT/runner/src/snes/msu1.c" -lm -o "$OUT/msu_track_resolver_test"
-(cd "$OUT" && ./msu_track_resolver_test)
-
 echo "=== PPU sprite limits ==="
 "$CC" -std=c11 -Wall -Wextra -O1 \
     -DSNESRECOMP_REVERSE_DEBUG=0 \
@@ -417,44 +410,6 @@ for mode in 0 1 2 3; do
         "./audio_trace_clock_gate_test_$mode" open-fail)
 done
 
-echo "=== mod runtime: exceptions stay inside the C boundary ==="
-"${CXX:-g++}" -std=c++17 -Wall -Wextra -O1 \
-    -I "$ROOT/runner/src" \
-    "$ROOT/tests/mod_resources/c_boundary_test.cpp" \
-    -x c++ "$ROOT/runner/src/mod_runtime.cpp" \
-    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
-    "$ROOT/runner/src/crc32.c" \
-    "$ROOT/runner/src/rom_identity.c" "$ROOT/runner/src/sha1.c" \
-    -o "$OUT/mod_c_boundary_test"
-(cd "$OUT" && ./mod_c_boundary_test)
-
-echo "=== mod runtime: feature requirements enable and drop together ==="
-# The launcher provider needs recomp-ui's header, which a game checkout
-# carries beside this one (or RECOMP_UI_DIR names).
-RECOMP_UI_SRC="${RECOMP_UI_DIR:-$ROOT/../recomp-ui}/src"
-if [ -f "$RECOMP_UI_SRC/recomp_launcher.h" ]; then
-    "${CXX:-g++}" -std=c++17 -Wall -Wextra -O1 -DRECOMP_LAUNCHER \
-        -I "$ROOT/runner/src" -I "$RECOMP_UI_SRC" \
-        "$ROOT/tests/mod_resources/feature_requires_test.cpp" \
-        -x c++ "$ROOT/runner/src/mod_runtime.cpp" \
-        "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
-        "$ROOT/runner/src/crc32.c" \
-        "$ROOT/runner/src/rom_identity.c" "$ROOT/runner/src/sha1.c" \
-        -o "$OUT/mod_feature_requires_test"
-    "$OUT/mod_feature_requires_test" "$OUT/mod_feature_requires_fixture"
-    "${CXX:-g++}" -std=c++17 -Wall -Wextra -O1 -DRECOMP_LAUNCHER \
-        -I "$ROOT/runner/src" -I "$RECOMP_UI_SRC" \
-        "$ROOT/tests/mod_resources/exclusive_plugin_test.cpp" \
-        -x c++ "$ROOT/runner/src/mod_runtime.cpp" \
-        "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
-        "$ROOT/runner/src/crc32.c" \
-        "$ROOT/runner/src/rom_identity.c" "$ROOT/runner/src/sha1.c" \
-        -o "$OUT/mod_exclusive_plugin_test"
-    "$OUT/mod_exclusive_plugin_test" "$OUT/mod_exclusive_plugin_fixture"
-else
-    echo "  (skipped: no recomp-ui; set RECOMP_UI_DIR)"
-fi
-
 echo "=== rewind ring (ordering, clamping, what commit discards) ==="
 # The snapshot API is stubbed, so this tests the ring rather than re-testing
 # the save format the save-state menu already exercises.
@@ -495,7 +450,6 @@ echo "=== ROM patch (IPS/BPS) ==="
 echo "=== content variants + selector ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" -I "$ROOT/third_party" \
-    -DSNESRECOMP_ENABLE_MODS=0 \
     "$ROOT/tests/content_variant/content_variant_test.c" \
     "$ROOT/runner/src/content_variant.c" \
     "$ROOT/runner/src/variant_selector.c" \
@@ -560,3 +514,48 @@ export T1_INC="$ROOT/tools/n64/t1" T1_TMP="$OUT/t1c"
 # 1 counts as caught.)
 set +e; "$OUT/c_test" 10 1 1 >/dev/null 2>&1; rc=$?; set -e
 if [ "$rc" -ne 1 ]; then echo "FAIL: c_test planted error: exit $rc, want 1" >&2; exit 1; fi
+
+# Formerly run only by Windows PowerShell scripts (removed with the desktop
+# targets).
+echo "=== guarded patches ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -I "$ROOT/runner/src" \
+    "$ROOT/tests/guarded_patch/guarded_patch_test.c" \
+    "$ROOT/runner/src/guarded_patch.c" -o "$OUT/guarded_patch_test"
+"$OUT/guarded_patch_test"
+
+echo "=== host mesh ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O2 -I "$ROOT/runner/src" \
+    "$ROOT/tests/host_mesh/host_mesh_test.c" \
+    "$ROOT/runner/src/host_mesh.c" "$ROOT/runner/src/host_mesh_builder.c" \
+    -lm -o "$OUT/host_mesh_test"
+"$OUT/host_mesh_test"
+
+echo "=== mod audio mixer ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -I "$ROOT/runner/src" \
+    "$ROOT/tests/mod_audio/mod_audio_test.c" \
+    "$ROOT/runner/src/mod_audio.c" -o "$OUT/mod_audio_test"
+"$OUT/mod_audio_test"
+
+echo "=== DSP trace gate (trace undefined, 0, 1, cosim) ==="
+for variant in "" "-DSNESRECOMP_TRACE=0" "-DSNESRECOMP_TRACE=1" "-DSNES_COSIM=1 -DSNESRECOMP_TRACE=0"; do
+    # shellcheck disable=SC2086
+    "$CC" $variant -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror \
+        -Wno-unused-function -ffunction-sections -fdata-sections \
+        -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+        "$ROOT/tests/audio/dsp_trace_gate_test.c" \
+        "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_shadow.c" \
+        "$ROOT/runner/src/snes/audio_shadow.c" "$ROOT/runner/src/audio_trace.c" \
+        $GC_SECTIONS_LINKER -lm -o "$OUT/dsp_trace_gate_test"
+    (cd "$OUT" && ./dsp_trace_gate_test 2>/dev/null)
+done
+
+echo "=== write-log address spec is read lazily ==="
+if [ "$(uname -s)" != Darwin ]; then   # (--wrap is a GNU ld option)
+    "$CC" -std=c11 -Wall -Wextra -Wno-unused-parameter \
+        -ffunction-sections -fdata-sections \
+        -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+        "$ROOT/tests/runtime_dispatch/wlog_addr_lazy_test.c" \
+        "$ROOT/runner/src/cpu_state.c" -Wl,--wrap=getenv \
+        $GC_SECTIONS_LINKER -lm -o "$OUT/wlog_addr_lazy_test"
+    for mode in unset empty invalid; do "$OUT/wlog_addr_lazy_test" "$mode"; done
+fi

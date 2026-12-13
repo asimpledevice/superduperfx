@@ -72,7 +72,7 @@ int snes_program_module_rom_matches(const SnesProgramModule *module,
 void snes_program_module_select(const SnesProgramModule *module);
 const SnesProgramModule *snes_program_module_active(void);
 
-/* Constructor plumbing shared with mod_runtime.h's SNES_MOD_CONSTRUCTOR; kept
+/* Constructor plumbing, kept
  * separate so generated code depends on nothing but this header. */
 #if defined(__GNUC__) || defined(__clang__)
 #define SNES_PROGRAM_MODULE_CONSTRUCTOR(name)                                \

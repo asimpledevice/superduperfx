@@ -21,7 +21,7 @@ def main():
                    str(root / 'runner/src/snes/ppu.c'),
                    str(root / 'runner/src/snes/hd_jobs.c'),
                    str(root / 'runner/src/snes/ppu_legacy.c'),
-                   '-o', str(binary)]
+                   '-lm', '-o', str(binary)]
         subprocess.run(command, check=True)
         subprocess.run([str(binary)], check=True)
 

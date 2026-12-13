@@ -13,9 +13,6 @@
 #include "sha256.h"
 #include "util.h"
 
-#if SNESRECOMP_ENABLE_MODS
-#include "mod_runtime.h"
-#endif
 
 #define VARIANT_MAX_IMAGE (16u * 1024u * 1024u)
 
@@ -167,20 +164,10 @@ const RtlGameInfo *snes_variant_game_info_for(const SnesContentVariant *variant)
 
 /* ── Image resolution ─────────────────────────────────────────────────────── */
 
-#if SNESRECOMP_ENABLE_MODS
-static int feature_on(const SnesVariantDecl *d) {
-    return snes_mod_runtime_feature_enabled_c(d->package_id, d->feature_id) != 0;
-}
-static int resource_path(const SnesVariantDecl *d, char *out, size_t cap) {
-    return snes_mod_runtime_resource_path_c(d->package_id, d->feature_id,
-                                            d->source_rom_id, out, (uint32_t)cap) != 0;
-}
-#else
 static int feature_on(const SnesVariantDecl *d) { (void)d; return 0; }
 static int resource_path(const SnesVariantDecl *d, char *out, size_t cap) {
     (void)d; if (cap) out[0] = '\0'; return 0;
 }
-#endif
 
 static int digest_matches(const uint8_t *data, size_t size, const uint8_t expect[32]) {
     uint8_t actual[32];
@@ -274,10 +261,8 @@ static int check_declared(SnesContentVariant *v, const uint8_t *launched_rom,
     const SnesVariantDecl *d = &v->decl;
     v->module = snes_program_module_find(d->module_id);
     if (image_out) *image_out = NULL;
-#if !SNESRECOMP_ENABLE_MODS
     set_reason(v, "this build has no mod support", NULL);
     return 0;
-#endif
     if (!feature_on(d)) {
         set_reason(v, "enable it in Mods", NULL);
         return 0;

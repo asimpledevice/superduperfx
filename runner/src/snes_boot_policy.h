@@ -9,8 +9,7 @@
  * All-Stars: poke the game index at $7F:FF00 and enter that game's init
  * instead of the menu). All-zero = plain reset.
  *
- * Kept in its own header so C++ (mod_runtime.cpp, which fills it from a
- * manifest) can include it without dragging in the C-only runtime headers.
+ * Kept in its own header so it can be included without the runtime headers.
  */
 
 #include <stdint.h>

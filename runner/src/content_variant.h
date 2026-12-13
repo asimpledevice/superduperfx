@@ -22,8 +22,8 @@
  * Where variants come from:
  *   - the port registers its stock variant with snes_variant_register_builtin
  *     (always present, never removable: it is what the executable IS);
- *   - mod packages declare `[[variant]]` rows (mod_runtime.cpp parses them and
- *     pushes them here through snes_variant_register_declared) -- a row is
+ *   - declared rows (snes_variant_register_declared; the desktop mod
+ *     runtime that read them from packages is gone) -- a row is
  *     AVAILABLE only when its feature is enabled in the committed plan, its
  *     module is linked into this executable, its source ROM is selected and
  *     hashes as declared, and any patch applies and hashes as declared.
@@ -50,8 +50,8 @@
 extern "C" {
 #endif
 
-/* common_cpu_infra.h is C-only; mod_runtime.cpp includes this header, so the
- * frame-driver type is referenced opaquely here. */
+/* The frame-driver type is referenced opaquely here, so this header needs
+ * none of the runtime headers. */
 struct RtlGameInfo;
 
 #define SNES_VARIANT_MAX 32

@@ -17,6 +17,7 @@ int g_sram_size;
 uint64_t g_main_cpu_cycles_estimate;
 uint64_t g_apu_pace_cycles_estimate;
 Snes *g_snes;
+uint8 g_ram[0x20000];   /* WRAM (common_rtl.c in the runtime) */
 const RamRoutineGuard g_ram_routine_guards[] = {{0}};
 const unsigned g_ram_routine_guard_count = 0;
 const DispatchEntry g_dispatch_table[] = {{0}};
@@ -121,7 +122,6 @@ static int valid_mode(const char *mode) {
 
 int main(int argc, char **argv) {
     CpuState cpu;
-    uint8 ram[0x20000];
 
     if (argc != 2 || !valid_mode(argv[1])) {
         fprintf(stderr, "usage: wlog_addr_lazy_test unset|empty|invalid\n");
@@ -130,8 +130,6 @@ int main(int argc, char **argv) {
 
     g_mode = argv[1];
     memset(&cpu, 0, sizeof(cpu));
-    memset(ram, 0, sizeof(ram));
-    cpu.ram = ram;
 
     for (int i = 0; i < 1000; ++i) {
         cpu_write8(&cpu, 0x7e, (uint16)i, (uint8)i);
