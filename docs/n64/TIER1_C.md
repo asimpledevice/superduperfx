@@ -4,9 +4,19 @@ Owner direction 2026-12-12 (the pipeline in
 [LIFTING_TRANSLATOR.md](LIFTING_TRANSLATOR.md)): Tier 1 code is lifted to the
 IR, optimized, lowered to C at recompile time, compiled by GCC for the VR4300
 and shipped in the N64 ROM. This page covers the back end that writes C from
-the IR, the whole-program builder and the eight optimization passes, all on
-the host, checked against the IR evaluator and interp816. No N64 build uses
-them yet.
+the IR, the whole-program builder and the eight optimization passes, checked
+on the host against the IR evaluator and interp816, and then the N64 binding
+(`make HLEDRAFT=1 TIER1=1`, from "The N64 contract" on).
+
+**Where it stands (2026-12-13).** On the N64 (ares, HLE draft, all passes,
+`T1KEEP=990` because all of a game's covered code does not fit in memory):
+game state equal with and without Tier 1 on all three games; Tier 1 runs
+72-82% of 65816 instructions. From frame 180 on, the 65816 and sound CPU's
+time a frame falls 5.3% (Pitfall), 13.6% (SMW) and 12.4% (JM2), the whole
+frame 4.7%, 9.9% and 8.2%; some windows are slower, listed in "Speed (step
+4)", with their causes not measured. Not run on the console. The host tests
+(lift_test, o_test, c_test) run in `tests/run_c_tests.sh`; p_test needs a
+ROM and its coverage file.
 
 ## What it does
 

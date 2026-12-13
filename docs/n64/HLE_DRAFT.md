@@ -9,6 +9,57 @@ brought up to `spc-hle-fallback` at dc4b9d2 before this branch was cut).
 `hle-draft` holds everything below, behind `HLEDRAFT=1`; without the switch
 the build is the reference.
 
+## Where it stands (summary, 2026-12-13)
+
+The sections below are a log, oldest first; this summary is kept current.
+Each line points at the section that has the details.
+
+**Built, behind `HLEDRAFT=1`:**
+
+- A frame is a step of the game's logic; the 65816's work costs no SNES
+  clock, and device time moves only by rule ("Device time by rule").
+- The SPC700 runs when the game's port traffic needs it, plus a frame's
+  share; the game's port writes travel as a list of messages ("The game's
+  port writes as a list", "Sound time belongs to the frame").
+- Translated 65816 code keeps no time ("Translated 65816 code without the
+  timekeeping"); line interrupt handlers do ("Handler time").
+- Mid-screen changes by line, frames starting at V-blank ("Mid-screen
+  changes in the draft").
+- The closed frame: drawing reads only what the hand-over took, as bands,
+  with sprite flags once a band and a band's lines in one call ("The
+  hand-over", "The rest of a band in one call").
+- Opt-in, off by default: sprites made by the RSP (`OBJRSP=1`; slower in
+  SMW by 0.7 ms a frame), and Tier 1 recompiled code (`TIER1=1`, see
+  [TIER1_C.md](TIER1_C.md)).
+
+**Exactness** (ares, attract sequences, game RAM against the exact build,
+each draft frame matched in order; "Page-by-page comparison"): SMW 347 of
+348 frames equal; Joe & Mac 2 900 of 901; Pitfall 391 of 896, and 503 more
+differ only in the zero page (its frame counter at $90, offset because
+loads take fewer frames). Pictures: closed and deferred drawing equal to
+live drawing on all three games, with planted errors caught. With input
+(Start every 90 frames) all three reach their first stage; those pictures
+were checked by eye only.
+
+**Speed:** not yet at 16.67 ms a frame. The latest whole-frame figures
+(ares console timing, [TIER1_C.md](TIER1_C.md), "Where the frame goes"):
+Joe & Mac 2 28 ms (frames 1500-1560), SMW 35 ms (1560-1620, without Tier
+1), Pitfall 109 ms (1560-1620, of which the sound CPU 45.8 ms).
+
+**Not done or not checked:**
+
+- Sound output has never been listened to or compared.
+- Sound ticks by real time, and pacing to 60 frames a second (owner
+  notes, "Later").
+- Not run on the console; ares only.
+- Frames with NMI off and no polls end only when the game next waits; a
+  translated loop that neither polls nor parks leaves only by the step cap
+  ("Device time by rule", "Open").
+- Unexplained: Joe & Mac 2's present step grew 1.3 ms with the band
+  change; SMW's hand-over takes 2 ms where the others take under 1;
+  `OBJRSP=1` is slower in SMW.
+- The planner (stage S1) is designed, not built.
+
 ## What the draft is to do
 
 1. **A frame of game logic, not a frame of time.** Run the game's code
@@ -125,11 +176,14 @@ reads them) can go. The code of this trial was reverted; step 1 stands.
   writes delivered at frame boundaries.
 - Throttle to 60 when the N64 runs faster.
 
-## Not checked
+## Not checked (as of step 1, 2026-12-08)
 
 The console. Any game but SMW. Input (every run so far is the attract
 sequence). The picture has not been compared with the exact build's.
 Sound was not compared (it is expected to differ once frames differ).
+
+(Later sections cover Joe & Mac 2, Pitfall, input and the picture; the
+summary at the top says what is still unchecked.)
 
 ## Sound messages by order, not by time (host trial)
 
