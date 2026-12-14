@@ -823,7 +823,8 @@ Not done, and what the paging has to solve:
   calls to kept functions (2,574 in Pitfall) and to the unit's static bus
   functions (about 1,950), and `$gp`-relative data (4,692). The code-cache
   pack (`tools/n64/pack_code_cache.py`) resolves imports this way already.
-- Where it runs. Two routes:
+- Where it runs. Owner decision 2026-12-14: route 2, the code cache in RAM.
+  The two routes were:
   1. Mapped: the image linked at a fixed address behind the TLB and read
      from the cartridge page by page on a miss, as `ROMPAGING` reads the
      ROM (`n64_platform_rom_window`). Every key can then be in the table
@@ -833,6 +834,13 @@ Not done, and what the paging has to solve:
   2. Loaded: functions copied into a cache in kseg0 and relocated, as the
      code cache does, with the JIT running a function while it loads
      ("A code cache for Tier 1" above: 600 KB to 1 MB of cache).
+- JM2's left-out code is the largest because it has the most covered code
+  (41,862 instruction keys against SMW's 30,300 and Pitfall's 10,667), not
+  because its code is fatter: all Tier 1 code is about 90 bytes a 65816
+  instruction in JM2, 72 in SMW, 105 in Pitfall. 1,324 of JM2's 7,473
+  regions start at a bank $00 address whose bank $80 mirror (the same ROM
+  bytes) also starts a region, so about 18% of its regions are compiled
+  twice; whether the two can share one body is not examined.
 - The kept code and the left-out code together must still leave room: SMW
   with the sound driver as C does not boot at `T1KEEP=990` without
   `ROMPAGING=1` (`SPC_LIFT_IR.md`).

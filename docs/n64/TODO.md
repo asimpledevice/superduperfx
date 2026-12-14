@@ -67,10 +67,10 @@ through with the date and the answer once decided.
   split), `RSPDSP_PMOD_HLE` (waits on listening), `SPCHLE` (a trial). Also
   the coprocessor options with no N64 consumer: `SNESRECOMP_DSP1_HLE`,
   `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
-- How the Tier 1 code left out of RAM is paged in (asked 2026-12-14;
-  TIER1_C.md, "The code left out of RAM"): mapped behind the TLB and read
-  on a miss, or loaded into a cache in kseg0 with the JIT running
-  meanwhile.
+- ~~How the Tier 1 code left out of RAM is paged in.~~ 2026-12-14: a code
+  cache in RAM (functions loaded into kseg0 and relocated, the JIT running
+  a function while it loads), not a TLB-mapped image. Not built yet
+  (section 10).
 - SMW with the sound driver as C and `TIER1=1` does not boot at the
   defaults (no room for the ROM): `ROMPAGING=1` as SMW's default, or a
   lower `T1KEEP` (asked 2026-12-14; `SPC_LIFT_IR.md`).
