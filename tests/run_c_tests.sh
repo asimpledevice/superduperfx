@@ -332,6 +332,15 @@ echo "=== S-DSP front end vs the C S-DSP (random states and logs) ==="
     "$ROOT/runner/src/audio_trace.c" -o "$OUT/dsp_frontend_test"
 "$OUT/dsp_frontend_test"
 
+echo "=== S-DSP front end: parked voices vs the C S-DSP ==="
+"$CC" -std=gnu11 -O2 -w \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/audio/dsp_fe_park_test.c" \
+    "$ROOT/runner/src/snes/dsp_frontend.c" "$ROOT/runner/src/snes/dsp.c" \
+    "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
+    "$ROOT/runner/src/audio_trace.c" -o "$OUT/dsp_fe_park_test"
+"$OUT/dsp_fe_park_test"
+
 echo "=== Echo in place: deferred S-DSP owning its echo ring vs lockstep ==="
 EIP_SRCS=("$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_frontend.c"
           "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" "$ROOT/runner/src/audio_trace.c")
@@ -352,7 +361,7 @@ echo "    (also pitch modulation and samples inside the echo ring: untracked voi
 "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/echo_in_place_ref"
 "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
-    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 \
+    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=0 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
     "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/audio_split_test"
 for every in 500 7; do
@@ -361,12 +370,24 @@ for every in 500 7; do
   cmp "$OUT/echo_in_place_ref.txt" "$OUT/audio_split_test.txt"
 done
 echo "audio split matches lockstep"
+echo "    (parked voices, the default: the sound is not lockstep's sample for sample, by design; the"
+echo "     front end and the S-DSP model must stay in step, so no record may be missing)"
+"$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
+    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=1 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+    "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/audio_split_park_test"
+for every in 500 7; do
+  "$OUT/audio_split_park_test" 20000 $every > "$OUT/audio_split_park_test.txt" 2> "$OUT/audio_split_park_test.err"
+  cat "$OUT/audio_split_park_test.err"
+  grep -q " 0 unsupported, 0 missing records" "$OUT/audio_split_park_test.err"
+done
+echo "audio split with parked voices: every record in step"
 echo "    (the stopgap model, SNESRECOMP_DSP_STREAM_STOPGAP: only voices untracked by an echo"
 echo "     conflict are silenced, so without samples in the echo ring it is exact)"
 "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_NORING=1 -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/echo_in_place_ref_nr"
 "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
-    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 \
+    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=0 \
     -DSNESRECOMP_DSP_STREAM_STOPGAP=1 -DEIP_NORING=1 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
     "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/audio_split_stopgap_test"
@@ -379,7 +400,7 @@ echo "    (pitch modulation as HLE, SNESRECOMP_DSP_PMOD_HLE: the C model against
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/echo_in_place_ref_hle"
 "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
-    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 \
+    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=0 \
     -DSNESRECOMP_DSP_PMOD_HLE=1 -DEIP_NORING=1 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
     "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/audio_split_hle_test"

@@ -1758,6 +1758,10 @@ static int host_main(void) {
             n64_platform_log("[feprof] block decodes in 60 frames: %lu; by a voice released at envelope 0: %lu; of those with its ENDX bit set already: %lu; writes to ENDX: %lu\n",
                              (unsigned long)g_fe_park[0], (unsigned long)g_fe_park[1], (unsigned long)g_fe_park[2], (unsigned long)g_fe_park[3]);
             memset(g_fe_park, 0, sizeof g_fe_park); }
+          { extern uint32_t g_dsp_fe_parks, g_dsp_fe_ghost_ends, g_dsp_fe_ghost_blocks;
+            n64_platform_log("[feprof] parked voices in 60 frames: %lu parks, %lu ENDX bits set by the read-ahead, %lu blocks walked by header\n",
+                             (unsigned long)g_dsp_fe_parks, (unsigned long)g_dsp_fe_ghost_ends, (unsigned long)g_dsp_fe_ghost_blocks);
+            g_dsp_fe_parks = g_dsp_fe_ghost_ends = g_dsp_fe_ghost_blocks = 0; }
           { extern uint32_t g_fe_store_page[256], g_fe_read_page[256];
             for (int k = 0; k < 4; k++) {   /* (the four pages with the most such stores) */
               int b = 0;

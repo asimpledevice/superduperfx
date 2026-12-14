@@ -48,6 +48,10 @@ typedef void DspFeBlockFn(void *ctx, int voice, uint32_t sample, uint16_t start,
 typedef void DspFeKeyOnFn(void *ctx, int voice, uint32_t sample, uint16_t start);
 /* Every ARAM range the front end reads: directory entries and blocks. */
 typedef void DspFeReadFn(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len);
+/* A voice is parked, or leaves the park, from `sample` on (see "Parked
+ * voices" below): the back end is to take its pitch as `pitch` from that
+ * sample (0 while parked, the voice's own again after). */
+typedef void DspFeParkFn(void *ctx, int voice, uint32_t sample, bool parked, uint16_t pitch);
 /* Echo slots the S-DSP touches: `count` 4-byte units from unit `unit`
  * (wrapping at 16384), read each sample and also written when `writes`, at
  * samples before `s_end`. Called for every run, echo writes on or off. */
@@ -64,6 +68,15 @@ typedef struct DspFeVoice {
   uint16_t rates[4];   /* attack, decay, sustain, gain (dsp.c adsrRates) */
   uint8_t state, gain_mode;
   bool use_gain, direct_gain;
+  /* Parked (below): the walk the voice would be on, not made block by
+   * block. Its own pitch; the counter at the start of sample gt; the next
+   * block's address and the last one's flags, behind by gowed decodes; the
+   * sample of the decode that will set its ENDX bit (UINT32_MAX: none
+   * planned). */
+  bool parked;
+  uint8_t gflags;
+  uint16_t gpitch, gcounter, goffset;
+  uint32_t gt, gowed, gend;
 } DspFeVoice;
 
 typedef struct DspFrontEnd {
@@ -91,6 +104,21 @@ typedef struct DspFrontEnd {
   DspFeBlockFn *on_block;
   DspFeKeyOnFn *on_keyon;   /* optional */
   DspFeReadFn *on_read;     /* optional; called after the bytes are read */
+  /* Parked voices (SNESRECOMP_FE_PARK, with on_park set). A voice in
+   * release whose envelope has reached 0 is silent until its next key on,
+   * and the S-DSP still steps it through its sample for ever. Here it is
+   * parked instead: from then on its pitch counts as 0 on both sides (no
+   * decodes, no block records; the back end is told through on_park, as
+   * if the pitch registers had been written), and only its ENDX bit is
+   * kept right, by reading ahead to the block that ends the sample and
+   * computing the sample at which the voice would have passed it. A key on
+   * ends the park at the sample that takes it. What differs from the
+   * S-DSP: the pitch counter stands still meanwhile, so after the key on
+   * the voice's blocks fall up to one block's time apart from where they
+   * would; and block headers a parked voice passes are read when they are
+   * needed, not at their samples, which only differs if they change. */
+  DspFeParkFn *on_park;     /* optional */
+  uint8_t parked;           /* voices parked */
   DspFeEchoFn *on_echo;     /* optional */
   void *ctx;
 } DspFrontEnd;
@@ -117,6 +145,10 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val);
 /* State queries at sample fe->now. */
 uint16_t dsp_fe_counter(const DspFrontEnd *fe, int voice);
 static inline uint8_t dsp_fe_endx(const DspFrontEnd *fe) { return fe->endx; }
+static inline bool dsp_fe_parked(const DspFrontEnd *fe, int voice) { return fe->v[voice].parked; }
+/* After dsp_fe_init from a state in which the back end has voice `voice`
+ * parked (its pitch there is 0): park it here too, with its own pitch. */
+void dsp_fe_repark(DspFrontEnd *fe, int voice, uint16_t pitch);
 /* ENVX at sample fe->now (gain >> 4): steps the voice's envelope up to now. */
 uint8_t dsp_fe_envx(DspFrontEnd *fe, int voice);
 /* Has the S-DSP's echo rewritten any byte of [adr, adr + len) (mod 64K)?

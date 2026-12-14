@@ -111,6 +111,7 @@ void apu_reset(Apu* apu) {
 #if SNESRECOMP_DSP_FRONTEND
   apu->dspEdges = 0;
   apu->feValid = false;   /* rebuilt from the reset Dsp at its next use */
+  apu->fePark = 0;
 #if SNESRECOMP_ECHO_IN_PLACE
   apu->dspAt = apu->dspFlightEnd = 0;
   memset(apu->echoTouch, 0, sizeof apu->echoTouch);
@@ -807,6 +808,7 @@ void apu_saveload(Apu *apu, SaveLoadInfo *sli) {
   spc_saveload(apu->spc, sli);
 #if SNESRECOMP_DSP_FRONTEND
   apu->feValid = false;   /* rebuilt from the Dsp at its next use */
+  apu->fePark = 0;        /* (a voice parked when the state was saved has pitch 0 until the driver writes it) */
 #if SNESRECOMP_DSP_STREAM
   apu->dspAt = apu->dspEdges;
   apu_feNow(apu);         /* (the Dsp is current: synced above, or loaded) */
@@ -1420,6 +1422,22 @@ static void apu_feEchoLogReg(Apu* apu, uint8_t r, uint8_t v) {
             r == 0x6c ? (v >> 5) & 1 : v);
 }
 #endif
+#if SNESRECOMP_DSP_STREAM
+/* A voice is parked, or leaves the park (dsp_frontend.h, "Parked voices"):
+ * the S-DSP gets its pitch registers written, 0 or the voice's own, at
+ * that sample, in the log with the driver's writes. (The driver's own
+ * writes of a parked voice's pitch stay out of the log: apu_cpuWrite.) */
+static void apu_fePark(void *ctx, int voice, uint32_t sample, bool parked, uint16_t pitch) {
+  Apu *apu = ctx;
+  if (parked) apu->fePark |= (uint8_t)(1u << voice); else apu->fePark &= (uint8_t)~(1u << voice);
+  const uint16_t tag = (uint16_t)(sample - (apu->dspEdges - apu->dspPending));
+  for (int k = 0; k < 2; k++) {
+    ApuDspLogEntry *e = &apu->dspLog[apu->dspLogN++];
+    e->adr = (uint16_t)(voice << 4 | (2 + k)); e->val = (uint8_t)(k ? pitch >> 8 : pitch); e->old = 0;
+    e->tag = tag; e->isReg = 1;
+  }
+}
+#endif
 static void apu_feNow(Apu* apu) {
   /* Voices left untracked by pitch modulation: rebuild once it is off. */
   const bool rebuild = apu->feValid && apu->fe.untracked && !(apu_feReg(apu, 0x2d) & 0xfe);
@@ -1438,6 +1456,13 @@ static void apu_feNow(Apu* apu) {
     apu_streamRegion(apu);
     apu->dspUntracked = apu->fe.untracked;
     apu->dspConflict = apu->fe.conflict;
+    apu->fe.on_park = apu_fePark;
+    /* (Voices parked before the rebuild: the S-DSP still has their pitch
+     * as 0; the driver's is in the registers as it wrote them.) */
+    apu->fePark &= (uint8_t)~apu->fe.untracked;
+    for (int v = 0; v < 8; v++)
+      if ((apu->fePark >> v) & 1)
+        dsp_fe_repark(&apu->fe, v, (uint16_t)((apu->dspRegs[v << 4 | 2] | apu->dspRegs[v << 4 | 3] << 8) & 0x3fff));
 #endif
     apu->feValid = true;
   }
@@ -1656,6 +1681,9 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
           apu_dspSyncFor(apu, APU_DSP_SYNC_LOG_FULL);
         apu->dspRegs[r] = r == 0x7c ? 0 : val;
         apu->dspRegAt[r] = apu->dspEdges + 1;
+        /* (A parked voice's pitch is 0 for the S-DSP until the park ends:
+         * the front end has the driver's, and sends it then.) */
+        if (((r & 0xf) == 2 || (r & 0xf) == 3) && dsp_fe_parked(&apu->fe, r >> 4)) break;
         if (apu->dspLogN >= APU_STREAM_LOG_MAX) apu_dspSyncFor(apu, APU_DSP_SYNC_LOG_FULL);
         ApuDspLogEntry *e = &apu->dspLog[apu->dspLogN++];
         e->adr = r; e->val = val; e->old = 0;
