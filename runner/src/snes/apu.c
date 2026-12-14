@@ -1255,10 +1255,20 @@ static const ApuYellowRegs *apu_streamRegs(Apu* apu) {
 }
 
 /* An SPC read of ENVX, OUTX or ENDX. */
+#ifdef N64_FE_PROF
+/* The SPC's reads of what only the S-DSP knows: ENDX, ENVX of a tracked
+ * voice (the front end answers), ENVX of an untracked voice, OUTX (the RSP
+ * answers: a wait), and those of a register written in the same sample. */
+uint32_t g_fe_reads[5];
+#define FE_READ(k) (g_fe_reads[k]++)
+#else
+#define FE_READ(k) ((void)0)
+#endif
 static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
-  if (apu->dspRegAt[r] == apu->dspEdges + 1) return apu->dspRegs[r];   /* written this sample */
+  if (apu->dspRegAt[r] == apu->dspEdges + 1) { FE_READ(4); return apu->dspRegs[r]; }   /* written this sample */
   DspFrontEnd *fe = &apu->fe;
   const int v = r >> 4;
+  FE_READ(r == 0x7c ? 0 : (r & 0xf) != 8 ? 3 : dsp_fe_tracked(fe, v) ? 1 : 2);
   if (r == 0x7c) {
     uint8_t val = dsp_fe_endx(fe) & (uint8_t)~fe->untracked;
     if (fe->untracked) val |= apu_streamRegs(apu)->endx & fe->untracked;
