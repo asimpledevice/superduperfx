@@ -21,6 +21,17 @@ typedef struct Apu Apu;
 // comment in struct Dsp and the music-tick post-mortem in MMX ISSUES.md.
 #define DSP_SAMPLE_RING 8192
 
+/* The pitch counter a key on leaves (2026-12-14, owner decision: as the
+ * S-DSP, where a key on restarts the voice: blargg's SPC_DSP, voice V3c,
+ * kon_delay). There the voice takes five samples to start, its counter at
+ * 0 when it does. Here: the counter that wraps, and so decodes the sample's
+ * first block, on the fourth sample after the key on's, and stands at 0
+ * then (four steps of any pitch stay under one wrap; two samples sooner
+ * than the S-DSP, for every voice alike). Voices keyed on together start
+ * in step, whatever their counters were. (Not modelled: the envelope
+ * standing at 0 until the voice starts.) */
+static inline uint16_t dsp_konCounter(uint16_t pitch) { return (uint16_t)(0u - 4u * pitch); }
+
 typedef struct DspChannel {
   // pitch
   uint16_t pitch;

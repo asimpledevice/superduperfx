@@ -1233,6 +1233,10 @@ Env_KeyOn:
     xor t1, t1, t5                   # keyOn = false
     sh t1, %lo(DSP + RSPDSP_M_KEYON)
     sh zero, %lo(DSP + RSPDSP_V_PREVFLAGS)(t4)
+    lbu t1, %lo(DSP + RSPDSP_RAM + 0x7c)
+    nor t6, t5, zero
+    and t1, t1, t6                   # and its ENDX bit is cleared
+    sb t1, %lo(DSP + RSPDSP_RAM + 0x7c)
     sw t4, %lo(BRR_T4)
 #ifdef RSPDSP_BLOCKS
     # The next key-on record: the start address the front end read from
@@ -1274,6 +1278,12 @@ Env_KeyOn:
     addiu t6, t6, 4
     sh zero, %lo(DSP + RSPDSP_V_GAIN)(t4)
     sh zero, %lo(DSP + RSPDSP_V_ADSRSTATE)(t4)
+    # The voice restarts (dsp_konCounter, dsp.h): its counter is the one
+    # that wraps on the fourth sample from here, -4 * pitch.
+    lhu t1, %lo(DSP + RSPDSP_V_PITCH)(t4)
+    sll t1, t1, 2
+    subu t1, zero, t1
+    sh t1, %lo(DSP + RSPDSP_V_COUNTER)(t4)
 Env_key_ret:
     lw ra, %lo(SAVE_RA3)
     jr ra
@@ -1464,6 +1474,8 @@ VM_kon:
     li t1, PG_K
     jal VM_K_KEYON
     nop
+    sll t4, a2, 1
+    lhu k1, %lo(DSP + RSPDSP_V_COUNTER)(t4)   # (the key on's counter)
     move s1, zero
     move s2, zero
     li t9, 1

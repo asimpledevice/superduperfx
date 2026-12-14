@@ -434,7 +434,12 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
   if (env_now) env_catch_up(fe, v, s);
   FP_ADD(4, ft);
   if (v->parked && v->gend == s) ghost_event(fe, i, s);
-  bool unpark = false;
+  /* A key on taken on this sample ends the park first: the voice has its
+   * own pitch again for this sample, since the key on sets the counter
+   * from it. (At that pitch the counter may wrap here, where it stood: a
+   * block from where the voice was parked, on both sides, and nothing of
+   * it outlasts the key on.) */
+  if (v->parked && v->key_on && !v->key_off && even_at(fe, s)) voice_unpark(fe, i, s);
 #ifdef N64_FE_PROF
   /* (block decodes: all; by a voice released at envelope 0; of those, with its ENDX bit set already) */
   if ((uint32_t)v->counter + v->pitch > 0xffff) {
@@ -458,7 +463,8 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
       if (fe->on_keyon) fe->on_keyon(fe->ctx, i, s, v->offset);
       v->gain = 0;
       v->state = 0;
-      unpark = v->parked;
+      v->counter = dsp_konCounter(v->pitch);   /* (the voice restarts, and its ENDX bit is cleared: dsp.h) */
+      fe->endx &= (uint8_t)~(1u << i);
     }
   }
   if (env_now) {
@@ -467,9 +473,7 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
     v->te = s + 1;
   }
   v->t = s + 1;
-  if (unpark) {
-    voice_unpark(fe, i, s + 1);
-  } else if (SNESRECOMP_FE_PARK && fe->on_park && !v->parked && !v->pmod && v->pitch && v->state == 4 && !v->gain &&
+  if (SNESRECOMP_FE_PARK && fe->on_park && !v->parked && !v->pmod && v->pitch && v->state == 4 && !v->gain &&
              !(v->key_on && !v->key_off) && !fe->reset) {
     voice_park(fe, i, s + 1);
     fe->on_park(fe->ctx, i, s + 1, true, 0);
