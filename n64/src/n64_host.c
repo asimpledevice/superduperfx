@@ -1306,6 +1306,7 @@ static int host_main(void) {
       /* Every DSP output sample, as produced (the frame end has synced a
        * deferred DSP), so builds with different DSP paths compare. */
       static uint32_t s_out_hash = 2166136261u, s_out_pos;
+      static uint32_t s_out_level, s_out_nonzero;   /* (this frame's samples: the sum of |left| + |right|, and how many are not 0) */
 #if SNESRECOMP_DSP_STREAM
       /* The S-DSP's ring, to the SPC's time (hash builds only wait here). */
       apu_dspFrameSync(g_snes->apu);
@@ -1316,6 +1317,7 @@ static int host_main(void) {
         const int16_t *p = d->outRing + 4u * (s_out_pos & d->outMask);
         s_out_hash = (s_out_hash ^ (uint16_t)p[0]) * 16777619u;
         s_out_hash = (s_out_hash ^ (uint16_t)p[1]) * 16777619u;
+        s_out_level += (uint32_t)(p[0] < 0 ? -p[0] : p[0]) + (uint32_t)(p[1] < 0 ? -p[1] : p[1]); s_out_nonzero += (p[0] | p[1]) != 0;
         if (!((s_out_pos + 1) & 0xffff))   /* at fixed counts: independent of the SPC's lead */
           n64_platform_log("[dspmark] %lu %08lx\n", (unsigned long)(s_out_pos + 1), (unsigned long)s_out_hash);
       }
@@ -1382,6 +1384,8 @@ static int host_main(void) {
         n64_platform_log("[state] frame %lu wram %08lx aram %08lx dsp-out %08lx (%lu samples)\n",
                          (unsigned long)frame, (unsigned long)h, (unsigned long)ha,
                          (unsigned long)s_out_hash, (unsigned long)s_out_pos);
+        n64_platform_log("[level] frame %lu sum %lu nonzero %lu\n", (unsigned long)frame, (unsigned long)s_out_level, (unsigned long)s_out_nonzero);
+        s_out_level = s_out_nonzero = 0;
 #ifdef N64_STATE_STEPS   /* the 65816 steps the bridge has counted (its step cap and holds use them): equal in an exact change */
         { extern unsigned long long g_interp_bridge_steps;
           n64_platform_log("[steps] frame %lu %llu\n", (unsigned long)frame, g_interp_bridge_steps); }
