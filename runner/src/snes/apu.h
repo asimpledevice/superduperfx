@@ -142,7 +142,7 @@ struct Apu {
    * dspLog it has taken (the rest are register writes it has still to
    * make, at their samples); feWatch, a bit for each 16-byte line of sound
    * RAM a voice may read before it is next brought up to date. */
-  bool feLag;
+  bool feLag, feWatchOld;
   uint32_t feLogDone;
   uint32_t feWatch[128];
   DspFrontEnd fe;
@@ -217,8 +217,13 @@ void apu_feCatchUp(Apu* apu);
  * not made yet; with neither it is where it would be, and what it watches
  * stands.) */
 #define APU_FE_BEHIND(apu) (APU_FE_DUE(apu) || (apu)->feLogDone != (apu)->dspLogN)
+/* (feWatchOld: the watch is to be made again before it is asked: once,
+ * at the first store after the front end was brought up to date, however
+ * many times that was.) */
+void apu_feStore(Apu* apu, uint16_t adr);
 #define APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr) \
-  do { if ((apu)->feValid && ((apu)->feLag ? APU_FE_WATCHED(apu, adr) && APU_FE_BEHIND(apu) : APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
+  do { if ((apu)->feValid && ((apu)->feLag ? (apu)->feWatchOld || (APU_FE_WATCHED(apu, adr) && APU_FE_BEHIND(apu)) \
+                                           : APU_FE_DUE(apu))) apu_feStore(apu, adr); } while (0)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) \
   do { if ((apu)->feValid && ((apu)->feLag ? APU_FE_BEHIND(apu) : APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
 #if SNESRECOMP_ECHO_LOG
