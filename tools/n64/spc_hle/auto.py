@@ -106,15 +106,33 @@ def main():
         if mem[site] != 0x1f: continue
         base = mem[site + 1] | mem[site + 2] << 8
         word = lambda i: mem[base + 2 * i] | mem[base + 2 * i + 1] << 8
-        # (X need not start at 0: the entries run from the first seen to the
-        # last seen; a target's place is its last one at or below that.)
-        last = max(i for i in range(256) if word(i) in targets)
-        first = min(max(i for i in range(last + 1) if word(i) == t) for t in targets)
-        # (An entry nothing was seen to take: counted while its word could be
-        # a routine, that is, a place inside the code seen that is not the
-        # middle of an instruction seen. A word taken for an entry wrongly
-        # costs only C that is never run.)
-        def entry(i): return base + 2 * i not in covered and base + 2 * i + 1 not in covered and (word(i) in starts or (lo <= word(i) < hi and word(i) not in covered))
+        # The entries run from the first seen taken to the last (X need not
+        # start at 0; a target's place is its last one in the table), and
+        # on both ways while the next word is 0 (no routine) or a place near
+        # the routines seen that is not the middle of an instruction seen.
+        # A long record holds strays (a jump taken once through an index
+        # far past the table, into data): an entry seen taken more than 8
+        # places from the others is left out, because a data word taken for
+        # a routine makes that data count as the driver's code, whose hash
+        # then never matches, and the C never runs. (A word taken for an
+        # entry wrongly but inside the code costs only C that is never run.)
+        counts = {}
+        for line in open(os.path.join(d, 'spc_sites.txt')):
+            f = line.split()
+            if len(f) >= 3 and int(f[0], 16) == site: counts[int(f[1], 16)] = int(f[2])
+        place = {t: max(i for i in range(256) if word(i) == t) for t in targets if t >= 0x200 and any(word(i) == t for i in range(256))}
+        if not place: continue
+        top = max(place, key=lambda t: counts.get(t, 0))
+        first = last = place[top]
+        for grown in range(256):
+            more = [i for i in place.values() if first - 8 <= i < first or last < i <= last + 8]
+            if not more: break
+            first, last = min(first, *more), max(last, *more)
+        kept = [t for t, i in place.items() if first <= i <= last]
+        tlo, thi = min(kept) - 0x80, max(kept) + 0x80
+        def entry(i):
+            if base + 2 * i in covered or base + 2 * i + 1 in covered: return False
+            return word(i) == 0 or (tlo <= word(i) < thi and (word(i) in starts or word(i) not in covered))
         n = last + 1
         while n < 256 and entry(n): n += 1
         while first > 0 and entry(first - 1): first -= 1

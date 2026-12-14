@@ -231,6 +231,25 @@ $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/sn
 endif
 
 SPCHLE ?=
+# With HLEDRAFT=1 the sound driver as C, made through Tier 1's IR with all
+# its passes, is the default (owner decision 2026-12-14) whenever the
+# coverage explorer's record of the driver is there: SPCCOV=<its output
+# directory> (default: T1COV) holding spc_cov.bin. The description is made
+# from that record (tools/n64/spc_hle/auto.py). SPCDRV=0: the SPC700, the
+# reference. Without the record, or without HLEDRAFT=1, the SPC700 as before.
+SPCDRV ?= 1
+SPCCOV ?= $(T1COV)
+ifeq ($(SPCHLE)$(HLEDRAFT)$(SPCDRV),11)
+ifneq ($(wildcard $(SPCCOV)/spc_cov.bin),)
+SPCHLE_IMAGE := $(shell mkdir -p $(BUILD_DIR) && python3 ../tools/n64/spc_hle/auto.py $(SPCCOV) auto_drv $(BUILD_DIR)/spc_auto.json.new | tail -1 && { cmp -s $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json || cp $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json; rm -f $(BUILD_DIR)/spc_auto.json.new; })
+ifeq ($(SPCHLE_IMAGE),)
+$(error the sound driver's description could not be made from $(SPCCOV) (tools/n64/spc_hle/auto.py); SPCDRV=0 builds without it)
+endif
+SPCHLE := $(BUILD_DIR)/spc_auto.json
+SPCIR ?= 15
+SPCHLE_COV ?= $(SPCCOV)/spc_cov.bin
+endif
+endif
 ifneq ($(SPCHLE),)
 SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
 N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=$(SPCHLE_NAME)
@@ -239,8 +258,9 @@ OBJS += $(BUILD_DIR)/spc_hle_driver.o
 # description made by tools/n64/spc_hle/auto.py), not from the ROM's upload.
 SPCHLE_IMAGE ?=
 # SPCIR=<passes>: the C is written by tools/n64/spc_hle/spcir through Tier
-# 1's IR (docs/n64/SPC_LIFT_IR.md; 0: no passes, 15: all). A trial: empty
-# (spc2c.py's own generator) is the reference. SPCHLE_COV=<spc_cov.bin>: the
+# 1's IR (docs/n64/SPC_LIFT_IR.md; 0: no passes, 15: all). Empty
+# (spc2c.py's own generator) is the reference, and what an explicit SPCHLE=
+# gets unless SPCIR is given. SPCHLE_COV=<spc_cov.bin>: the
 # coverage explorer's record of the driver, for the layout pass.
 SPCHLE_COV ?=
 comma := ,

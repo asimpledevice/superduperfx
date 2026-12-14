@@ -77,6 +77,17 @@ through with the date and the answer once decided.
   player per driver. The default itself changes only with numbers on all
   three games ([MEASURING.md](MEASURING.md), "Deciding"). The work is in
   section 4.
+- ~~Whether the driver through Tier 1's IR (`SPCIR`) becomes the
+  default.~~ 2026-12-14, decided ("Make it default"): with `HLEDRAFT=1`
+  and the coverage explorer's record of the driver (`SPCCOV=`, default
+  `T1COV`), the build makes the description itself (`auto.py`) and the
+  driver runs as C made through the IR with all four passes.
+  `SPCDRV=0` is the SPC700, the reference. The exact build (`HLEDRAFT=0`)
+  is not changed: there the C driver differs from the SPC700 in game
+  memory at some frames on two games
+  ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)), which was told to the owner
+  as open and is for the owner to say otherwise. The numbers are in
+  [SPC_LIFT_IR.md](SPC_LIFT_IR.md), "The default".
 - Sound by real time rather than by logic frame (section 10): raised
   2026-12-13, not decided. Recommendation given: hold until the game runs
   at full speed, since it ends frame-for-frame repeatable sound hashes.
