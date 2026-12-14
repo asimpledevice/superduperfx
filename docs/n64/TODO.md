@@ -97,9 +97,13 @@ through with the date and the answer once decided.
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)), which was told to the owner
   as open and is for the owner to say otherwise. The numbers are in
   [SPC_LIFT_IR.md](SPC_LIFT_IR.md), "The default".
-- Sound by real time rather than by logic frame (section 10): raised
-  2026-12-13, not decided. Recommendation given: hold until the game runs
-  at full speed, since it ends frame-for-frame repeatable sound hashes.
+- ~~Sound by real time rather than by logic frame (section 10): raised
+  2026-12-13.~~ 2026-12-14, decided: sound ticks by real time, and the
+  driver's read-backs (ENDX, ENVX, OUTX) come from the RSP's latest
+  published values, not from a front end on the CPU. Sound is then no
+  longer cycle-locked to the game and its hashes no longer repeat frame
+  for frame: it is checked by listening and by looser comparisons. The
+  work is in section 4 ("Sound without the front end").
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
   Tier 1 ([TIER1_C.md](TIER1_C.md), section 10) may replace it.
 - Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
@@ -178,6 +182,29 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 ## 4. Sound
 
+- Sound without the front end (owner decision 2026-12-14, section 2).
+  Measured first (2026-12-14, ares; `N64_FE_PROF`, `N64_SPCHLE_LOG`, PC
+  profiles): sound is 6.4 to 7.6 ms a frame on the three games; the front
+  end 2.4 to 2.7 ms in SMW and JM2 and 1.1 to 1.3 in Pitfall; in Pitfall's
+  steady play about a third of the sound samples are the time-keeping
+  before each I/O access of the driver (`spc_hle_sync`, the read and write
+  wrappers, the register functions) and about 15% the driver's own C.
+  SMW's and JM2's drivers read no ENDX, ENVX or OUTX in 120 s; Pitfall's
+  reads ENVX about 7 times a frame and ENDX about once, never OUTX. To
+  build, in this order: (1) the RSP S-DSP keeps every voice's position and
+  reads sample data from sound RAM itself (today's untracked voices, for
+  all voices), so no block queue; check first whether a driver rewrites
+  sample data while it plays; (2) ENDX and ENVX reads take the newest
+  entry the RSP has published; (3) the driver's passes are called when
+  real time says a timer tick is due, port writes are delivered between
+  passes, and an I/O access no longer moves sound time to its cycle; the
+  exact path stays for hand-overs (song uploads) and as the reference.
+  Then numbers on the three games.
+- Song loads run on the SPC700 interpreter (2026-12-14): Pitfall's driver
+  is handed over at $0000 for 1.1 to 2.0 million SPC cycles (60 to 115
+  frames) three times in 100 s, JM2's once for 4.5 million; short
+  hand-overs at $1900 (Pitfall) and $0C99, $0D54, $0ED3, $16A3 (JM2)
+  last about a frame. Lift the loaders, or run them on the translator.
 - Echo: no test game turns echo writes on, so the split's echo paths
   (read bits on the ring, diverted stores, conflicts) have not run in a
   game; find one. Echo-conflict voices are silenced, not exact. Echo
@@ -322,8 +349,8 @@ How to check: [TESTING.md](TESTING.md).
 - Not at 16.67 ms a frame (measurement builds, 2026-12-12: JM2 28 ms, SMW
   35 ms, Pitfall 109 ms); not run on the console; the sound never listened
   to or compared.
-- Sound by real time rather than by logic frame, and throttling to 60 fps:
-  a design for the owner.
+- Sound by real time: decided 2026-12-14 (section 2; the work is in
+  section 4). Throttling to 60 fps: still a design for the owner.
 - A frame with NMI off and no polls ends only when the game next waits; a
   translated loop that neither polls nor parks leaves only by the step cap.
 - A line interrupt may be serviced twice (step 1's "known gaps"); check
