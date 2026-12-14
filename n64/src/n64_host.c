@@ -1234,6 +1234,10 @@ static int host_main(void) {
         n64_platform_log("[spchle] last 300 frames: %lu SPC cycles a frame on the SPC700 between a hand-over and its take-back (a frame is about 17060)\n",
                          (unsigned long)((g_spc_hle_fell_cycles - s_fell) / 300));
         s_fell = g_spc_hle_fell_cycles; }
+      { extern uint32_t g_spc_ops_by[2];
+        n64_platform_log("[spchle] last 300 frames: %lu SPC700 instructions interpreted with the C on, %lu handed over\n",
+                         (unsigned long)g_spc_ops_by[0], (unsigned long)g_spc_ops_by[1]);
+        g_spc_ops_by[0] = g_spc_ops_by[1] = 0; }
 #endif
 #ifdef SNESRECOMP_APU_TIME
       { extern uint64_t g_spc_hle_ticks[2]; extern uint32_t n64_platform_ticks_us(uint64_t t); static uint64_t s_last[2];
