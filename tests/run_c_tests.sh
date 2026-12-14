@@ -408,6 +408,35 @@ echo "    (pitch modulation as HLE, SNESRECOMP_DSP_PMOD_HLE: the C model against
 "$OUT/audio_split_hle_test" 20000 7 > "$OUT/audio_split_hle_test.txt"
 cmp "$OUT/echo_in_place_ref_hle.txt" "$OUT/audio_split_hle_test.txt"
 echo "HLE pitch modulation: audio split matches lockstep"
+echo "    (the front end run late, SNESRECOMP_FE_DEFER: a program without echo writes or pitch modulation,"
+echo "     with stores into the playing sample data and the directory, against lockstep; and against the"
+echo "     same build never late)"
+"$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_LATE=1 -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/echo_in_place_ref_late"
+for defer in 1 0; do
+  "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
+      -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=0 \
+      -DSNESRECOMP_FE_DEFER=$defer -DEIP_LATE=1 \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/audio_split_late_test"
+  for every in 500 7; do
+    "$OUT/echo_in_place_ref_late" 40000 $every > "$OUT/echo_in_place_ref_late.txt"
+    "$OUT/audio_split_late_test" 40000 $every > "$OUT/audio_split_late_test.txt"
+    cmp "$OUT/echo_in_place_ref_late.txt" "$OUT/audio_split_late_test.txt"
+  done
+done
+echo "front end run late: audio split matches lockstep"
+# (a deliberate error: no store brings the front end up to date; the test must see it)
+"$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
+    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=0 \
+    -DEIP_LATE=1 '-DAPU_FE_WATCHED(apu,adr)=0' \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+    "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/audio_split_late_plant"
+"$OUT/audio_split_late_plant" 40000 7 > "$OUT/audio_split_late_plant.txt" 2>/dev/null
+if cmp -s "$OUT/echo_in_place_ref_late.txt" "$OUT/audio_split_late_plant.txt"; then
+  echo "front end run late: the planted error (no watched lines) was NOT caught"; exit 1
+fi
+echo "front end run late: the planted error (no watched lines) is caught"
 
 echo "=== audio trace history modes ==="
 for mode in 0 1 2 3; do

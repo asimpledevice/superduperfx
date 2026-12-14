@@ -89,6 +89,9 @@ void apu_reset(Apu* apu) {
 #if SNESRECOMP_APU_DEFER_DSP
   apu->dspPending = 0;  /* owed samples belong to the machine being reset */
   apu->dspLogN = 0;
+#if SNESRECOMP_DSP_FRONTEND
+  apu->feLogDone = 0; apu->feLag = false;
+#endif
 #endif
   memset(apu->inPorts, 0, sizeof(apu->inPorts));
   memset(apu->outPorts, 0, sizeof(apu->outPorts));
@@ -526,6 +529,9 @@ static void apu_dspSyncFor(Apu* apu, unsigned reason) {
 #endif
 #endif
   apu->dspLogN = 0;
+#if SNESRECOMP_DSP_FRONTEND
+  apu->feLogDone = 0;
+#endif
 }
 
 #if SNESRECOMP_DSP_STREAM
@@ -974,7 +980,7 @@ static void apu_feEcho(void *ctx, uint32_t unit, uint32_t count, uint32_t s_end,
 }
 /* The front end, and its echo position, at the SPC's time. */
 static inline void apu_echoNow(Apu* apu) {
-  dsp_fe_advance(&apu->fe, apu->dspEdges);
+  apu_feCatchUp(apu);
   dsp_fe_echo_sync(&apu->fe);
 #if SNESRECOMP_DSP_STREAM
   if (apu_yellow_running()) apu->dspAt = apu_yellow_progress();
@@ -1001,9 +1007,15 @@ static bool apu_echoDivert(Apu* apu, uint16_t adr, uint8_t val) {
     return false;
 #endif
   }
+#if SNESRECOMP_DSP_STREAM
+  if (apu->feLogDone != apu->dspLogN) apu_feCatchUp(apu);   /* (the front end's writes first: the log is in order) */
+#endif
   ApuDspLogEntry *e = &apu->dspLog[apu->dspLogN++];
   e->adr = adr; e->val = val; e->old = 0;
   e->tag = (uint16_t)apu->dspPending; e->isReg = 3;
+#if SNESRECOMP_DSP_STREAM
+  apu->feLogDone = apu->dspLogN;
+#endif
   /* Applied before the sample after the SPC's (+1: a write made while no
    * batch is pending goes with the next one). */
   const uint32_t due = apu->dspEdges + 1;
@@ -1160,6 +1172,7 @@ static void apu_streamPost(Apu* apu) {
   apu_yellow_post(apu->dspLog, apu->dspLogN, apu->dspPending);
   apu->dspPending = 0;
   apu->dspLogN = 0;
+  apu->feLogDone = 0;
   g_apu_stream_posts++;
   apu->dspAt = apu_yellow_progress();
   apu_streamLedgerDrop(apu);
@@ -1292,7 +1305,7 @@ static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsi
 }
 /* At a batch's launch: hand its records over and start the next set. */
 static void apu_feTakeRecords(Apu* apu) {
-  if (apu->feValid) dsp_fe_advance(&apu->fe, apu->dspEdges);
+  if (apu->feValid) apu_feCatchUp(apu);
 #if SNESRECOMP_ECHO_IN_PLACE
   if (apu->feValid) dsp_fe_echo_sync(&apu->fe);   /* the batch's echo lines, all of them */
   g_apu_dsp_records.nruns = apu->feValid ? apu->echoRuns : 17;
@@ -1343,7 +1356,7 @@ void apu_feEchoLog(Apu* apu, uint16_t adr, int isWrite) {
   s_elApu = apu;
   if (!apu->feValid) return;
   DspFrontEnd *fe = &apu->fe;
-  dsp_fe_advance(fe, apu->dspEdges);
+  apu_feCatchUp(apu);
   dsp_fe_echo_sync(fe);
   const bool owned = dsp_fe_echo_owned(fe, adr, 1);
   uint32_t *c = owned ? (isWrite ? &s_elOwnedW : &s_elOwnedR)
@@ -1365,6 +1378,94 @@ static void apu_feEchoLogReg(Apu* apu, uint8_t r, uint8_t v) {
             r == 0x6c ? (v >> 5) & 1 : v);
 }
 #endif
+/* ---- The front end run late (SNESRECOMP_FE_DEFER) ----------------------
+ * The front end has to read each sample block as it was at the block's
+ * sample, so it used to be brought up to the SPC's time before every store
+ * to sound RAM and at every S-DSP register write: hundreds of runs a frame,
+ * a few events each. Run late instead, it is brought up to date only
+ *   - when a batch is posted, or the SPC reads ENDX or ENVX;
+ *   - before a store to a line of sound RAM a voice may read meanwhile
+ *     (feWatch: from each voice's place on, as far as the highest pitch
+ *     goes in a batch; its loop's start likewise; its directory entry; a
+ *     latched key on's start);
+ *   - at a register write that changes what the voices will read or the
+ *     echo's region (KON, SRCN, DIR, PMON, FLG, ESA, EDL).
+ * Every other register write only goes into the log, as it always has for
+ * the S-DSP, and the front end makes it when it next runs, at the write's
+ * sample (apu_feCatchUp: the log's entries it has not taken, in order, its
+ * own events between them). So the same things happen at the same samples;
+ * what changes is when the CPU does them. Not while the echo writes, a
+ * line is still the echo's to write, or a voice is untracked: then it is
+ * kept at the SPC's time as before (feLag false). 0: never late, the
+ * reference. */
+#ifndef SNESRECOMP_FE_DEFER
+#define SNESRECOMP_FE_DEFER 1
+#endif
+uint32_t g_apu_fe_lag_stat[3];   /* writes left to the log; runs; of them for a store to a watched line (apu_dsp_watch.h counts those) */
+#if SNESRECOMP_DSP_STREAM
+static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
+  uint32_t l = from >> 4, last = ((uint32_t)from + bytes - 1u) >> 4;
+  for (; l <= last; l++) apu->feWatch[(l & 0xfff) >> 5] |= 1u << (l & 31);
+}
+/* May the front end run late from here, and if so what must a store not
+ * touch meanwhile. */
+static void apu_feLagPlan(Apu* apu) {
+  DspFrontEnd *fe = &apu->fe;
+  apu->feLag = false;
+  if (!SNESRECOMP_FE_DEFER || fe->echo_writes || fe->untracked) return;
+#if SNESRECOMP_ECHO_IN_PLACE
+  if (apu_echoLate(apu, apu->echoDirtyMax)) return;
+#endif
+  /* A batch is APU_DSP_MAX_PENDING samples at most, and a voice at the
+   * highest pitch decodes a block every 4.0004 of them. */
+  enum { kReach = 9 * (APU_DSP_MAX_PENDING / 4 + 2) + 8 };
+  memset(apu->feWatch, 0, sizeof apu->feWatch);
+  for (int i = 0; i < 8; i++) {
+    const DspFeVoice *v = &fe->v[i];
+    const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
+    if (v->key_on) {     /* (taken at an even sample once key off is clear: also out of a park) */
+      apu_feWatchRange(apu, p, 2);
+      apu_feWatchRange(apu, (uint16_t)(apu->ram[p] | apu->ram[(uint16_t)(p + 1)] << 8), kReach);
+    }
+    if (v->parked) continue;   /* (its headers are read when they are needed: dsp_frontend.h) */
+    apu_feWatchRange(apu, v->offset, kReach);
+    apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
+    apu_feWatchRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);
+  }
+  apu->feLag = true;
+}
+#endif
+/* The front end at the SPC's time, every logged write made. */
+void apu_feCatchUp(Apu* apu) {
+  DspFrontEnd *fe = &apu->fe;
+#if SNESRECOMP_DSP_STREAM
+  if (apu->feLogDone != apu->dspLogN) {
+    /* The entries not taken yet, in order; a park's own pitch writes
+     * (apu_fePark) go in before the entry they precede. */
+    static ApuDspLogEntry s_todo[APU_DSP_LOG_LEN];
+    const uint32_t n = apu->dspLogN - apu->feLogDone, start = apu->dspEdges - apu->dspPending;
+    memcpy(s_todo, apu->dspLog + apu->feLogDone, n * sizeof *s_todo);
+    apu->dspLogN = apu->feLogDone;
+    for (uint32_t k = 0; k < n; k++) {
+      const ApuDspLogEntry *e = &s_todo[k];
+      if (e->isReg == 1) {
+        const uint8_t r = (uint8_t)e->adr;
+        dsp_fe_advance(fe, start + e->tag);
+        dsp_fe_write(fe, r, e->val);
+        /* (a parked voice's pitch stays out of the log: apu_cpuWrite) */
+        if (((r & 0xf) == 2 || (r & 0xf) == 3) && dsp_fe_parked(fe, r >> 4)) continue;
+      }
+      apu->dspLog[apu->dspLogN++] = *e;
+    }
+  }
+#endif
+  dsp_fe_advance(fe, apu->dspEdges);
+#if SNESRECOMP_DSP_STREAM
+  apu->feLogDone = apu->dspLogN;
+  g_apu_fe_lag_stat[1]++;
+  apu_feLagPlan(apu);
+#endif
+}
 #if SNESRECOMP_DSP_STREAM
 /* A voice is parked, or leaves the park (dsp_frontend.h, "Parked voices"):
  * the S-DSP gets its pitch registers written, 0 or the voice's own, at
@@ -1409,7 +1510,7 @@ static void apu_feNow(Apu* apu) {
 #endif
     apu->feValid = true;
   }
-  dsp_fe_advance(&apu->fe, apu->dspEdges);
+  apu_feCatchUp(apu);
 }
 #if SNESRECOMP_DSP_FRONTEND_CHECK
 /* Check builds (the DSP in lockstep, not deferred, so the Dsp is current at
@@ -1596,7 +1697,17 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
     }
     case 0xf3: {
 #if SNESRECOMP_DSP_FRONTEND
-      if (apu->dspAdr < 0x80) {
+#if SNESRECOMP_DSP_STREAM
+      /* The front end run late: a write that changes neither what the
+       * voices will read nor the echo's region only goes into the log
+       * (below); the front end makes it when it next runs. */
+      const bool fe_later = apu->feValid && apu->feLag && apu->dspAdr < 0x80 &&
+          !(apu->dspAdr == 0x4c || apu->dspAdr == 0x5d || apu->dspAdr == 0x2d || apu->dspAdr == 0x6c ||
+            apu->dspAdr == 0x6d || apu->dspAdr == 0x7d || (apu->dspAdr & 0xf) == 4);
+#else
+      const bool fe_later = false;
+#endif
+      if (apu->dspAdr < 0x80 && !fe_later) {
         apu_feNow(apu);
         apu_feCheck(apu);
 #if SNESRECOMP_ECHO_LOG
@@ -1620,11 +1731,13 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
         apu->dspRegAt[r] = apu->dspEdges + 1;
         /* (A parked voice's pitch is 0 for the S-DSP until the park ends:
          * the front end has the driver's, and sends it then.) */
-        if (((r & 0xf) == 2 || (r & 0xf) == 3) && dsp_fe_parked(&apu->fe, r >> 4)) break;
+        if (!fe_later && ((r & 0xf) == 2 || (r & 0xf) == 3) && dsp_fe_parked(&apu->fe, r >> 4)) break;
         if (apu->dspLogN >= APU_STREAM_LOG_MAX) apu_dspSyncFor(apu, APU_DSP_SYNC_LOG_FULL);
         ApuDspLogEntry *e = &apu->dspLog[apu->dspLogN++];
         e->adr = r; e->val = val; e->old = 0;
         e->tag = (uint16_t)apu->dspPending; e->isReg = 1;
+        if (fe_later) g_apu_fe_lag_stat[0]++;
+        else { apu->feLogDone = apu->dspLogN; apu_feLagPlan(apu); }   /* (made already; and what the voices may read has changed) */
       }
       break;
 #endif

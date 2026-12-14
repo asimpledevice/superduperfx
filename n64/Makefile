@@ -183,6 +183,13 @@ endif
 # stepped, the reference. A trial until it has numbers on the three games.
 FEPARK ?= 0
 N64_CFLAGS += -DSNESRECOMP_FE_PARK=$(FEPARK)
+# FEDEFER=1: the S-DSP front end runs late, once a batch, from the log of
+# register writes, and a store to sound RAM brings it up to date only where
+# a voice may read (runner/src/snes/apu.c, "The front end run late"). 0: it
+# is at the SPC's time at every store and register write, the reference.
+# A trial until it has numbers on the three games.
+FEDEFER ?= 0
+N64_CFLAGS += -DSNESRECOMP_FE_DEFER=$(FEDEFER)
 
 # APUTIME=1: log the time spent in SPC catch-ups per frame ("[aputime]"),
 # which other code's layout disturbs less than the frame's run time.

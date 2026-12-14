@@ -86,7 +86,7 @@ extern uint32_t g_fe_line_at[4096], g_fe_stores[4];
 #define APU_FE_STORE_NOTE(apu, adr, val) ((void)0)
 #endif
 static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
-  APU_FE_BEFORE_ARAM_WRITE(apu);
+  APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_FE_STORE_NOTE(apu, adr, val);
@@ -122,7 +122,7 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
 /* An SPC write to plain ARAM. The check stays small because it is inlined
  * into every SPC store; logging is out of line. */
 static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
-  APU_FE_BEFORE_ARAM_WRITE(apu);
+  APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
 #if SNESRECOMP_APU_DEFER_DSP_VERIFY
@@ -150,7 +150,7 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
 }
 #else
 static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
-  APU_FE_BEFORE_ARAM_WRITE(apu);
+  APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
   apu->ram[adr] = val;

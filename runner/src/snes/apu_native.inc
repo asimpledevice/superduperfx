@@ -954,7 +954,7 @@ int spc_dbt_edge(Apu *apu, uint32_t cycle) {
   apu_dspEdge(apu);
   return (pending == 0 || apu->dspPending != pending + 1)
 #ifdef SNESRECOMP_FE_EDGE_FLAG   /* bit 1: the front end has a sample to process before a store */
-         | ((!apu->feValid || APU_FE_DUE(apu)) ? 2 : 0)
+         | ((!apu->feValid || apu->feLag || APU_FE_DUE(apu)) ? 2 : 0)
 #endif
          ;
 #else

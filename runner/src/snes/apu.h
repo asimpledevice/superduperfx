@@ -137,6 +137,14 @@ struct Apu {
   uint32_t dspEdges;
   bool feValid;
   uint8_t fePark;   /* voices the front end has parked (the back end's pitch for them is 0): kept across its rebuilds */
+  /* The front end run late (SNESRECOMP_FE_DEFER, apu.c "The front end run
+   * late"): feLag, it may be behind the SPC; feLogDone, the entries of
+   * dspLog it has taken (the rest are register writes it has still to
+   * make, at their samples); feWatch, a bit for each 16-byte line of sound
+   * RAM a voice may read before it is next brought up to date. */
+  bool feLag;
+  uint32_t feLogDone;
+  uint32_t feWatch[128];
   DspFrontEnd fe;
 #endif
 #if SNESRECOMP_ECHO_IN_PLACE
@@ -198,8 +206,17 @@ struct Apu {
 #endif
 #define APU_FE_DUE(apu) \
   ((apu)->fe.next < (apu)->dspEdges && (apu)->dspEdges - (apu)->fe.next > (uint32_t)SNESRECOMP_FE_LAG)
+/* (While the front end runs late, feLag: only a store to a line a voice
+ * may read brings it up to date, whatever is due. Without an address, any
+ * store does.) */
+void apu_feCatchUp(Apu* apu);
+#ifndef APU_FE_WATCHED   /* (a test may define it away, to see that it is caught) */
+#define APU_FE_WATCHED(apu, adr) (((apu)->feWatch[(uint16_t)(adr) >> 9] >> (((uint16_t)(adr) >> 4) & 31)) & 1u)
+#endif
+#define APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr) \
+  do { if ((apu)->feValid && ((apu)->feLag ? APU_FE_WATCHED(apu, adr) : APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) \
-  do { if ((apu)->feValid && APU_FE_DUE(apu)) dsp_fe_run(&(apu)->fe, (apu)->dspEdges); } while (0)
+  do { if ((apu)->feValid && ((apu)->feLag || APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
 #if SNESRECOMP_ECHO_LOG
 /* Host diagnostic: SPC accesses to bytes the echo has written or the ring
  * region in use (apu.c). */
@@ -212,6 +229,7 @@ void apu_feEchoLog(Apu* apu, uint16_t adr, int isWrite);
 #define APU_FE_ECHO_LOG(apu, adr, w) ((void)0)
 #define APU_FE_EDGE(apu) ((void)0)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) ((void)0)
+#define APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr) ((void)0)
 #endif
 
 /*
