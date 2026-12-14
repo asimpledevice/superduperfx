@@ -495,6 +495,10 @@ static void dsp_cycleChannel(Dsp* dsp, int ch) {
       // follows ADSR or the GAIN program is decided live per tick (the
       // stage machine is source-independent — see dsp_handleGain).
       c->adsrState = 0;
+      // The voice is silent on the sample that takes the key on (the S-DSP
+      // holds its envelope at 0 while it starts), not one more sample of
+      // what the decode buffer held.
+      sample = 0;
       // The voice restarts: its counter (dsp_konCounter), and its ENDX bit
       // is cleared, as on the S-DSP.
       c->pitchCounter = dsp_konCounter(c->pitch);

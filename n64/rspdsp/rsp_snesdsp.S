@@ -1267,10 +1267,13 @@ Env_KeyOn:
     srl a2, t4, 1
     sh v0, %lo(DSP + RSPDSP_V_DECOFF)(t4)
     # clear the decode buffer (20 int16)
-    sll t6, a2, 5
-    sll t7, a2, 3
-    addu t6, t6, t7
-    addiu t6, t6, %lo(DSP + RSPDSP_DECODE)
+    lhu t6, %lo(B_DECODE)(t4)
+    addiu t6, t6, %lo(DSP)
+#ifndef RSPDSP_VM
+    # (and this sample is silent: the raw sample phase B staged for the
+    # voice; the voice-major caller stages its own zero)
+    sh zero, %lo(STG_T0)(t4)
+#endif
     li t7, 10
 2:  sw zero, 0(t6)
     addiu t7, t7, -1
@@ -1452,12 +1455,14 @@ VM_interp:
     # Key on/off, even samples. Interpolation waits for the envelope (no
     # need when the gain is 0, or for a noise voice), as in
     # dsp_cycleChannel, except on a key on, which clears the decode buffer
-    # after the sample is taken from it. t9: interpolated.
+    # after the sample is taken from it. t9: the shift that stages the
+    # sample's gain (VM_out), 5; negative once the sample is interpolated;
+    # -16 on a key on, whose sample is silent (a shift by 16 stages gain 0).
     srl t3, k0, 1
     xor t5, t5, t3
     andi t5, t5, 1
     beqz t5, VM_reset
-    move t9, zero
+    li t9, 5
     lhu t3, %lo(DSP + RSPDSP_M_KEYOFF)
     and t3, t3, fp
     beqz t3, VM_kon
@@ -1478,7 +1483,7 @@ VM_kon:
     lhu k1, %lo(DSP + RSPDSP_V_COUNTER)(t4)   # (the key on's counter)
     move s1, zero
     move s2, zero
-    li t9, 1
+    li t9, -16
     li v1, -1
 VM_reset:
     lhu t1, %lo(DSP + RSPDSP_RESET)
@@ -1504,7 +1509,7 @@ VM_rate:
     beqz t1, VM_step                # a step (rare)
     nop
 VM_out:
-    bnez t9, 1f                     # interpolated already
+    bltz t9, 1f                     # interpolated already
     lhu t3, %lo(DSP + RSPDSP_M_NOISE)
     beqz s1, 1f                     # gain 0: the sample is not used
     and t3, t3, fp
@@ -1512,7 +1517,7 @@ VM_out:
     nop
     jal VM_Interp
     nop
-1:  sll t1, s1, 5
+1:  sllv t1, s1, t9
     sh t1, %lo(VM_GAINB)(k0)
     lhu t6, %lo(VM_PITCH) + 2(k0)   # the next sample's pitch
     addiu k0, k0, 2
