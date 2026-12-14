@@ -92,19 +92,20 @@ static void round_end(Dsp *d) {
         dsp_mix_decode(&s_mv[v][c], d->apu_ram, s->blocks, s->nblocks, win, v != 1);
         const int n = s->to - s->from;
         if (n > 0) {
-          const uint32_t step256 = (uint32_t)((((uint64_t)(s->u_end - s->u0)) << 8) / (uint32_t)n);
+          const uint32_t step = dsp_mix_step(s->u0, s->u_end, n);
+          const int32_t dg = dsp_mix_dg(r->g[s->from], r->g[s->to - 1], n);
           const int vl = r->vl[s->to - 1], vr = r->vr[s->to - 1];
           if (v == 2 || v == 3) {
             /* a sample at a time: its own envelope, or its own position */
             for (int j = s->from; j < s->to; j++) {
-              const uint32_t u_lin = s->u0 + (uint32_t)(((uint64_t)(j - s->from + 1) * step256) >> 8);
-              const uint32_t uj = v == 3 ? r->u[j] : u_lin;
-              const int g = v == 2 ? r->g[j] : r->g[s->from] + (n > 1 ? (r->g[s->to - 1] - r->g[s->from]) * (j - s->from) / (n - 1) : 0);
-              /* (dsp_mix_voice interpolates at u0 + step: a step of 0 gives u0) */
-              dsp_mix_voice(win, uj, 0, j, j + 1, g, g, vl, vr, mix_l[v][c], mix_r[v][c]);
+              const int k = j - s->from;
+              const uint32_t pos = v == 3 ? r->u[j] << 4 : (s->u0 << 4) + (uint32_t)(k + 1) * step;
+              const int g = v == 2 ? r->g[j] : r->g[s->from] + (int)(((int64_t)k * dg) >> 16);
+              /* (dsp_mix_voice interpolates at pos0 + step: a step of 0 gives pos0) */
+              dsp_mix_voice(win, pos, 0, j, j + 1, g, 0, vl, vr, mix_l[v][c], mix_r[v][c]);
             }
           } else {
-            dsp_mix_voice(win, s->u0, step256, s->from, s->to, r->g[s->from], r->g[s->to - 1], vl, vr, mix_l[v][c], mix_r[v][c]);
+            dsp_mix_voice(win, s->u0 << 4, step, s->from, s->to, r->g[s->from], dg, vl, vr, mix_l[v][c], mix_r[v][c]);
           }
         }
         dsp_mix_keep(&s_mv[v][c], win, s->nblocks);

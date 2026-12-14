@@ -134,9 +134,9 @@ void dsp_mix_decode(const DspMixVoice *v, const uint8_t *aram, const uint16_t *b
   }
 }
 
-/* dsp.c's dsp_interpolate */
-static inline int interpolate(const int16_t *buf, uint32_t u) {
-  const int at = (int)(u >> 12), offset = (u >> 4) & 0xff;
+/* dsp.c's dsp_interpolate, at a position in 1/65536 of a sample */
+static inline int interpolate(const int16_t *buf, uint32_t pos) {
+  const int at = (int)(pos >> 16), offset = (pos >> 8) & 0xff;
   int out = (gaussValues[0xff - offset] * buf[at]) >> 10;
   out += (gaussValues[0x1ff - offset] * buf[at + 1]) >> 10;
   out += (gaussValues[0x100 + offset] * buf[at + 2]) >> 10;
@@ -146,15 +146,12 @@ static inline int interpolate(const int16_t *buf, uint32_t u) {
   return out >> 1;
 }
 
-void dsp_mix_voice(const int16_t win[kDspMixWindow], uint32_t u0, uint32_t step256, int from, int to,
-                   int g0, int g1, int vol_l, int vol_r, int32_t *left, int32_t *right) {
-  const int n = to - from;
+void dsp_mix_voice(const int16_t win[kDspMixWindow], uint32_t pos0, uint32_t step, int from, int to,
+                   int g0, int32_t dg, int vol_l, int vol_r, int32_t *left, int32_t *right) {
   for (int j = from; j < to; j++) {
     const int k = j - from;
-    const uint32_t u = u0 + (uint32_t)(((uint64_t)(k + 1) * step256) >> 8);
-    /* the envelope's ramp: its two ends exactly, a straight line between */
-    const int g = n > 1 ? g0 + (g1 - g0) * k / (n - 1) : g0;
-    const int16_t s = (int16_t)((interpolate(win, u) * g) >> 11);
+    const int g = g0 + (int)(((int64_t)k * dg) >> 16);
+    const int16_t s = (int16_t)((interpolate(win, pos0 + (uint32_t)(k + 1) * step) * g) >> 11);
     left[j] = (s * vol_l) >> 6;
     right[j] = (s * vol_r) >> 6;
   }
