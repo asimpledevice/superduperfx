@@ -845,6 +845,31 @@ Not done, and what the paging has to solve:
   with the sound driver as C does not boot at `T1KEEP=990` without
   `ROMPAGING=1` (`SPC_LIFT_IR.md`).
 
+### Where the bytes go (JM2, 2026-12-14)
+
+All of JM2's Tier 1 code, kept and left out, is 4,077 KB for 44,299 lifted
+65816 instructions: 92 bytes, 23 VR4300 instructions, each. The code is in
+7,473 regions of 6.0 instructions on average (median 4; 3,533 regions have
+3 or fewer). A region reads 16.7 registers from their homes on average
+(entry test included) and has 2.7 exits writing 8.0 registers back between
+them.
+
+The unit compiled again with one kind of work taken out (size experiments
+only; the switches were not committed and the code would not run):
+
+| Taken out | Size (KB) | Less | Bytes a 65816 instruction |
+|---|---|---|---|
+| Nothing | 4,077 | | 92 |
+| The inlined fast path of general reads and writes (a call instead) | 3,316 | 18.7% | 17 |
+| The event test after a general access, with its exit | 3,491 | 14.4% | 13 |
+| The register stores at exits, and what only they need | 3,462 | 15.1% | 14 |
+| All three | 2,330 | 42.8% | 39 |
+
+What stays, 53 bytes an instruction, is not split further: the entry test
+and register reads of each region, function entry and return, the
+instruction's own work, WRAM accesses, calls and returns, and each exit's
+pc, instruction count and budget.
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.
