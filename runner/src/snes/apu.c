@@ -1286,9 +1286,16 @@ static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
  * mid-run with echo_owned current to the sample being read. Echo in place:
  * only bytes the S-DSP has still to write (in the window) conflict; the
  * read may have pulled their line into the cache, so it is dropped. */
+#ifdef N64_FE_PROF
+uint32_t g_fe_line_at[4096], g_fe_stores[4];
+#endif
 static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len) {
   Apu *apu = ctx;
   (void)voice; (void)sample;
+#ifdef N64_FE_PROF
+  g_fe_line_at[adr >> 4] = sample + 1u;
+  g_fe_line_at[((uint32_t)adr + len - 1u) >> 4 & 0xfffu] = sample + 1u;
+#endif
 #if SNESRECOMP_ECHO_IN_PLACE
   /* (No line at all is late: the usual case, echo writes off or the S-DSP
    * up to date. The per-line stamps are 16 KB, out of the data cache.) */

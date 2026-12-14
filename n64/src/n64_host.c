@@ -1750,6 +1750,10 @@ static int host_main(void) {
           n64_platform_log("[feprof] the SPC's reads in 60 frames: ENDX %lu, ENVX of a tracked voice %lu, ENVX of an untracked voice %lu, OUTX %lu, of a register written that sample %lu\n",
                            (unsigned long)g_fe_reads[0], (unsigned long)g_fe_reads[1], (unsigned long)g_fe_reads[2], (unsigned long)g_fe_reads[3], (unsigned long)g_fe_reads[4]);
           memset(g_fe_reads, 0, sizeof g_fe_reads); }
+        { extern uint32_t g_fe_stores[4];
+          n64_platform_log("[feprof] the SPC's stores in 60 frames to lines a voice read in the last second: %lu (%lu change the byte); to lines read before that: %lu (%lu)\n",
+                           (unsigned long)g_fe_stores[0], (unsigned long)g_fe_stores[1], (unsigned long)g_fe_stores[2], (unsigned long)g_fe_stores[3]);
+          memset(g_fe_stores, 0, sizeof g_fe_stores); }
         memset(g_fe_prof, 0, sizeof g_fe_prof); }
 #endif
 #ifdef N64_REG_STAT
