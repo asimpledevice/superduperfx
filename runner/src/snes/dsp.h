@@ -28,8 +28,9 @@ typedef struct Apu Apu;
  * first block, on the fourth sample after the key on's, and stands at 0
  * then (four steps of any pitch stay under one wrap; two samples sooner
  * than the S-DSP, for every voice alike). Voices keyed on together start
- * in step, whatever their counters were. (Not modelled: the envelope
- * standing at 0 until the voice starts.) */
+ * in step, whatever their counters were. The sample that takes the key on
+ * is silent, and so are the three after it (the decode buffer is cleared);
+ * the envelope itself is not held at 0 for them as on the S-DSP. */
 static inline uint16_t dsp_konCounter(uint16_t pitch) { return (uint16_t)(0u - 4u * pitch); }
 
 typedef struct DspChannel {
