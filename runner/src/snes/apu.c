@@ -1287,13 +1287,15 @@ static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
  * only bytes the S-DSP has still to write (in the window) conflict; the
  * read may have pulled their line into the cache, so it is dropped. */
 #ifdef N64_FE_PROF
-uint32_t g_fe_line_at[4096], g_fe_stores[4];
+uint32_t g_fe_line_at[4096], g_fe_stores[4], g_fe_store_page[256];
+uint32_t g_fe_read_page[256];   /* (lines' reads by page: blocks and directory entries) */
 #endif
 static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len) {
   Apu *apu = ctx;
   (void)voice; (void)sample;
 #ifdef N64_FE_PROF
   g_fe_line_at[adr >> 4] = sample + 1u;
+  g_fe_read_page[adr >> 8]++;
   g_fe_line_at[((uint32_t)adr + len - 1u) >> 4 & 0xfffu] = sample + 1u;
 #endif
 #if SNESRECOMP_ECHO_IN_PLACE

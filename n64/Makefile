@@ -239,7 +239,9 @@ $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/sn
 # leaves out of RAM is optimized and compiled all the same, into
 # $(BUILD_DIR)/t1/t1_cold.o: interp_bridge.c compiled a second time with that
 # code alone (T1_COLD_UNIT, t1_bind.inc), in load units of T1UNIT 65816
-# instructions at most, a section each. The object is not linked:
+# instructions at most, a section each (1, the default: a function a unit;
+# units of 400 made the cache swap 42 KB neighbourhoods for a few
+# instructions each, and measured slower). The object is not linked:
 # tools/n64/pack_t1_cold.py links each unit against the program into
 # rom:/t1c.pack. T1CACHE (KB; 0: none, the reference) is the code cache in
 # RAM that loads the units as their code is reached (SNESRECOMP_T1_CACHE,
@@ -251,7 +253,7 @@ $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/sn
 # T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
 # JIT meanwhile.
 T1COLD ?= 1
-T1UNIT ?= 400
+T1UNIT ?= 1
 T1CACHE ?= 256
 T1CWAIT ?= 0
 N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)

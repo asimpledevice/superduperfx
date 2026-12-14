@@ -75,11 +75,13 @@ static inline bool apu_streamReadIsSlow(Apu* apu, uint32_t p) {
  * to a line read in the last second, and those that change the byte; the
  * same for a line read at any time before. */
 extern uint32_t g_fe_line_at[4096], g_fe_stores[4];
+extern uint32_t g_fe_store_page[256];   /* (the first class by page of sound RAM) */
 #define APU_FE_STORE_NOTE(apu, adr, val) do { \
     const uint32_t fe_at_ = g_fe_line_at[(adr) >> 4]; \
     if (__builtin_expect(fe_at_ != 0, 0)) { \
       const int fe_old_ = (apu)->dspEdges + 1u - fe_at_ > 32000u; \
       g_fe_stores[2 * fe_old_]++; \
+      if (!fe_old_) g_fe_store_page[(adr) >> 8]++; \
       if ((apu)->ram[adr] != (val)) g_fe_stores[2 * fe_old_ + 1]++; \
     } } while (0)
 #else
