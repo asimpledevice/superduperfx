@@ -63,6 +63,9 @@ static VoiceRound s_vr[8];
 static DspMixVoice s_mv[kVariants][8];
 static int s_j;                           /* the sample of the round */
 static uint64_t s_samples, s_rounds, s_dropped_rounds, s_noise_samples, s_kon, s_pmod_samples;
+/* what the mixer would be asked to do: voice-rounds with a command (a voice whose envelope is not 0
+ * throughout), the samples in them, the blocks they decode by filter */
+static uint64_t s_cmd_rounds, s_cmd_samples, s_cmd_blocks[4];
 /* sums for the ratios: [variant][voice or 8 for the sum of voices] */
 static double s_sig[kVariants][9], s_err[kVariants][9];
 static uint64_t s_worst_n[kVariants];
@@ -113,6 +116,17 @@ static void round_end(Dsp *d) {
       /* a noise voice plays the S-DSP's noise, which the mixer is given: not compared */
       for (int j = 0; j < s_round; j++)
         if (r->noise[j] || !r->on[j]) { mix_l[v][c][j] = r->ref_l[j]; mix_r[v][c][j] = r->ref_r[j]; }
+    }
+  }
+  for (int c = 0; c < 8; c++) {
+    const VoiceRound *r = &s_vr[c];
+    bool sounds = false;
+    for (int j = 0; j < s_round; j++) sounds |= r->g[j] != 0;
+    if (!sounds) continue;
+    s_cmd_rounds++;
+    for (int k = 0; k < r->nseg; k++) {
+      s_cmd_samples += (uint64_t)(r->seg[k].to - r->seg[k].from);
+      for (int b = 0; b < r->seg[k].nblocks && b < kDspMixMaxBlocks; b++) s_cmd_blocks[(d->apu_ram[r->seg[k].blocks[b]] >> 2) & 3]++;
     }
   }
   s_rounds++;
@@ -289,6 +303,9 @@ int main(int argc, char **argv) {
          (unsigned long long)s_noise_samples, (unsigned long long)s_pmod_samples);
   printf("rounds %llu, of them not compared (more blocks or key ons than a round takes) %llu; loud enough to judge %llu\n",
          (unsigned long long)s_rounds, (unsigned long long)s_dropped_rounds, (unsigned long long)s_loud_rounds);
+  printf("the mixer's work: %.2f voices a round with a command (envelope not 0), %.1f samples each; blocks decoded a round by filter: "
+         "%.2f %.2f %.2f %.2f\n", (double)s_cmd_rounds / s_rounds, s_cmd_rounds ? (double)s_cmd_samples / s_cmd_rounds : 0.0,
+         (double)s_cmd_blocks[0] / s_rounds, (double)s_cmd_blocks[1] / s_rounds, (double)s_cmd_blocks[2] / s_rounds, (double)s_cmd_blocks[3] / s_rounds);
   { extern uint32_t g_dsp_mix_halves, g_dsp_mix_slow_halves;
     printf("BRR halves decoded eight samples a step: %u; of them sample by sample because one overflowed 15 bits: %u (%.2f%%)\n",
            g_dsp_mix_halves, g_dsp_mix_slow_halves, g_dsp_mix_halves ? 100.0 * g_dsp_mix_slow_halves / g_dsp_mix_halves : 0.0); }

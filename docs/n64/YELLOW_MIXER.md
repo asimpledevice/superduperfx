@@ -197,6 +197,58 @@ again against measured RSP time.
 one combined gain: that is what makes a quiet round equal, and it costs
 the RSP one more multiply a group of samples.
 
+## Step 2, done: the voice kernel in microcode (2026-12-14)
+
+`n64/rspmix/rsp_snesmix.S`: one command a voice a round (fetch the state
+and the round's blocks, decode, interpolate with the Gaussian taps, the
+envelope's ramp, the two volumes, add into the round's buffers, store the
+state), and one to write the buffers out. The decode loop and the
+interpolation are the present microcode's own arithmetic, the vector's
+lanes holding two samples' taps where they held two voices'. 2488 bytes of
+instruction memory, 1744 of data and 800 of scratch.
+
+**Equal to the model.** `n64/rspmix/test`, in ares: 3000 random rounds of
+1 to 8 voices (any position and step the window allows, blocks in two
+runs, key ons, parts of a round), every voice's state after and both
+buffers equal to `dsp_mix.c`.
+
+**Time**, ares, rounds of 8 voices of 32 samples and 2 blocks each (a
+pitch near 1), RSP cycles a voice-sample:
+
+| | filter 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| The command's fetches and the flush | 8.1 | 8.1 | 8.1 | 8.1 |
+| Interpolate, envelope, volumes, add | 24.7 | 24.7 | 24.7 | 24.7 |
+| Decode (a decoded sample) | 10 | 16 | 22 | 26 |
+| All | 43 | 49 | 55 | 59 |
+
+Against about 110 a voice-sample for the present microcode (880 a sample
+for its 8 voices, whether they sound or not). The decode is done the quick
+way, the filter's arithmetic without the clamp, while every sample stays
+inside 15 bits (one test a sample), and again the careful way for a block
+in which one does not; sample by sample it is some 19 instructions a
+sample for filter 3, and that is what it costs.
+
+So a voice that sounds is about twice as cheap, not several times: the
+estimate above (about 24) was wrong, mostly about the decode. What makes
+the mixer several times cheaper in a game is that a voice that does not
+sound costs nothing. From the three games' own sound (`mix_check`, "the
+mixer's work") and the table:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Voices sounding in a round, of 8 | 3.5 | 2.85 | 1.45 |
+| Blocks decoded a round (mostly filter) | 9.4 (3) | 2.7 (2) | 0.8 (3) |
+| RSP cycles a sample, estimated | about 230 | about 120 | about 56 |
+| against the present 880 | 3.9 times less | 7 times less | 16 times less |
+
+Not in these figures: the echo and output command (step 4; the present
+echo is about 180 cycles a sample when it is on). Still to try on the
+kernel: the Gaussian table with a sample's four coefficients together
+(one load for them instead of three), which should take the middle row
+toward half; and the round at 64 samples where the ear allows, which
+halves the top row.
+
 ## Sample data that changes
 
 The RSP fetches a voice's blocks when its round runs, after the driver

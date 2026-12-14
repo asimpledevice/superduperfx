@@ -164,7 +164,25 @@ int main(void) {
   enum { kTimed = 200 };
   static const char *const what[4] = {"decode and mix", "mix alone", "decode alone", "neither"};
   uint32_t cyc[4];
-  for (int v = 0; v < 8; v++) random_round(&rd[v], true);
+  /* (Blocks as samples have them: no sample leaves 15 bits. Random bytes
+   * overflow in almost every block, which is the decode's slow way. From
+   * $8000, 64 blocks of each filter, small shifts.) */
+  for (int f = 0; f < 4; f++)
+    for (int b = 0; b < 64; b++) {
+      uint8_t *p = s_aram + 0x8000 + 0x400 * f + 9 * b;
+      p[0] = (uint8_t)((rnd() % 6) << 4 | f << 2);
+      for (int k = 1; k < 9; k++) p[k] = (uint8_t)rnd();
+    }
+  data_cache_hit_writeback_invalidate(s_aram + 0x8000, 0x1000);
+  for (int tf = 0; tf < 5; tf++) {   /* the filters in turn, then mixed */
+  for (int v = 0; v < 8; v++) {
+    random_round(&rd[v], true);
+    const int f = tf < 4 ? tf : v & 3;
+    for (int i = 0; i < 19; i++) rd[v].mv.w[i] /= 16;
+    rd[v].mv.old /= 16; rd[v].mv.older /= 16;
+    rd[v].n0 = 2; rd[v].n1 = 0;
+    rd[v].blocks[0] = (uint16_t)(0x8000 + 0x400 * f + 9 * (rnd() % 60)); rd[v].blocks[1] = (uint16_t)(rd[v].blocks[0] + 9);
+  }
   for (int w = 0; w < 4; w++) {
     for (int v = 0; v < 8; v++) {
       to_rsp(v, &rd[v]);
@@ -181,10 +199,12 @@ int main(void) {
     rspq_wait();
     cyc[w] = (uint32_t)((uint64_t)(TICKS_READ() - t0) * 4 / 3 / kTimed);
   }
+  debugf("timing, 8 voices of %d samples and 2 blocks, filter %s: RSP cycles a voice-sample:", SNESMIX_ROUND,
+         tf == 0 ? "0" : tf == 1 ? "1" : tf == 2 ? "2" : tf == 3 ? "3" : "0-3");
   for (int w = 0; w < 4; w++)
-    debugf("timing: a round of 8 voices, %d samples, 2 blocks a voice, %s: %lu RSP cycles, %lu.%lu a voice-sample\n", SNESMIX_ROUND,
-           what[w], (unsigned long)cyc[w], (unsigned long)(cyc[w] / (8 * SNESMIX_ROUND)),
-           (unsigned long)(cyc[w] * 10 / (8 * SNESMIX_ROUND) % 10));
+    debugf(" %s %lu.%lu%s", what[w], (unsigned long)(cyc[w] / (8 * SNESMIX_ROUND)),
+           (unsigned long)(cyc[w] * 10 / (8 * SNESMIX_ROUND) % 10), w < 3 ? "," : "\n");
+  }
   debugf("RSPMIX_TEST %s: %d/%d rounds equal to the C model\n", fails ? "FAIL" : "PASS", RSPMIX_TESTS - fails, RSPMIX_TESTS);
   for (;;) {}
 }

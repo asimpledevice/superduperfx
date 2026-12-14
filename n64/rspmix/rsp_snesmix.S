@@ -369,8 +369,115 @@ Mix_block:
     li v0, %lo(STG_A)
     sqv $v06, 0x00, v0              # samples 0, 2, 4, ...
     sqv $v07, 0x10, v0              # samples 1, 3, 5, ...
+    # The quick way first: the filter's arithmetic with no clamp, two
+    # samples a turn (the second with the two registers' roles swapped).
+    # It is the S-DSP's as long as every sample stays inside 15 bits; k0
+    # gathers the bits that say one did not, and such a block is decoded
+    # again the careful way (Mix_brr), from the same two samples.
     move t6, s6
     addiu t7, t6, 32                # end
+    move k0, zero
+    beqz a3, Mix_f0
+    addiu t3, a3, -1
+    beqz t3, Mix_f1
+    addiu t3, a3, -2
+    beqz t3, Mix_f2
+    nop
+    b Mix_f3
+    nop
+
+.macro MIX_OUT new, off
+    addiu t3, \new, 16384
+    or k0, k0, t3
+    sll t3, \new, 1
+    sh t3, \off(t6)
+.endm
+.macro MIX_P1 new, old, in
+    lh s0, \in(v0)
+    subu t3, zero, \old
+    sra t3, t3, 4
+    addu t3, t3, \old               # old + (-old >> 4)
+    addu \new, s0, t3
+.endm
+.macro MIX_P2 new, old, older, in
+    lh s0, \in(v0)
+    subu t3, zero, \old
+    sll s4, \old, 1
+    sll t5, t3, 1
+    subu s4, s4, \older             # 2 * old - older
+    addu t5, t5, t3
+    sra a2, \older, 4
+    sra t5, t5, 5                   # (3 * -old) >> 5
+    addu s0, s0, s4
+    addu t5, t5, a2
+    addu \new, s0, t5
+.endm
+.macro MIX_P3 new, old, older, in
+    lh s0, \in(v0)
+    subu t3, zero, \old
+    sll s4, \old, 1
+    sll t5, t3, 3
+    sll a2, t3, 2
+    subu s4, s4, \older             # 2 * old - older
+    addu t5, t5, a2
+    addu t5, t5, t3
+    sll a2, \older, 1
+    sra t5, t5, 6                   # (13 * -old) >> 6
+    addu a2, a2, \older
+    sra a2, a2, 4                   # (3 * older) >> 4
+    addu s0, s0, s4
+    addu t5, t5, a2
+    addu \new, s0, t5
+.endm
+Mix_f0:
+    lh t9, 0x00(v0)
+    lh t8, 0x10(v0)
+    sll t3, t9, 1
+    sh t3, 0(t6)
+    sll t3, t8, 1
+    sh t3, 2(t6)
+    addiu t6, t6, 4
+    bne t6, t7, Mix_f0
+    addiu v0, v0, 2
+    b Mix_fdone
+    nop
+Mix_f1:
+    MIX_P1 t9, t8, 0x00
+    MIX_OUT t9, 0
+    MIX_P1 t8, t9, 0x10
+    MIX_OUT t8, 2
+    addiu t6, t6, 4
+    bne t6, t7, Mix_f1
+    addiu v0, v0, 2
+    b Mix_fdone
+    nop
+Mix_f2:
+    MIX_P2 t9, t8, t9, 0x00
+    MIX_OUT t9, 0
+    MIX_P2 t8, t9, t8, 0x10
+    MIX_OUT t8, 2
+    addiu t6, t6, 4
+    bne t6, t7, Mix_f2
+    addiu v0, v0, 2
+    b Mix_fdone
+    nop
+Mix_f3:
+    MIX_P3 t9, t8, t9, 0x00
+    MIX_OUT t9, 0
+    MIX_P3 t8, t9, t8, 0x10
+    MIX_OUT t8, 2
+    addiu t6, t6, 4
+    bne t6, t7, Mix_f3
+    addiu v0, v0, 2
+Mix_fdone:
+    srl k0, k0, 15
+    beqz k0, Mix_block_done         # every sample inside 15 bits: done
+    nop
+    # the careful way
+    lh t8, %lo(WSTATE + 2)
+    lh t9, %lo(WSTATE + 0)
+    li v0, %lo(STG_A)
+    move t6, s6
     li a1, 16                       # input steps: +16, -14, +16, ...
     li a0, 2
 # s = nibble + prediction from old t8, older t9; clamp to 16 bits, clip to
@@ -423,6 +530,7 @@ Mix_brr_t:
     addu v0, v0, a1
     bne t6, t7, Mix_brr
     subu a1, a0, a1
+Mix_block_done:
     sh t8, %lo(WSTATE + 2)
     sh t9, %lo(WSTATE + 0)
     addiu s6, s6, 32
