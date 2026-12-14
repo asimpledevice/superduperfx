@@ -68,10 +68,28 @@ static inline bool apu_streamReadIsSlow(Apu* apu, uint32_t p) {
   return __builtin_expect(bit, 0) && apu_streamReadSlowNow(apu, p);
 #endif
 }
+#ifdef N64_FE_PROF
+/* Does the driver store into sample data a voice plays? g_fe_line_at: the
+ * sample at which the front end last read each 16-byte line of sound RAM
+ * for a voice (a block, a directory entry), plus 1. g_fe_stores: SPC stores
+ * to a line read in the last second, and those that change the byte; the
+ * same for a line read at any time before. */
+extern uint32_t g_fe_line_at[4096], g_fe_stores[4];
+#define APU_FE_STORE_NOTE(apu, adr, val) do { \
+    const uint32_t fe_at_ = g_fe_line_at[(adr) >> 4]; \
+    if (__builtin_expect(fe_at_ != 0, 0)) { \
+      const int fe_old_ = (apu)->dspEdges + 1u - fe_at_ > 32000u; \
+      g_fe_stores[2 * fe_old_]++; \
+      if ((apu)->ram[adr] != (val)) g_fe_stores[2 * fe_old_ + 1]++; \
+    } } while (0)
+#else
+#define APU_FE_STORE_NOTE(apu, adr, val) ((void)0)
+#endif
 static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_BEFORE_ARAM_WRITE(apu);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
+  APU_FE_STORE_NOTE(apu, adr, val);
   const uint32_t p = adr >> 8;
   if (__builtin_expect(apu_streamWriteIsSlow(apu, p), 0)) {
     apu_dspWriteSlow(apu, adr, val);   /* (keeps the ledger if it stores) */
