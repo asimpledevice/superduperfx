@@ -239,6 +239,7 @@ uint8_t dsp_fe_envx(DspFrontEnd *fe, int i) {
 }
 
 #ifdef N64_FE_PROF   /* Count ticks (half the CPU clock) in the parts of a block decode and of a run (the host logs them) */
+uint32_t g_fe_park[4];   /* (voice_sample's counts below, and [3] writes to ENDX) */
 uint32_t g_fe_prof[8];   /* 0 echo catch-up, 1 the block's 9 bytes, 2 on_read, 3 on_block, 4 envelope catch-up, 5 the rest of a voice's sample, 6 next-event, 7 decodes */
 static inline uint32_t fp_count(void) { uint32_t c; __asm__ volatile("mfc0 %0, $9" : "=r"(c)); return c; }
 #define FP_T() fp_count()
@@ -297,6 +298,13 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
   uint32_t ft = FP_T();
   env_catch_up(fe, v, s);
   FP_ADD(4, ft);
+#ifdef N64_FE_PROF
+  /* (block decodes: all; by a voice released at envelope 0; of those, with its ENDX bit set already) */
+  if ((uint32_t)v->counter + v->pitch > 0xffff) {
+    g_fe_park[0]++;
+    if (v->state == 4 && !v->gain) { g_fe_park[1]++; if (fe->endx >> i & 1) g_fe_park[2]++; }
+  }
+#endif
   const uint32_t nc = (uint32_t)v->counter + v->pitch;
   if (nc > 0xffff) decode(fe, i, s);
   v->counter = (uint16_t)nc;
@@ -461,6 +469,9 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
       break;
     case 0x7c:
       fe->endx = 0;   /* any write clears ENDX */
+#ifdef N64_FE_PROF
+      g_fe_park[3]++;
+#endif
       break;
     case 0x2d:
       for (int i = 1; i < 8; i++)
