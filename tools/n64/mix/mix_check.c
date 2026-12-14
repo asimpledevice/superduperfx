@@ -1,0 +1,301 @@
+/* Host tool: how close is the S-DSP as a mixer (runner/src/snes/dsp_mix.c,
+ * docs/n64/YELLOW_MIXER.md) to the S-DSP itself (dsp.c) on a game's own
+ * sound?
+ *
+ *   mix_check DIR [ROUND]
+ *   mix_check --self [ROUND]    (no game: see self_test; tests/run_c_tests.sh)
+ *
+ * DIR holds one coverage run's port writes (pw.txt; SPCPW=DIR/pw.txt cov
+ * ROM DIR 0 2 FRAMES, tools/n64/coverage). They are replayed into the
+ * runner's APU with the real S-DSP in step. Beside it, for every round of
+ * ROUND samples (default 32) and every voice, the mixer gets what the
+ * front end would give it (taken here from the S-DSP's own state, which
+ * the front end equals): the blocks the voice decodes in the round, where
+ * it is at the round's start and end, its gains at the two ends, a key on
+ * if there is one. The voice's left and right contributions from the
+ * mixer are compared with the S-DSP's, and so is their sum before echo
+ * and master volume, as the ratio of signal to difference.
+ *
+ * The same is done with each of the mixer's approximations taken out in
+ * turn, to say what each costs (the envelope at every sample; the position
+ * at every sample), and with BRR decoded eight samples a step, which the
+ * mixer does not do by default.
+ *
+ * Everything in DIR derives from a ROM: keep it outside the repository. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../../../runner/src/snes/dsp.h"
+#include "../../../runner/src/snes/dsp_mix.h"
+#include "../../../runner/src/audio_trace.h"
+
+static void mix_hook(Dsp *d);
+#define dsp_cycle(d) mix_hook(d)
+#include "../../../runner/src/snes/apu.c"
+#undef dsp_cycle
+uint64_t g_apu_timer0_total_ticks;
+int snes_frame_counter;
+void RtlApuLock(void) {}
+void RtlApuUnlock(void) {}
+
+enum { kMaxRound = 64, kVariants = 4 };   /* variants: the mixer; exact BRR; exact gain; exact position */
+static const char *const kVariantName[kVariants] = {
+  "the mixer", "with BRR decoded eight samples a step", "with the envelope of every sample", "with the position of every sample"};
+static int s_round = 32;
+
+/* A stretch of a voice's samples in a round between key ons. */
+typedef struct {
+  int from, to;              /* samples [from, to) */
+  bool reset;                /* starts at a key on: the window is cleared */
+  uint32_t u0, u_end;        /* 1/4096 samples from the playing block's start: before `from`, after `to - 1` */
+  uint16_t blocks[kDspMixMaxBlocks + 4]; int nblocks;
+} Seg;
+typedef struct {
+  Seg seg[4]; int nseg;
+  int32_t ref_l[kMaxRound], ref_r[kMaxRound];
+  int g[kMaxRound], vl[kMaxRound], vr[kMaxRound];   /* the envelope after the sample's step; the volumes */
+  uint32_t u[kMaxRound];                  /* the position the S-DSP interpolated at */
+  bool noise[kMaxRound], on[kMaxRound];
+  bool overflow;
+} VoiceRound;
+static VoiceRound s_vr[8];
+static DspMixVoice s_mv[kVariants][8];
+static int s_j;                           /* the sample of the round */
+static uint64_t s_samples, s_rounds, s_dropped_rounds, s_noise_samples, s_kon, s_pmod_samples;
+/* sums for the ratios: [variant][voice or 8 for the sum of voices] */
+static double s_sig[kVariants][9], s_err[kVariants][9];
+static uint64_t s_worst_n[kVariants];
+static double s_round_sig[kVariants], s_round_err[kVariants];
+static uint64_t s_bad_rounds[kVariants][3];   /* rounds whose difference is above -40, -30, -20 dB of the signal */
+static uint64_t s_loud_rounds;
+
+static void seg_open(VoiceRound *r, int from, bool reset, uint32_t u0) {
+  if (r->nseg == 4) { r->overflow = true; return; }
+  Seg *s = &r->seg[r->nseg++];
+  s->from = from; s->to = from; s->reset = reset; s->u0 = u0; s->u_end = u0; s->nblocks = 0;
+}
+
+static void round_end(Dsp *d) {
+  static int32_t mix_l[kVariants][8][kMaxRound], mix_r[kVariants][8][kMaxRound];
+  static int16_t win[kDspMixWindow];
+  memset(mix_l, 0, sizeof mix_l); memset(mix_r, 0, sizeof mix_r);
+  bool dropped = false;
+  for (int c = 0; c < 8; c++) {
+    VoiceRound *r = &s_vr[c];
+    if (r->overflow) dropped = true;
+    for (int v = 0; v < kVariants; v++) {
+      for (int k = 0; k < r->nseg; k++) {
+        const Seg *s = &r->seg[k];
+        if (s->reset) dsp_mix_key_on(&s_mv[v][c]);
+        if (s->nblocks > kDspMixMaxBlocks) { dropped = true; continue; }
+        dsp_mix_decode(&s_mv[v][c], d->apu_ram, s->blocks, s->nblocks, win, v != 1);
+        const int n = s->to - s->from;
+        if (n > 0) {
+          const uint32_t step256 = (uint32_t)((((uint64_t)(s->u_end - s->u0)) << 8) / (uint32_t)n);
+          const int vl = r->vl[s->to - 1], vr = r->vr[s->to - 1];
+          if (v == 2 || v == 3) {
+            /* a sample at a time: its own envelope, or its own position */
+            for (int j = s->from; j < s->to; j++) {
+              const uint32_t u_lin = s->u0 + (uint32_t)(((uint64_t)(j - s->from + 1) * step256) >> 8);
+              const uint32_t uj = v == 3 ? r->u[j] : u_lin;
+              const int g = v == 2 ? r->g[j] : r->g[s->from] + (n > 1 ? (r->g[s->to - 1] - r->g[s->from]) * (j - s->from) / (n - 1) : 0);
+              /* (dsp_mix_voice interpolates at u0 + step: a step of 0 gives u0) */
+              dsp_mix_voice(win, uj, 0, j, j + 1, g, g, vl, vr, mix_l[v][c], mix_r[v][c]);
+            }
+          } else {
+            dsp_mix_voice(win, s->u0, step256, s->from, s->to, r->g[s->from], r->g[s->to - 1], vl, vr, mix_l[v][c], mix_r[v][c]);
+          }
+        }
+        dsp_mix_keep(&s_mv[v][c], win, s->nblocks);
+      }
+      /* a noise voice plays the S-DSP's noise, which the mixer is given: not compared */
+      for (int j = 0; j < s_round; j++)
+        if (r->noise[j] || !r->on[j]) { mix_l[v][c][j] = r->ref_l[j]; mix_r[v][c][j] = r->ref_r[j]; }
+    }
+  }
+  s_rounds++;
+  if (dropped) { s_dropped_rounds++; return; }
+  for (int v = 0; v < kVariants; v++) {
+    double rs = 0, re = 0;
+    for (int j = 0; j < s_round; j++) {
+      double tl = 0, tr = 0, ml = 0, mr = 0;
+      for (int c = 0; c < 8; c++) {
+        const VoiceRound *r = &s_vr[c];
+        const double el = (double)r->ref_l[j] - mix_l[v][c][j], er = (double)r->ref_r[j] - mix_r[v][c][j];
+        s_sig[v][c] += (double)r->ref_l[j] * r->ref_l[j] + (double)r->ref_r[j] * r->ref_r[j];
+        s_err[v][c] += el * el + er * er;
+        tl += r->ref_l[j]; tr += r->ref_r[j]; ml += mix_l[v][c][j]; mr += mix_r[v][c][j];
+      }
+      const double s2 = tl * tl + tr * tr, e2 = (tl - ml) * (tl - ml) + (tr - mr) * (tr - mr);
+      s_sig[v][8] += s2; s_err[v][8] += e2;
+      rs += s2; re += e2;
+    }
+    /* rounds loud enough to matter (a mean level above about -60 dB of full scale) */
+    if (rs / (2.0 * s_round) > 32.0 * 32.0) {
+      if (v == 0) s_loud_rounds++;
+      if (re > rs * 1e-4) s_bad_rounds[v][0]++;
+      if (re > rs * 1e-3) s_bad_rounds[v][1]++;
+      if (re > rs * 1e-2) s_bad_rounds[v][2]++;
+    }
+    (void)s_round_sig; (void)s_round_err; (void)s_worst_n;
+  }
+}
+
+static void mix_hook(Dsp *d) {
+  struct { uint16_t counter, offset; bool kon; uint8_t flags; } pre[8];
+  for (int c = 0; c < 8; c++) {
+    pre[c].counter = d->channel[c].pitchCounter; pre[c].offset = d->channel[c].decodeOffset;
+    pre[c].kon = d->channel[c].keyOn; pre[c].flags = d->channel[c].previousFlags;
+  }
+  if (s_j == 0)
+    for (int c = 0; c < 8; c++) {
+      VoiceRound *r = &s_vr[c];
+      r->nseg = 0; r->overflow = false;
+      seg_open(r, 0, false, pre[c].counter);
+    }
+  (dsp_cycle)(d);
+  d->sampleRead = d->sampleWrite;
+  const int j = s_j;
+  for (int c = 0; c < 8; c++) {
+    const DspChannel *ch = &d->channel[c];
+    VoiceRound *r = &s_vr[c];
+    r->ref_l[j] = (ch->sampleOut * ch->volumeL) >> 6;
+    r->ref_r[j] = (ch->sampleOut * ch->volumeR) >> 6;
+    r->g[j] = ch->gain; r->vl[j] = ch->volumeL; r->vr[j] = ch->volumeR;
+    r->noise[j] = ch->useNoise;
+    if (ch->useNoise) s_noise_samples++;
+    if (c > 0 && ch->pitchModulation) s_pmod_samples++;
+    Seg *s = r->nseg ? &r->seg[r->nseg - 1] : NULL;
+    if (pre[c].kon && !ch->keyOn) {
+      /* the key on is taken on this sample, which is silent: the voice starts over after it */
+      s_kon++;
+      r->on[j] = false;
+      /* (The S-DSP steps the voice before it takes the key on: a block it
+       * decodes on this very sample is never heard, but it is the history
+       * the new sample's first block is filtered from.) */
+      if (s && !r->overflow && (uint32_t)pre[c].counter + ch->pitch > 0xffff && !(c > 0 && ch->pitchModulation)) {
+        const uint16_t p = (uint16_t)(d->dirPage + 4 * ch->srcn);
+        const uint16_t at = (pre[c].flags & 1) ? (uint16_t)(d->apu_ram[(uint16_t)(p + 2)] | d->apu_ram[(uint16_t)(p + 3)] << 8) : pre[c].offset;
+        if (s->nblocks < kDspMixMaxBlocks + 4) s->blocks[s->nblocks++] = at; else r->overflow = true;
+      }
+      seg_open(r, j + 1, true, ch->pitchCounter);
+      continue;
+    }
+    r->on[j] = true;
+    if (!s || r->overflow) continue;
+    const uint32_t pitch = (uint16_t)(ch->pitchCounter - pre[c].counter);
+    if ((uint32_t)pre[c].counter + pitch > 0xffff) {
+      if (s->nblocks < kDspMixMaxBlocks + 4) s->blocks[s->nblocks++] = (uint16_t)(ch->decodeOffset - 9);
+      else r->overflow = true;
+    }
+    s->u_end += pitch;
+    s->to = j + 1;
+    r->u[j] = s->u_end;
+  }
+  s_samples++;
+  if (++s_j == s_round) { round_end(d); s_j = 0; }
+}
+
+static double db(double sig, double err) { return err <= 0 ? 999.0 : 10.0 * log10(sig / err); }
+
+/* mix_check --self: no game. Random looping samples, and register writes
+ * (pitch, envelope by direct gain, volumes, key ons) that land only
+ * between rounds. Nothing then changes inside a round, so the mixer must be
+ * the S-DSP sample for sample: any difference is an error in the mixer or
+ * in how a round is described to it. */
+static uint32_t s_rng = 0x6C8E9CF5u;
+static uint32_t rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
+static int self_test(void) {
+  static Dsp d;
+  static uint8_t aram[0x10000];
+  memset(&d, 0, sizeof d);
+  d.apu_ram = aram;
+  dsp_reset(&d);
+  d.apu_ram = aram;
+  /* 8 samples of 4 to 40 blocks from $2000, the last block looping to a block of its own sample */
+  uint16_t at = 0x2000;
+  for (int e = 0; e < 8; e++) {
+    const int n = 4 + rnd() % 37, loop = rnd() % n;
+    aram[0x1000 + 4 * e] = (uint8_t)at; aram[0x1001 + 4 * e] = (uint8_t)(at >> 8);
+    aram[0x1002 + 4 * e] = (uint8_t)(at + 9 * loop); aram[0x1003 + 4 * e] = (uint8_t)((at + 9 * loop) >> 8);
+    for (int b = 0; b < n; b++, at += 9) {
+      /* quiet enough residuals that few samples overflow, and some blocks that do */
+      aram[at] = (uint8_t)((rnd() % (rnd() % 8 ? 9 : 13)) << 4 | (rnd() % 4) << 2 | (b == n - 1 ? 3 : 0));
+      for (int k = 1; k < 9; k++) aram[at + k] = (uint8_t)rnd();
+    }
+  }
+  dsp_write(&d, 0x5d, 0x10);
+  dsp_write(&d, 0x6c, 0x20);
+  dsp_write(&d, 0x0c, 0x7f); dsp_write(&d, 0x1c, 0x7f);
+  for (int v = 0; v < 8; v++) {
+    dsp_write(&d, (uint8_t)(v * 16 + 4), (uint8_t)v);
+    dsp_write(&d, (uint8_t)(v * 16 + 5), 0x00);                       /* GAIN, not ADSR */
+    dsp_write(&d, (uint8_t)(v * 16 + 7), (uint8_t)(rnd() & 0x7f));    /* direct: the envelope is the value */
+    dsp_write(&d, (uint8_t)(v * 16 + 2), (uint8_t)rnd()); dsp_write(&d, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & 0x3f));
+    dsp_write(&d, (uint8_t)(v * 16 + 0), (uint8_t)rnd()); dsp_write(&d, (uint8_t)(v * 16 + 1), (uint8_t)rnd());
+  }
+  dsp_write(&d, 0x4c, 0xff);
+  for (int round = 0; round < 60000; round++) {
+    for (int w = rnd() % 4; w > 0; w--) {
+      const uint8_t v = (uint8_t)(rnd() % 8);
+      switch (rnd() % 6) {
+        case 0: dsp_write(&d, (uint8_t)(v * 16 + 2), (uint8_t)rnd()); break;
+        case 1: dsp_write(&d, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & (rnd() % 4 ? 0x0f : 0x3f))); break;
+        case 2: dsp_write(&d, (uint8_t)(v * 16 + 7), (uint8_t)(rnd() & 0x7f)); break;
+        case 3: dsp_write(&d, (uint8_t)(v * 16 + (rnd() & 1)), (uint8_t)rnd()); break;
+        case 4: dsp_write(&d, 0x4c, (uint8_t)(1u << v)); break;
+        default: dsp_write(&d, (uint8_t)(v * 16 + 4), (uint8_t)(rnd() % 8)); break;
+      }
+    }
+    for (int j = 0; j < s_round; j++) mix_hook(&d);
+  }
+  double sig = 0;
+  int bad = 0;
+  for (int c = 0; c < 8; c++) { sig += s_sig[0][c]; if (s_err[0][c] != 0) bad++; }
+  printf("mixer self-test: %llu samples in rounds of %d, %llu key ons, %llu rounds not compared; "
+         "voices that differ from the S-DSP: %d of 8\n", (unsigned long long)s_samples, s_round,
+         (unsigned long long)s_kon, (unsigned long long)s_dropped_rounds, bad);
+  for (int c = 0; c < 8 && bad; c++)
+    if (s_err[0][c] != 0) printf("  voice %d: %.1f dB of signal to difference\n", c, 10.0 * log10(s_sig[0][c] / s_err[0][c]));
+  const bool ok = !bad && sig > 0 && s_dropped_rounds * 100 < s_rounds;
+  printf("%s\n", ok ? "PASS" : "FAIL");
+  return ok ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2) { fprintf(stderr, "usage: mix_check DIR [ROUND] | mix_check --self [ROUND]\n"); return 2; }
+  if (!strcmp(argv[1], "--self")) { if (argc > 2) s_round = atoi(argv[2]); return self_test(); }
+  if (argc > 2) s_round = atoi(argv[2]);
+  if (s_round < 2 || s_round > kMaxRound) { fprintf(stderr, "ROUND: 2 to %d\n", kMaxRound); return 2; }
+  char n[1024];
+  Apu *apu = apu_init(); apu_reset(apu);
+  snprintf(n, sizeof n, "%s/pw.txt", argv[1]);
+  FILE *f = fopen(n, "r"); if (!f) { perror(n); return 1; }
+  char line[256]; unsigned long long end = 0;
+  while (fgets(line, sizeof line, f)) {
+    unsigned long long cyc; unsigned a, b;
+    if (sscanf(line, "PW %llx %x %x", &cyc, &a, &b) == 3) {
+      while (apu->portClock < cyc || apu->cpuCyclesLeft) apu_cycle(apu);
+      apu->inPorts[a & 3] = (uint8_t)b;
+    } else if (sscanf(line, "END %llx", &cyc) == 1) end = cyc;
+  }
+  fclose(f);
+  while (apu->portClock < end || apu->cpuCyclesLeft) apu_cycle(apu);
+
+  printf("%llu samples in rounds of %d; %llu key ons; %llu voice-samples of noise (given to the mixer, not compared); "
+         "%llu of pitch modulation\n", (unsigned long long)s_samples, s_round, (unsigned long long)s_kon,
+         (unsigned long long)s_noise_samples, (unsigned long long)s_pmod_samples);
+  printf("rounds %llu, of them not compared (more blocks or key ons than a round takes) %llu; loud enough to judge %llu\n",
+         (unsigned long long)s_rounds, (unsigned long long)s_dropped_rounds, (unsigned long long)s_loud_rounds);
+  { extern uint32_t g_dsp_mix_halves, g_dsp_mix_slow_halves;
+    printf("BRR halves decoded eight samples a step: %u; of them sample by sample because one overflowed 15 bits: %u (%.2f%%)\n",
+           g_dsp_mix_halves, g_dsp_mix_slow_halves, g_dsp_mix_halves ? 100.0 * g_dsp_mix_slow_halves / g_dsp_mix_halves : 0.0); }
+  for (int v = 0; v < kVariants; v++) {
+    printf("%s: the voices' sum %.1f dB; a voice", kVariantName[v], db(s_sig[v][8], s_err[v][8]));
+    for (int c = 0; c < 8; c++) if (s_sig[v][c] > 0) printf(" %d: %.1f", c, db(s_sig[v][c], s_err[v][c])); else printf(" %d: -", c);
+    printf(" dB\n   loud rounds with the difference above -40 dB of the signal %llu, above -30 dB %llu, above -20 dB %llu\n",
+           (unsigned long long)s_bad_rounds[v][0], (unsigned long long)s_bad_rounds[v][1], (unsigned long long)s_bad_rounds[v][2]);
+  }
+  return 0;
+}

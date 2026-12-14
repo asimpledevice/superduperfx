@@ -133,6 +133,70 @@ EDL is not 0, so a round's echo input is known before the round starts.
   ROM as now (`n64/rspdsp/test`). What is given up is the C model's
   equality with `dsp.c`; that becomes a measure of closeness (below).
 
+## Step 1, done: the C model and how close it is (2026-12-14)
+
+`runner/src/snes/dsp_mix.c` is the model of a voice's command: decode,
+interpolate, envelope ramp, volumes. `tools/n64/mix/mix_check.c` runs it
+beside `dsp.c`, a round at a time, giving it what the front end would
+(taken from the S-DSP's own state, which the front end equals).
+
+**Equal where nothing changes.** `mix_check --self` (in
+`tests/run_c_tests.sh`): random looping samples at any pitch, key ons, and
+register writes that land only between rounds. 1.92 million samples, 13,353
+key ons, rounds of 32, 16 and 8: every voice is the S-DSP's sample for
+sample. So the mixer differs from the chip only through what changes
+inside a round. Writing the test found two things the design had wrong:
+a key on clears what the voice interpolates from but not the two samples
+its next block is filtered from (as on the S-DSP), and a block the S-DSP
+decodes on the very sample that takes a key on is never heard but is that
+history.
+
+**On the games.** 3600 frames of each game's own sound (the coverage
+explorer's port writes replayed), every voice and their sum before echo
+and master volume, as signal to difference:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Rounds of 32 (1 ms): the voices' sum | 38.4 dB | 42.6 dB | 39.8 dB |
+| a voice, worst to best | 30.7 - 46.5 | 38.3 - 61.7 | 37.3 - 78.6 |
+| Rounds of 16: the voices' sum | 45.4 dB | 49.3 dB | 47.7 dB |
+| a voice, worst to best | 43.2 - 51.1 | 45.8 - 71.6 | 43.3 - 77.6 |
+| Rounds of 32 with the envelope of every sample | 41.9 dB | 43.6 dB | 49.1 dB |
+| Rounds of 32 with the position of every sample | 40.9 dB | 47.2 dB | 39.8 dB |
+
+The difference is all timing: an envelope step or a pitch write smoothed
+over a round. Which of the two matters more depends on the game (the
+envelope in Pitfall, the pitch in JM2, both in SMW). Whether 1 ms is fine
+is for the ear; the round's length is a parameter, and the N64's own games
+moved their envelopes a good deal more coarsely.
+
+**BRR is decoded sample by sample, not eight a step** (a change to the
+design above). The eight-a-step form was built and measured. Its two
+faults:
+
+- A sample outside 15 bits is clamped or wrapped by the S-DSP and feeds
+  what follows. That is not rare: 3.2% of JM2's half-blocks and 3.9% of
+  Pitfall's have one (none of SMW's). Those halves can be found (the sum
+  is known before it is clamped) and decoded sample by sample.
+- The S-DSP makes each filter term by shifts, which round down, by an
+  amount that depends on the samples; the filters carry that on, and
+  filter 2 rings. With the average rounding added in, a half is within a
+  few units of the S-DSP's, but on a quiet sample the difference stays at
+  tens of units: one JM2 voice came out at 20 dB of signal to difference
+  (46 dB decoded sample by sample), and the game's sum at 26.5 dB against
+  42.6.
+
+Sample by sample costs the RSP about a dozen cycles a decoded sample more
+(the present microcode's loop), which at the pitches the games play is
+about as much again as the resampling. It keeps the decode the S-DSP's own
+in every case, which leaves timing as the mixer's only difference. The
+eight-a-step form stays in the model (`DSP_MIX_BRR_EXACT=0`) to be weighed
+again against measured RSP time.
+
+**The envelope and the volumes are two multiplies, as on the S-DSP**, not
+one combined gain: that is what makes a quiet round equal, and it costs
+the RSP one more multiply a group of samples.
+
 ## Sample data that changes
 
 The RSP fetches a voice's blocks when its round runs, after the driver

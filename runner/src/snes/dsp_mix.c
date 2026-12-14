@@ -1,0 +1,168 @@
+/* The S-DSP as a mixer: the C model (dsp_mix.h, docs/n64/YELLOW_MIXER.md). */
+#include "dsp_mix.h"
+
+#include <string.h>
+
+extern const uint16_t gaussValues[512];   /* dsp.c */
+
+/* ---- BRR, eight samples a step ------------------------------------------
+ * A BRR sample is its residual plus a fixed combination of the two samples
+ * before it. Over a half-block of 8 that is a fixed matrix: sample i is
+ * the sum of the residuals 0..i, each times the filter's response i - k
+ * steps on, plus the two samples before the half times their responses.
+ * The responses are kept at a scale of 2048, rounded, as the RSP's
+ * multiply-accumulate takes them. Nothing is clamped inside a half; the
+ * S-DSP clamps and wraps every sample, so a half in which a sample
+ * overflows is decoded sample by sample (below).
+ *
+ * This form is not the mixer's default (DSP_MIX_BRR_EXACT). Measured on the
+ * three games (tools/n64/mix/mix_check.c, 2026-12-14): a half is within a
+ * few units of the S-DSP's from the same history, but the S-DSP's shifts
+ * round each filter term down, by an amount that depends on the samples,
+ * and filter 2 rings: on a quiet sample the difference stays at tens of
+ * units (JM2: a voice at 20 dB of signal to difference, 46 dB decoded
+ * sample by sample). */
+static int16_t s_h[4][8];        /* response to a residual, 0..7 steps on */
+static int16_t s_p1[4][8];       /* response of sample i to the sample before the half */
+static int16_t s_p2[4][8];       /* and to the one before that */
+/* The S-DSP makes each sample's filter terms by shifts, which round down:
+ * about one unit a sample too low against the exact fractions (filter 1:
+ * 15/32 of a unit; 2: 31/64 + 15/32; 3: 63/128 + 15/32), and the filter
+ * carries that on. Over a half it is this much at each sample, on average;
+ * added in with the half a unit that rounds the sum to nearest. */
+static int32_t s_c[4][8];
+static bool s_tables;
+uint32_t g_dsp_mix_halves, g_dsp_mix_slow_halves;   /* halves decoded; of them sample by sample */
+
+static void tables(void) {
+  /* a: of the last sample, b: of the one before, as fractions of 2048
+   * (filter 1: 15/16; 2: 61/32 and -15/16; 3: 115/64 and -13/16) */
+  static const int a[4] = {0, 1920, 3904, 3680}, b[4] = {0, 0, -1920, -1664};
+  for (int f = 0; f < 4; f++) {
+    double h[10] = {0}, x1 = 0, x2 = 0;
+    /* impulse response: h[0] = 1 */
+    for (int i = 0; i < 8; i++) {
+      const double y = (i == 0 ? 1.0 : 0.0) + a[f] / 2048.0 * x1 + b[f] / 2048.0 * x2;
+      h[i] = y; x2 = x1; x1 = y;
+    }
+    for (int i = 0; i < 8; i++) s_h[f][i] = (int16_t)(h[i] * 2048.0 + (h[i] < 0 ? -0.5 : 0.5));
+    { static const double down[4] = {0, 15.0 / 32, 31.0 / 64 + 15.0 / 32, 63.0 / 128 + 15.0 / 32};
+      double sum = 0;
+      for (int i = 0; i < 8; i++) {
+        sum += h[i];
+        const double c = -down[f] * sum * 2048.0;
+        s_c[f][i] = (int32_t)(c - 0.5) + (f ? 1024 : 0);
+      } }
+    /* response to the last sample before the half (x1 = 1, x2 = 0), and to the one before (x1 = 0, x2 = 1) */
+    for (int which = 0; which < 2; which++) {
+      x1 = which == 0; x2 = which == 1;
+      for (int i = 0; i < 8; i++) {
+        const double y = a[f] / 2048.0 * x1 + b[f] / 2048.0 * x2;
+        (which ? s_p2 : s_p1)[f][i] = (int16_t)(y * 2048.0 + (y < 0 ? -0.5 : 0.5));
+        x2 = x1; x1 = y;
+      }
+    }
+  }
+  s_tables = true;
+}
+
+static inline int residual(int n, int shift) {
+  if (n > 7) n -= 16;
+  return shift <= 12 ? (n << shift) >> 1 : (n < 0 ? -2048 : 0);
+}
+static inline int clip15(int s) {
+  s = s < -0x8000 ? -0x8000 : s > 0x7fff ? 0x7fff : s;
+  return ((int16_t)((s & 0x7fff) << 1)) >> 1;
+}
+/* dsp.c's dsp_brrStep */
+static inline int brr_exact(int r, int filter, int old, int older) {
+  int s = r;
+  switch (filter) {
+    case 1: s += old + (-old >> 4); break;
+    case 2: s += 2 * old + ((3 * -old) >> 5) - older + (older >> 4); break;
+    case 3: s += 2 * old + ((13 * -old) >> 6) - older + ((3 * older) >> 4); break;
+  }
+  return clip15(s);
+}
+
+void dsp_mix_decode(const DspMixVoice *v, const uint8_t *aram, const uint16_t *blocks, int n,
+                    int16_t win[kDspMixWindow], bool exact) {
+  if (!s_tables) tables();
+  memcpy(win, v->w, sizeof v->w);
+  int16_t *out = win + 19;
+  int last1 = v->old, last2 = v->older;   /* (the filter's history: not the window's after a key on) */
+  for (int k = 0; k < n; k++, out += 16) {
+    const uint16_t at = blocks[k];
+    const uint8_t header = aram[at];
+    const int shift = header >> 4, filter = (header >> 2) & 3;
+    int r[16];
+    for (int i = 0; i < 8; i++) {
+      const uint8_t byte = aram[(uint16_t)(at + 1 + i)];
+      r[2 * i] = residual(byte >> 4, shift);
+      r[2 * i + 1] = residual(byte & 0xf, shift);
+    }
+    if (exact) {
+      int old = last1, older = last2;
+      for (int i = 0; i < 16; i++) { const int s = brr_exact(r[i], filter, old, older); older = old; old = s; out[i] = (int16_t)s; }
+      last1 = out[15]; last2 = out[14];
+      continue;
+    }
+    for (int half = 0; half < 2; half++) {
+      int16_t *o = out + 8 * half;
+      const int x1 = half ? o[-1] : last1, x2 = half ? o[-2] : last2;
+      int32_t y[8];
+      for (int i = 0; i < 8; i++) {
+        int64_t acc = (int64_t)s_p1[filter][i] * x1 + (int64_t)s_p2[filter][i] * x2 + s_c[filter][i];
+        for (int q = 0; q <= i; q++) acc += (int64_t)s_h[filter][i - q] * r[8 * half + q];
+        y[i] = (int32_t)(acc >> 11);
+      }
+      /* A sample outside 15 bits is one the S-DSP clamps or wraps, and what
+       * it wraps to feeds the samples after it: such a half is decoded
+       * sample by sample instead. (Some games' samples do it often.) */
+      bool over = false;
+      for (int i = 0; i < 8; i++) over |= y[i] < -0x4000 || y[i] > 0x3fff;
+      if (over) {
+        int old = x1, older = x2;
+        for (int i = 0; i < 8; i++) { const int e = brr_exact(r[8 * half + i], filter, old, older); older = old; old = e; o[i] = (int16_t)e; }
+        g_dsp_mix_slow_halves++;
+      } else {
+        for (int i = 0; i < 8; i++) o[i] = (int16_t)y[i];
+      }
+      g_dsp_mix_halves++;
+    }
+    last1 = out[15]; last2 = out[14];
+  }
+}
+
+/* dsp.c's dsp_interpolate */
+static inline int interpolate(const int16_t *buf, uint32_t u) {
+  const int at = (int)(u >> 12), offset = (u >> 4) & 0xff;
+  int out = (gaussValues[0xff - offset] * buf[at]) >> 10;
+  out += (gaussValues[0x1ff - offset] * buf[at + 1]) >> 10;
+  out += (gaussValues[0x100 + offset] * buf[at + 2]) >> 10;
+  out = (int16_t)(out & 0xffff);
+  out += (gaussValues[offset] * buf[at + 3]) >> 10;
+  out = out < -0x8000 ? -0x8000 : out > 0x7fff ? 0x7fff : out;
+  return out >> 1;
+}
+
+void dsp_mix_voice(const int16_t win[kDspMixWindow], uint32_t u0, uint32_t step256, int from, int to,
+                   int g0, int g1, int vol_l, int vol_r, int32_t *left, int32_t *right) {
+  const int n = to - from;
+  for (int j = from; j < to; j++) {
+    const int k = j - from;
+    const uint32_t u = u0 + (uint32_t)(((uint64_t)(k + 1) * step256) >> 8);
+    /* the envelope's ramp: its two ends exactly, a straight line between */
+    const int g = n > 1 ? g0 + (g1 - g0) * k / (n - 1) : g0;
+    const int16_t s = (int16_t)((interpolate(win, u) * g) >> 11);
+    left[j] = (s * vol_l) >> 6;
+    right[j] = (s * vol_r) >> 6;
+  }
+}
+
+void dsp_mix_keep(DspMixVoice *v, const int16_t win[kDspMixWindow], int n) {
+  memcpy(v->w, win + 16 * n, sizeof v->w);
+  if (n) { v->old = v->w[18]; v->older = v->w[17]; }
+}
+
+void dsp_mix_key_on(DspMixVoice *v) { memset(v->w, 0, sizeof v->w); }

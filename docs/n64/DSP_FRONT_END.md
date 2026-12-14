@@ -194,6 +194,40 @@ after n more samples, kept instead of recomputed); key on, key off and FLG
 writes re-plan only the voices they change. Exact. Worth a few tenths of a
 millisecond after item 3; measure then.
 
+### Items 1 to 4, built (2026-12-14)
+
+Items 1, 2 and 4 are in and exact (state hashes equal to before on the
+three games). Item 3 is `FEDEFER=1`, a trial like `FEPARK=1`. Besides what
+is described above it needed three things found on N64, where it first ran
+several times slower: a store to a watched line does nothing unless an
+event is due or a logged write is not made yet; the watch is made when a
+store first asks, not each time the front end is brought up to date; and
+only a read of ENVX, OUTX or ENDX brings it up to date (Pitfall's driver
+touches the S-DSP about 250 times a frame). A KON of 0, and a write of the
+value a register already has, also wait in the log.
+
+Everything on (`FEPARK=1 FEDEFER=1`) against both off, ares, after frame
+420, both builds with the front end's timers:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Front-end runs a frame | 63 -> 8 | 97 -> 27 | 290 -> 54 |
+| All sound on the CPU | 6.9 -> 4.5 ms | 8.1 -> 5.5 ms | 14.2 -> 12.9 ms |
+| Run stage | -9.1% | -8.3% | -4.0% |
+| Frame | -5.2% | +1.7% | -2.5% |
+| State, the late mode alone | equal | equal | equal |
+| State, with parking | equal | equal | sound RAM differs; game RAM and audio equal |
+
+With the key on's counter and silence as on the S-DSP ([TODO.md](TODO.md);
+`dsp.h`, `dsp_konCounter`), a parked voice restarts exactly as an unparked
+one, and the audio is equal on all three games; the paragraph above that
+says a park shifts a voice's blocks describes the code before that.
+Pitfall's sound RAM differs with parking, by inference through the two
+voices that walk the driver's variables (their headers are read late); not
+confirmed. JM2's frame does not follow its run stage; not looked into.
+Both switches are off by default: an owner decision, and nobody has
+listened yet.
+
 ### 5. The S-DSP reads sample data itself: superseded
 
 Decided 2026-12-14 ([TODO.md](TODO.md), sections 2 and 4): the microcode

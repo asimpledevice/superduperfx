@@ -1,0 +1,41 @@
+/* The S-DSP as a mixer (docs/n64/YELLOW_MIXER.md): the C model of what the
+ * RSP microcode is to do, a voice and a round at a time. It is not the
+ * S-DSP sample for sample (dsp.c is); it is what the microcode must equal.
+ *
+ * A voice's samples are a stream of decoded BRR blocks. Its window holds
+ * the last 3 samples before the block it is playing, that block's 16, and
+ * the blocks a round decodes after it. A round's output sample j is
+ * interpolated at u0 + (j + 1) * step, in 1/4096 of a sample from the
+ * start of the block being played, with the S-DSP's own Gaussian taps. */
+#ifndef SNES_DSP_MIX_H
+#define SNES_DSP_MIX_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+enum { kDspMixRound = 32, kDspMixMaxBlocks = 10, kDspMixWindow = 19 + 16 * kDspMixMaxBlocks };
+
+/* What a voice keeps between rounds: the window's first 19 samples, and
+ * the last two samples it decoded, which the next block's filter starts
+ * from. They are the window's last two except after a key on, which
+ * clears the window (dsp_mix_key_on) and, as on the S-DSP, not them. */
+typedef struct { int16_t w[19]; int16_t old, older; } DspMixVoice;
+void dsp_mix_key_on(DspMixVoice *v);
+
+/* Decode n blocks (their addresses in sound RAM) after the voice's 19
+ * samples, into win[19 ...]; win[0..18] are the voice's. exact: sample by
+ * sample as the S-DSP does (the reference for the vector form). */
+void dsp_mix_decode(const DspMixVoice *v, const uint8_t *aram, const uint16_t *blocks, int n,
+                    int16_t win[kDspMixWindow], bool exact);
+/* The voice's samples from..to-1 of a round: positions u0 + (j - from + 1)
+ * * step256 / 256; the envelope walked from g0 at `from` to g1 at `to - 1`;
+ * the voice's two volumes, which stand for the round. The arithmetic is
+ * the S-DSP's (interpolate, times the envelope >> 11, times a volume >> 6),
+ * so a round in which neither pitch nor envelope changes is the S-DSP's
+ * sample for sample. Writes the voice's left and right contributions. */
+void dsp_mix_voice(const int16_t win[kDspMixWindow], uint32_t u0, uint32_t step256, int from, int to,
+                   int g0, int g1, int vol_l, int vol_r, int32_t *left, int32_t *right);
+/* After a round that decoded n blocks: the window's last 19 samples. */
+void dsp_mix_keep(DspMixVoice *v, const int16_t win[kDspMixWindow], int n);
+
+#endif
