@@ -69,8 +69,14 @@ through with the date and the answer once decided.
   `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
 - ~~How the Tier 1 code left out of RAM is paged in.~~ 2026-12-14: a code
   cache in RAM (functions loaded into kseg0 and relocated, the JIT running
-  a function while it loads), not a TLB-mapped image. Not built yet
-  (section 10).
+  a function while it loads), not a TLB-mapped image. Built 2026-12-14
+  and made the default the same day (`T1CACHE=256`, in KB) by owner
+  decision, although at that size it measured slower on two games (run
+  stage: Pitfall +7.8%, SMW +6.4%, JM2 +1.7%; frame +5.0%, +4.0%, -0.3%):
+  it is how the left-out code is to run, and the cache grows when RAM
+  allows. `T1CACHE=0` is the reference. Open: units that hold what runs
+  together (by ROM address they do not), and a size taken from the RAM
+  that is free (JM2 hangs at start with 512 KB, SMW with 768).
 - ~~SMW with the sound driver as C and `TIER1=1` does not boot at the
   defaults (no room for the ROM): `ROMPAGING=1` as SMW's default, or a
   lower `T1KEEP`.~~ 2026-12-14, decided: `ROMPAGING=1` is the default for

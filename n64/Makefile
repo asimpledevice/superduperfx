@@ -241,15 +241,18 @@ $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/sn
 # code alone (T1_COLD_UNIT, t1_bind.inc), in load units of T1UNIT 65816
 # instructions at most, a section each. The object is not linked:
 # tools/n64/pack_t1_cold.py links each unit against the program into
-# rom:/t1c.pack. T1CACHE (KB; 0: none) is the code cache in RAM that loads
-# the units as their code is reached (SNESRECOMP_T1_CACHE, t1_bind.inc;
-# docs/n64/TIER1_C.md, "The code cache"); without it the pack is not
-# read and the program runs as with T1COLD=0, which skips the compile.
+# rom:/t1c.pack. T1CACHE (KB; 0: none, the reference) is the code cache in
+# RAM that loads the units as their code is reached (SNESRECOMP_T1_CACHE,
+# t1_bind.inc; docs/n64/TIER1_C.md, "The code cache"). 256 is the default
+# by owner decision 2026-12-14, although it measured slower on SMW and
+# Pitfall (units come and go every frame): it is how the left-out code is
+# to run, and it grows when RAM allows. With 0 the pack is not read and the
+# program runs as with T1COLD=0, which skips the compile.
 # T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
 # JIT meanwhile.
 T1COLD ?= 1
 T1UNIT ?= 400
-T1CACHE ?= 0
+T1CACHE ?= 256
 T1CWAIT ?= 0
 N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
 ifeq ($(T1COLD),1)
