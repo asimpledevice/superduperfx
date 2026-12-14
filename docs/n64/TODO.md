@@ -103,6 +103,18 @@ through with the date and the answer once decided.
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)), which was told to the owner
   as open and is for the owner to say otherwise. The numbers are in
   [SPC_LIFT_IR.md](SPC_LIFT_IR.md), "The default".
+- ~~Whether the S-DSP on the RSP has to stay sample-exact against the chip
+  model.~~ 2026-12-14, decided: no. The S-DSP on the RSP ("Yellow") is to
+  become a mixer of the N64's own shape: a voice at a time, a buffer at a
+  time, vectors across samples, with the exact front end on the CPU as
+  its control side (positions, pitch, envelopes, key ons). Sample-exact
+  audio against `dsp.c` is given up for it; what the driver can read back
+  (ENDX, ENVX) stays exact, from the front end. Why: the present microcode
+  walks samples with the 8 voices in the vector lanes, about 880 RSP
+  cycles a sample (110 a voice-sample, ares); libdragon's own mixer
+  (`third_party/libdragon/src/audio/rsp_mixer.S`), which works the other
+  way, states 6.25 cycles a sample for resampling and mixing a voice and
+  2.3 for decoding its ADPCM. The work is in section 4.
 - ~~Sound by real time rather than by logic frame (section 10): raised
   2026-12-13.~~ 2026-12-14, decided: sound ticks by real time, and the
   driver's read-backs (ENDX, ENVX, OUTX) come from the RSP's latest
@@ -188,6 +200,24 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 ## 4. Sound
 
+- A mixer of the N64's own shape in place of the sample-exact S-DSP
+  microcode (owner decision 2026-12-14, section 2). Read first, in full:
+  libdragon's mixer microcode and its CPU side
+  (`third_party/libdragon/src/audio/rsp_mixer.S`, `mixer.c`): a command a
+  voice a round (decode the voice's compressed frames, fetched by the RSP
+  itself, into a window; 4-tap resample; volume ramp; add into a stereo
+  buffer) and a flush. To design: BRR decoded eight samples a step by a
+  predictor table, as VADPCM is (BRR's filter coefficients are whole
+  numbers at VADPCM's scale of 2048: 1920, 3904 and -1920, 3680 and
+  -1664); the S-DSP's Gaussian table as the resampler's; the envelope as
+  ramps between the front end's exact values; echo as one pass over the
+  round; noise and pitch modulation; what the front end sends a voice a
+  round, and how a store into sample data a voice is playing is handled
+  (the late mode's watch, `apu.c`). Then a kernel timed in ares against
+  the 880 cycles a sample before the rest is built. What stays exact and
+  is tested as such: the front end. What replaces the 2000-batch equality
+  test for the sound itself: to be designed (closeness to `dsp.c`, and a
+  listen).
 - The S-DSP front end made cheap instead of removed (2026-12-14): parked
   voices built (`FEPARK=1`, a trial: needs a listen and an owner decision),
   and a five-step plan for the rest, in

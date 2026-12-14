@@ -194,17 +194,14 @@ after n more samples, kept instead of recomputed); key on, key off and FLG
 writes re-plan only the voices they change. Exact. Worth a few tenths of a
 millisecond after item 3; measure then.
 
-### 5. The S-DSP reads sample data itself (decide after 3)
+### 5. The S-DSP reads sample data itself: superseded
 
-With item 3's page watch, the bytes a voice plays are known not to change
-under it. Then the RSP can fetch blocks from sound RAM itself, given only
-"this voice starts at this address" at a key on, and the CPU's per-block
-events for sounding voices go: a voice's end is planned as a parked
-voice's is. A store into a watched page sends that voice back to block
-records. This is the voice-major variant's way of reading (`RSPDSP_VM`)
-without its ledger, which is what makes that variant slow. It is the only
-item that changes the microcode, and its cost on the RSP has to be
-measured; decide once item 3 shows what is left.
+Decided 2026-12-14 ([TODO.md](TODO.md), sections 2 and 4): the microcode
+is to be replaced by a mixer of the N64's own shape, a voice and a buffer
+at a time, which fetches each voice's sample data itself as a matter of
+course. The present main variant has no room for it in any case: 4080 of
+4096 bytes of instruction memory and 4064 of 4096 of data memory in the
+game build. The front end of this document is that mixer's control side.
 
 ### Not in this plan
 
