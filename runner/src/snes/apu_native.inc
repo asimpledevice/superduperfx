@@ -1042,6 +1042,13 @@ static int apu_native_why(uint16_t pc) {
 #else
 #define SPC_WHY(pc, w, cyc) ((void)0)
 #endif
+#ifdef N64_SPCHLE_LOG   /* (interpreted SPC700 instructions: [0] with the driver's C on, [1] handed over or without it) */
+uint32_t g_spc_ops_by[2];
+bool spc_hle_active(void);
+#define SPC_OPS_NOTE() (g_spc_ops_by[!spc_hle_active()]++)
+#else
+#define SPC_OPS_NOTE() ((void)0)
+#endif
 static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #if SNESRECOMP_SPC_DBT
   g_spc_dbt_total += clocks;
@@ -1133,6 +1140,7 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
         g_spc_pc_max_seen = apu->spc->pc;
 #endif
       const uint16_t ppc = apu->spc->pc;
+      SPC_OPS_NOTE();
       apu->cpuCyclesLeft = spc_runOpcode(apu->spc);
 #if SNESRECOMP_SPC_WAIT_SKIP
       wait_check = apu->spc->pc < ppc;
@@ -1188,6 +1196,7 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #endif
         apu->cycles = c0 + used;
         const uint16_t ppc = spc->pc;
+        SPC_OPS_NOTE();
         left = (uint32_t)spc_runOpcode(spc);
 #if SNESRECOMP_SPC_WAIT_SKIP
         wait_check = spc->pc < ppc;
