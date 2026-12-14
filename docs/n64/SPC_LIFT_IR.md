@@ -273,3 +273,36 @@ These stay only as a trial behind `SPCIR=` until the owner says.
 
 `tests/run_c_tests.sh` passes with the `t1opt` change (Tier 1's own
 tests are in it).
+
+## The default (owner decision 2026-12-14)
+
+With `HLEDRAFT=1` and the explorer's record (`SPCCOV=`, default `T1COV`)
+the driver through the IR with all four passes is the default;
+`SPCDRV=0` is the SPC700. The exact build is not changed.
+
+Host, drivers made from the 900 s records (`check.sh`, `IR=15`): the
+same as the SPC700 on the three games, with the C running (54,660 passes
+on Super Mario World, 2,918 on Joe & Mac 2, 57,091 on Pitfall). Before
+`auto.py`'s jump-table rule was changed the C never ran on Super Mario
+World and Pitfall with those records (a stray jump made data count as
+code), which the comparison alone does not show: read the passes line.
+
+N64, ares, `HLEDRAFT=1 TIER1=1 T1COV=<900 s record>`, the default against
+`SPCDRV=0`, 60-frame windows after frame 420 (`window_cmp.py`):
+
+| | run | whole frame | |
+|---|---|---|---|
+| Joe & Mac 2 (`ROMPAGING=1`) | -8.4 % | -0.3 % | 109 windows |
+| Pitfall (`ROMPAGING=1`) | -0.1 % | +2.8 % | 87 windows |
+| Super Mario World, `ROMPAGING=1` on both | -9.3 % | -5.4 % | 92 windows |
+| Super Mario World, `T1KEEP=980` against 990 | -8.4 % | -4.9 % | 87 windows |
+
+- **Super Mario World does not start with the default as it is**
+  (`TIER1=1`, `T1KEEP=990`, the ROM loaded whole): the ROM's allocation
+  fails. The driver's C is about 65 KB and that build was at the 8 MB
+  limit. It runs with `ROMPAGING=1` or with `T1KEEP=980`; neither is
+  made its default here (both are settings the owner has not decided).
+- Pitfall's whole frame is 2.8 % slower. Not looked into. By the rule
+  of 2026-12-04 that is to be fixed or the default taken back for it.
+- Not done for the default: exact-build state hashes, listening, the
+  console.
