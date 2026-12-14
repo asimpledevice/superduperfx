@@ -1318,6 +1318,14 @@ static int host_main(void) {
         s_out_hash = (s_out_hash ^ (uint16_t)p[0]) * 16777619u;
         s_out_hash = (s_out_hash ^ (uint16_t)p[1]) * 16777619u;
         s_out_level += (uint32_t)(p[0] < 0 ? -p[0] : p[0]) + (uint32_t)(p[1] < 0 ? -p[1] : p[1]); s_out_nonzero += (p[0] | p[1]) != 0;
+#ifdef N64_OUT_DUMP_FROM   /* (the output's samples in frames FROM..TO, 16 to a line: left and right as hex) */
+        if (frame >= N64_OUT_DUMP_FROM && frame <= N64_OUT_DUMP_TO) {
+          static char ol[16 * 8 + 1]; static int on;
+          static const char hx[] = "0123456789abcdef";
+          for (int q = 0; q < 2; q++) for (int k = 0; k < 4; k++) ol[on * 8 + q * 4 + k] = hx[((uint16_t)p[q] >> (12 - 4 * k)) & 15];
+          if (++on == 16) { ol[128] = 0; n64_platform_log("[out] %lu %s\n", (unsigned long)(s_out_pos - 15), ol); on = 0; }
+        }
+#endif
         if (!((s_out_pos + 1) & 0xffff))   /* at fixed counts: independent of the SPC's lead */
           n64_platform_log("[dspmark] %lu %08lx\n", (unsigned long)(s_out_pos + 1), (unsigned long)s_out_hash);
       }

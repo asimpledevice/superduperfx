@@ -926,6 +926,13 @@ const char *apu_time_implementation(void) {
  * (re)built from the Dsp, which must then be current: a deferred DSP is
  * synced first. Blocks are counted until a back end consumes them. */
 uint32_t g_dsp_fe_blocks, g_dsp_fe_echo_conflicts;
+/* SNESRECOMP_FE_READ_DISARM (1; 0: the reference): the front end asks about
+ * each block it reads (apu_feRead) only while some line of sound RAM is
+ * still the S-DSP's echo's to write. */
+#ifndef SNESRECOMP_FE_READ_DISARM
+#define SNESRECOMP_FE_READ_DISARM 1
+#endif
+static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len);
 ApuDspRecords g_apu_dsp_records;
 enum { kFeMaxBlocks = 2048, kFeMaxKeyons = 1024 };
 typedef struct { uint16_t start; uint8_t b[9]; uint8_t pad[5]; } ApuFeBlockRec;
@@ -1016,7 +1023,7 @@ static void apu_feEcho(void *ctx, uint32_t unit, uint32_t count, uint32_t s_end,
     const uint32_t l = (first + k) & 0xfff;
     apu->echoTouch[l] = s_end;
     if (writes && (int32_t)(s_end - apu->echoDirty[l]) > 0) apu->echoDirty[l] = s_end;
-    if (writes && (int32_t)(s_end - apu->echoDirtyMax) > 0) apu->echoDirtyMax = s_end;
+    if (writes && (int32_t)(s_end - apu->echoDirtyMax) > 0) { apu->echoDirtyMax = s_end; apu->fe.on_read = apu_feRead; }
 #if SNESRECOMP_DSP_STREAM
     apu->echoPageTouch[l >> 4] = s_end;
     if (writes && (int32_t)(s_end - apu->echoPageDirty[l >> 4]) > 0) apu->echoPageDirty[l >> 4] = s_end;
@@ -1074,7 +1081,7 @@ static bool apu_echoDivert(Apu* apu, uint16_t adr, uint8_t val) {
    * batch is pending goes with the next one). */
   const uint32_t due = apu->dspEdges + 1;
   if ((int32_t)(due - apu->echoDirty[l]) > 0) apu->echoDirty[l] = due;
-  if ((int32_t)(due - apu->echoDirtyMax) > 0) apu->echoDirtyMax = due;
+  if ((int32_t)(due - apu->echoDirtyMax) > 0) { apu->echoDirtyMax = due; apu->fe.on_read = apu_feRead; }
 #if SNESRECOMP_DSP_STREAM
   if ((int32_t)(due - apu->echoPageDirty[l >> 4]) > 0) apu->echoPageDirty[l >> 4] = due;
   apu_streamSetSlow(apu, l >> 4, true);
@@ -1312,16 +1319,25 @@ static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsi
   Apu *apu = ctx;
   (void)voice; (void)sample;
 #ifdef N64_FE_PROF
+  s_fe_prof_apu = apu;
+#endif
+#ifdef N64_FE_PROF_LINES   /* (with N64_FE_PROF: which lines the voices read; it keeps this callback set) */
   g_fe_line_at[adr >> 4] = sample + 1u;
   g_fe_read_page[adr >> 8]++;
-  s_fe_prof_apu = apu;
   g_fe_read_kind[voice & 7][len == 2 ? 0 : adr < 0x300 ? 1 : 2]++;
   g_fe_line_at[((uint32_t)adr + len - 1u) >> 4 & 0xfffu] = sample + 1u;
 #endif
 #if SNESRECOMP_ECHO_IN_PLACE
   /* (No line at all is late: the usual case, echo writes off or the S-DSP
-   * up to date. The per-line stamps are 16 KB, out of the data cache.) */
-  if (!apu_echoLate(apu, apu->echoDirtyMax)) return;
+   * up to date. The per-line stamps are 16 KB, out of the data cache.
+   * Then the front end stops asking, until a line is stamped again:
+   * APU_FE_READ_ARM where echoDirtyMax is raised.) */
+  if (!apu_echoLate(apu, apu->echoDirtyMax)) {
+#if !defined(N64_FE_PROF_LINES) && SNESRECOMP_FE_READ_DISARM
+    apu->fe.on_read = NULL;
+#endif
+    return;
+  }
   bool late = false;
   for (uint32_t l = adr >> 4; l <= ((uint32_t)adr + len - 1) >> 4; l++)
     if (apu_echoLate(apu, apu->echoDirty[l & 0xfff])) {
