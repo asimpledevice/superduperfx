@@ -916,6 +916,54 @@ as any covered state at that address; JM2's code covered in a bank and in
 its mirror (8,503 instructions twice), counted as separate; what the entry
 facts (D, DB, stack) do across a whole routine.
 
+## What runs, and what it costs (2026-12-14)
+
+Before building routine-sized units: does the compiled code pay for its
+entries and exits when it runs? `-DN64_T1_REPORT` now also counts how each
+run of Tier 1 (one call from the lean loop) left and how long it was.
+HLE draft, `TIER1=1`, `T1KEEP=990`, `ROMPAGING=1`, cov3 records, ares, 60
+frames late in each run:
+
+| A frame | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Runs of Tier 1 | 89-95 | 44-45 | 51 |
+| Instructions in Tier 1 / all | 4,270 / 5,250 | 5,690 / 6,100 | 4,030 / 4,490 |
+| Instructions a run | 47 | 126 | 79 |
+| Runs that left for the event | 7-8 | 6-7 | 3 |
+| Runs that left by a failed entry test | 0 | 0 | 0 |
+| Keys asked for and not in the table | 63-97 | 25-28 | 21 |
+
+So the gotos between a function's regions and the native calls already
+keep execution inside compiled code for dozens of instructions at a time,
+and the entry tests do not fail. Fewer entries and exits would make the
+code smaller, not noticeably faster.
+
+`T1OOL=1` (a trial switch): general reads and writes call one shared copy
+of the fast path instead of inlining it (the 18.7% of "Where the bytes
+go"). Against the default, after frame 420: the run stage +0.9% (SMW, 26
+windows), +0.9% (JM2, 41), -1.1% (Pitfall, 36); the frame +0.6%, +0.2%,
+-0.8%. No gain or loss in time; it stays off, and is there for the code
+cache, where the size counts.
+
+Pitfall by PC samples (`PROFILE=1`, 39,999 samples over frames 1500-1800,
+`profile/symbolize.py` on the linked program; my grouping of the
+functions):
+
+| Share of samples | |
+|---|---|
+| 42.3% | sound: the SPC700, the driver as C, the S-DSP, mixing |
+| 23.0% | 65816 outside Tier 1 and the bus: JIT, interpreter, register access |
+| 11.5% | the dispatcher: `bridge_lean_run` 8.4%, `t1_run`, the event update |
+| 6.9% | picture and present |
+| 6.8% | Tier 1: the compiled functions 5.4%, their access helpers 1.4% |
+| 9.9% | other |
+
+Tier 1's own code is about 7% of what Pitfall's CPU does. What is in
+`bridge_lean_run`'s 8.4% for some 50 runs a frame is not looked at (wait
+loops are a candidate). JM2's and SMW's profile builds stop at start (the
+sample buffer leaves no room beside Tier 1), so there is no such table
+for them.
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.

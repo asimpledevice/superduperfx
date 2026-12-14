@@ -349,7 +349,10 @@ How to check: [TESTING.md](TESTING.md).
   it), routine-sized functions; a shared facts table the JIT reads.
 - Routine-sized Tier 1 units (TIER1_C.md, "Routines from the coverage
   record"; research/LIFTING_PRIOR_WORK.md): the count is done, the builder
-  and emitter are not. Entries only where something outside enters; the
+  and emitter are not. Measured since ("What runs, and what it costs"):
+  a size matter, not a speed one; Tier 1's own code is about 7% of
+  Pitfall's samples. Unlooked at: `bridge_lean_run`'s 8.4% there; a
+  profile of JM2 and SMW with Tier 1 (the build stops at start). Entries only where something outside enters; the
   entry test once; registers local across the routine; the event test on
   the register path only (to be checked against the reference).
 - All covered Tier 1 code is compiled (`T1COLD=1`, `build/t1/t1_cold.o`;
