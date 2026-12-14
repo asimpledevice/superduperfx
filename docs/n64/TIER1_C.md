@@ -870,6 +870,52 @@ and register reads of each region, function entry and return, the
 instruction's own work, WRAM accesses, calls and returns, and each exit's
 pc, instruction count and budget.
 
+## Routines from the coverage record (prototype, 2026-12-14)
+
+After the literature search ([research/LIFTING_PRIOR_WORK.md](research/LIFTING_PRIOR_WORK.md)):
+would the covered code form routines with few true entries, if only what
+something outside reaches counted as an entry? `tools/n64/coverage/routines.py
+ROM COVDIR` counts it from the coverage record; it builds nothing. Every
+covered instruction (address, widths) is a node; the edges are decoded from
+the ROM, computed transfers taken from `sites.txt`. Routines are the
+connected parts of that graph without the call edges (Nucleus's rule), with
+a jump or a fall into a call target kept as a transfer between routines,
+and no computed jump joining ("cut" in the tool; without that last rule
+SMW's shared jump-table dispatcher joins 5,316 instructions into one
+routine with 37 entries). An entry is a call target, a node nothing covered
+leads to (interrupt handlers, targets of altered returns), or the target of
+a transfer from another routine.
+
+| cov3 records | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Covered instructions | 30,437 | 41,868 | 10,667 |
+| Today: functions / regions (each region an entry) | 1,036 / 5,542 | 1,808 / 7,473 | 430 / 1,818 |
+| Routines | 903 | 1,398 | 361 |
+| Entries in all | 1,071 | 1,572 | 433 |
+| Entries a routine (mean); routines with one | 1.19; 808 | 1.12; 1,297 | 1.20; 319 |
+| Most entries in one routine | 11 | 9 | 6 |
+| Instructions a routine: mean / median / largest | 33.7 / 16 / 559 | 29.9 / 16 / 708 | 29.5 / 18 / 212 |
+| Routine an average instruction is in | 122 | 118 | 63 |
+| Share of instructions in routines of up to 8 | 3.7% | 4.2% | 4.2% |
+| Transfers between routines by jump or fall | 300 | 343 | 59 |
+| Computed-jump targets (a dispatch at the site) | 165 | 123 | 4 |
+
+What it says:
+- The covered code does form routines: about 30 instructions each on
+  average, nine in ten with one entry.
+- Today's functions are already about as many as the routines. The
+  difference is inside them: every region is an entry with its own test,
+  register reads and exits. Entries would fall to a fifth (SMW 5,542 to
+  1,071, JM2 7,473 to 1,572, Pitfall 1,818 to 433).
+- A few routines are large (500 to 700 instructions): a limit and a rule
+  for cutting them is needed, as `maxfn` is today.
+
+Not looked at: how often each entry is taken (the record's hit counts are
+not used here); the width state after PLP and after a call's return, taken
+as any covered state at that address; JM2's code covered in a bank and in
+its mirror (8,503 instructions twice), counted as separate; what the entry
+facts (D, DB, stack) do across a whole routine.
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.
@@ -878,6 +924,7 @@ pc, instruction count and budget.
 - `tools/n64/t1/t1opt.h`, `t1opt.c`: the region-level passes.
 - `tools/n64/t1/p_test.c`, `o_test.c`: the program and IR-level tests.
 - `tools/n64/t1/cache_sim.c`: the code cache simulation.
+- `tools/n64/coverage/routines.py`: the routine count from a coverage record.
 - `tools/n64/t1/t1_abi.h`: the host ABI (`T1Cpu`, and the register, memory,
   event and call-record macros).
 - `tools/n64/t1/c_test.c`, `build.sh`: the test.

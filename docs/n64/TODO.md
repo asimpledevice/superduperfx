@@ -347,6 +347,11 @@ How to check: [TESTING.md](TESTING.md).
 - Tier 1 levers not taken yet: lazy flags in the JIT's form, inline WRAM,
   regions that stop at true entries (`ent.bin` is written, nothing reads
   it), routine-sized functions; a shared facts table the JIT reads.
+- Routine-sized Tier 1 units (TIER1_C.md, "Routines from the coverage
+  record"; research/LIFTING_PRIOR_WORK.md): the count is done, the builder
+  and emitter are not. Entries only where something outside enters; the
+  entry test once; registers local across the routine; the event test on
+  the register path only (to be checked against the reference).
 - All covered Tier 1 code is compiled (`T1COLD=1`, `build/t1/t1_cold.o`;
   TIER1_C.md, "The code left out of RAM") but the part `T1KEEP` leaves
   out is not linked or loaded: cut it out of the unit, link it against the
