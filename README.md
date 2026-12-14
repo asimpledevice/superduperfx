@@ -58,8 +58,8 @@ export N64_INST=/opt/libdragon
 Build the N64 ROM for a game from its ROM alone (from the repository root):
 
 ```bash
-make -C n64 ROM=<your .sfc>                 # Super Mario World
-make -C n64 ROM=<your .sfc> ROMPAGING=1     # Joe & Mac 2, Pitfall
+make -C n64 ROM=<your .sfc>                 # any of the three games
+make -C n64 ROM=<your .sfc> ROMPAGING=0     # the ROM whole in RAM (Super Mario World's fits)
 ```
 
 This is how the three test games are built: their 65816 code runs through

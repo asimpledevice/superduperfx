@@ -38,8 +38,8 @@ first step for most of these.
 - A CPU store to DMEM that is lost: cause unknown, read-back workaround in
   place (`rspq_ring_readback_bad`; [BRINGUP_NOTES.md](BRINGUP_NOTES.md),
   "Hardware freeze").
-- `ROMPAGING`: off until it runs on hardware; re-measure its +3.5 ms run
-  stage ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "ROM paging").
+- `ROMPAGING`: the default since 2026-12-14 (owner decision), still not
+  run on hardware; re-measure its +3.5 ms run stage ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "ROM paging").
 - hwtest v3 and redtest v2: no results recorded
   ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "Red step 1", "Red phase 1").
 - Stale instruction-cache lines in both translators' flushes: only a
@@ -71,9 +71,11 @@ through with the date and the answer once decided.
   cache in RAM (functions loaded into kseg0 and relocated, the JIT running
   a function while it loads), not a TLB-mapped image. Not built yet
   (section 10).
-- SMW with the sound driver as C and `TIER1=1` does not boot at the
+- ~~SMW with the sound driver as C and `TIER1=1` does not boot at the
   defaults (no room for the ROM): `ROMPAGING=1` as SMW's default, or a
-  lower `T1KEEP` (asked 2026-12-14; `SPC_LIFT_IR.md`).
+  lower `T1KEEP`.~~ 2026-12-14, decided: `ROMPAGING=1` is the default for
+  all three games (`ROMPAGING=0`, the ROM whole in RAM, stays the
+  reference). The hardware check is still owed (section 1).
 - ~~Whether the sound driver as C (`SPCHLE`) becomes the default path.~~
   2026-12-13, decided: the driver lifted to C at recompile time is to be
   the default path for sound. The whole driver image is lifted (no

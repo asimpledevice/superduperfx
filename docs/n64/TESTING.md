@@ -123,7 +123,7 @@ option and its default is listed with a comment in `n64/Makefile`.
 | Option | Meaning |
 |---|---|
 | `HLEDRAFT=1` | the HLE draft (`HLE_DRAFT.md`) |
-| `ROMPAGING=1` | the ROM in 8 KB pages; used for JM2 and Pitfall, not SMW (SMW's ROM is loaded whole) |
+| `ROMPAGING=1` | the ROM in 8 KB pages; the default since 2026-12-14 (`ROMPAGING=0`: the ROM whole in RAM, which only SMW's fits) |
 | `TIER1=1 T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
 | `T1OPT=0xff` | Tier 1 passes (bits, `t1opt.h`) |
 | `T1KEEP=990` | Tier 1 functions written, in thousandths of the region entries |

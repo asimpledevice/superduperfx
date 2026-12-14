@@ -139,8 +139,9 @@ endif
 # ROMPAGING=1: the cartridge reads the SNES ROM through a TLB-mapped window
 # paged in from the N64 cartridge on demand (n64_platform_rom_window), so no
 # copy of the ROM stays in RAM; ROMPAGE_SLOTS 8 KB slots (default 24 = 192 KB).
-# Off by default until checked on hardware; 0 loads the whole ROM into RAM.
-ROMPAGING ?= 0
+# The default for every game (owner decision 2026-12-14); not yet checked on
+# hardware. 0 loads the whole ROM into RAM (the reference).
+ROMPAGING ?= 1
 ROMPAGE_SLOTS ?= 24
 ifeq ($(ROMPAGING),1)
 N64_CFLAGS += -DN64_ROM_PAGING=1 -DN64_ROM_PAGE_SLOTS=$(ROMPAGE_SLOTS)
