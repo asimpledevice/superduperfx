@@ -295,6 +295,9 @@ static T1_DATA struct {
 
 static T1_FN __attribute__((noinline, cold)) bool t1c_open(void) {
     s_t1c.on = 0;
+    /* (bridge_hw_word: the units call it, and where the program inlined its
+     * every call, only a reference from live code keeps it in the link) */
+    __asm__ volatile("" : : "r"(&bridge_hw_word));
     s_t1c.pi = n64_platform_rom_file("rom:/t1c.pack");
     if (!s_t1c.pi) return false;
     uint32_t head[8] __attribute__((aligned(16)));
