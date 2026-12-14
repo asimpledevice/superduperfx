@@ -201,7 +201,8 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 ## 4. Sound
 
 - A mixer of the N64's own shape in place of the sample-exact S-DSP
-  microcode (owner decision 2026-12-14, section 2). Read first, in full:
+  microcode (owner decision 2026-12-14, section 2). The design and the
+  order of work are in [YELLOW_MIXER.md](YELLOW_MIXER.md). Read first, in full:
   libdragon's mixer microcode and its CPU side
   (`third_party/libdragon/src/audio/rsp_mixer.S`, `mixer.c`): a command a
   voice a round (decode the voice's compressed frames, fetched by the RSP
