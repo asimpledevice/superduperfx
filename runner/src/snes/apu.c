@@ -1404,8 +1404,14 @@ static void apu_feEchoLogReg(Apu* apu, uint8_t r, uint8_t v) {
 uint32_t g_apu_fe_lag_stat[3];   /* writes left to the log; runs; of them for a store to a watched line (apu_dsp_watch.h counts those) */
 #if SNESRECOMP_DSP_STREAM
 static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
-  uint32_t l = from >> 4, last = ((uint32_t)from + bytes - 1u) >> 4;
-  for (; l <= last; l++) apu->feWatch[(l & 0xfff) >> 5] |= 1u << (l & 31);
+  /* lines [l, last], a word of the map at a time (they wrap at 4096) */
+  uint32_t l = from >> 4;
+  const uint32_t last = ((uint32_t)from + bytes - 1u) >> 4;
+  while (l <= last) {
+    const uint32_t b = l & 31, n = last - l + 1 < 32 - b ? last - l + 1 : 32 - b;
+    apu->feWatch[(l & 0xfff) >> 5] |= (n == 32 ? 0xffffffffu : (1u << n) - 1u) << b;
+    l += n;
+  }
 }
 /* May the front end run late from here, and if so what must a store not
  * touch meanwhile. */

@@ -213,10 +213,14 @@ void apu_feCatchUp(Apu* apu);
 #ifndef APU_FE_WATCHED   /* (a test may define it away, to see that it is caught) */
 #define APU_FE_WATCHED(apu, adr) (((apu)->feWatch[(uint16_t)(adr) >> 9] >> (((uint16_t)(adr) >> 4) & 31)) & 1u)
 #endif
+/* (Late, it has something to do if an event is due or a logged write is
+ * not made yet; with neither it is where it would be, and what it watches
+ * stands.) */
+#define APU_FE_BEHIND(apu) (APU_FE_DUE(apu) || (apu)->feLogDone != (apu)->dspLogN)
 #define APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr) \
-  do { if ((apu)->feValid && ((apu)->feLag ? APU_FE_WATCHED(apu, adr) : APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
+  do { if ((apu)->feValid && ((apu)->feLag ? APU_FE_WATCHED(apu, adr) && APU_FE_BEHIND(apu) : APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) \
-  do { if ((apu)->feValid && ((apu)->feLag || APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
+  do { if ((apu)->feValid && ((apu)->feLag ? APU_FE_BEHIND(apu) : APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
 #if SNESRECOMP_ECHO_LOG
 /* Host diagnostic: SPC accesses to bytes the echo has written or the ring
  * region in use (apu.c). */
