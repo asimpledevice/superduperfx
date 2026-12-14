@@ -416,11 +416,22 @@ static void ghost_pitch(DspFrontEnd *fe, int i, uint16_t pitch) {
   }
 }
 
+#ifndef SNESRECOMP_FE_ENV_LAZY
+#define SNESRECOMP_FE_ENV_LAZY 1
+#endif
 /* Sample s for voice v (its counter is at the start of s). */
 static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
   DspFeVoice *v = &fe->v[i];
   uint32_t ft = FP_T();
-  env_catch_up(fe, v, s);
+  /* The envelope is stepped here only where this sample needs it or
+   * changes it: a voice on its way out (key off held, in release, reset),
+   * whose reaching 0 parks it; a key on taken on this sample; a decode
+   * that ends the sample without a loop. For any other voice this sample
+   * is one more of those env_catch_up steps when the envelope is next
+   * asked for (SNESRECOMP_FE_ENV_LAZY=0: at every event, the reference). */
+  const bool env_now = !SNESRECOMP_FE_ENV_LAZY || v->key_off || v->state == 4 || fe->reset ||
+                       (v->key_on && even_at(fe, s)) || (v->prev_flags == 1 && (uint32_t)v->counter + v->pitch > 0xffff);
+  if (env_now) env_catch_up(fe, v, s);
   FP_ADD(4, ft);
   if (v->parked && v->gend == s) ghost_event(fe, i, s);
   bool unpark = false;
@@ -450,10 +461,12 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
       unpark = v->parked;
     }
   }
-  if (fe->reset) { v->state = 4; v->gain = 0; }
-  env_tick(v);
+  if (env_now) {
+    if (fe->reset) { v->state = 4; v->gain = 0; }
+    env_tick(v);
+    v->te = s + 1;
+  }
   v->t = s + 1;
-  v->te = s + 1;
   if (unpark) {
     voice_unpark(fe, i, s + 1);
   } else if (SNESRECOMP_FE_PARK && fe->on_park && !v->parked && !v->pmod && v->pitch && v->state == 4 && !v->gain &&

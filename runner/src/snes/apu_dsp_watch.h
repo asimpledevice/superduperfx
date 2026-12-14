@@ -68,8 +68,8 @@ static inline bool apu_streamReadIsSlow(Apu* apu, uint32_t p) {
   return __builtin_expect(bit, 0) && apu_streamReadSlowNow(apu, p);
 #endif
 }
-#ifdef N64_FE_PROF
-/* Does the driver store into sample data a voice plays? g_fe_line_at: the
+#ifdef N64_FE_PROF_LINES
+/* (With N64_FE_PROF.) Does the driver store into sample data a voice plays? g_fe_line_at: the
  * sample at which the front end last read each 16-byte line of sound RAM
  * for a voice (a block, a directory entry), plus 1. g_fe_stores: SPC stores
  * to a line read in the last second, and those that change the byte; the
