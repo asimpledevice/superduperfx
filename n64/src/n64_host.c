@@ -1578,6 +1578,10 @@ static int host_main(void) {
         n64_platform_log("[feprof] us a frame: dsp_fe_run %lu in all; echo catch-up %lu, the block's bytes %lu, on_read %lu, on_block %lu, envelope %lu, next event %lu; %lu decodes a frame\n",
                          FEUS(g_fe_prof[5]), FEUS(g_fe_prof[0]), FEUS(g_fe_prof[1]), FEUS(g_fe_prof[2]), FEUS(g_fe_prof[3]),
                          FEUS(g_fe_prof[4]), FEUS(g_fe_prof[6]), (unsigned long)(g_fe_prof[7] / 60));
+        { extern uint32_t g_fe_reads[5];
+          n64_platform_log("[feprof] the SPC's reads in 60 frames: ENDX %lu, ENVX of a tracked voice %lu, ENVX of an untracked voice %lu, OUTX %lu, of a register written that sample %lu\n",
+                           (unsigned long)g_fe_reads[0], (unsigned long)g_fe_reads[1], (unsigned long)g_fe_reads[2], (unsigned long)g_fe_reads[3], (unsigned long)g_fe_reads[4]);
+          memset(g_fe_reads, 0, sizeof g_fe_reads); }
         memset(g_fe_prof, 0, sizeof g_fe_prof); }
 #endif
 #ifdef N64_REG_STAT
