@@ -1770,6 +1770,10 @@ static int host_main(void) {
             n64_platform_log("[feprof] block decodes in 60 frames: %lu; by a voice released at envelope 0: %lu; of those with its ENDX bit set already: %lu; writes to ENDX: %lu\n",
                              (unsigned long)g_fe_park[0], (unsigned long)g_fe_park[1], (unsigned long)g_fe_park[2], (unsigned long)g_fe_park[3]);
             memset(g_fe_park, 0, sizeof g_fe_park); }
+          { extern uint32_t g_apu_fe_lag_stat[3];
+            n64_platform_log("[feprof] front end in 60 frames: %lu runs, %lu register writes left to the log\n",
+                             (unsigned long)g_apu_fe_lag_stat[1], (unsigned long)g_apu_fe_lag_stat[0]);
+            memset(g_apu_fe_lag_stat, 0, sizeof g_apu_fe_lag_stat); }
           { extern uint32_t g_dsp_fe_parks, g_dsp_fe_ghost_ends, g_dsp_fe_ghost_blocks;
             n64_platform_log("[feprof] parked voices in 60 frames: %lu parks, %lu ENDX bits set by the read-ahead, %lu blocks walked by header\n",
                              (unsigned long)g_dsp_fe_parks, (unsigned long)g_dsp_fe_ghost_ends, (unsigned long)g_dsp_fe_ghost_blocks);

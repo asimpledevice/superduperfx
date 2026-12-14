@@ -28,6 +28,9 @@
 #define SNESRECOMP_DSP_JOIN_HOOK test_join
 #endif
 #include "../../runner/src/snes/apu.c"
+#ifndef EIP_LATE
+#define EIP_LATE 0     /* 1: the program for the front end run late (below) */
+#endif
 #ifndef EIP_NORING
 #define EIP_NORING 0   /* 1: no voice plays from the echo ring (no echo conflicts) */
 #endif
@@ -232,6 +235,51 @@ int main(int argc, char **argv) {
     const uint32_t r = rnd() % 100;
     if (getenv("EIP_TRACE") && step + 3 >= (unsigned)atoi(getenv("EIP_TRACE")) && step <= (unsigned)atoi(getenv("EIP_TRACE")))
       fprintf(stderr, "step %u: r %u esa %02x edl %u flg %02x cycles %u\n", step + 1, r, esa, edl, flg, apu->cycles);
+#if EIP_LATE
+    /* The front end run late (apu.c): echo writes stay off and no voice is
+     * modulated, so it is; and the program is what that has to survive:
+     * register writes of every kind, stores into the sample data the
+     * voices are playing and into their directory entries, stores
+     * elsewhere, and reads of what the front end answers. */
+    {
+      const uint8_t v = (uint8_t)(rnd() % 8);
+      if (r < 22) {                /* pitch */
+        if (rnd() & 1) dspw(apu, (uint8_t)(v * 16 + 2), (uint8_t)rnd());
+        else dspw(apu, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & (rnd() % 4 ? 0x0f : 0x3f)));
+      } else if (r < 32) {         /* ADSR, GAIN */
+        dspw(apu, (uint8_t)(v * 16 + 5 + rnd() % 3), (uint8_t)rnd());
+      } else if (r < 39) {         /* key off */
+        dspw(apu, 0x5c, (uint8_t)(rnd() & rnd()));
+      } else if (r < 48) {         /* key on */
+        dspw(apu, 0x4c, (uint8_t)(1u << v));
+      } else if (r < 53) {         /* source */
+        dspw(apu, (uint8_t)(v * 16 + 4), (uint8_t)(rnd() % 4));
+      } else if (r < 60) {         /* a directory entry rewritten */
+        const uint16_t e = (uint16_t)(0x1000 + 4 * (rnd() % 4)), to = (uint16_t)(0x2000 + 9 * (rnd() % 16));
+        const unsigned half = rnd() & 2;
+        apu_cpuWrite(apu, (uint16_t)(e + half), (uint8_t)to);
+        if (rnd() % 4) apu_runCycles(apu, rnd() % 200);
+        apu_cpuWrite(apu, (uint16_t)(e + half + 1), (uint8_t)(to >> 8));
+      } else if (r < 74) {         /* a store into the sample data */
+        apu_cpuWrite(apu, (uint16_t)(0x2000 + rnd() % (9 * 16)), (uint8_t)rnd());
+      } else if (r < 84) {         /* a store elsewhere */
+        apu_cpuWrite(apu, (uint16_t)(0x3000 + rnd() % 0xc000), (uint8_t)rnd());
+      } else if (r < 92) {         /* read ENVX, OUTX or ENDX */
+        const uint32_t k = rnd() % 17;
+        const uint8_t reg = k == 16 ? 0x7c : (uint8_t)((k >> 1) * 16 + 8 + (k & 1));
+        apu_cpuWrite(apu, 0xf2, reg);
+        const uint8_t got = apu_cpuRead(apu, 0xf3);
+        mix(&got, 1);
+      } else if (r < 95) {         /* clear ENDX */
+        dspw(apu, 0x7c, 0);
+      } else {                     /* volume */
+        dspw(apu, (uint8_t)(v * 16 + (rnd() & 1)), (uint8_t)rnd());
+      }
+      drain(apu);
+      if (step % every == every - 1) checkpoint(apu, step + 1);
+      continue;
+    }
+#endif
     const uint16_t ring = (uint16_t)(esa << 8), len = edl ? (uint16_t)(edl * 2048) : 4;
     if (r < 3) {                 /* move the ring (pages $30-$d0; rings stay clear of
                                     $0000-$2fff, the code and the stand-in's samples) */
@@ -316,6 +364,8 @@ int main(int argc, char **argv) {
     fprintf(stderr, "stream: %u posts, %u register waits, %u unsupported, %u missing records, %u echo conflicts\n",
             g_apu_stream_posts, g_apu_stream_waits, g_apu_stream_unsupported, g_dsp_yellow_c_missing,
             g_dsp_fe_echo_conflicts); }
+  { extern uint32_t g_apu_fe_lag_stat[3];
+    fprintf(stderr, "front end run late: %u register writes left to the log, %u runs\n", g_apu_fe_lag_stat[0], g_apu_fe_lag_stat[1]); }
 #endif
 #elif SNESRECOMP_ECHO_IN_PLACE
   fprintf(stderr, "echo in place: %u batches launched, %u left to C, %u diverted writes, %u echo conflicts\n",
