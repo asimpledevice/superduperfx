@@ -1229,6 +1229,12 @@ static int host_main(void) {
                        (unsigned long)g_spc_hle_stats[0], (unsigned long)g_spc_hle_stats[1],
                        (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3],
                        (unsigned long)g_spc_hle_stats[4], (unsigned long)g_spc_hle_stats[5]);
+#ifdef N64_SPCHLE_LOG
+      { extern uint64_t g_spc_hle_fell_cycles; static uint64_t s_fell;
+        n64_platform_log("[spchle] last 300 frames: %lu SPC cycles a frame on the SPC700 between a hand-over and its take-back (a frame is about 17060)\n",
+                         (unsigned long)((g_spc_hle_fell_cycles - s_fell) / 300));
+        s_fell = g_spc_hle_fell_cycles; }
+#endif
 #ifdef SNESRECOMP_APU_TIME
       { extern uint64_t g_spc_hle_ticks[2]; extern uint32_t n64_platform_ticks_us(uint64_t t); static uint64_t s_last[2];
         n64_platform_log("[spchle] time a frame, last 300: in the driver's code %lu us, of it S-DSP sample edges %lu us\n",

@@ -246,6 +246,12 @@ void spc_hle_code_store(unsigned adr) {
   for (unsigned r = 0; r < n; r++)
     if (adr >= runs[r][0] && adr < runs[r][1]) { g_spc_hle_dirty = 1; g_spc_hle_stats[5]++; return; }
 }
+#ifdef N64_SPCHLE_LOG   /* (a measurement build's: each hand-over and take-back, and the SPC cycles the SPC700 ran between) */
+extern void n64_platform_log(const char *fmt, ...);
+static uint64_t s_hle_fell_at;
+static unsigned s_hle_logged;
+uint64_t g_spc_hle_fell_cycles;
+#endif
 /* The SPC700 goes on at pc_p (pc, and P in bit 16) from the driver's state
  * as the C has it, at the SPC time the C's cycles come to. */
 static void spc_hle_handover(unsigned pc_p) {
@@ -253,6 +259,11 @@ static void spc_hle_handover(unsigned pc_p) {
   Spc *spc = apu->spc;
   g_spc_hle_stats[3]++;
   spc_hle_sync();
+#ifdef N64_SPCHLE_LOG
+  s_hle_fell_at = apu->cycles;
+  if (s_hle_logged < 80) { s_hle_logged++; n64_platform_log("[spchle] handed over at %04x (p %u), cycle %llu, in a %s\n", pc_p & 0xffffu, (pc_p >> 16) & 1u,
+                                            (unsigned long long)apu->cycles, s_hle.in_transfer ? "transfer" : s_hle.in_pass ? "pass" : "start"); }
+#endif
   spc->a = g_spc_hle_regs.a; spc->x = g_spc_hle_regs.x; spc->y = g_spc_hle_regs.y; spc->sp = g_spc_hle_regs.sp;
   spc->c = g_spc_hle_regs.c != 0; spc->z = g_spc_hle_regs.z == 0; spc->n = (g_spc_hle_regs.n & 0x80) != 0;
   spc->v = g_spc_hle_regs.v != 0;
@@ -318,6 +329,11 @@ void spc_hle_rejoin(Apu *apu) {
   s_hle.active = true;
   s_hle.ready = apu->cycles;
   g_spc_hle_stats[4]++;
+#ifdef N64_SPCHLE_LOG
+  g_spc_hle_fell_cycles += apu->cycles - s_hle_fell_at;
+  if (s_hle_logged < 80) n64_platform_log("[spchle] taken back at cycle %llu, after %llu cycles on the SPC700\n",
+                                          (unsigned long long)apu->cycles, (unsigned long long)(apu->cycles - s_hle_fell_at));
+#endif
 }
 /* SPC time forward by n cycles: the sample edges at the multiples of 32 in
  * [cycles, cycles + n), as the wait skip gives them. */
