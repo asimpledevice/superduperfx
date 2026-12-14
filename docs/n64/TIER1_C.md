@@ -783,6 +783,60 @@ printed only its OpenGL lines and never loaded the image). Running it with
 `ARES_ARGS="--setting Audio/Driver=None"` fixes this. A JM2 image rerun
 that way gave exactly its earlier per-window timings.
 
+## The code left out of RAM (2026-12-14)
+
+Owner direction 2026-12-14: all covered Tier 1 code is optimized and
+compiled when the game is recompiled, the cold part too; how it gets into
+RAM is decided afterwards.
+
+What is built (`T1COLD=1`, the default with `TIER1=1`):
+- `t1gen ... KEEP COLD.c` writes the functions `KEEP` leaves out into a
+  second file (`t1p_emit_cold`), with a table of their own (`t1c_table`,
+  `t1c_ntable`). It is the same IR through the same passes and emitter.
+  Inside it a transfer or call goes straight to any function, kept or not.
+  A kept function still leaves to the dispatcher for one that is not, as
+  before.
+- The build compiles `interp_bridge.c` a second time with that file read
+  after the kept code (`T1_COLD_UNIT`, `t1_bind.inc`), into
+  `build/t1/t1_cold.o`. The left-out code and its table are in sections
+  `.text.tier1c` and `.rodata.tier1c`, with the same binding as the kept
+  code (registers in their FPU homes, the inlined bus paths).
+- The object is not linked and nothing loads it. The program that runs is
+  unchanged: the kept code's C is byte for byte what `t1gen` wrote before
+  (compared on Pitfall), and the ROM is linked before the second compile.
+
+Sizes (cov3 records, all passes, `T1KEEP=990`, VR4300 code as the build
+compiles it):
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Functions kept / left out | not yet measured | not yet measured | 96 / 334 |
+| C kept / left out (MB) | not yet measured | not yet measured | 2.17 / 3.12 |
+| Kept code, `.text.tier1` (KB) | not yet measured | not yet measured | 486 |
+| Left-out code, `.text.tier1c` (KB) | not yet measured | not yet measured | 647 |
+| Its table, `.rodata.tier1c` (KB) | not yet measured | not yet measured | 14 |
+| Whole build, `make -j2` (min:s) | not yet measured | not yet measured | 1:26 |
+
+Not done, and what the paging has to solve:
+- The object still holds the whole unit; the left-out sections have to be
+  cut out and linked against the linked program. Their references are
+  calls to kept functions (2,574 in Pitfall) and to the unit's static bus
+  functions (about 1,950), and `$gp`-relative data (4,692). The code-cache
+  pack (`tools/n64/pack_code_cache.py`) resolves imports this way already.
+- Where it runs. Two routes:
+  1. Mapped: the image linked at a fixed address behind the TLB and read
+     from the cartridge page by page on a miss, as `ROMPAGING` reads the
+     ROM (`n64_platform_rom_window`). Every key can then be in the table
+     and every call is an ordinary call. Calls between the image and the
+     runtime in kseg0 cannot be `jal` (different 256 MB region): they need
+     long calls or stubs. A miss stalls the frame for one 8 KB read.
+  2. Loaded: functions copied into a cache in kseg0 and relocated, as the
+     code cache does, with the JIT running a function while it loads
+     ("A code cache for Tier 1" above: 600 KB to 1 MB of cache).
+- The kept code and the left-out code together must still leave room: SMW
+  with the sound driver as C does not boot at `T1KEEP=990` without
+  `ROMPAGING=1` (`SPC_LIFT_IR.md`).
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.
@@ -794,7 +848,8 @@ that way gave exactly its earlier per-window timings.
 - `tools/n64/t1/t1_abi.h`: the host ABI (`T1Cpu`, and the register, memory,
   event and call-record macros).
 - `tools/n64/t1/c_test.c`, `build.sh`: the test.
-- `tools/n64/t1/t1gen.c`, `t1src.inc`: the build-time generator (and the
+- `tools/n64/t1/t1gen.c`, `t1src.inc`: the build-time generator, with the
+  left-out code's second file (and the
   ROM, coverage and facts loading p_test shares).
 - `runner/src/snes/t1_bind.inc`: the N64 binding.
 - `n64/tier1_order.ld`: Tier 1's sections in whole 16 KB blocks, after the

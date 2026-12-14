@@ -271,3 +271,16 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
 #endif
     return C.insns;
 }
+
+/* T1_COLD_UNIT (n64/Makefile, T1COLD=1): the covered code t1gen's KEEP left
+ * out of RAM, compiled with the same binding into sections of its own
+ * (.text.tier1c, .rodata.tier1c) with its own table (t1c_table). This unit
+ * is compiled for that only, a second time, and is not linked: nothing
+ * loads the code yet (docs/n64/TIER1_C.md, "The code left out of RAM"). */
+#ifdef T1_COLD_UNIT
+#undef T1_FN
+#undef T1_TABLE
+#define T1_FN __attribute__((section(".text.tier1c")))
+#define T1_TABLE __attribute__((section(".rodata.tier1c")))
+#include "t1_cold.c"   /* (the build directory's: t1gen's COLD output) */
+#endif

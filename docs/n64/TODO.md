@@ -67,6 +67,13 @@ through with the date and the answer once decided.
   split), `RSPDSP_PMOD_HLE` (waits on listening), `SPCHLE` (a trial). Also
   the coprocessor options with no N64 consumer: `SNESRECOMP_DSP1_HLE`,
   `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
+- How the Tier 1 code left out of RAM is paged in (asked 2026-12-14;
+  TIER1_C.md, "The code left out of RAM"): mapped behind the TLB and read
+  on a miss, or loaded into a cache in kseg0 with the JIT running
+  meanwhile.
+- SMW with the sound driver as C and `TIER1=1` does not boot at the
+  defaults (no room for the ROM): `ROMPAGING=1` as SMW's default, or a
+  lower `T1KEEP` (asked 2026-12-14; `SPC_LIFT_IR.md`).
 - ~~Whether the sound driver as C (`SPCHLE`) becomes the default path.~~
   2026-12-13, decided: the driver lifted to C at recompile time is to be
   the default path for sound. The whole driver image is lifted (no
@@ -340,6 +347,10 @@ How to check: [TESTING.md](TESTING.md).
 - Tier 1 levers not taken yet: lazy flags in the JIT's form, inline WRAM,
   regions that stop at true entries (`ent.bin` is written, nothing reads
   it), routine-sized functions; a shared facts table the JIT reads.
+- All covered Tier 1 code is compiled (`T1COLD=1`, `build/t1/t1_cold.o`;
+  TIER1_C.md, "The code left out of RAM") but the part `T1KEEP` leaves
+  out is not linked or loaded: cut it out of the unit, link it against the
+  program, put it in the cartridge, page it in (section 2).
 - Memory, deferred with the budget work: a code cache for Tier 1 (SMW wants
   800 KB to 1 MB), precompiled code against the JIT cache, the 512 KB JIT
   buffer waiting for placement that keeps chained blocks apart.

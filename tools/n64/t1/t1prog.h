@@ -68,6 +68,11 @@ int t1p_find(const T1Prog *p, uint32_t kw);   /* region index, or -1 */
 uint32_t t1p_keep(T1Prog *p, uint32_t permille);
 /* the functions and, unless no_table, the table t1_table / t1_ntable */
 int t1p_emit(const T1Prog *p, FILE *f);
+/* The functions t1p_keep left out, as C to be read after t1p_emit's: the
+ * same code, placed by the same macros, with a table of its own
+ * (t1c_table, t1c_ntable). Its transfers and calls go straight to any
+ * function, kept or not; a kept function still leaves for one that is not. */
+int t1p_emit_cold(const T1Prog *p, FILE *f);
 void t1p_free(T1Prog *p);
 
 #endif
