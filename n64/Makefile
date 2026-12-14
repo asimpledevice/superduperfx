@@ -177,6 +177,13 @@ $(BUILD_DIR)/rsp_cmp.o: rspcmp/rsp_cmp.S rspcmp/cmp_rsp_layout.h
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
 endif
 
+# FEPARK=1: the S-DSP front end parks silent voices (a voice in release at
+# envelope 0 is not stepped through its sample's blocks until its next key
+# on; runner/src/snes/dsp_frontend.h, "Parked voices"). 0: every voice is
+# stepped, the reference. A trial until it has numbers on the three games.
+FEPARK ?= 0
+N64_CFLAGS += -DSNESRECOMP_FE_PARK=$(FEPARK)
+
 # APUTIME=1: log the time spent in SPC catch-ups per frame ("[aputime]"),
 # which other code's layout disturbs less than the frame's run time.
 APUTIME ?= 0

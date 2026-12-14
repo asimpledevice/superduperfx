@@ -30,6 +30,7 @@ static uint32_t voice_next(const DspFrontEnd *fe, const DspFeVoice *v, uint32_t 
     const uint32_t e = even_at(fe, from) ? from : from + 1;
     if (e < next) next = e;
   }
+  if (v->parked && v->gend < next) next = v->gend;
   return next;
 }
 
@@ -292,12 +293,137 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
   v->offset = (uint16_t)(v->offset + 9);
 }
 
+/* ---- Parked voices (dsp_frontend.h) -------------------------------------- */
+#ifndef SNESRECOMP_FE_PARK
+#define SNESRECOMP_FE_PARK 1   /* 0: every voice is stepped through its blocks (the reference) */
+#endif
+uint32_t g_dsp_fe_parks, g_dsp_fe_ghost_ends, g_dsp_fe_ghost_blocks;
+/* The parked voice's own counter up to the start of sample s: the decodes
+ * it would have made are owed to the walk. */
+static void ghost_now(DspFeVoice *v, uint32_t s) {
+  if (s == v->gt) return;
+  const uint64_t total = v->gcounter + (uint64_t)v->gpitch * (uint32_t)(s - v->gt);
+  const uint64_t owed = v->gowed + (total >> 16);
+  v->gowed = owed > 0xffffffffu ? 0xffffffffu : (uint32_t)owed;
+  v->gcounter = (uint16_t)total;
+  v->gt = s;
+}
+/* Make the decodes owed: the next block's address and the last one's flags
+ * as decode() leaves them, from the headers alone. True if one of them
+ * passed the end of a sample (which sets ENDX). A walk that comes back to
+ * the same loop is cut to what is left of its last round. */
+static bool ghost_walk(DspFrontEnd *fe, DspFeVoice *v) {
+  const uint8_t *ram = fe->aram;
+  uint32_t n = v->gowed, mark_n = 0;
+  uint16_t mark_at = 0;
+  bool ended = false, mark = false;
+  v->gowed = 0;
+  if (n > 0x20000u) n = 0x20000u;   /* (a walk that meets no loop: bounded, not exact) */
+  g_dsp_fe_ghost_blocks += n;
+  while (n) {
+    if (v->gflags & 1) {
+      const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
+      const uint16_t to = (uint16_t)(ram[(uint16_t)(p + 2)] | ram[(uint16_t)(p + 3)] << 8);
+      ended = true;
+      if (mark && to == mark_at) {
+        n %= mark_n - n;
+        mark = false;
+        if (!n) break;
+      } else if (!mark) {
+        mark = true; mark_at = to; mark_n = n;
+      }
+      v->goffset = to;
+    }
+    v->gflags = ram[v->goffset] & 3;
+    v->goffset = (uint16_t)(v->goffset + 9);
+    n--;
+  }
+  return ended;
+}
+/* Plan the decode that sets the parked voice's ENDX bit, if the bit is
+ * clear: read ahead to the first block with the end flag (the decode after
+ * it sets the bit), and take the sample at which the voice's counter has
+ * wrapped that many times. Nothing is owed (ghost_walk first). */
+static void ghost_plan(DspFrontEnd *fe, int i) {
+  DspFeVoice *v = &fe->v[i];
+  v->gend = UINT32_MAX;
+  if (((fe->endx >> i) & 1) || !v->gpitch) return;
+  enum { kAhead = 4096 };
+  uint32_t k = 1;
+  if (!(v->gflags & 1)) {
+    uint16_t o = v->goffset;
+    for (k = 2; k <= kAhead; k++) {   /* (the block read by decode k - 1) */
+      if (fe->aram[o] & 1) break;
+      o = (uint16_t)(o + 9);
+    }
+    if (k > kAhead) k = kAhead;      /* (none in reach: looked at again then) */
+  }
+  /* decode k is made on the sample whose step takes the counter past k * 65536 */
+  const uint64_t need = (uint64_t)k * 65536u - v->gcounter;
+  const uint64_t d = (need + v->gpitch - 1) / v->gpitch;
+  if (d < 0x7fffffffu) v->gend = v->gt - 1 + (uint32_t)d;
+}
+/* The planned decode, on sample s. */
+static void ghost_event(DspFrontEnd *fe, int i, uint32_t s) {
+  DspFeVoice *v = &fe->v[i];
+  ghost_now(v, s + 1);
+  if (ghost_walk(fe, v)) { fe->endx |= (uint8_t)(1u << i); g_dsp_fe_ghost_ends++; }
+  ghost_plan(fe, i);
+}
+static void voice_park(DspFrontEnd *fe, int i, uint32_t from) {
+  DspFeVoice *v = &fe->v[i];
+  v->parked = true;
+  fe->parked |= (uint8_t)(1u << i);
+  v->gpitch = v->pitch; v->gcounter = v->counter; v->gt = from;
+  v->goffset = v->offset; v->gflags = v->prev_flags; v->gowed = 0;
+  v->pitch = 0;
+  g_dsp_fe_parks++;
+  ghost_plan(fe, i);
+}
+static void voice_unpark(DspFrontEnd *fe, int i, uint32_t from) {
+  DspFeVoice *v = &fe->v[i];
+  voice_catch_up(v, from);   /* (at pitch 0: the counter stood still) */
+  v->parked = false;
+  fe->parked &= (uint8_t)~(1u << i);
+  v->pitch = v->gpitch;
+  v->gend = UINT32_MAX;
+  if (fe->on_park) fe->on_park(fe->ctx, i, from, false, v->pitch);
+}
+void dsp_fe_repark(DspFrontEnd *fe, int i, uint16_t pitch) {
+  DspFeVoice *v = &fe->v[i];
+  if (v->parked || v->pmod) return;
+  voice_catch_up(v, fe->now);
+  v->pitch = pitch;
+  voice_park(fe, i, fe->now);
+  fe->vnext[i] = voice_next(fe, v, fe->now);
+  refresh_next(fe);
+}
+/* Before something the walk reads changes at fe->now (the voice's source,
+ * the directory): the decodes owed are made with what was there. */
+static void ghost_sync(DspFrontEnd *fe, int i) {
+  DspFeVoice *v = &fe->v[i];
+  ghost_now(v, fe->now);
+  if (ghost_walk(fe, v)) fe->endx |= (uint8_t)(1u << i);
+}
+/* A parked voice's pitch registers written at fe->now. */
+static void ghost_pitch(DspFrontEnd *fe, int i, uint16_t pitch) {
+  DspFeVoice *v = &fe->v[i];
+  ghost_now(v, fe->now);
+  v->gpitch = pitch;
+  if (!((fe->endx >> i) & 1)) {
+    if (ghost_walk(fe, v)) fe->endx |= (uint8_t)(1u << i);
+    ghost_plan(fe, i);
+  }
+}
+
 /* Sample s for voice v (its counter is at the start of s). */
 static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
   DspFeVoice *v = &fe->v[i];
   uint32_t ft = FP_T();
   env_catch_up(fe, v, s);
   FP_ADD(4, ft);
+  if (v->parked && v->gend == s) ghost_event(fe, i, s);
+  bool unpark = false;
 #ifdef N64_FE_PROF
   /* (block decodes: all; by a voice released at envelope 0; of those, with its ENDX bit set already) */
   if ((uint32_t)v->counter + v->pitch > 0xffff) {
@@ -321,12 +447,20 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
       if (fe->on_keyon) fe->on_keyon(fe->ctx, i, s, v->offset);
       v->gain = 0;
       v->state = 0;
+      unpark = v->parked;
     }
   }
   if (fe->reset) { v->state = 4; v->gain = 0; }
   env_tick(v);
   v->t = s + 1;
   v->te = s + 1;
+  if (unpark) {
+    voice_unpark(fe, i, s + 1);
+  } else if (SNESRECOMP_FE_PARK && fe->on_park && !v->parked && !v->pmod && v->pitch && v->state == 4 && !v->gain &&
+             !(v->key_on && !v->key_off) && !fe->reset) {
+    voice_park(fe, i, s + 1);
+    fe->on_park(fe->ctx, i, s + 1, true, 0);
+  }
 }
 
 void dsp_fe_run(DspFrontEnd *fe, uint32_t target) {
@@ -419,14 +553,20 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
   const int ch = adr >> 4;
   switch (adr & 0x0f) {
     case 0x02:
-      if (adr < 0x80) VOICE_CHANGE(ch, v_->pitch = (uint16_t)((v_->pitch & 0x3f00) | val));
+      if (adr < 0x80 && fe->v[ch].parked) VOICE_CHANGE(ch, ghost_pitch(fe, ch, (uint16_t)((v_->gpitch & 0x3f00) | val)));
+      else if (adr < 0x80) VOICE_CHANGE(ch, v_->pitch = (uint16_t)((v_->pitch & 0x3f00) | val));
       break;
     case 0x03:
-      if (adr < 0x80)
+      if (adr < 0x80 && fe->v[ch].parked)
+        VOICE_CHANGE(ch, ghost_pitch(fe, ch, (uint16_t)(((v_->gpitch & 0x00ff) | (val << 8)) & 0x3fff)));
+      else if (adr < 0x80)
         VOICE_CHANGE(ch, v_->pitch = (uint16_t)(((v_->pitch & 0x00ff) | (val << 8)) & 0x3fff));
       break;
     case 0x04:
-      if (adr < 0x80) fe->v[ch].srcn = val;   /* read at the next loop or key on */
+      if (adr < 0x80) {
+        if (fe->v[ch].parked) ghost_sync(fe, ch);
+        fe->v[ch].srcn = val;   /* read at the next loop or key on */
+      }
       break;
     case 0x05:
       if (adr < 0x80) {
@@ -469,6 +609,9 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
       break;
     case 0x7c:
       fe->endx = 0;   /* any write clears ENDX */
+      /* (a parked voice sets its bit again where it next passes a sample's end) */
+      for (int i = 0; i < 8; i++)
+        if (fe->v[i].parked) VOICE_CHANGE(i, (ghost_now(v_, fe->now), (void)ghost_walk(fe, v_), ghost_plan(fe, i)));
 #ifdef N64_FE_PROF
       g_fe_park[3]++;
 #endif
@@ -476,12 +619,14 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
     case 0x2d:
       for (int i = 1; i < 8; i++)
         if (((val >> i) & 1) && !fe->v[i].pmod) {
+          if (fe->v[i].parked) voice_unpark(fe, i, fe->now);   /* (the back end reads its samples itself from here) */
           VOICE_CHANGE(i, v_->pmod = true);
           fe->untracked |= (uint8_t)(1u << i);
         }
       /* Clearing PMON does not resume tracking: the counter is unknown. */
       break;
     case 0x5d:
+      for (int i = 0; i < 8; i++) if (fe->v[i].parked) ghost_sync(fe, i);
       fe->dir = (uint16_t)(val << 8);
       break;
     case 0x6c:
