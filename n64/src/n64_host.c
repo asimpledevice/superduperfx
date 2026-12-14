@@ -1595,6 +1595,17 @@ static int host_main(void) {
         { extern uint32_t g_fe_stores[4];
           n64_platform_log("[feprof] the SPC's stores in 60 frames to lines a voice read in the last second: %lu (%lu change the byte); to lines read before that: %lu (%lu)\n",
                            (unsigned long)g_fe_stores[0], (unsigned long)g_fe_stores[1], (unsigned long)g_fe_stores[2], (unsigned long)g_fe_stores[3]);
+          if (frame % 300 == 0) { extern void apu_fe_prof_dump(void); apu_fe_prof_dump(); }
+          { extern uint32_t g_fe_store_page[256], g_fe_read_page[256];
+            for (int k = 0; k < 4; k++) {   /* (the four pages with the most such stores) */
+              int b = 0;
+              for (int q = 1; q < 256; q++) if (g_fe_store_page[q] > g_fe_store_page[b]) b = q;
+              if (!g_fe_store_page[b]) break;
+              n64_platform_log("[feprof] page %02x: %lu stores to lines read in the last second, %lu reads by voices\n", (unsigned)b,
+                               (unsigned long)g_fe_store_page[b], (unsigned long)g_fe_read_page[b]);
+              g_fe_store_page[b] = 0;
+            }
+            memset(g_fe_store_page, 0, sizeof g_fe_store_page); memset(g_fe_read_page, 0, sizeof g_fe_read_page); }
           memset(g_fe_stores, 0, sizeof g_fe_stores); }
         memset(g_fe_prof, 0, sizeof g_fe_prof); }
 #endif

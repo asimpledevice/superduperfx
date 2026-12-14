@@ -1214,13 +1214,33 @@ static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
  * only bytes the S-DSP has still to write (in the window) conflict; the
  * read may have pulled their line into the cache, so it is dropped. */
 #ifdef N64_FE_PROF
-uint32_t g_fe_line_at[4096], g_fe_stores[4];
+uint32_t g_fe_line_at[4096], g_fe_stores[4], g_fe_store_page[256];
+uint32_t g_fe_read_page[256];   /* (lines' reads by page: blocks and directory entries) */
+uint32_t g_fe_read_kind[8][3];   /* (per voice: directory reads, block reads in pages 00-02, block reads elsewhere) */
+static Apu *s_fe_prof_apu;
+void apu_fe_prof_dump(void) {   /* (each voice as the front end has it) */
+  extern void n64_platform_log(const char *fmt, ...);
+  Apu *apu = s_fe_prof_apu;
+  if (!apu) return;
+  const DspFrontEnd *fe = &apu->fe;
+  n64_platform_log("[fevoice] directory at %04x, ENDX %02x, untracked %02x\n", fe->dir, fe->endx, fe->untracked);
+  for (int i = 0; i < 8; i++) {
+    const DspFeVoice *v = &fe->v[i];
+    n64_platform_log("[fevoice] %d: source %u, at %04x, pitch %04x, envelope state %u gain %u, key on %u off %u; reads: directory %lu, blocks in pages 00-02 %lu, blocks elsewhere %lu\n",
+                     i, v->srcn, v->offset, v->pitch, v->state, v->gain, v->key_on, v->key_off,
+                     (unsigned long)g_fe_read_kind[i][0], (unsigned long)g_fe_read_kind[i][1], (unsigned long)g_fe_read_kind[i][2]);
+  }
+  memset(g_fe_read_kind, 0, sizeof g_fe_read_kind);
+}
 #endif
 static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len) {
   Apu *apu = ctx;
   (void)voice; (void)sample;
 #ifdef N64_FE_PROF
   g_fe_line_at[adr >> 4] = sample + 1u;
+  g_fe_read_page[adr >> 8]++;
+  s_fe_prof_apu = apu;
+  g_fe_read_kind[voice & 7][len == 2 ? 0 : adr < 0x300 ? 1 : 2]++;
   g_fe_line_at[((uint32_t)adr + len - 1u) >> 4 & 0xfffu] = sample + 1u;
 #endif
 #if SNESRECOMP_ECHO_IN_PLACE
