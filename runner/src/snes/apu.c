@@ -941,7 +941,12 @@ uint32_t g_dsp_fe_blocks, g_dsp_fe_echo_conflicts;
 static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len);
 ApuDspRecords g_apu_dsp_records;
 enum { kFeMaxBlocks = 2048, kFeMaxKeyons = 1024 };
-typedef struct { uint16_t start; uint8_t b[9]; uint8_t pad[5]; } ApuFeBlockRec;
+typedef DspFeBlockRec ApuFeBlockRec;
+/* SNESRECOMP_FE_REC_INLINE (1; 0: through apu_feBlock, the reference): the
+ * front end writes each block record itself, where apu_feRecPlace says. */
+#ifndef SNESRECOMP_FE_REC_INLINE
+#define SNESRECOMP_FE_REC_INLINE 1
+#endif
 /* Two of each: the RSP reads one batch's records while the SPC runs on. */
 static ApuFeBlockRec s_feBlk[2][kFeMaxBlocks + 16] __attribute__((aligned(16)));
 static uint16_t s_feKon[2][kFeMaxKeyons + 32] __attribute__((aligned(16)));
@@ -962,6 +967,15 @@ static inline uint8_t apu_feReg(const Apu* apu, uint8_t r) {
 /* A new batch's record state, from the registers at its start. */
 static void apu_feBatchStart(Apu* apu) {
   s_feRecOk = apu->feValid;
+}
+static void apu_feRecPlace(Apu* apu) {
+#if SNESRECOMP_FE_REC_INLINE
+  apu->fe.rec = &s_feBlk[s_feBuf][s_feNblk];
+  apu->fe.rec_end = &s_feBlk[s_feBuf][kFeMaxBlocks];
+  apu->fe.rec_full = false;
+#else
+  (void)apu;
+#endif
 }
 static void apu_feBlock(void *ctx, int voice, uint32_t sample, uint16_t start, const uint8_t b[9]) {
   (void)voice; (void)sample;
@@ -1386,6 +1400,14 @@ static void apu_feTakeRecords(Apu* apu) {
   memcpy(g_apu_dsp_records.run_count, apu->echoRunCount, sizeof apu->echoRunCount);
   apu->echoRuns = 0;
 #endif
+#if SNESRECOMP_FE_REC_INLINE
+  if (apu->feValid && apu->fe.rec) {   /* (the records the front end wrote itself) */
+    const uint32_t n = (uint32_t)(apu->fe.rec - s_feBlk[s_feBuf]);
+    g_dsp_fe_blocks += n - s_feNblk;
+    s_feNblk = n;
+    if (apu->fe.rec_full) s_feRecOk = false;
+  }
+#endif
   g_apu_dsp_records.blocks = s_feBlk[s_feBuf];
   g_apu_dsp_records.nblocks = s_feNblk;
   g_apu_dsp_records.keyons = s_feKon[s_feBuf];
@@ -1398,6 +1420,7 @@ static void apu_feTakeRecords(Apu* apu) {
   s_feBuf ^= 1;
   s_feNblk = s_feNkon = 0;
   s_feRecOk = false;   /* until the next batch starts */
+  if (apu->feValid) apu_feRecPlace(apu);
 }
 #if SNESRECOMP_ECHO_LOG
 /* Host diagnostic: which echo paths a game hits. Counts SPC reads and
@@ -1571,6 +1594,7 @@ static void apu_feNow(Apu* apu) {
     dsp_fe_init(&apu->fe, apu->dsp, apu->ram, apu->dspEdges, apu_feBlock, apu);
     apu->fe.on_keyon = apu_feKeyOn;
     apu->fe.on_read = apu_feRead;
+    apu_feRecPlace(apu);
 #if SNESRECOMP_ECHO_IN_PLACE
     apu->fe.on_echo = apu_feEcho;
     apu->dspAt = apu->dspEdges;    /* synced above */

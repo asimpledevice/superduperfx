@@ -42,6 +42,9 @@
 
 struct Dsp;
 
+/* A block record, as the S-DSP's microcode takes it: the block's address
+ * and its 9 bytes as read at its sample. */
+typedef struct { uint16_t start; uint8_t b[9]; uint8_t pad[5]; } DspFeBlockRec;
 typedef void DspFeBlockFn(void *ctx, int voice, uint32_t sample, uint16_t start,
                           const uint8_t bytes[9]);
 /* A key on's start address (read from the directory at that sample). */
@@ -117,6 +120,10 @@ typedef struct DspFrontEnd {
    * the voice's blocks fall up to one block's time apart from where they
    * would; and block headers a parked voice passes are read when they are
    * needed, not at their samples, which only differs if they change. */
+  /* Where the next block record goes, if the host gives a place (then
+   * on_block is not called): up to rec_end; rec_full if one did not fit. */
+  DspFeBlockRec *rec, *rec_end;
+  bool rec_full;
   DspFeParkFn *on_park;     /* optional */
   uint8_t parked;           /* voices parked */
   DspFeEchoFn *on_echo;     /* optional */
