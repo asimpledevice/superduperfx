@@ -145,6 +145,11 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 ## 4. Sound
 
+- The S-DSP front end made cheap instead of removed (2026-12-14): parked
+  voices built (`FEPARK=1`, a trial: needs a listen and an owner decision),
+  and a five-step plan for the rest, in
+  [DSP_FRONT_END.md](DSP_FRONT_END.md). It supersedes steps (1) and (2)
+  of the item below: ENDX and ENVX stay answered by the front end.
 - Echo: no test game turns echo writes on, so the split's echo paths
   (read bits on the ring, diverted stores, conflicts) have not run in a
   game; find one. Echo-conflict voices are silenced, not exact. Echo
