@@ -316,6 +316,9 @@ static T1_FN __attribute__((noinline, cold)) bool t1c_open(void) {
     s_t1c.keys = (const T1cKey *)(s_t1c.index + 32);
     s_t1c.units = (const T1cUnit *)(s_t1c.keys + s_t1c.nkeys);
     s_t1c.on = 1;
+    { extern void n64_platform_log(const char *fmt, ...);
+      n64_platform_log("[tier1] code cache: %lu KB for %lu units of %lu keys, %lu KB of tables\n", (unsigned long)(s_t1c.size >> 10),
+                       (unsigned long)s_t1c.nunits, (unsigned long)s_t1c.nkeys, (unsigned long)(head[4] >> 10)); }
     return true;
 }
 /* the key's place in the pack's table, or ~0 */
