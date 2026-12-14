@@ -191,7 +191,11 @@ static inline __attribute__((always_inline)) int t1_backv(uint32_t t, uint32_t a
 
 #include "t1_game.c"   /* (the build directory's: t1gen's output) */
 
-T1_DATA uint32_t g_t1_stats[4];   /* (N64_T1_REPORT) runs, instructions, entries refused for the event, not found */
+/* (N64_T1_REPORT) runs, instructions, entries refused for the event, not
+ * found; [4..8] runs by how they left (t1_abi.h: 0 a region's end, 1 a
+ * taken branch, 2 a failed guard, 3 the budget, 4 the event); [9..13] runs
+ * by instructions run: none, 1-4, 5-16, 17-64, more */
+T1_DATA uint32_t g_t1_stats[14];
 static T1_DATA bool s_t1_running;
 static T1_DATA int8_t s_t1_ok = -1;   /* (-1: not yet known) */
 enum { kT1Memo = 64 };
@@ -261,7 +265,13 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     C.pc = (uint16_t)pc24; C.insns = 0; C.cycles = 0; C.depth = 0; C.last = pc24;
     C.budget = room / 128 - 2 < 512 ? (int32_t)(room / 128 - 2) : 512;   /* (transfers; a region runs 128 instructions at most) */
     s_t1_running = true;
+#ifdef N64_T1_REPORT
+    { const int how = t1_table[lo].fn(&C, t1_table[lo].entry);
+      if ((unsigned)how < 5u) g_t1_stats[4 + how]++;
+      g_t1_stats[!C.insns ? 9 : C.insns <= 4 ? 10 : C.insns <= 16 ? 11 : C.insns <= 64 ? 12 : 13]++; }
+#else
     (void)t1_table[lo].fn(&C, t1_table[lo].entry);
+#endif
     s_t1_running = false;
     if (!C.insns) return 0;
     in->pc = C.pc;

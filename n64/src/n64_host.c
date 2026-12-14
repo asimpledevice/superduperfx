@@ -1798,10 +1798,14 @@ static int host_main(void) {
 #endif
 #endif
 #if defined(N64_T1_REPORT) && defined(SNESRECOMP_TIER1) && SNESRECOMP_TIER1
-      { extern uint32_t g_t1_stats[4]; extern unsigned long long g_interp_bridge_steps; static unsigned long long s_t1_steps0;
+      { extern uint32_t g_t1_stats[14]; extern unsigned long long g_interp_bridge_steps; static unsigned long long s_t1_steps0;
         n64_platform_log("[tier1] 60 frames: runs %lu, instructions %lu of %lu, refused for the event %lu, no key %lu\n",
                          (unsigned long)g_t1_stats[0], (unsigned long)g_t1_stats[1], (unsigned long)(g_interp_bridge_steps - s_t1_steps0),
                          (unsigned long)g_t1_stats[2], (unsigned long)g_t1_stats[3]);
+        n64_platform_log("[tier1] left by: end %lu, branch %lu, guard %lu, budget %lu, event %lu; ran none %lu, 1-4 %lu, 5-16 %lu, 17-64 %lu, more %lu\n",
+                         (unsigned long)g_t1_stats[4], (unsigned long)g_t1_stats[5], (unsigned long)g_t1_stats[6], (unsigned long)g_t1_stats[7],
+                         (unsigned long)g_t1_stats[8], (unsigned long)g_t1_stats[9], (unsigned long)g_t1_stats[10], (unsigned long)g_t1_stats[11],
+                         (unsigned long)g_t1_stats[12], (unsigned long)g_t1_stats[13]);
         memset(g_t1_stats, 0, sizeof g_t1_stats); s_t1_steps0 = g_interp_bridge_steps; }
 #endif
 #if defined(N64_JIT_BUFLOG) && SNESRECOMP_JIT816

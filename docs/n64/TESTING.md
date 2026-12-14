@@ -134,7 +134,7 @@ Defines used through `EXTRA_CFLAGS`:
 | Define | Effect |
 |---|---|
 | `-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1` | hash WRAM, sound RAM and audio output every frame (`[state]` lines) |
-| `-DN64_T1_REPORT` | Tier 1 runs, instructions, refusals and misses per 60 frames (`[tier1]`) |
+| `-DN64_T1_REPORT` | Tier 1 runs, instructions, refusals and misses per 60 frames, and runs by how they left and by length (`[tier1]`) |
 | `-DN64_TIME_CATS` | time per frame by category: 65816 code, sound CPU, I/O, … (`[tcat]`, from frame 360) |
 | `-DSNESRECOMP_PLANT=n` | build a deliberate error, which a check must then catch |
 
