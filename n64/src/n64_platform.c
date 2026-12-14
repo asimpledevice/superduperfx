@@ -332,6 +332,37 @@ uint8_t *n64_platform_rom_window(const char *path, int *size_out, int slots) {
 
 uint32_t n64_platform_rom_window_misses(void) { return s_rom_misses; }
 
+/* ---- Reads from a cartridge file, for the Tier 1 code cache ----------- */
+
+uint32_t n64_platform_rom_file(const char *path) {
+  const char *name = strncmp(path, "rom:/", 5) == 0 ? path + 5 : path;
+  return (uint32_t)dfs_rom_addr(name);
+}
+
+void n64_platform_rom_read(void *dst, uint32_t pi, uint32_t len) {
+  data_cache_hit_writeback_invalidate(dst, len);
+  dma_read(dst, pi, len);
+}
+
+/* One read in flight at a time: dst and len in whole cache lines. */
+static uint64_t s_rr_ticket;
+void n64_platform_rom_read_begin(void *dst, uint32_t pi, uint32_t len) {
+  data_cache_hit_writeback_invalidate(dst, len);
+  s_rr_ticket = dma_read_async(dst, pi, len);
+}
+int n64_platform_rom_read_done(int wait) {
+  if (wait) dma_wait_finished(s_rr_ticket);
+  return dma_finished(s_rr_ticket);
+}
+/* Code written at p (after a read: the lines touched while it ran must not
+ * hide the new bytes; the caller then relocates) becomes executable. */
+void n64_platform_rom_read_settle(void *p, uint32_t len) { data_cache_hit_invalidate(p, len); }
+void n64_platform_code_ready(void *p, uint32_t len) {
+  data_cache_hit_writeback(p, len);
+  inst_cache_hit_invalidate(p, len);
+}
+void *n64_platform_code_alloc(uint32_t len) { return memalign(32, len); }
+
 /* ---- Code-cache pack (tools/n64/pack_code_cache.py) ------------------ */
 
 typedef struct { uint32_t data, image, mem, entry, relocs, nrelocs; } CodePackEntry;

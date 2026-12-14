@@ -572,7 +572,7 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
   }
   const bool lay = link && (link->opt & OPT_LAYOUT);   /* (guard exits are unlikely) */
   const char *ex0 = lay ? "__builtin_expect(" : "", *ex1 = lay ? ", 0)" : "";
-  if (lay && link->attr) fprintf(f, "%s", link->attr);
+  if (link && link->attr) fprintf(f, "%s", link->attr);
   if (entries) {
     fprintf(f, "T1_FN int %s(T1Cpu *cpu, int entry) {\n", name);   /* (T1_FN: the build's placement) */
     if (budget) fprintf(f, "  int32_t budget = cpu->budget;\n");

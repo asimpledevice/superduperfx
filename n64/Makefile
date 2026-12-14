@@ -231,25 +231,39 @@ $(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RU
 $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
 	$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
-		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c
+		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
 $(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
 $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/snes/t1_bind.inc
 # T1COLD=1 (default; owner direction 2026-12-14): the covered code T1KEEP
 # leaves out of RAM is optimized and compiled all the same, into
 # $(BUILD_DIR)/t1/t1_cold.o: interp_bridge.c compiled a second time with that
-# code after the kept code (T1_COLD_UNIT, t1_bind.inc), in sections
-# .text.tier1c and .rodata.tier1c. The object is not linked and nothing loads
-# it yet: how it is paged into RAM is open (docs/n64/TIER1_C.md, "The code
-# left out of RAM"). The program that runs is the same with 0, which skips
-# the compile.
+# code alone (T1_COLD_UNIT, t1_bind.inc), in load units of T1UNIT 65816
+# instructions at most, a section each. The object is not linked:
+# tools/n64/pack_t1_cold.py links each unit against the program into
+# rom:/t1c.pack. T1CACHE (KB; 0: none) is the code cache in RAM that loads
+# the units as their code is reached (SNESRECOMP_T1_CACHE, t1_bind.inc;
+# docs/n64/TIER1_C.md, "The code cache"); without it the pack is not
+# read and the program runs as with T1COLD=0, which skips the compile.
+# T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
+# JIT meanwhile.
 T1COLD ?= 1
+T1UNIT ?= 400
+T1CACHE ?= 0
+T1CWAIT ?= 0
+N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
 ifeq ($(T1COLD),1)
-# (after the program is linked: the unit needs what the build makes first)
+# (after the program is linked: the unit needs what the build makes first.
+# No jump tables: a unit is its code alone. No -fipa-ra: its calls reach the
+# program's copies of the runtime's static functions, not the ones compiled
+# beside it, so only the ABI says what they keep; and no clones of them, for
+# the same reason.)
 $(BUILD_DIR)/t1/t1_cold.o: $(RUNNER)/snes/interp_bridge.c $(RUNNER)/snes/t1_bind.inc $(BUILD_DIR)/t1/t1_cold.c | $(BUILD_DIR)/snesrecomp_interp.elf
 	@echo "    [CC] $< (the Tier 1 code left out of RAM)"
-	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) $(RUNTIME_RENAMES) -DT1_COLD_UNIT=1 -o $@ $<
-	@$(N64_SIZE) -A $@ | awk '$$1 ~ /tier1/ { printf "    [T1COLD] %s %d bytes\n", $$1, $$2 }'
-T1COLD_OBJ = $(BUILD_DIR)/t1/t1_cold.o
+	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) $(RUNTIME_RENAMES) -DT1_COLD_UNIT=1 -fno-jump-tables -fno-ipa-ra -fno-ipa-cp -fno-ipa-sra -fno-partial-inlining -o $@ $<
+$(BUILD_DIR)/filesystem/t1c.pack: $(BUILD_DIR)/snesrecomp_interp.elf $(BUILD_DIR)/t1/t1_cold.o ../tools/n64/pack_t1_cold.py
+	@mkdir -p $(dir $@)
+	python3 ../tools/n64/pack_t1_cold.py $(BUILD_DIR)/snesrecomp_interp.elf $(BUILD_DIR)/t1/t1_cold.o $@
+$(BUILD_DIR)/snesrecomp_interp.dfs: $(BUILD_DIR)/filesystem/t1c.pack
 endif
 endif
 
@@ -729,7 +743,7 @@ endif
 endif
 N64_CFLAGS += -DN64_SAVE=$(SAVE)
 
-all: snesrecomp_interp.z64 $(T1COLD_OBJ)
+all: snesrecomp_interp.z64
 
 $(BUILD_DIR)/runner/%.o: $(RUNNER)/%.c
 	@mkdir -p $(dir $@)

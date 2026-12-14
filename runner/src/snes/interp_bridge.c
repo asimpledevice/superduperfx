@@ -937,6 +937,7 @@ static __attribute__((noinline)) void bridge_reg_write(CpuState *cpu, uint32_t a
  * order restores that atomicity; ReadRegWord's snapshot likewise fixes torn
  * 16-bit $2140 polls. Non-HW / wrapping / RMW-reversed pairs fall back to the
  * exact byte-pair behavior. */
+__attribute__((used))   /* (kept under its name for the Tier 1 units linked to it: t1_bind.inc, T1_KEPT) */
 static int bridge_hw_word(uint32_t adrl, uint32_t adrh) {
     if (adrh != adrl + 1) return 0;               /* contiguous, no wrap */
     uint16_t a = (uint16_t)(adrl & 0xFFFF);

@@ -31,6 +31,11 @@
 #define T1_FN __attribute__((section(".text.tier1")))
 #define T1_DATA __attribute__((section("tier1.data")))
 #define T1_TABLE __attribute__((section(".rodata.tier1")))
+/* A function the generated code calls: never inlined, and kept under its
+ * own name even where the program's every caller got a clone or a copy
+ * inlined, since the left-out code's units (below) are linked to it by
+ * that name. */
+#define T1_KEPT __attribute__((noinline, used))
 typedef struct T1Cpu {
     uint16_t pc;
     uint32_t insns, cycles;   /* (cycles: not counted in the draft) */
@@ -86,7 +91,7 @@ static inline __attribute__((always_inline)) void t1_latch(uint32_t l) {
     g_open_bus = (uint8_t)l;
     g_snes->cart->cpuBusAddress = l >> 8;
 }
-static T1_FN __attribute__((noinline)) uint32_t t1_rd_slow(uint32_t a, uint32_t l) { t1_latch(l); return jit_rd8(a); }
+static T1_FN T1_KEPT uint32_t t1_rd_slow(uint32_t a, uint32_t l) { t1_latch(l); return jit_rd8(a); }
 static inline __attribute__((always_inline)) uint32_t t1_rd(uint32_t a, uint32_t l) {
     const uint8_t *const p = g_cpu_fast_read_page[T1_PAGE(a)];
     if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
@@ -97,7 +102,7 @@ static inline __attribute__((always_inline)) uint32_t t1_rdr(uint32_t a) {   /* 
     if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
     return jit_rd8(a);
 }
-static T1_FN __attribute__((noinline)) void t1_wr_slow(uint32_t a, uint32_t v) { jit_wr8(a, v); }
+static T1_FN T1_KEPT void t1_wr_slow(uint32_t a, uint32_t v) { jit_wr8(a, v); }
 static inline __attribute__((always_inline)) void t1_wr(uint32_t a, uint32_t v) {
     if ((uint32_t)(g_cpu_fast_page_kind[T1_PAGE(a)] - kCpuFastMapWram) < 2u) {   /* WRAM or its low mirror (stores are plain: t1_run) */
         ((uint8_t *)g_cpu_fast_read_page[T1_PAGE(a)])[a & 0x1fffu] = (uint8_t)v;
@@ -112,9 +117,9 @@ static inline __attribute__((always_inline)) void t1_wr(uint32_t a, uint32_t v) 
 /* T1OOL=1 (a trial): a general access is a call to one shared copy of the
  * fast path, not the path inlined at each access: less code on the way
  * through a function, for a call more at each access. */
-static T1_FN __attribute__((noinline)) uint32_t t1_rd_o(uint32_t a, uint32_t l) { return t1_rd(a, l); }
-static T1_FN __attribute__((noinline)) uint32_t t1_rdr_o(uint32_t a) { return t1_rdr(a); }
-static T1_FN __attribute__((noinline)) void t1_wr_o(uint32_t a, uint32_t v) { t1_wr(a, v); }
+static T1_FN T1_KEPT uint32_t t1_rd_o(uint32_t a, uint32_t l) { return t1_rd(a, l); }
+static T1_FN T1_KEPT uint32_t t1_rdr_o(uint32_t a) { return t1_rdr(a); }
+static T1_FN T1_KEPT void t1_wr_o(uint32_t a, uint32_t v) { t1_wr(a, v); }
 #define T1_RD(a, l) t1_rd_o(a, l)
 #define T1_RDR(a) t1_rdr_o(a)
 #define T1_WR(a, v) t1_wr_o(a, v)
@@ -128,7 +133,7 @@ static T1_FN __attribute__((noinline)) void t1_wr_o(uint32_t a, uint32_t v) { t1
  * the pair as one (bridge_hw_word: the hardware registers), as interp816's
  * readWord and writeWord and translated code make it; else two bytes, low
  * first. (With constant addresses the choice is made when the C is compiled.) */
-static T1_FN __attribute__((noinline)) uint32_t t1_rd16_hw(uint32_t lo, uint32_t hi, uint32_t l) { t1_latch(l); return jit_rd16(lo, hi); }
+static T1_FN T1_KEPT uint32_t t1_rd16_hw(uint32_t lo, uint32_t hi, uint32_t l) { t1_latch(l); return jit_rd16(lo, hi); }
 static inline __attribute__((always_inline)) uint32_t t1_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
     if (bridge_hw_word(lo, hi)) return t1_rd16_hw(lo, hi, l);
     const uint32_t b = t1_rd(lo, l);
@@ -140,8 +145,8 @@ static inline __attribute__((always_inline)) void t1_wr16(uint32_t lo, uint32_t 
     t1_wr(hi, (v >> 8) & 0xffu);
 }
 #if SNESRECOMP_T1_OOL
-static T1_FN __attribute__((noinline)) uint32_t t1_rd16_o(uint32_t lo, uint32_t hi, uint32_t l) { return t1_rd16(lo, hi, l); }
-static T1_FN __attribute__((noinline)) void t1_wr16_o(uint32_t lo, uint32_t hi, uint32_t v) { t1_wr16(lo, hi, v); }
+static T1_FN T1_KEPT uint32_t t1_rd16_o(uint32_t lo, uint32_t hi, uint32_t l) { return t1_rd16(lo, hi, l); }
+static T1_FN T1_KEPT void t1_wr16_o(uint32_t lo, uint32_t hi, uint32_t v) { t1_wr16(lo, hi, v); }
 #define T1_RD16(lo, hi, l) t1_rd16_o(lo, hi, l)
 #define T1_WR16(lo, hi, v) t1_wr16_o(lo, hi, v)
 #else
@@ -154,7 +159,7 @@ static T1_FN __attribute__((noinline)) void t1_wr16_o(uint32_t lo, uint32_t hi, 
  * for its class, inside jit_rd8/jit_wr8's event bookkeeping. One function
  * per class and quiet-or-not; the address picks it when the C is compiled. */
 #define T1_REG_RD(name_, known_, quiet_) \
-    static T1_FN __attribute__((noinline)) uint32_t name_(uint32_t a, uint32_t l) { \
+    static T1_FN T1_KEPT uint32_t name_(uint32_t a, uint32_t l) { \
         t1_latch(l); \
         JIT_IO_BEGIN(); \
         bridge_timing_bus(a); \
@@ -163,7 +168,7 @@ static T1_FN __attribute__((noinline)) void t1_wr16_o(uint32_t lo, uint32_t hi, 
         return v; \
     }
 #define T1_REG_WR(name_, known_, quiet_) \
-    static T1_FN __attribute__((noinline)) void name_(uint32_t a, uint32_t v) { \
+    static T1_FN T1_KEPT void name_(uint32_t a, uint32_t v) { \
         JIT_IO_BEGIN(); \
         bridge_bus_write_body(s_jit_cpu, a, (uint8_t)v, known_); \
         JIT_IO_END(quiet_); \
@@ -208,7 +213,12 @@ static inline __attribute__((always_inline)) int t1_backv(uint32_t t, uint32_t a
 #define T1_BACK(t) t1_backv(t, cpu_A(), cpu_X(), cpu_Y())
 #define T1_BACKV(t, a, x, y) t1_backv(t, a, x, y)   /* (OPT_LOCALS: the registers not stored yet) */
 
+#ifdef T1_COLD_UNIT   /* (the left-out code's unit refers to the program's kept functions, and has none of its own) */
+extern const T1Entry t1_table[];
+extern const unsigned t1_ntable;
+#else
 #include "t1_game.c"   /* (the build directory's: t1gen's output) */
+#endif
 
 /* (N64_T1_REPORT) runs, instructions, entries refused for the event, not
  * found; [4..8] runs by how they left (t1_abi.h: 0 a region's end, 1 a
@@ -243,6 +253,116 @@ static T1_FN bool t1_ok(CpuState *cpu) {
     }
     return s_t1_ok;
 }
+/* SNESRECOMP_T1_CACHE (n64 T1CACHE, in KB; 0: none): the code cache for the
+ * functions T1KEEP left out (owner decision 2026-12-14; docs/n64/TIER1_C.md,
+ * "The code cache"). rom:/t1c.pack (tools/n64/pack_t1_cold.py) holds them in
+ * load units, each linked against this program, with the table of their
+ * keys. A unit refers to itself and to the program only, so it is loaded
+ * and dropped alone: it comes by DMA into a ring in RAM, the oldest units
+ * giving way, and until it has arrived the key has no Tier 1 and the JIT
+ * runs the code. A unit's code runs only inside t1_run, so none is in use
+ * when one is dropped. */
+#ifndef SNESRECOMP_T1_CACHE
+#define SNESRECOMP_T1_CACHE 0
+#endif
+#ifndef SNESRECOMP_T1_CACHE_WAIT   /* (1: wait for a unit instead of going to the JIT; a test's) */
+#define SNESRECOMP_T1_CACHE_WAIT 0
+#endif
+/* loads, keys asked while their unit was not there, units dropped, runs,
+ * instructions */
+T1_DATA uint32_t g_t1c_stats[5];
+#if SNESRECOMP_T1_CACHE
+typedef struct { uint32_t key, loc; } T1cKey;   /* (loc: unit << 21 | entry << 15 | the function's word in the unit) */
+typedef struct { uint32_t data, bytes, relocs, nrelocs; } T1cUnit;
+extern uint32_t n64_platform_rom_file(const char *path);
+extern void n64_platform_rom_read(void *dst, uint32_t pi, uint32_t len);
+extern void n64_platform_rom_read_begin(void *dst, uint32_t pi, uint32_t len);
+extern int n64_platform_rom_read_done(int wait);
+extern void n64_platform_rom_read_settle(void *p, uint32_t len);
+extern void n64_platform_code_ready(void *p, uint32_t len);
+extern void *n64_platform_code_alloc(uint32_t len);
+static T1_DATA struct {
+    int8_t on;              /* (-1: not opened yet) */
+    uint32_t pi;
+    uint8_t *index;         /* the pack up to the units' code */
+    const T1cKey *keys; uint32_t nkeys;
+    const T1cUnit *units; uint32_t nunits;
+    uint8_t **at;           /* where each unit is, NULL: not in RAM */
+    uint8_t *ring; uint32_t size, head;
+    int32_t loading; uint8_t *load_at;   /* the unit on its way (-1: none) */
+} s_t1c = { .on = -1, .loading = -1 };
+#define T1C_LEN(u) ((s_t1c.units[u].bytes + 31u) & ~31u)   /* (whole I-cache lines) */
+
+static T1_FN __attribute__((noinline, cold)) bool t1c_open(void) {
+    s_t1c.on = 0;
+    s_t1c.pi = n64_platform_rom_file("rom:/t1c.pack");
+    if (!s_t1c.pi) return false;
+    uint32_t head[8] __attribute__((aligned(16)));
+    n64_platform_rom_read(head, s_t1c.pi, sizeof head);
+    /* (head[5]: where the pack's link found t1_table; another program's pack is not used) */
+    if (head[0] != 0x54314331u || !head[1] || !head[2] || head[5] != (uint32_t)(uintptr_t)t1_table) return false;
+    s_t1c.nkeys = head[1]; s_t1c.nunits = head[2];
+    s_t1c.size = (uint32_t)SNESRECOMP_T1_CACHE * 1024u;
+    if (s_t1c.size < head[3]) s_t1c.size = head[3];   /* (the largest unit fits) */
+    s_t1c.index = n64_platform_code_alloc(head[4]);
+    s_t1c.at = calloc(s_t1c.nunits, sizeof *s_t1c.at);
+    s_t1c.ring = n64_platform_code_alloc(s_t1c.size);
+    if (!s_t1c.index || !s_t1c.at || !s_t1c.ring) { free(s_t1c.index); free(s_t1c.at); free(s_t1c.ring); return false; }
+    n64_platform_rom_read(s_t1c.index, s_t1c.pi, head[4]);
+    s_t1c.keys = (const T1cKey *)(s_t1c.index + 32);
+    s_t1c.units = (const T1cUnit *)(s_t1c.keys + s_t1c.nkeys);
+    s_t1c.on = 1;
+    return true;
+}
+/* the key's place in the pack's table, or ~0 */
+static T1_FN uint32_t t1c_find(uint32_t kw) {
+    if (s_t1c.on <= 0 && (s_t1c.on == 0 || !t1c_open())) return ~0u;
+    uint32_t lo = 0, hi = s_t1c.nkeys;
+    while (lo < hi) { const uint32_t m = (lo + hi) >> 1; if (s_t1c.keys[m].key < kw) lo = m + 1; else hi = m; }
+    return lo < s_t1c.nkeys && s_t1c.keys[lo].key == kw ? lo : ~0u;
+}
+/* The unit on its way, once it has arrived: its calls into itself moved to
+ * where it lies (the pack's link resolved the rest), then made executable. */
+static T1_FN void t1c_poll(bool wait) {
+    if (!n64_platform_rom_read_done(wait)) return;
+    const uint32_t u = (uint32_t)s_t1c.loading;
+    uint32_t *const w = (uint32_t *)(void *)s_t1c.load_at;
+    s_t1c.loading = -1;
+    n64_platform_rom_read_settle(w, T1C_LEN(u));
+    const uint16_t *const r = (const uint16_t *)(s_t1c.index + s_t1c.units[u].relocs);
+    const uint32_t add = (uint32_t)(uintptr_t)w >> 2;
+    for (uint32_t i = 0; i < s_t1c.units[u].nrelocs; i++)
+        w[r[i]] = (w[r[i]] & 0xfc000000u) | ((w[r[i]] + add) & 0x03ffffffu);
+    n64_platform_code_ready(w, T1C_LEN(u));
+    s_t1c.at[u] = s_t1c.load_at;
+    g_t1c_stats[0]++;
+}
+static T1_FN void t1c_load(uint32_t u) {
+    const uint32_t len = T1C_LEN(u);
+    if (s_t1c.head + len > s_t1c.size) s_t1c.head = 0;
+    uint8_t *const lo = s_t1c.ring + s_t1c.head, *const hi = lo + len;
+    for (uint32_t v = 0; v < s_t1c.nunits; v++)
+        if (s_t1c.at[v] && s_t1c.at[v] < hi && s_t1c.at[v] + T1C_LEN(v) > lo) { s_t1c.at[v] = NULL; g_t1c_stats[2]++; }
+    n64_platform_rom_read_begin(lo, s_t1c.pi + s_t1c.units[u].data, len);
+    s_t1c.loading = (int32_t)u; s_t1c.load_at = lo; s_t1c.head += len;
+}
+/* the function of the pack's key i, or NULL while its unit is not in RAM
+ * (asked for then, if no other is on its way) */
+static T1_FN __attribute__((noinline)) T1Fn t1c_fn(uint32_t i, int *entry) {
+    const uint32_t loc = s_t1c.keys[i].loc, u = loc >> 21;
+    if (s_t1c.loading >= 0) t1c_poll(false);
+    if (!s_t1c.at[u]) {
+        g_t1c_stats[1]++;
+        if (s_t1c.loading < 0) t1c_load(u);
+        if (!SNESRECOMP_T1_CACHE_WAIT) return NULL;
+        t1c_poll(true);
+        if (!s_t1c.at[u]) { t1c_load(u); t1c_poll(true); }   /* (another was on its way) */
+    }
+    *entry = (int)(loc >> 15 & 63u);
+    return (T1Fn)(void *)(s_t1c.at[u] + ((loc & 0x7fffu) << 2));
+}
+#endif
+
 /* Run the game's Tier 1 from pc24 if it has the key (pc24, M, X); the
  * lean loop's other entry tests are made by the caller. Returns the
  * instructions run (0: none, the caller goes on to the JIT), with in->pc,
@@ -264,6 +384,9 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
         uint32_t hi = t1_ntable; lo = 0;
         while (lo < hi) { const uint32_t m = (lo + hi) >> 1; if (t1_table[m].key < kw) lo = m + 1; else hi = m; }
         if (lo >= t1_ntable || t1_table[lo].key != kw) lo = ~0u;
+#if SNESRECOMP_T1_CACHE
+        if (lo == ~0u && (lo = t1c_find(kw)) != ~0u) lo |= 0x80000000u;   /* (a left-out function's key: its place in the pack's table) */
+#endif
         mo->key = kw; mo->at = lo;
     }
     if (lo == ~0u) {
@@ -272,6 +395,12 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
 #endif
         return 0;
     }
+    T1Fn fn; int entry;
+#if SNESRECOMP_T1_CACHE
+    if (lo & 0x80000000u) { if (!(fn = t1c_fn(lo & 0x7fffffffu, &entry))) return 0; }
+    else
+#endif
+    { fn = t1_table[lo].fn; entry = t1_table[lo].entry; }
     s_jit_cpu = cpu; s_jit_in = in;
     bridge_jit_event_update();
     if (SNESRECOMP_JIT_BLOCK_TIME && T1_DUE()) {   /* (as jit816_run: not when the event is already due) */
@@ -285,16 +414,19 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     C.budget = room / 128 - 2 < 512 ? (int32_t)(room / 128 - 2) : 512;   /* (transfers; a region runs 128 instructions at most) */
     s_t1_running = true;
 #ifdef N64_T1_REPORT
-    { const int how = t1_table[lo].fn(&C, t1_table[lo].entry);
+    { const int how = fn(&C, entry);
       if ((unsigned)how < 5u) g_t1_stats[4 + how]++;
       g_t1_stats[!C.insns ? 9 : C.insns <= 4 ? 10 : C.insns <= 16 ? 11 : C.insns <= 64 ? 12 : 13]++; }
 #else
-    (void)t1_table[lo].fn(&C, t1_table[lo].entry);
+    (void)fn(&C, entry);
 #endif
     s_t1_running = false;
     if (!C.insns) return 0;
     in->pc = C.pc;
     g_jit816_prev = C.last;
+#if SNESRECOMP_T1_CACHE
+    if (lo & 0x80000000u) { g_t1c_stats[3]++; g_t1c_stats[4] += C.insns; }
+#endif
 #ifdef N64_T1_REPORT
     g_t1_stats[0]++; g_t1_stats[1] += C.insns;
 #endif
@@ -302,14 +434,16 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
 }
 
 /* T1_COLD_UNIT (n64/Makefile, T1COLD=1): the covered code t1gen's KEEP left
- * out of RAM, compiled with the same binding into sections of its own
- * (.text.tier1c, .rodata.tier1c) with its own table (t1c_table). This unit
- * is compiled for that only, a second time, and is not linked: nothing
- * loads the code yet (docs/n64/TIER1_C.md, "The code left out of RAM"). */
+ * out of RAM, compiled with the same binding: each load unit's functions
+ * in a section of its own (.text.t1c.N, named by t1gen) and their table
+ * (t1c_table) in .rodata.tier1c. This unit is compiled for that only, a
+ * second time, and is not linked: tools/n64/pack_t1_cold.py cuts the units
+ * out of the object and links each against the program, for the code cache
+ * above. */
 #ifdef T1_COLD_UNIT
 #undef T1_FN
 #undef T1_TABLE
-#define T1_FN __attribute__((section(".text.tier1c")))
+#define T1_FN
 #define T1_TABLE __attribute__((section(".rodata.tier1c")))
 #include "t1_cold.c"   /* (the build directory's: t1gen's COLD output) */
 #endif

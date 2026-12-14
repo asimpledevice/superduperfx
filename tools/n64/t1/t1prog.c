@@ -266,18 +266,32 @@ static uint32_t tg(void *ctx, uint32_t site, uint32_t *out, uint32_t max) {
   return p->targets ? p->targets(p->ctx, site, out, max) : 0;
 }
 
-static bool where_all(void *ctx, uint32_t kw, uint32_t *fn, uint32_t *label) {
-  const T1Prog *p = ctx;
+/* The functions t1p_keep left out, in load units (t1p_emit_cold): one of
+ * them reaches the kept functions and its own unit's as C calls and gotos,
+ * and any other unit's through the dispatcher, as a key with no function.
+ * So a unit refers to itself and the program only, and can be loaded and
+ * dropped alone. */
+typedef struct { const T1Prog *p; const uint32_t *unit; uint32_t cur; } UnitCtx;
+
+static bool where_unit(void *ctx, uint32_t kw, uint32_t *fn, uint32_t *label) {
+  const UnitCtx *u = ctx;
+  const T1Prog *p = u->p;
   const int i = t1p_find(p, kw);
   if (i < 0) return false;
+  if (p->reg[i].fn >= p->nemit && u->unit[p->reg[i].fn - p->nemit] != u->cur) return false;
   *fn = p->reg[i].fn; *label = p->reg[i].label;
   return true;
 }
 
-/* functions [from, to) and the table of their regions' keys, named tab */
-static int emit_part(const T1Prog *p, FILE *f, uint32_t from, uint32_t to, bool all, const char *fnattr, const char *tab) {
-  for (uint32_t fn = from; fn < to; fn++) fprintf(f, "int t1f_%u(T1Cpu *cpu, int entry);\n", fn);
-  T1Link link = { p->opt, all ? where_all : where, (void *)p, 0, 16, tg, NULL, p->fetch, p->fctx };
+static uint32_t tg_unit(void *ctx, uint32_t site, uint32_t *out, uint32_t max) { return tg((void *)((const UnitCtx *)ctx)->p, site, out, max); }
+
+/* functions [from, to) and the table of their regions' keys, named tab;
+ * unit: NULL for the kept functions, or the left-out functions' units */
+static int emit_part(const T1Prog *p, FILE *f, uint32_t from, uint32_t to, const uint32_t *unit, const char *tab) {
+  for (uint32_t fn = unit ? 0 : from; fn < to; fn++) fprintf(f, "int t1f_%u(T1Cpu *cpu, int entry);\n", fn);
+  UnitCtx uc = { p, unit, 0 };
+  T1Link link = { p->opt, where, (void *)p, 0, 16, tg, NULL, p->fetch, p->fctx };
+  if (unit) { link.where = where_unit; link.ctx = &uc; link.targets = tg_unit; }
   const LiftRegion **rs = malloc(p->nreg * sizeof *rs);
   T1Key *ks = malloc(p->nreg * sizeof *ks);
   T1Facts *fs = malloc(p->nreg * sizeof *fs);
@@ -287,8 +301,14 @@ static int emit_part(const T1Prog *p, FILE *f, uint32_t from, uint32_t to, bool 
       rs[i] = g->r; ks[i] = g->key; fs[i] = g->facts;
     }
     char name[32]; snprintf(name, sizeof name, "t1f_%u", fn);
+    char at[96];
     link.self = fn;
-    link.attr = fnattr ? fnattr : fn < p->nhot ? "__attribute__((hot))\n" : fn >= p->cold_from ? "__attribute__((cold))\n" : NULL;
+    link.attr = fn < p->nhot ? "__attribute__((hot))\n" : fn >= p->cold_from ? "__attribute__((cold))\n" : NULL;
+    if (unit) {   /* (a section for each unit: the build cuts the units out of the object by it) */
+      uc.cur = unit[fn - from];
+      snprintf(at, sizeof at, "__attribute__((cold, section(\".text.t1c.%u\")))\n", uc.cur);
+      link.attr = at;
+    }
     if (t1c_function(f, name, rs, ks, p->fn_n[fn], true, fs, &link)) { free(rs); free(ks); free(fs); return -1; }
   }
   fprintf(f, "T1_TABLE const T1Entry %s_table[] = {\n", tab);
@@ -308,12 +328,38 @@ static int emit_part(const T1Prog *p, FILE *f, uint32_t from, uint32_t to, bool 
 int t1p_emit(const T1Prog *p, FILE *f) {
   fprintf(f, "#ifndef T1_BOUND   /* (the N64 build binds the macros itself: runner/src/snes/t1_bind.inc) */\n#include \"t1_abi.h\"\n#endif\n");
   fprintf(f, "#ifndef T1_FN   /* (where the build places the functions and the table) */\n#define T1_FN\n#endif\n#ifndef T1_TABLE\n#define T1_TABLE\n#endif\n");
-  return emit_part(p, f, 0, p->nemit, false, NULL, "t1");
+  return emit_part(p, f, 0, p->nemit, NULL, "t1");
 }
 
-int t1p_emit_cold(const T1Prog *p, FILE *f) {
-  fprintf(f, "/* The functions t1p_keep left out: read after the kept ones (t1p_emit's\n * output), with T1_FN and T1_TABLE set for them. */\n");
-  return emit_part(p, f, p->nemit, p->nfn, true, "__attribute__((cold))\n", "t1c");
+static const T1Prog *s_by_pc;
+static int by_pc(const void *a, const void *b) {
+  const T1Prog *p = s_by_pc;
+  const uint32_t fa = *(const uint32_t *)a, fb = *(const uint32_t *)b;
+  const uint32_t pa = p->reg[p->fn_reg[p->fn_first[fa]]].key.pc24, pb = p->reg[p->fn_reg[p->fn_first[fb]]].key.pc24;
+  return pa < pb ? -1 : pa > pb ? 1 : fa < fb ? -1 : fa > fb;
+}
+
+int t1p_emit_cold(const T1Prog *p, FILE *f, uint32_t unit_insns, uint32_t *nunits) {
+  /* Units: the left-out functions in the order of their first regions'
+   * addresses (neighbours in the ROM are the nearest thing to a module the
+   * record shows), cut where a unit would pass unit_insns instructions. */
+  const uint32_t n = p->nfn - p->nemit;
+  uint32_t *ord = malloc((n ? n : 1) * sizeof *ord), *unit = malloc((n ? n : 1) * sizeof *unit), nu = 0, sum = 0;
+  for (uint32_t i = 0; i < n; i++) ord[i] = p->nemit + i;
+  s_by_pc = p;
+  qsort(ord, n, sizeof *ord, by_pc);
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t ins = 0;
+    for (uint32_t j = 0; j < p->fn_n[ord[i]]; j++) ins += p->reg[p->fn_reg[p->fn_first[ord[i]] + j]].r->ninsn;
+    if (sum && unit_insns && sum + ins > unit_insns) { nu++; sum = 0; }
+    unit[ord[i] - p->nemit] = nu; sum += ins;
+  }
+  if (n) nu++;
+  if (nunits) *nunits = nu;
+  fprintf(f, "/* The functions t1p_keep left out, in %u load units (a section each):\n * read with T1_FN empty and T1_TABLE set for their table. */\n", nu);
+  const int rc = emit_part(p, f, p->nemit, p->nfn, unit, "t1c");
+  free(ord); free(unit);
+  return rc;
 }
 
 void t1p_free(T1Prog *p) {

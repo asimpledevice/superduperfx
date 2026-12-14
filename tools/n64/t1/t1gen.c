@@ -1,6 +1,6 @@
 /* t1gen: a game's Tier 1 as C for the N64 build (docs/n64/TIER1_C.md).
  *
- *   t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP [COLD.c]]]
+ *   t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP [COLD.c [UNIT]]]]
  *
  * From the ROM and the coverage runs' files (cov.bin, facts.bin, sites.txt;
  * FACTS and SITES may be "-" for none) it builds the whole program
@@ -10,7 +10,8 @@
  * share of the coverage runs' region entries (t1p_keep; 1000: every function
  * entered; default: every function). Code left out goes to the JIT; with COLD.c it
  * is written there all the same (t1p_emit_cold), for the build to compile
- * apart from what it keeps in RAM.
+ * apart from what it keeps in RAM, in load units of UNIT instructions at
+ * most (default: one unit).
  * The N64 build includes OUT.c into interp_bridge.c through
  * runner/src/snes/t1_bind.inc, which binds its macros to the runtime.
  *
@@ -20,7 +21,7 @@
 #include "t1src.inc"
 
 int main(int argc, char **argv) {
-  if (argc < 6) { fprintf(stderr, "usage: t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP [COLD.c]]]\n"); return 2; }
+  if (argc < 6) { fprintf(stderr, "usage: t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP [COLD.c [UNIT]]]]\n"); return 2; }
   const uint32_t opt = argc > 6 ? (uint32_t)strtoul(argv[6], 0, 0) : OPT_ALL;
   g_t1c_notime = 1;
   T1Src src;
@@ -48,15 +49,16 @@ int main(int argc, char **argv) {
   const long bytes = ftell(f);
   if (fclose(f)) { perror(argv[5]); return 2; }
   long cbytes = 0;
+  uint32_t nunits = 0;
   if (argc > 8) {
     FILE *c = fopen(argv[8], "w");
     if (!c) { perror(argv[8]); return 2; }
-    if (t1p_emit_cold(&P, c)) { fprintf(stderr, "t1gen: emit failed\n"); return 2; }
+    if (t1p_emit_cold(&P, c, argc > 9 ? (uint32_t)strtoul(argv[9], 0, 0) : 0, &nunits)) { fprintf(stderr, "t1gen: emit failed\n"); return 2; }
     cbytes = ftell(c);
     if (fclose(c)) { perror(argv[8]); return 2; }
   }
-  fprintf(stderr, "t1gen: opt %#x, keys %u, regions %u, functions %u (written %u), instructions %u, C bytes %ld, left out's %ld\n",
-          opt, src.nkeys, P.nreg, P.nfn, P.nemit, P.lifted_insns, bytes, cbytes);
+  fprintf(stderr, "t1gen: opt %#x, keys %u, regions %u, functions %u (written %u), instructions %u, C bytes %ld, left out's %ld in %u units\n",
+          opt, src.nkeys, P.nreg, P.nfn, P.nemit, P.lifted_insns, bytes, cbytes, nunits);
   t1p_free(&P);
   return 0;
 }

@@ -1806,6 +1806,12 @@ static int host_main(void) {
                          (unsigned long)g_t1_stats[4], (unsigned long)g_t1_stats[5], (unsigned long)g_t1_stats[6], (unsigned long)g_t1_stats[7],
                          (unsigned long)g_t1_stats[8], (unsigned long)g_t1_stats[9], (unsigned long)g_t1_stats[10], (unsigned long)g_t1_stats[11],
                          (unsigned long)g_t1_stats[12], (unsigned long)g_t1_stats[13]);
+        { extern uint32_t g_t1c_stats[5];   /* (the code cache: all zero without one) */
+          if (g_t1c_stats[0] | g_t1c_stats[1] | g_t1c_stats[3])
+            n64_platform_log("[tier1] code cache: units loaded %lu, keys asked while their unit was away %lu, units dropped %lu, runs %lu, instructions %lu\n",
+                             (unsigned long)g_t1c_stats[0], (unsigned long)g_t1c_stats[1], (unsigned long)g_t1c_stats[2],
+                             (unsigned long)g_t1c_stats[3], (unsigned long)g_t1c_stats[4]);
+          memset(g_t1c_stats, 0, sizeof g_t1c_stats); }
         memset(g_t1_stats, 0, sizeof g_t1_stats); s_t1_steps0 = g_interp_bridge_steps; }
 #endif
 #if defined(N64_JIT_BUFLOG) && SNESRECOMP_JIT816

@@ -72,7 +72,9 @@ int t1p_emit(const T1Prog *p, FILE *f);
  * same code, placed by the same macros, with a table of its own
  * (t1c_table, t1c_ntable). Its transfers and calls go straight to any
  * function, kept or not; a kept function still leaves for one that is not. */
-int t1p_emit_cold(const T1Prog *p, FILE *f);
+/* the functions t1p_keep left out, in load units of unit_insns instructions
+ * at most (0: one unit), a function alone where it is larger */
+int t1p_emit_cold(const T1Prog *p, FILE *f, uint32_t unit_insns, uint32_t *nunits);
 void t1p_free(T1Prog *p);
 
 #endif
