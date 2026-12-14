@@ -216,6 +216,11 @@ T1OPT ?= 0xff
 # or JM2's covered code does not fit beside the runtime in 8 MB, nor SMW's
 # at 999 (its ROM is loaded whole).
 T1KEEP ?= 990
+# T1OOL=1 (a trial, 2026-12-14): Tier 1's general reads and writes call one
+# shared copy of the fast path instead of inlining it at each access
+# (SNESRECOMP_T1_OOL, t1_bind.inc). 0 is the reference.
+T1OOL ?= 0
+N64_CFLAGS += -DSNESRECOMP_T1_OOL=$(T1OOL)
 HOSTCC ?= gcc
 T1SRC = ../tools/n64/t1
 N64_CFLAGS += -DSNESRECOMP_TIER1=1 -I$(BUILD_DIR)/t1

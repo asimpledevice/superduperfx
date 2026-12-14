@@ -108,9 +108,21 @@ static inline __attribute__((always_inline)) void t1_wr(uint32_t a, uint32_t v) 
 }
 /* WRAM the lifter proved: the first 8 KB of a system bank, or $7E-$7F */
 #define T1_WRAM(a) g_ram[((a) & 0x400000u) ? (a) - 0x7E0000u : ((a) & 0x1fffu)]
+#if SNESRECOMP_T1_OOL
+/* T1OOL=1 (a trial): a general access is a call to one shared copy of the
+ * fast path, not the path inlined at each access: less code on the way
+ * through a function, for a call more at each access. */
+static T1_FN __attribute__((noinline)) uint32_t t1_rd_o(uint32_t a, uint32_t l) { return t1_rd(a, l); }
+static T1_FN __attribute__((noinline)) uint32_t t1_rdr_o(uint32_t a) { return t1_rdr(a); }
+static T1_FN __attribute__((noinline)) void t1_wr_o(uint32_t a, uint32_t v) { t1_wr(a, v); }
+#define T1_RD(a, l) t1_rd_o(a, l)
+#define T1_RDR(a) t1_rdr_o(a)
+#define T1_WR(a, v) t1_wr_o(a, v)
+#else
 #define T1_RD(a, l) t1_rd(a, l)
 #define T1_RDR(a) t1_rdr(a)
 #define T1_WR(a, v) t1_wr(a, v)
+#endif
 #define T1_RDW(a) ((uint32_t)T1_WRAM(a))
 /* the halves of a word access (kLiftOpWord): one access where the bus takes
  * the pair as one (bridge_hw_word: the hardware registers), as interp816's
@@ -127,8 +139,15 @@ static inline __attribute__((always_inline)) void t1_wr16(uint32_t lo, uint32_t 
     t1_wr(lo, v & 0xffu);
     t1_wr(hi, (v >> 8) & 0xffu);
 }
+#if SNESRECOMP_T1_OOL
+static T1_FN __attribute__((noinline)) uint32_t t1_rd16_o(uint32_t lo, uint32_t hi, uint32_t l) { return t1_rd16(lo, hi, l); }
+static T1_FN __attribute__((noinline)) void t1_wr16_o(uint32_t lo, uint32_t hi, uint32_t v) { t1_wr16(lo, hi, v); }
+#define T1_RD16(lo, hi, l) t1_rd16_o(lo, hi, l)
+#define T1_WR16(lo, hi, v) t1_wr16_o(lo, hi, v)
+#else
 #define T1_RD16(lo, hi, l) t1_rd16(lo, hi, l)
 #define T1_WR16(lo, hi, v) t1_wr16(lo, hi, v)
+#endif
 #define T1_WRW(a, v) do { T1_WRAM(a) = (uint8_t)(v); g_interp_bridge_write_epoch++; } while (0)
 
 /* A hardware register at a constant address: bridge_reg_read/write's work
