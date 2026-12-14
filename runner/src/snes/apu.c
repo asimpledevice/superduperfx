@@ -1509,15 +1509,20 @@ static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
     l += n;
   }
 }
-/* May the front end run late from here, and if so what must a store not
- * touch meanwhile. */
+/* May the front end run late from here? */
+static void apu_feLagAllowed(Apu* apu) {
+  const DspFrontEnd *fe = &apu->fe;
+  apu->feLag = SNESRECOMP_FE_DEFER && !fe->echo_writes && !fe->untracked
+#if SNESRECOMP_ECHO_IN_PLACE
+               && !apu_echoLate(apu, apu->echoDirtyMax)
+#endif
+               ;
+  apu->feWatchOld = true;   /* (what the voices may read has moved on) */
+}
+/* What a store must not touch while it does: made when a store first asks
+ * (apu_feStore), not each time the front end is brought up to date. */
 static void apu_feLagPlan(Apu* apu) {
   DspFrontEnd *fe = &apu->fe;
-  apu->feLag = false;
-  if (!SNESRECOMP_FE_DEFER || fe->echo_writes || fe->untracked) return;
-#if SNESRECOMP_ECHO_IN_PLACE
-  if (apu_echoLate(apu, apu->echoDirtyMax)) return;
-#endif
   /* A batch is APU_DSP_MAX_PENDING samples at most, and a voice at the
    * highest pitch decodes a block every 4.0004 of them. */
   enum { kReach = 9 * (APU_DSP_MAX_PENDING / 4 + 2) + 8 };
@@ -1534,8 +1539,17 @@ static void apu_feLagPlan(Apu* apu) {
     apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
     apu_feWatchRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);
   }
-  apu->feLag = true;
+  apu->feWatchOld = false;
+  g_apu_fe_lag_stat[2]++;
 }
+/* A store to sound RAM at adr, while the front end runs late or has an
+ * event due (APU_FE_BEFORE_ARAM_WRITE_AT). */
+void apu_feStore(Apu* apu, uint16_t adr) {
+  if (apu->feLag && apu->feWatchOld) apu_feLagPlan(apu);
+  if (apu->feLag ? APU_FE_WATCHED(apu, adr) && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
+}
+#else
+void apu_feStore(Apu* apu, uint16_t adr) { (void)adr; apu_feCatchUp(apu); }
 #endif
 /* The front end at the SPC's time, every logged write made. */
 void apu_feCatchUp(Apu* apu) {
@@ -1565,7 +1579,7 @@ void apu_feCatchUp(Apu* apu) {
 #if SNESRECOMP_DSP_STREAM
   apu->feLogDone = apu->dspLogN;
   g_apu_fe_lag_stat[1]++;
-  apu_feLagPlan(apu);
+  apu_feLagAllowed(apu);
 #endif
 }
 #if SNESRECOMP_DSP_STREAM
@@ -1810,9 +1824,12 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
       /* The front end run late: a write that changes neither what the
        * voices will read nor the echo's region only goes into the log
        * (below); the front end makes it when it next runs. */
-      const bool fe_later = apu->feValid && apu->feLag && apu->dspAdr < 0x80 &&
-          !(apu->dspAdr == 0x4c || apu->dspAdr == 0x5d || apu->dspAdr == 0x2d || apu->dspAdr == 0x6c ||
-            apu->dspAdr == 0x6d || apu->dspAdr == 0x7d || (apu->dspAdr & 0xf) == 4);
+      /* (Of the others: a KON of 0 sets no latch, and one that writes the
+       * value its register has changes nothing, so those wait too.) */
+      const bool fe_now = apu->dspAdr == 0x4c ? val != 0
+                        : (apu->dspAdr == 0x5d || apu->dspAdr == 0x2d || apu->dspAdr == 0x6c || apu->dspAdr == 0x6d ||
+                           apu->dspAdr == 0x7d || (apu->dspAdr & 0xf) == 4) && apu->dspRegs[apu->dspAdr & 0x7f] != val;
+      const bool fe_later = apu->feValid && apu->feLag && apu->dspAdr < 0x80 && !fe_now;
 #else
       const bool fe_later = false;
 #endif
@@ -1846,7 +1863,7 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
         e->adr = r; e->val = val; e->old = 0;
         e->tag = (uint16_t)apu->dspPending; e->isReg = 1;
         if (fe_later) g_apu_fe_lag_stat[0]++;
-        else { apu->feLogDone = apu->dspLogN; apu_feLagPlan(apu); }   /* (made already; and what the voices may read has changed) */
+        else { apu->feLogDone = apu->dspLogN; apu_feLagAllowed(apu); }   /* (made already; and what the voices may read has changed) */
       }
       break;
 #endif
