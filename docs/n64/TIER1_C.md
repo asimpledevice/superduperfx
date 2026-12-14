@@ -964,6 +964,39 @@ loops are a candidate). JM2's and SMW's profile builds stop at start (the
 sample buffer leaves no room beside Tier 1), so there is no such table
 for them.
 
+### The dispatcher and the code outside Tier 1 (Pitfall, 2026-12-14)
+
+The same build with `-DN64_JIT_EXITS -DN64_T1_REPORT`, a frame:
+
+| A frame | Runs | Instructions |
+|---|---|---|
+| Tier 1 | 51 | 4,030 |
+| JIT blocks | about 94 | about 430 (4.6 a block) |
+| Interpreted, lean loop + big loop | 17 + 16 | 33 |
+| Settles (the event worked out again) | 46 | |
+
+`bridge_lean_run`'s 8.4% of the samples has no hot line: they are spread
+over the function, most at the Tier 1 and JIT run calls and the tests
+before them (`interp_bridge.c` 3594, 3569, 3609, 3555; `t1_bind.inc` 233).
+So it is the cost of one pass of the loop, about 160 times a frame, each
+after other code has run (probably cache misses; not measured). Two thirds
+of the passes are for the tenth of the instructions that are outside
+Tier 1, in blocks of 4 to 5 instructions.
+
+The profile's "65816 outside Tier 1 and the bus" group, split:
+
+| Share of samples | |
+|---|---|
+| 9.5% | the bus: memory and register access functions (Tier 1 calls these too) |
+| 4.8% | JIT-made code |
+| 4.8% | other bridge and SNES runtime (clock, beam, DMA, HDMA) |
+| 3.6% | the interpreter (`_interp_run_core` 2.5%) |
+| 0.5% | the JIT's translator and lookups |
+
+What the lean loop interprets is one interrupt handler's entry a frame
+(17 instructions: the draft interprets a handler's instructions, which keep
+time), and the big loop takes RTI and RTS there (`[lean-break-op]` 40, 60).
+
 ## Files
 
 - `tools/n64/t1/t1c.h`, `t1c.c`: the emitter.
