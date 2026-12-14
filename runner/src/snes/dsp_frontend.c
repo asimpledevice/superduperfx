@@ -284,7 +284,17 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
   const uint8_t flags = b[0] & 3;   /* (before the callbacks: they may not change ARAM, but the compiler cannot know) */
   if (fe->on_read) fe->on_read(fe->ctx, i, s, (uint16_t)(v->offset - 0), 9);
   FP_ADD(2, ft); ft = FP_T();
-  if (fe->on_block) fe->on_block(fe->ctx, i, s, v->offset, b);
+  if (fe->rec) {   /* (the record written here: no call for each block) */
+    if (!v->pmod) {   /* (not a voice on_read has just left to the S-DSP) */
+      if (fe->rec == fe->rec_end) fe->rec_full = true;
+      else {
+        DspFeBlockRec *const r = fe->rec++;
+        r->start = v->offset;
+        for (int k = 0; k < 9; k++) r->b[k] = b[k];
+        for (int k = 0; k < (int)sizeof r->pad; k++) r->pad[k] = 0;
+      }
+    }
+  } else if (fe->on_block) fe->on_block(fe->ctx, i, s, v->offset, b);
   FP_ADD(3, ft);
 #ifdef N64_FE_PROF
   g_fe_prof[7]++;
@@ -618,11 +628,13 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
       break;
   }
   switch (adr) {
-    case 0x4c:
-      for (int i = 0; i < 8; i++) VOICE_CHANGE(i, v_->key_on = (val >> i) & 1);
+    case 0x4c:   /* (only the voices whose latch changes are brought current and planned again) */
+      for (int i = 0; i < 8; i++)
+        if (fe->v[i].key_on != (((val >> i) & 1) != 0)) VOICE_CHANGE(i, v_->key_on = (val >> i) & 1);
       break;
     case 0x5c:
-      for (int i = 0; i < 8; i++) VOICE_CHANGE(i, v_->key_off = (val >> i) & 1);
+      for (int i = 0; i < 8; i++)
+        if (fe->v[i].key_off != (((val >> i) & 1) != 0)) VOICE_CHANGE(i, v_->key_off = (val >> i) & 1);
       break;
     case 0x7c:
       fe->endx = 0;   /* any write clears ENDX */
@@ -647,7 +659,8 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
       fe->dir = (uint16_t)(val << 8);
       break;
     case 0x6c:
-      for (int i = 0; i < 8; i++) VOICE_CHANGE(i, (void)0);   /* envelopes to now first */
+      if (fe->reset != ((val & 0x80) != 0))
+        for (int i = 0; i < 8; i++) VOICE_CHANGE(i, (void)0);   /* envelopes to now first */
       fe->reset = (val & 0x80) != 0;
       echo_catch_up(fe, fe->now);
       fe->echo_writes = (val & 0x20) == 0;
