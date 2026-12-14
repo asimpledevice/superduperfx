@@ -810,12 +810,12 @@ compiles it):
 
 | | SMW | JM2 | Pitfall |
 |---|---|---|---|
-| Functions kept / left out | not yet measured | not yet measured | 96 / 334 |
-| C kept / left out (MB) | not yet measured | not yet measured | 2.17 / 3.12 |
-| Kept code, `.text.tier1` (KB) | not yet measured | not yet measured | 486 |
-| Left-out code, `.text.tier1c` (KB) | not yet measured | not yet measured | 647 |
-| Its table, `.rodata.tier1c` (KB) | not yet measured | not yet measured | 14 |
-| Whole build, `make -j2` (min:s) | not yet measured | not yet measured | 1:26 |
+| Functions kept / left out | 145 / 891 | 128 / 1,680 | 96 / 334 |
+| C kept / left out (MB) | 3.36 / 12.19 | 3.42 / 17.75 | 2.17 / 3.12 |
+| Kept code, `.text.tier1` (KB) | 552 | 686 | 486 |
+| Left-out code, `.text.tier1c` (KB) | 1,845 | 3,295 | 647 |
+| Its table, `.rodata.tier1c` (KB) | 62 | 86 | 14 |
+| Whole build, `make -j2` (min:s) | 3:11 | 5:03 | 1:26 |
 
 Not done, and what the paging has to solve:
 - The object still holds the whole unit; the left-out sections have to be
