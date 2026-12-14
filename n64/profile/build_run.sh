@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build the N64 host for one ROM in a copy of the tree, then run it in ares.
 #   n64/profile/build_run.sh ROM OUTDIR "MAKE ARGS" "EXTRA_CFLAGS" XDISP SECONDS
-# Writes OUTDIR/build.log, OUTDIR/game.z64, OUTDIR/game.map and the ares run
+# Writes OUTDIR/build.log, OUTDIR/game.z64, OUTDIR/game.map, OUTDIR/game.elf
+# (for profile/symbolize.py) and the ares run
 # (stdout.log, isviewer.log, screenshot) in OUTDIR. Example:
 #   n64/profile/build_run.sh smw.sfc /tmp/r_on "HLEDRAFT=1 TIER1=1 T1COV=/tmp/cov/r_smw" \
 #     "-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1" 81 40
@@ -20,6 +21,6 @@ cd "$W/n64"
 if ! make -j"${JOBS:-4}" $ARGS "EXTRA_CFLAGS=$CF" ROM="$ROM" > "$OUT/build.log" 2>&1; then
   echo "build failed: $OUT/build.log"; tail -5 "$OUT/build.log"; exit 1
 fi
-cp snesrecomp_interp.z64 "$OUT/game.z64"; cp build/snesrecomp_interp.map "$OUT/game.map"
+cp snesrecomp_interp.z64 "$OUT/game.z64"; cp build/snesrecomp_interp.map "$OUT/game.map"; cp build/snesrecomp_interp.elf "$OUT/game.elf"
 XDISP=$DISP bash "$HERE/ares_run.sh" "$OUT/game.z64" "$OUT" "$SECS" > /dev/null 2>&1
 echo "done: $OUT"
