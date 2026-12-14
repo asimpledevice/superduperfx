@@ -1482,6 +1482,9 @@ void apu_feStore(Apu* apu, uint16_t adr) { (void)adr; apu_feCatchUp(apu); }
 void apu_feCatchUp(Apu* apu) {
   DspFrontEnd *fe = &apu->fe;
 #if SNESRECOMP_DSP_STREAM
+  /* (Nothing to do, as at a register read just after another: the voices
+   * are where the watch was made for, and it stands.) */
+  const bool idle = apu->feLag && apu->feLogDone == apu->dspLogN && fe->next >= apu->dspEdges;
   if (apu->feLogDone != apu->dspLogN) {
     /* The entries not taken yet, in order; a park's own pitch writes
      * (apu_fePark) go in before the entry they precede. */
@@ -1506,7 +1509,7 @@ void apu_feCatchUp(Apu* apu) {
 #if SNESRECOMP_DSP_STREAM
   apu->feLogDone = apu->dspLogN;
   g_apu_fe_lag_stat[1]++;
-  apu_feLagAllowed(apu);
+  if (!idle) apu_feLagAllowed(apu);
 #endif
 }
 #if SNESRECOMP_DSP_STREAM
@@ -1607,6 +1610,11 @@ uint8_t apu_cpuRead(Apu* apu, uint16_t adr) {
     }
     case 0xf3: {
 #if SNESRECOMP_DSP_FRONTEND
+#if SNESRECOMP_DSP_STREAM
+      /* (Only ENVX, OUTX and ENDX are the front end's or the S-DSP's to
+       * answer; any other register reads back as written.) */
+      if ((apu->dspAdr & 0xf) == 8 || (apu->dspAdr & 0xf) == 9 || (apu->dspAdr & 0x7f) == 0x7c || !apu->feValid || !SNESRECOMP_FE_DEFER)
+#endif
       apu_feNow(apu);
       apu_feCheck(apu);
 #endif
