@@ -78,6 +78,14 @@ static void prof_tick(int ovfl) {
     s_prof_ra[s_prof_n] = f ? (uint32_t)f->ra : 0;
 #endif
     s_prof_pc[s_prof_n++] = ((uint32_t)C0_EPC() & ~3u) | (g_n64_profile_phase & 3u);
+#ifdef N64_PROFILE_DUMP_FULL
+    /* (for a hang: the frame count that ends a profile is never reached,
+     * so the buffer is dumped from here when it fills, once) */
+    if (s_prof_n == kProfMax) {
+      extern void n64_platform_profile_stop_and_dump(void);
+      n64_platform_profile_stop_and_dump();
+    }
+#endif
   }
 }
 
@@ -88,7 +96,14 @@ void n64_platform_profile_start(unsigned interval_us) {
 }
 
 void n64_platform_profile_stop_and_dump(void) {
+#ifdef N64_PROFILE_DUMP_FULL
+  static bool s_dumped;
+  if (s_dumped) return;
+  s_dumped = true;
+  if (s_prof_timer) stop_timer(s_prof_timer);   /* (from the timer's own interrupt: not deleted there) */
+#else
   if (s_prof_timer) { delete_timer(s_prof_timer); s_prof_timer = NULL; }
+#endif
   unsigned n = s_prof_n;
   debugf("PROF_BEGIN %u\n", n);
   for (unsigned i = 0; i < n; ++i)

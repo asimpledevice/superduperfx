@@ -738,6 +738,8 @@ $(BUILD_DIR)/runner/%.o $(BUILD_DIR)/gen/%.o $(BUILD_DIR)/n64_host.o $(BUILD_DIR
 
 # make PROFILE=1: sample PCs for PROFILE_FRAMES frames starting at frame
 # PROFILE_START and dump them over the debug log (n64/profile/symbolize.py).
+# For a hang, add EXTRA_CFLAGS="-DN64_PROFILE_DUMP_FULL=1 -DN64_PROFILE_MAX=3000"
+# and a large PROFILE_FRAMES: the buffer is dumped when it fills.
 # RENDER: 0 software PPU, 1 RDP backend (default), 2 RDP + software compare.
 RENDER ?= 1
 # libdragon's n64.mk builds with -ftrivial-auto-var-init=pattern, which fills

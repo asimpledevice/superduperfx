@@ -34,17 +34,22 @@ void apu_yellow_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   for (uint32_t i = 0; i < n; i++)
     if (log[i].isReg == 1) dsp_write(&y.shadow, (uint8_t)log[i].adr, log[i].val);
     else if (log[i].isReg == 3) {   /* (the SPC's stores diverted to the S-DSP: the echo ring's lines) */
-      /* (to memory, past the CPU's cache, as the RSP would write it: the
-       * line was dropped from the cache when the store was diverted, and a
-       * read of it goes there too, apu_echo_read_uncached) */
-      *(volatile uint8_t *)apu_host_uncached(&y.aram[log[i].adr]) = log[i].val;
+      /* Through the cache, then the line to memory and out of the cache:
+       * a read of the line goes to memory (apu_echo_read_uncached), and
+       * the CPU may have fetched the line again meanwhile (the SPC700 can
+       * be running code in it), so neither copy may keep the old byte. */
+      y.aram[log[i].adr] = log[i].val;
+      apu_echo_cache_drop(&y.aram[log[i].adr & ~15u], 16);
     }
   y.progress += samples;
   g_ynull_posts++;
 }
 uint32_t apu_yellow_progress(void) { return y.progress; }
 void apu_yellow_wait(uint32_t sample) { (void)sample; }
-const ApuYellowRegs *apu_yellow_regs(void) { g_ynull_regs++; memset(&y.regs, 0, sizeof y.regs); y.regs.at = y.progress; return &y.regs; }
+const ApuYellowRegs *apu_yellow_regs(void) {
+  g_ynull_regs++;
+  memset(&y.regs, 0, sizeof y.regs); y.regs.at = y.progress; return &y.regs;
+}
 void apu_yellow_stop(Dsp *dsp) {
   if (!y.running) return;
   memcpy(dsp->ram, y.shadow.ram, offsetof(Dsp, sampleBuffer) - offsetof(Dsp, ram));

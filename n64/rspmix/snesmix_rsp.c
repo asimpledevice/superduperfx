@@ -205,11 +205,18 @@ void ymix_x_stop(DspMixVoice v[8], DspMixBus *bus) {
   }
 }
 
+/* A store to sound RAM made for the S-DSP: through the cache, then the
+ * line to memory and out of the cache (the CPU may have fetched the line
+ * again since it was diverted; the RSP and an uncached read see memory). */
+static void aram_store(uint16_t adr, uint8_t val) {
+  s_aram[adr] = val;
+  data_cache_hit_writeback_invalidate(s_aram + (adr & ~15u), 16);
+}
+void ymix_x_poke(uint16_t adr, uint8_t val) { aram_store(adr, val); }
 static void pokes(const YmixRound *r, int from, int to) {
-  for (int i = from; i < to; i++) *(volatile uint8_t *)UncachedAddr(s_aram + r->poke[i].adr) = r->poke[i].val;
+  for (int i = from; i < to; i++) aram_store(r->poke[i].adr, r->poke[i].val);
 }
 uint32_t ymix_x_ticks(void) { return (uint32_t)get_ticks(); }
-void ymix_x_poke(uint16_t adr, uint8_t val) { *(volatile uint8_t *)UncachedAddr(s_aram + adr) = val; }
 static inline void split(int32_t m, int shift, int16_t *lo, int16_t *hi) {
   const int32_t x = m * (1 << shift);
   *lo = (int16_t)(x & 0xffff); *hi = (int16_t)(x >> 16);
