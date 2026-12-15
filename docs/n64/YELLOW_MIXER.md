@@ -590,9 +590,25 @@ reads about 8 times a frame; SMW and JM2 never.
 
 ### What this removes from the CPU, and what it costs
 
-To be filled in from measurements: the front end's time a frame
-(`N64_FE_PROF`), the round building of step 5, the block records, the
-log's decode into the old microcode's operations. Added: the tag scan
+Measured 2026-12-15 in ares, 60 s a game, present back end with
+`FEPARK=1 FEDEFER=1`:
+
+| ms a frame | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Sound, all of it (no profiling) | 4.5 | 3.8 | 7.3 |
+| The front end's run (`dsp_fe_run`, `N64_FE_PROF`), at most | 1.25 | 1.54 | 0.58 |
+| The mixer of step 5, sound in all | 7.2 | 6.3 | 9.2 |
+| Driver reads of ENVX and ENDX a frame | 0 | 0 | 7.5 |
+
+The profile's timers cost about as much as they measure (SMW's sound
+time is 6.0 ms with them, 4.5 without), so the front end's real share is
+below these figures. Against the step 5 mixer, the design removes the
+front end and the round building, about 2.7 / 2.5 / 1.9 ms of excess.
+Against the present back end the gain is the front end's share plus the
+block records and the log's decode into the old microcode's operations
+(not yet measured): about 1 ms a frame in SMW and JM2 at most, about
+0.5 ms in Pitfall, whose sound time is mostly the driver's time-keeping
+(TODO.md, section 4). Added: the tag scan
 once a frame (about 40 us), stores into pages the voices read taking
 the slow path, the posting itself.
 
