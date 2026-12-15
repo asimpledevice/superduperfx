@@ -490,6 +490,31 @@ cannot be trusted.
 
 ## Voices on the RSP (design, 2026-12-15)
 
+**Revised the same day (owner, after the discussion below was written;
+it stands where the sections below differ):**
+
+- **Reads** of ENVX and ENDX are answered by the earless DSP on the CPU,
+  exactly and without a wait. It runs only when the driver reads them,
+  catching up through the register log (the late mode's replay, the
+  parked voices' walk from block headers, the envelope's jumps). It no
+  longer describes rounds or makes block records. A driver that never
+  reads (SMW, JM2) never runs it. B and A below are not built.
+- **The RSP** runs one overlay, the mixer with the voices code in a
+  paging slot (no second overlay), once a frame on the normal queue
+  ahead of the frame's display work, as N64 games run their audio
+  task. Its done signal is the mailbox's up word, carrying its progress
+  in samples (Blue wakes on it). OUTX can be published from it, late.
+- **What remains on the CPU** besides the earless DSP: the register log
+  and posting it once a frame, the echo ring's order against the
+  driver's stores, writing back sound RAM's dirty lines before a run,
+  and the store watch the earless DSP needs to stay exact.
+- **Risk:** the RSP and the earless DSP are two exact copies of the
+  voice logic from the same log. They part only where the driver
+  rewrites sample data a voice is playing and the RSP reads newer bytes;
+  the sound is then off, what the driver reads is still the chip's.
+- **First measurement:** the earless DSP run only at reads, timed on the
+  three games, before the RSP's voices code is written.
+
 Owner decision 2026-12-15 ([TODO.md](TODO.md), section 2): the RSP owns
 the voices; reads of ENVX and ENDX return what it last published ("B",
 the default), or, behind a flag, wait for it to reach the SPC's time

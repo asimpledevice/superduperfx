@@ -138,6 +138,17 @@ through with the date and the answer once decided.
   reading it back, where ours has to be chip-exact. This refines the
   2026-12-14 decision on read-backs above. The design is in
   YELLOW_MIXER.md, "Voices on the RSP".
+- ~~How the driver's read-backs are answered once the voices are on the
+  RSP.~~ 2026-12-15, decided later the same day, replacing the B and A
+  above: by the earless DSP on the CPU, exactly, with no wait. It is
+  kept as the SPC driver's model of the chip and runs only when the
+  driver reads ENVX or ENDX (it catches up through the register log
+  from its last state); it no longer feeds the RSP. The S-DSP is
+  otherwise the RSP's, in the N64's own shape: one overlay, one run a
+  frame on the normal queue ahead of the display, a voice and a buffer
+  at a time; it also steps each voice chip-exactly from the register
+  log, which N64 games do on the CPU. OUTX comes from the RSP, late.
+  Design: [YELLOW_MIXER.md](YELLOW_MIXER.md), "Voices on the RSP".
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
   Tier 1 ([TIER1_C.md](TIER1_C.md), section 10) may replace it.
 - Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
