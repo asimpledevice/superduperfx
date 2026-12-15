@@ -56,7 +56,7 @@ _Static_assert(sizeof(OutParams) == SNESMIX_OUT_SIZE, "the microcode's output bl
 static OutParams s_opar __attribute__((aligned(16)));
 static int16_t s_out2[2 * SNESMIX_ROUND] __attribute__((aligned(16)));
 static uint8_t *s_ring;                                       /* the C model's echo ring: its own 64 KB */
-static void rsp_noise(int period) { rspq_write(s_id, 2, (uint32_t)period, 0); }
+static void rsp_noise(int period, int n) { rspq_write(s_id, 2, (uint32_t)period | (uint32_t)n << 16, 0); }
 static void rsp_output(void) { rspq_write(s_id, 3, PhysicalAddr(&s_opar), 0); }
 static void out_to_rsp(const DspMixOutCmd *c) {
   OutParams *p = &s_opar;
@@ -211,13 +211,16 @@ int main(void) {
     for (int t = 0; t < RSPMIX_OUT_TESTS; t++) {
       const int nv = (int)(rnd() % 9);
       const int flg = rnd() % 4 ? (int)(rnd() % 32) : 0;
+      const int len = rnd() % 4 ? SNESMIX_ROUND : 1 + (int)(rnd() % SNESMIX_ROUND);   /* (some short rounds) */
       memset(bus, 0, sizeof bus);
-      dsp_mix_noise(&mb, flg, SNESMIX_ROUND, noise);
-      rsp_noise(dsp_mix_noise_period(flg));
+      dsp_mix_noise(&mb, flg, len, noise);
+      rsp_noise(dsp_mix_noise_period(flg), len);
       for (int v = 0; v < nv; v++) {
         Round *r = &rd[v];
         random_round(r, false);
         r->echo = rnd() & 1; r->noise = rnd() % 4 == 0;
+        if (r->to > len) r->to = len;
+        if (r->from > r->to) r->from = r->to;
         if (rnd() % 4) { r->vl /= 4; r->vr /= 4; }          /* (so that the buses do not sit at the clamp) */
         to_rsp(v, r);
         DspMixVoice mv = r->mv;
@@ -231,7 +234,7 @@ int main(void) {
       }
       DspMixOutCmd c;
       memset(&c, 0, sizeof c);
-      c.n = SNESMIX_ROUND;
+      c.n = (uint8_t)len;
       c.echo_writes = rnd() % 4 != 0; c.mute = rnd() % 16 == 0;
       const int small = rnd() % 4;
       c.mvol_l = (int8_t)rnd(); c.mvol_r = (int8_t)rnd(); c.evol_l = (int8_t)rnd(); c.evol_r = (int8_t)rnd();
@@ -247,14 +250,14 @@ int main(void) {
       rspq_wait();
       int bad = 0;
       const int16_t *o = (const int16_t *)UncachedAddr(s_out2);
-      for (int j = 0; j < 2 * SNESMIX_ROUND && !bad; j++)
+      for (int j = 0; j < 2 * len && !bad; j++)
         if (o[j] != mo[j]) {
           if (ofails < 4) debugf("  output %d (%s): %d, C %d (%d voices, ring index %d of %d, flags %d)\n", j / 2, j & 1 ? "right" : "left", o[j], mo[j],
                                  nv, c.index, c.delay, s_opar.flags);
           bad = 1;
         }
       uint32_t index = c.index, remain = c.remain;
-      for (int j = 0; j < SNESMIX_ROUND; j++) {
+      for (int j = 0; j < len; j++) {
         const uint16_t a = (uint16_t)(c.esa + index * 4);
         if (memcmp(s_aram + a, s_ring + a, 4) && !bad) {
           if (ofails < 4) debugf("  ring slot of sample %d at %04x: %02x%02x %02x%02x, C %02x%02x %02x%02x (index %d of %d)\n", j, a, s_aram[a], s_aram[a + 1],
@@ -292,7 +295,7 @@ int main(void) {
     rspq_wait();
     for (int w = 0; w < 2; w++) {
       const uint32_t t0 = TICKS_READ();
-      for (int k = 0; k < 200; k++) { if (w) rsp_noise(8); rsp_output(); }
+      for (int k = 0; k < 200; k++) { if (w) rsp_noise(8, SNESMIX_ROUND); rsp_output(); }
       rspq_wait();
       const uint32_t cy = (uint32_t)((uint64_t)(TICKS_READ() - t0) * 4 / 3 / 200);
       debugf("timing, the output command%s: %lu RSP cycles a round, %lu.%lu a sample\n", w ? " and the noise" : "", (unsigned long)cy,

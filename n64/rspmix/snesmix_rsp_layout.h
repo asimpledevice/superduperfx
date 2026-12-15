@@ -41,7 +41,7 @@
 #define SNESMIX_O_OUT        0      /* RDRAM address for the round's samples: left, right, ... (8-byte aligned) */
 #define SNESMIX_O_RING0      4      /* RDRAM address of the ring's slot at the round's first sample */
 #define SNESMIX_O_RING1      8      /* and of the slot after the wrap */
-#define SNESMIX_O_N0         12     /* samples in each run (bytes); N0 + N1 is the round */
+#define SNESMIX_O_N0         12     /* samples in each run (bytes); N0 + N1 is the round, which may be short (1 to SNESMIX_ROUND) */
 #define SNESMIX_O_N1         13
 #define SNESMIX_O_FLAGS      14     /* (byte) */
 #define SNESMIX_O_FB         16     /* feedback: low halves, high halves */

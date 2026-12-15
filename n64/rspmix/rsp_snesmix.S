@@ -612,14 +612,17 @@ Mix_clear:
 
 ########################################################################
 # The round's noise (dsp_mix_noise). a0: the generator's period in
-# samples, 0 if it stands. A sample plays the value from before its step.
+# samples, 0 if it stands, and above it (<< 16) the round's samples. A
+# sample plays the value from before its step.
 ########################################################################
 MixCmd_Noise:
+    srl t7, a0, 15
+    andi t7, t7, 0x1fe              # samples * 2
     andi a0, a0, 0xffff
     lh t1, %lo(NOISE_ST)
     lhu t2, %lo(NOISE_ST + 2)
     li t6, %lo(NOISE)
-    addiu t7, t6, 2 * SNESMIX_ROUND
+    addu t7, t7, t6
 1:  sll t3, t1, 1
     sh t3, 0(t6)
     beqz a0, 2f
@@ -783,8 +786,16 @@ Out_have_ring:
     mtc2 t1, $v27.e1
     li s1, %lo(HIST_NEW)
     li s2, %lo(DRYI)
+    # The ring's new bytes go where they were fetched; in a short round to
+    # a place of their own first (only its samples' may be written back).
+    lbu t1, %lo(OPAR + SNESMIX_O_N0)
+    lbu t3, %lo(OPAR + SNESMIX_O_N1)
+    addu k0, t1, t3                 # the round's samples
+    sltiu t1, k0, SNESMIX_ROUND
+    beqz t1, 1f
     addiu s6, s3, %lo(RAW)
-    li s5, SNESMIX_ROUND / 4
+    li s6, %lo(EINI)
+1:  li s5, SNESMIX_ROUND / 4
 Out_vec:
     addiu t1, s1, -28
     out_tap 0, 1
@@ -828,8 +839,22 @@ Out_vec:
     bnez s5, Out_vec
     addiu s6, s6, 16
 
+    # a short round: its samples' new bytes among the fetched ones
+    sltiu t1, k0, SNESMIX_ROUND
+    beqz t1, 2f
+    li t1, %lo(EINI)
+    addiu t3, s3, %lo(RAW)
+    move t5, k0
+1:  lw t6, 0(t1)
+    addiu t1, t1, 4
+    sw t6, 0(t3)
+    addiu t5, t5, -1
+    bnez t5, 1b
+    addiu t3, t3, 4
+2:
     # the last 7 samples are the next round's first taps
-    li t1, %lo(HIST_NEW + 4 * SNESMIX_ROUND - 28)
+    sll t1, k0, 2
+    addiu t1, t1, %lo(HIST_NEW - 28)
     li t3, %lo(HIST_PREV)
     li t5, 7
 1:  lw t6, 0(t1)
