@@ -287,8 +287,10 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
   if (fe->round_n) {   /* (the round's description: the block's address) */
     DspFeVoiceRound *const r = &fe->round[i];
     DspFeSeg *const g = &r->seg[r->nseg - 1];
-    if (g->nblocks < kDspFeRoundBlocks) { g->blocks[g->nblocks++] = v->offset; g->wraps++; }
-    else r->over = true;
+    if (g->nblocks < kDspFeRoundBlocks) {
+      for (int k = 0; k < 9; k++) g->data[g->nblocks][k] = b[k];
+      g->blocks[g->nblocks++] = v->offset; g->wraps++;
+    } else r->over = true;
   }
   if (fe->rec) {   /* (the record written here: no call for each block) */
     if (!v->pmod) {   /* (not a voice on_read has just left to the S-DSP) */
@@ -441,13 +443,18 @@ static uint16_t round_gain_after(DspFrontEnd *fe, const DspFeVoice *v, uint32_t 
   env_catch_up(fe, &c, s + 1);
   return c.gain;
 }
+/* (Not a memset: a stretch carries its blocks' bytes, which need no clearing.) */
+static inline void seg_init(DspFeSeg *g) {
+  g->from = g->to = 0; g->key_on = false; g->nblocks = g->wraps = 0;
+  g->u0 = g->u_end = 0; g->g0 = g->g1 = 0;
+}
 static void round_start(DspFrontEnd *fe, uint32_t s0) {
   fe->round_s0 = s0;
   for (int i = 0; i < 8; i++) {
     DspFeVoice *const v = &fe->v[i];
     DspFeVoiceRound *const r = &fe->round[i];
-    memset(r, 0, sizeof *r);
-    r->nseg = 1;
+    r->nseg = 1; r->over = r->untracked = r->noise = r->echo = false; r->vol_l = r->vol_r = 0;
+    seg_init(&r->seg[0]);
     r->seg[0].key_on = (fe->round_kon >> i) & 1;
     voice_catch_up(v, s0);
     r->seg[0].u0 = v->counter;
@@ -460,15 +467,16 @@ static void round_start(DspFrontEnd *fe, uint32_t s0) {
 }
 /* fe->now is the round's end: every sample before it is processed, no
  * write at it is made yet. */
-static void round_end(DspFrontEnd *fe) {
-  const uint32_t s = fe->round_s0 + fe->round_n;
+static void round_end(DspFrontEnd *fe, uint32_t len) {
+  const uint32_t s = fe->round_s0 + len;
+  fe->round_len = len;
   for (int i = 0; i < 8; i++) {
     DspFeVoice *const v = &fe->v[i];
     DspFeVoiceRound *const r = &fe->round[i];
     DspFeSeg *const g = &r->seg[r->nseg - 1];
     voice_catch_up(v, s);
     if (!(fe->round_kon >> i & 1)) {   /* (a key on taken on the round's last sample closed the stretch) */
-      g->to = (uint8_t)fe->round_n;
+      g->to = (uint8_t)len;
       g->u_end = v->counter + 65536u * g->wraps;
       if (v->parked || v->pmod) g->g1 = 0;
       else { env_catch_up(fe, v, s); g->g1 = v->gain; }
@@ -479,6 +487,45 @@ static void round_end(DspFrontEnd *fe) {
   }
   if (fe->on_round) fe->on_round(fe->ctx, fe->round_s0, fe->round);
   round_start(fe, s);
+}
+void dsp_fe_export(DspFrontEnd *fe, Dsp *d) {
+  const uint32_t now = fe->now;
+  echo_catch_up(fe, now);
+  d->evenCycle = even_at(fe, now);
+  d->echoBufferIndex = fe->echo_index;
+  d->echoRemain = fe->echo_remain;
+  for (int i = 0; i < 8; i++) {
+    DspFeVoice *const v = &fe->v[i];
+    DspChannel *const c = &d->channel[i];
+    if (v->pmod) continue;
+    if (v->parked) {   /* (where the S-DSP has it: the blocks it would have decoded since) */
+      ghost_sync(fe, i);
+      c->pitchCounter = v->gcounter; c->decodeOffset = v->goffset; c->previousFlags = v->gflags;
+    } else {
+      voice_catch_up(v, now);
+      c->pitchCounter = v->counter; c->decodeOffset = v->offset; c->previousFlags = v->prev_flags;
+    }
+    env_catch_up(fe, v, now);
+    c->keyOn = v->key_on; c->keyOff = v->key_off;
+    c->gain = v->gain; c->rateCounter = v->rate_counter; c->adsrState = v->state;
+    d->ram[i << 4 | 8] = (uint8_t)(v->gain >> 4);
+  }
+  d->ram[0x7c] = (uint8_t)((d->ram[0x7c] & fe->untracked) | (fe->endx & ~fe->untracked));
+}
+
+void dsp_fe_rounds_from(DspFrontEnd *fe, uint32_t n, DspFeRoundFn *fn) {
+  fe->on_round = fn;
+  fe->round_n = n;
+  fe->round_kon = 0;
+  if (!n) { fe->stop = UINT32_MAX; return; }
+  round_start(fe, fe->now);
+}
+void dsp_fe_round_flush(DspFrontEnd *fe) {
+  if (!fe->round_n) return;
+  const uint32_t len = fe->now - fe->round_s0;
+  if (!len) return;
+  /* (now > round_s0: the first sample's envelopes are taken, dsp_fe_run) */
+  round_end(fe, len);
 }
 void dsp_fe_rounds(DspFrontEnd *fe, uint32_t n, DspFeRoundFn *fn) {
   fe->on_round = fn;
@@ -566,7 +613,7 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
     else if (r->nseg == kDspFeRoundSegs) r->over = true;
     else {
       DspFeSeg *const g = &r->seg[r->nseg++];
-      memset(g, 0, sizeof *g);
+      seg_init(g);
       g->from = g->to = (uint8_t)(s + 1 - fe->round_s0);
       g->key_on = true;
       g->u0 = v->counter;
@@ -594,7 +641,7 @@ void dsp_fe_run(DspFrontEnd *fe, uint32_t target) {
       continue;
     }
     fe_run(fe, fe->stop);
-    round_end(fe);
+    round_end(fe, fe->round_n);
   }
   fe_run(fe, target);
 }

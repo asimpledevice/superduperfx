@@ -165,6 +165,7 @@ static void mix_write(Dsp *d, uint8_t adr, uint8_t val) {
   (dsp_write)(d, adr, val);
 }
 
+static uint64_t s_exports, s_export_bad, s_export_rate;
 static void seg_open(VoiceRound *r, int from, bool reset, uint32_t u0) {
   if (r->nseg == 4) { r->overflow = true; return; }
   Seg *s = &r->seg[r->nseg++];
@@ -223,6 +224,30 @@ static void round_end(Dsp *d) {
       s_cmd_samples += (uint64_t)(r->seg[k].to - r->seg[k].from);
       for (int b = 0; b < r->seg[k].nblocks && b < kDspMixMaxBlocks; b++) s_cmd_blocks[(d->apu_ram[r->seg[k].blocks[b]] >> 2) & 3]++;
     }
+  }
+  if (s_rounds % 499 == 498) {
+    /* The front end's state written into a Dsp (dsp_fe_export) is the S-DSP's own. */
+    static Dsp x;
+    memcpy(&x, d, sizeof x);
+    for (int c = 0; c < 8; c++) {
+      DspChannel *ch = &x.channel[c];
+      ch->pitchCounter ^= 0x5555; ch->decodeOffset ^= 0x1234; ch->previousFlags ^= 3; ch->keyOn ^= 1; ch->keyOff ^= 1;
+      ch->gain ^= 0x155; ch->rateCounter ^= 0x99; ch->adsrState = (uint8_t)(ch->adsrState + 1); x.ram[c << 4 | 8] ^= 0x5a;
+    }
+    x.evenCycle ^= 1; x.echoBufferIndex ^= 0x33; x.echoRemain ^= 0x77; x.ram[0x7c] ^= 0xff;
+    dsp_fe_advance(&s_fe, (uint32_t)s_samples);
+    dsp_fe_export(&s_fe, &x);
+    s_exports++;
+    bool same = x.evenCycle == d->evenCycle && x.echoBufferIndex == d->echoBufferIndex && x.echoRemain == d->echoRemain && x.ram[0x7c] == d->ram[0x7c];
+    for (int c = 0; c < 8; c++) {
+      const DspChannel *a = &x.channel[c], *b = &d->channel[c];
+      if (a->pitchCounter != b->pitchCounter || a->decodeOffset != b->decodeOffset || a->previousFlags != b->previousFlags ||
+          a->keyOn != b->keyOn || a->keyOff != b->keyOff || a->gain != b->gain || a->adsrState != b->adsrState ||
+          x.ram[c << 4 | 8] != d->ram[c << 4 | 8]) same = false;
+      /* (the rate counter only where the envelope still moves by it) */
+      if (a->rateCounter != b->rateCounter) s_export_rate++;
+    }
+    if (!same) s_export_bad++;
   }
   s_rounds++;
   if (dropped || s_fe_drop) { s_dropped_rounds++; return; }
@@ -408,6 +433,9 @@ static int self_test(void) {
   printf("the whole output (buses, noise, echo, master volume): %llu samples differ from the S-DSP's; the echo ring's address differs at %llu; "
          "%llu rounds with echo writes on\n", (unsigned long long)s_out_diff, (unsigned long long)s_ring_adr_bad, (unsigned long long)s_echo_rounds);
   if (s_out_diff || s_ring_adr_bad || !s_echo_rounds || s_out_sig <= 0) bad_fe++;
+  printf("the front end's state written into a Dsp: %llu times, %llu differ from the S-DSP (rate counters that differ: %llu)\n",
+         (unsigned long long)s_exports, (unsigned long long)s_export_bad, (unsigned long long)s_export_rate);
+  if (!s_exports || s_export_bad) bad_fe++;
   bad += bad_fe;
   for (int c = 0; c < 8 && bad; c++)
     if (s_err[0][c] != 0) printf("  voice %d: %.1f dB of signal to difference\n", c, 10.0 * log10(s_sig[0][c] / s_err[0][c]));
@@ -449,6 +477,8 @@ int main(int argc, char **argv) {
            g_dsp_mix_halves, g_dsp_mix_slow_halves, g_dsp_mix_halves ? 100.0 * g_dsp_mix_slow_halves / g_dsp_mix_halves : 0.0); }
   printf("the whole output (buses, noise, echo, master volume), from the front end's description: %.1f dB; the echo ring's address differs at %llu samples; "
          "%llu rounds with echo writes on\n", db(s_out_sig, s_out_err), (unsigned long long)s_ring_adr_bad, (unsigned long long)s_echo_rounds);
+  printf("the front end's state written into a Dsp: %llu times, %llu differ from the S-DSP (rate counters that differ: %llu)\n",
+         (unsigned long long)s_exports, (unsigned long long)s_export_bad, (unsigned long long)s_export_rate);
   for (int v = 0; v < kVariants; v++) {
     printf("%s: the voices' sum %.1f dB; a voice", kVariantName[v], db(s_sig[v][8], s_err[v][8]));
     for (int c = 0; c < 8; c++) if (s_sig[v][c] > 0) printf(" %d: %.1f", c, db(s_sig[v][c], s_err[v][c])); else printf(" %d: -", c);

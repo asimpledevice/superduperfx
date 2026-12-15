@@ -342,7 +342,62 @@ was read at the round's start. Rounds of 64 need more blocks a voice
 than the commands and the descriptions carry (the self-test at 64 does
 not pass, and did not before this step).
 
+## Step 5, design: the mixer behind the runner's S-DSP interface
+
+Read from the code on 2026-12-15 (`apu_dsp_batch.h`, `apu.c` "The audio
+split: Blue's side", `n64/rspdsp/snesdsp_rsp.c`). The runner talks to its
+S-DSP back end through `apu_yellow_*`: start (take the state over from the
+C `Dsp` at a sample), post (samples and their register writes), progress,
+wait, regs, stop (hand the state back into the `Dsp`), ring and publish
+(the output). The mixer becomes a second back end behind the same
+interface (`n64/rspmix/snesmix_rsp.c`, build switch `YMIX=1`, default 0),
+so the runner changes little. What that needs:
+
+1. **Rounds start where the mixer takes over.** A start is at any sample.
+   Rounds are counted from it, not from sample 0, so no round begins
+   before the mixer owns the state. (`dsp_fe_rounds` takes the origin.)
+2. **A last, short round at a stop.** A stop is at any sample too. The
+   front end describes the samples since the last round's end as a short
+   round (`dsp_fe_round_flush`) and the output command takes a round's
+   length: its ring run, its ring write-back and the filter's kept samples
+   follow it. The next start begins a new count.
+3. **A block's bytes are copied when the front end decodes it**, into the
+   round's description, and the voice command reads them from there, not
+   from sound RAM. This is what the present back end does with its
+   records. It removes the wait on a store into playing sample data (the
+   section below) and the question of which bytes are still in the CPU's
+   cache: the driver may write sample data freely, the copy was taken at
+   the sample the S-DSP would have read it. A voice's blocks in a round
+   are then one run, loop or not.
+4. **Output goes to the round's own buffer**, and publish copies it into
+   the ring the consumer reads (left, right, two unused, as now): a round
+   need not line up with that ring, and the consumer does not change.
+5. **A voice with envelope 0 that is not parked still gets its command**
+   when it decodes a block (nothing is mixed): its window must be right
+   when the envelope rises again without a key on. The work estimates
+   above counted only voices with an envelope; this adds decodes.
+6. **Handing the state back** (stop): registers from a `Dsp` kept up to
+   date with the posted writes (as the present back end's shadow), each
+   voice's position, envelope and latches from the front end
+   (`dsp_fe_export`, checked on the host against the S-DSP), its window
+   and last two samples from the mixer's state (the same 19 samples as
+   `decodeBuffer`), the filter's history and the noise generator from
+   `MixCmd_StateOut`. Start is the reverse.
+7. **Reads**: ENDX and ENVX from the front end, as now. OUTX is given as
+   0 for now (no test game reads it; counted). A wait for the mixer's
+   progress to a sample inside a round still in the making returns at the
+   last whole round: a read of an echo byte written less than a round ago
+   can see the byte from before (counted, to know whether any game does
+   it).
+8. **Not in the first build**: voices under pitch modulation and voices
+   that read the echo ring (they are silent, counted), EDL 0, and the
+   short way for rounds with the echo off.
+
 ## Sample data that changes
+
+*(Superseded for sample data by point 3 of step 5's design: blocks are
+copied at decode time. The echo ring's rules still hold.)*
+
 
 The RSP fetches a voice's blocks when its round runs, after the driver
 has gone on. The late mode's watch already knows the lines of sound RAM a

@@ -89,7 +89,9 @@ typedef struct DspFeVoice {
  * sample and after its last (1/4096 of a sample from the start of the
  * block it is playing), the blocks it decodes meanwhile, and the envelope
  * after its first sample's step and after its last's. The volumes and the
- * noise and echo flags are the registers' at the round's end. */
+ * noise and echo flags are the registers' at the round's end. A round is
+ * fe->round_len samples: round_n, or fewer for one cut short by
+ * dsp_fe_round_flush. */
 enum { kDspFeRoundSegs = 3, kDspFeRoundBlocks = 14 };
 typedef struct DspFeSeg {
   uint8_t from, to;          /* samples [from, to) of the round */
@@ -98,6 +100,7 @@ typedef struct DspFeSeg {
   uint32_t u0, u_end;
   uint16_t g0, g1;
   uint16_t blocks[kDspFeRoundBlocks];
+  uint8_t data[kDspFeRoundBlocks][9];   /* their bytes, as read at the sample each was decoded */
 } DspFeSeg;
 typedef struct {
   DspFeSeg seg[kDspFeRoundSegs];
@@ -156,6 +159,7 @@ typedef struct DspFrontEnd {
    * through dsp_fe_run for them (UINT32_MAX: no rounds). */
   DspFeRoundFn *on_round;
   uint32_t round_n, round_s0, stop;
+  uint32_t round_len;        /* the samples of the round being described to on_round */
   uint16_t round_echo_index, round_echo_remain;   /* the echo ring's position at the round's first sample */
   bool round_g0_due;         /* the envelopes after the round's first sample are still to be taken */
   uint8_t round_kon;         /* voices whose key on fell on a round's last sample */
@@ -186,6 +190,20 @@ static inline void dsp_fe_untrack(DspFrontEnd *fe, int voice) {
 /* Start describing rounds of n samples to fn, from the round fe->now is in
  * (rounds start at multiples of n). */
 void dsp_fe_rounds(DspFrontEnd *fe, uint32_t n, DspFeRoundFn *fn);
+/* The same, with the first round starting at fe->now (and so every round a
+ * multiple of n after it). */
+void dsp_fe_rounds_from(DspFrontEnd *fe, uint32_t n, DspFeRoundFn *fn);
+/* End the round in the making at fe->now (every sample before it is
+ * processed): it is described as a short round, if it has any sample, and
+ * the next one starts here. */
+void dsp_fe_round_flush(DspFrontEnd *fe);
+/* The state the front end tracks, written into a Dsp as of fe->now: each
+ * tracked voice's position, flags, latches and envelope (with its ENVX
+ * register), ENDX, the echo ring's position, and which samples are even.
+ * What it does not track is left as it is: registers and what they
+ * decode to, decode buffers, outputs, the filter's history, the noise. */
+struct Dsp;
+void dsp_fe_export(DspFrontEnd *fe, struct Dsp *d);
 /* A register write at sample fe->now (call dsp_fe_advance first). */
 void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val);
 /* State queries at sample fe->now. */
