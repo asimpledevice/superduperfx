@@ -446,6 +446,25 @@ if cmp -s "$OUT/echo_in_place_ref_late.txt" "$OUT/audio_split_late_plant.txt"; t
 fi
 echo "front end run late: the planted error (no watched lines) is caught"
 
+echo "=== The S-DSP as a mixer behind the audio split (dsp_yellow_mix.c): the late program against lockstep ==="
+echo "    (what the SPC can see and the state handed back must be lockstep's at every checkpoint; the sound"
+echo "     must be lockstep's exactly with rounds of 1 sample, and is measured with rounds of 32)"
+"$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_LATE=1 -DEIP_MIX=1 -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+    "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/mix_split_ref"
+EIP_OUT="$OUT/mix_split_ref.raw" "$OUT/mix_split_ref" 40000 500 > "$OUT/mix_split_ref.txt"
+for round in 1 32; do
+  "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
+      -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=0 \
+      -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_YELLOW_MIX=1 -DSNESRECOMP_YMIX_ROUND=$round -DEIP_LATE=1 -DEIP_MIX=1 \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      "$ROOT/runner/src/snes/dsp_mix.c" "$ROOT/runner/src/snes/dsp_yellow_mix.c" -o "$OUT/mix_split_test"
+  EIP_OUT="$OUT/mix_split_test.raw" "$OUT/mix_split_test" 40000 500 > "$OUT/mix_split_test.txt"
+  cmp "$OUT/mix_split_ref.txt" "$OUT/mix_split_test.txt"
+  if [ $round = 1 ]; then python3 "$ROOT/tests/audio/closeness.py" "$OUT/mix_split_ref.raw" "$OUT/mix_split_test.raw" 999
+  else python3 "$ROOT/tests/audio/closeness.py" "$OUT/mix_split_ref.raw" "$OUT/mix_split_test.raw" 12; fi
+done
+echo "the mixer behind the audio split: the control side is lockstep's"
+
 echo "=== audio trace history modes ==="
 for mode in 0 1 2 3; do
     "$CC" -std=c11 -Wall -Wextra -Werror -O1 \

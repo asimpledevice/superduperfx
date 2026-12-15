@@ -629,18 +629,23 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
 
 static void fe_run(DspFrontEnd *fe, uint32_t target);
 void dsp_fe_run(DspFrontEnd *fe, uint32_t target) {
-  /* Rounds: stop at each round's end to describe it, and, when the first
-   * sample of a round is left behind, take the envelopes after its step
-   * (the writes made at that sample are in by then). */
+  /* Rounds: stop after the first sample of a round to take the envelopes
+   * as that sample left them (what ended a sample on it, or a write made
+   * at it, is in), and at each round's end to describe it. */
   while (fe->stop <= target) {
+    fe_run(fe, fe->stop);
     if (fe->round_g0_due) {
-      for (int i = 0; i < 8; i++)
-        if (fe->round[i].seg[0].from == 0) fe->round[i].seg[0].g0 = round_gain_after(fe, &fe->v[i], fe->round_s0);
+      for (int i = 0; i < 8; i++) {
+        DspFeVoice *const v = &fe->v[i];
+        if (fe->round[i].seg[0].from != 0) continue;
+        if (v->parked || v->pmod) { fe->round[i].seg[0].g0 = 0; continue; }
+        env_catch_up(fe, v, fe->round_s0 + 1);
+        fe->round[i].seg[0].g0 = v->gain;
+      }
       fe->round_g0_due = false;
       fe->stop = fe->round_s0 + fe->round_n;
       continue;
     }
-    fe_run(fe, fe->stop);
     round_end(fe, fe->round_n);
   }
   fe_run(fe, target);

@@ -13,6 +13,9 @@
 #include "spc.h"
 #include "dsp.h"
 #include "apu_dsp_watch.h"
+#if SNESRECOMP_DSP_STREAM && SNESRECOMP_YELLOW_MIX
+#include "dsp_yellow_mix.h"
+#endif
 
 #if SNESRECOMP_APU_DEFER_DSP
 static inline void apu_dspJoin(Apu* apu);
@@ -1100,6 +1103,9 @@ static bool apu_echoDivert(Apu* apu, uint16_t adr, uint8_t val) {
   ApuDspLogEntry *e = &apu->dspLog[apu->dspLogN++];
   e->adr = adr; e->val = val; e->old = 0;
   e->tag = (uint16_t)apu->dspPending; e->isReg = 3;
+#if SNESRECOMP_DSP_STREAM && SNESRECOMP_YELLOW_MIX
+  apu_yellow_mix_poke(apu->dspEdges, adr, val);   /* (the mixer takes it with the round it falls in) */
+#endif
 #if SNESRECOMP_DSP_STREAM
   apu->feLogDone = apu->dspLogN;
 #endif
@@ -1609,6 +1615,12 @@ static void apu_feNow(Apu* apu) {
     apu_dspSync(apu);   /* (with the old front end still valid: its batch completes) */
 #endif
     dsp_fe_init(&apu->fe, apu->dsp, apu->ram, apu->dspEdges, apu_feBlock, apu);
+#if SNESRECOMP_DSP_STREAM && SNESRECOMP_YELLOW_MIX
+    /* The mixer back end (dsp_yellow_mix.h): it takes each round from the
+     * front end, counted from here, where the Dsp is current. */
+    apu_yellow_mix_attach(&apu->fe, apu->dsp, apu->ram);
+    apu_streamEnsure(apu);   /* (it starts here, not at the first post: a round may come before one) */
+#endif
     apu->fe.on_keyon = apu_feKeyOn;
     apu->fe.on_read = apu_feRead;
     apu_feRecPlace(apu);

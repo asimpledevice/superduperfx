@@ -393,6 +393,43 @@ so the runner changes little. What that needs:
    that read the echo ring (they are silent, counted), EDL 0, and the
    short way for rounds with the echo off.
 
+### Step 5, built so far (2026-12-15)
+
+- **The back end in C** (`runner/src/snes/dsp_yellow_mix.c`, switch
+  `SNESRECOMP_YELLOW_MIX`): it takes each round from the front end, makes
+  the mixer's commands with the blocks' bytes, keeps the output ring and
+  the progress, and at a stop hands the state back to the `Dsp` as point 6
+  says. What runs the commands is an executor behind six calls
+  (`dsp_yellow_mix.h`); the one in C runs the model as late as it may.
+  The runner's side is two hooks in `apu.c` (attach after the front end
+  is built; an SPC store into a ring line the S-DSP owns).
+- **Front end**: a round's first envelope is now taken after its first
+  sample has run (it was predicted before it, which missed a voice that
+  ended on that sample).
+- **Microcode**: the buses are saved state (another overlay's commands
+  may come between a round's); the output command posts a word to the
+  CPU when done and takes a short round; state in and out.
+- **Checked on the host** (`tests/run_c_tests.sh`, "The S-DSP as a mixer
+  behind the audio split"): the late-mode script (register writes of
+  every kind, stores into playing sample data and directory entries,
+  reads of ENVX and ENDX, a hand-back of the state at every checkpoint)
+  through the runner with the mixer back end, against lockstep. What the
+  SPC can see, sound RAM and the state handed back (all but what only
+  the mixer holds: decoded samples, OUTX, the filter's history, the
+  noise) are lockstep's at all 81 checkpoints, at rounds of 32 and of 1.
+  With rounds of 1 sample the sound is lockstep's on every one of
+  939,291 samples, so nothing but the round's length separates the two.
+  With rounds of 32 this script measures 17 dB: it writes a register at
+  random about every 0.7 ms, far more than a game (the games' own
+  writes: 38 to 42 dB, above).
+
+Still to do in step 5: the executor on the RSP
+(`n64/rspmix/snesmix_rsp.c`: slots, cache lines, the ring's runs, the
+done message), the build switch `YMIX=1`, the same host test with the
+echo script (ring bytes compared by closeness, not by hash), the block
+records the present back end needs taken out of the mixer build, then
+the three games in ares.
+
 ## Sample data that changes
 
 *(Superseded for sample data by point 3 of step 5's design: blocks are

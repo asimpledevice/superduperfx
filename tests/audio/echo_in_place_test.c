@@ -31,6 +31,11 @@
 #ifndef EIP_LATE
 #define EIP_LATE 0     /* 1: the program for the front end run late (below) */
 #endif
+#ifndef EIP_MIX
+#define EIP_MIX 0      /* 1: for the S-DSP as a mixer (dsp_yellow_mix.c): what the SPC can see is hashed, but not
+                          OUTX; of the S-DSP's state what the front end and the registers hold; the output goes
+                          to the file EIP_OUT names, to be compared by closeness (run_c_tests.sh) */
+#endif
 #ifndef EIP_NORING
 #define EIP_NORING 0   /* 1: no voice plays from the echo ring (no echo conflicts) */
 #endif
@@ -115,6 +120,10 @@ static void drain(Apu *apu) {
   for (;;) {
     const uint32_t n = dsp_getSamples(apu->dsp, buf, 512);
     if (!n) break;
+#if EIP_MIX
+    { static FILE *f; if (!f && getenv("EIP_OUT")) f = fopen(getenv("EIP_OUT"), "wb");
+      if (f) { fwrite(buf, 4, n, f); fflush(f); } nout += n; continue; }
+#endif
     for (uint32_t i = 0; i < 2 * n; i++) { ho ^= (uint16_t)buf[i]; ho *= 16777619u; }
     nout += n;
   }
@@ -131,22 +140,25 @@ static void checkpoint(Apu *apu, unsigned step) {
    * output ring is hashed as drained). */
   const Dsp *x = apu->dsp;
 #define HV(v) do { uint32_t v_ = (uint32_t)(v); for (int b_ = 0; b_ < 4; b_++) { hd ^= (v_ >> (8 * b_)) & 0xff; hd *= 16777619u; } } while (0)
-  for (int i = 0; i < 0x80; i++) HV(x->ram[i]);
+  /* (EIP_MIX: not what only the mixer holds, which is sound: OUTX, the decoded samples, the filter's history, the noise) */
+#define HS(v) do { if (!EIP_MIX) HV(v); } while (0)
+  for (int i = 0; i < 0x80; i++) if (!EIP_MIX || (i & 0x8f) != 9) HV(x->ram[i]);
   for (int c = 0; c < 8; c++) {
     const DspChannel *ch = &x->channel[c];
     HV(ch->pitch); HV(ch->pitchCounter); HV(ch->pitchModulation);
-    for (int i = 0; i < 19; i++) HV(ch->decodeBuffer[i]);
-    HV(ch->srcn); HV(ch->decodeOffset); HV(ch->previousFlags); HV(ch->old); HV(ch->older); HV(ch->useNoise);
+    for (int i = 0; i < 19; i++) HS(ch->decodeBuffer[i]);
+    HV(ch->srcn); HV(ch->decodeOffset); HV(ch->previousFlags); HS(ch->old); HS(ch->older); HV(ch->useNoise);
     for (int i = 0; i < 4; i++) HV(ch->adsrRates[i]);
     HV(ch->rateCounter); HV(ch->adsrState); HV(ch->sustainLevel); HV(ch->useGain); HV(ch->gainMode);
-    HV(ch->directGain); HV(ch->gainValue); HV(ch->gain); HV(ch->keyOn); HV(ch->keyOff); HV(ch->sampleOut);
+    HV(ch->directGain); HV(ch->gainValue); HV(ch->gain); HV(ch->keyOn); HV(ch->keyOff); HS(ch->sampleOut);
     HV(ch->volumeL); HV(ch->volumeR); HV(ch->echoEnable);
   }
   HV(x->dirPage); HV(x->evenCycle); HV(x->mute); HV(x->reset); HV(x->masterVolumeL); HV(x->masterVolumeR);
-  HV(x->noiseSample); HV(x->noiseRate); HV(x->noiseCounter); HV(x->echoWrites); HV(x->echoVolumeL);
+  HS(x->noiseSample); HV(x->noiseRate); HS(x->noiseCounter); HV(x->echoWrites); HV(x->echoVolumeL);
   HV(x->echoVolumeR); HV(x->feedbackVolume); HV(x->echoBufferAdr); HV(x->echoDelay); HV(x->echoRemain);
-  HV(x->echoBufferIndex); HV(x->firBufferIndex);
-  for (int i = 0; i < 8; i++) { HV(x->firValues[i]); HV(x->firBufferL[i]); HV(x->firBufferR[i]); }
+  HV(x->echoBufferIndex); HS(x->firBufferIndex);
+  for (int i = 0; i < 8; i++) { HV(x->firValues[i]); HS(x->firBufferL[i]); HS(x->firBufferR[i]); }
+#undef HS
 #undef HV
   printf("step %u: reads %08x ram %08x dsp %08x out %08x (%u)\n", step, h, hr, hd, ho, nout);
 #ifdef EIP_PAGEHASH   /* (debugging) per-page ARAM hashes, then the voices */
@@ -269,7 +281,7 @@ int main(int argc, char **argv) {
         const uint8_t reg = k == 16 ? 0x7c : (uint8_t)((k >> 1) * 16 + 8 + (k & 1));
         apu_cpuWrite(apu, 0xf2, reg);
         const uint8_t got = apu_cpuRead(apu, 0xf3);
-        mix(&got, 1);
+        if (!(EIP_MIX && (reg & 0x8f) == 9)) mix(&got, 1);   /* (the mixer does not keep OUTX) */
       } else if (r < 95) {         /* clear ENDX */
         dspw(apu, 0x7c, 0);
       } else {                     /* volume */
@@ -360,10 +372,16 @@ int main(int argc, char **argv) {
            g_apu_stream_posts, vm, g_apu_stream_waits, g_apu_stream_unsupported, g_snesdsp_rsp_stream_slot_waits,
            g_dsp_fe_echo_conflicts, g_snesdsp_rsp_fallbacks); }
 #else
+#if SNESRECOMP_YELLOW_MIX
+  fprintf(stderr, "mixer: %u rounds (%u short), %u voice commands, %u blocks, %u starts; %u rounds with an untracked voice, "
+          "%u over, %u OUTX reads, %u pokes\n", g_ymix_rounds, g_ymix_short_rounds, g_ymix_cmds, g_ymix_blocks, g_ymix_starts,
+          g_ymix_untracked_rounds, g_ymix_over, g_ymix_outx_reads, g_ymix_pokes);
+#else
   { extern uint32_t g_apu_stream_posts, g_apu_stream_waits, g_apu_stream_unsupported, g_dsp_yellow_c_missing;
     fprintf(stderr, "stream: %u posts, %u register waits, %u unsupported, %u missing records, %u echo conflicts\n",
             g_apu_stream_posts, g_apu_stream_waits, g_apu_stream_unsupported, g_dsp_yellow_c_missing,
             g_dsp_fe_echo_conflicts); }
+#endif
   { extern uint32_t g_apu_fe_lag_stat[3];
     fprintf(stderr, "front end run late: %u register writes left to the log, %u runs\n", g_apu_fe_lag_stat[0], g_apu_fe_lag_stat[1]); }
 #endif
