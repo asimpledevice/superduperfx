@@ -568,7 +568,32 @@ CPU's side is timed; `FESLEEP=1`: asleep from the start, no waking yet):
 host replays of the three games' port writes are equal to lockstep
 awake on all three, and asleep on SMW and JM2; Pitfall asleep departs
 at event 114,400 of 318,004, as it should, since its reads are then
-answered from voices that were not stepped. The time in ares: below.
+answered from voices that were not stepped.
+
+The time in ares (2026-12-15, 60 s a game, `FEPARK=1 FEDEFER=1`
+throughout; "present" is today's back end; the two others have the
+silent back end, the earless DSP awake as today or asleep throughout):
+
+| | SMW | JM2 |
+|---|---|---|
+| Sound, ms a frame: present / silent, awake / silent, asleep | 4.5 / 3.9 / 3.1 | 3.8 / 4.2 / 2.7 |
+| Run stage, asleep against awake | -12.8% | -26.2% |
+| Run stage, asleep against present | -15.6% | -28.6% |
+| Frame, asleep against present | -5.2% | -17.0% |
+| Game RAM and sound RAM against present, frame by frame | equal (14 of 14) | equal (23 of 23) |
+
+Asleep against awake is what the earless DSP costs while it runs: about
+0.9 ms a frame in SMW and 1.5 in JM2, more than the profile's bound
+suggested (the profile timed `dsp_fe_run` only, not what the runner
+does around it). The frame figures also gain from the RSP having no
+sound work at all here, so they overstate what voices on the RSP will
+give.
+
+Pitfall: the silent back end hangs at its first song load (frame
+about 190, while the SPC700 runs the loader; the present back end
+passes it), not yet found. To frame 180, awake and asleep both run
+7% faster than present, as expected: it has made no read by then.
+Pitfall reads, so it would stay awake in the design.
 
 ### The split
 
