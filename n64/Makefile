@@ -131,6 +131,9 @@ endif
 YMIX ?= 0
 ifeq ($(YMIX),1)
 N64_CFLAGS += -DSNESRECOMP_YELLOW_MIX=1 -DYMIX_EXEC_EXTERNAL=1 -Irspmix
+# YMIX_RING=1: its commands through Red's command ring instead of libdragon's queue (a measurement).
+YMIX_RING ?= 0
+N64_CFLAGS += -DSNESMIX_RING=$(YMIX_RING)
 OBJS += $(BUILD_DIR)/runner/snes/dsp_mix.o $(BUILD_DIR)/runner/snes/dsp_yellow_mix.o \
 	$(BUILD_DIR)/rspmix/snesmix_rsp.o $(BUILD_DIR)/rsp_snesmix.o
 $(BUILD_DIR)/rspmix/snesmix_rsp.o: rspmix/snesmix_rsp.c rspmix/snesmix_rsp_layout.h

@@ -73,10 +73,29 @@ static int s_ylog;
 #else
 #define YLOG(...) ((void)0)
 #endif
+/* SNESMIX_RING=1: the commands go through Red's command ring (three
+ * entries in the RSP's data memory, ahead of the queue), and rounds are
+ * handed over in runs so that the CPU never waits on it. 0: libdragon's
+ * own high-priority queue, handed over the same way (the plain queue puts a
+ * round behind the frame's display commands: measured, 9 ms a frame of
+ * waiting in SMW). */
+#ifndef SNESMIX_RING
+#define SNESMIX_RING 0
+#endif
+#if SNESMIX_RING
+#define RSP_IDLE() rspq_ring_wait()
 static void cmd(unsigned k, uint32_t arg) {
   const uint32_t w[2] = {(s_id + ((uint32_t)k << 24)) | arg, 0};
   rspq_ring_write(w, 2);
 }
+#else
+#define RSP_IDLE() rspq_highpri_sync()
+static void cmd(unsigned k, uint32_t arg) {
+  rspq_highpri_begin();
+  rspq_write(s_id, k, arg, 0);
+  rspq_highpri_end();
+}
+#endif
 
 static void wait_seq(uint32_t seq) {
   if (red_dsp_done(seq)) return;
@@ -93,7 +112,7 @@ static void wait_seq(uint32_t seq) {
   if (!red_dsp_done(seq)) {
     g_snesmix_fallbacks++;
     YLOG("[ymix] no done message for %lu in 50 ms (last %lu)\n", (unsigned long)seq, (unsigned long)g_red_dsp_done);
-    rspq_ring_wait();
+    RSP_IDLE();
     if (!red_dsp_done(seq)) g_red_dsp_done = seq;   /* (everything handed over has run) */
   }
   g_snesmix_wait_ticks += (uint32_t)get_ticks() - t0;
@@ -102,7 +121,14 @@ static void wait_seq(uint32_t seq) {
 /* Hand the rounds queued to the RSP, if a command is free. */
 static void kick(void) {
   while (s_runs_out && red_dsp_done(s_run_last[0])) { s_run_last[0] = s_run_last[1]; s_runs_out--; }
+#if SNESMIX_RING
   while (s_sent != s_queued && s_runs_out < 2) {
+#else
+  /* (the queue takes any number: a run's last round is all that is kept) */
+  if (s_runs_out == 2) { s_run_last[0] = s_run_last[1]; s_runs_out = 1; }
+  while (s_sent != s_queued) {
+    if (s_runs_out == 2) s_runs_out = 1;
+#endif
     const uint32_t first = s_sent % kXSlots;
     uint32_t n = s_queued - s_sent;
     if (n > kXSlots - first) n = kXSlots - first;   /* (consecutive slots) */
@@ -127,7 +153,7 @@ uint32_t ymix_x_done(void) {
   return s_done;
 }
 void ymix_x_wait(uint32_t rounds) {
-  while ((int32_t)(rounds - ymix_x_done()) > 0) wait_seq(s_run_last[0]);
+  while ((int32_t)(rounds - ymix_x_done()) > 0) wait_seq(s_slot[(s_sent - 1) % kXSlots].seq);
 }
 const int16_t *ymix_x_out(uint32_t round) { return (const int16_t *)UncachedAddr(s_slot[round % kXSlots].out); }
 void ymix_x_release(uint32_t rounds) { s_released = rounds; }
@@ -139,7 +165,7 @@ void ymix_x_start(const DspMixVoice v[8], const DspMixBus *bus, uint8_t *aram) {
     data_cache_hit_writeback_invalidate(s_slot, sizeof s_slot);
   }
   YLOG("[ymix] start: overlay %08lx, aram %p\n", (unsigned long)s_id, aram);
-  rspq_ring_wait();
+  RSP_IDLE();
   YLOG("[ymix] start: ring idle\n");
   s_aram = aram;
   for (int c = 0; c < 8; c++) {
@@ -162,10 +188,10 @@ void ymix_x_start(const DspMixVoice v[8], const DspMixBus *bus, uint8_t *aram) {
 
 void ymix_x_stop(DspMixVoice v[8], DspMixBus *bus) {
   YLOG("[ymix] stop: queued %lu done %lu\n", (unsigned long)s_queued, (unsigned long)s_done);
-  rspq_ring_wait();
+  RSP_IDLE();
   data_cache_hit_writeback_invalidate(s_st, sizeof s_st);
   cmd(5, PhysicalAddr(s_st));
-  rspq_ring_wait();
+  RSP_IDLE();
   const int16_t *st = (const int16_t *)UncachedAddr(s_st);
   memset(bus, 0, sizeof *bus);
   bus->noise = st[SNESMIX_ST_NOISE / 2]; bus->noise_count = (uint16_t)st[SNESMIX_ST_COUNT / 2];
@@ -243,7 +269,7 @@ void ymix_x_round(const YmixRound *r) {
   sl->seq = s_seq;
   p->done = 0; p->pad2 = 0;          /* (kick sets it in a run's last round) */
   memset(sl->rnd, 0, SNESMIX_R_SIZE);
-  sl->rnd[SNESMIX_R_VOICES] = r->ncmd; sl->rnd[SNESMIX_R_NOISE] = r->noise;
+  sl->rnd[SNESMIX_R_VOICES] = r->ncmd; sl->rnd[SNESMIX_R_NOISE] = r->noise; sl->rnd[SNESMIX_R_COUNT] = 1;
   { const uint32_t arg = (uint32_t)dsp_mix_noise_period(r->flg) | (uint32_t)r->len << 16;
     memcpy(sl->rnd + SNESMIX_R_NOISE_ARG, &arg, 4); }
   data_cache_hit_writeback(sl->rnd, SNESMIX_R_SIZE + r->ncmd * SNESMIX_PARAMS_SIZE + SNESMIX_OUT_SIZE);
