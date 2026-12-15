@@ -47,6 +47,7 @@ RSPQ_BeginOverlayHeader
     RSPQ_DefineCommand MixCmd_Output, 8
     RSPQ_DefineCommand MixCmd_StateIn, 8
     RSPQ_DefineCommand MixCmd_StateOut, 8
+    RSPQ_DefineCommand MixCmd_Round, 8
 RSPQ_EndOverlayHeader
 
 RSPQ_BeginSavedState
@@ -99,6 +100,13 @@ WIN:        .ds.b 2 * (19 + 16 * SNESMIX_MAX_BLOCKS) + 12
     .align 2
 SAVE_RA:    .ds.b 4
 SAVE_RA2:   .ds.b 4
+SAVE_RA3:   .ds.b 4
+RND_PTR:    .ds.b 4                 # MixCmd_Round: the next block's RDRAM address
+RND_LEFT:   .ds.b 4                 # and the voice commands left
+RND_SLOT:   .ds.b 4                 # the slot being run
+RND_COUNT:  .ds.b 4                 # the rounds left, this one included
+    .align 3
+RND_HDR:    .ds.b SNESMIX_R_SIZE
 
 # VPAR, first vector: step * 8 (hi, lo), envelope increment * 8 (hi, lo),
 # from, to, WIN's address, GAUSSP's address.
@@ -607,6 +615,64 @@ Mix_clear:
     bnez t3, 1b
     addiu t1, t1, 16
     lw ra, %lo(SAVE_RA)
+    jr ra
+    nop
+
+########################################################################
+# Whole rounds as one command (one entry of Red's command ring, which
+# holds three). a0 is the RDRAM address of a slot: a header (SNESMIX_R_*),
+# the round's voice blocks after it, one after another, and its output
+# block after those. The first header says how many rounds to run; the
+# others are in the slots that follow, SNESMIX_SLOT bytes apart. Each runs
+# the noise if its header asks, each voice, then the output, as the single
+# commands do.
+########################################################################
+MixCmd_Round:
+    sw ra, %lo(SAVE_RA3)
+    li t0, 0xffffff
+    and s0, a0, t0
+    sw s0, %lo(RND_SLOT)
+    sw zero, %lo(RND_COUNT)
+Round_next:
+    lw s0, %lo(RND_SLOT)
+    addiu t1, s0, SNESMIX_R_SIZE
+    sw t1, %lo(RND_PTR)
+    li s4, %lo(RND_HDR)
+    jal DMAIn
+    li t0, DMA_SIZE(SNESMIX_R_SIZE, 1)
+    lw t1, %lo(RND_COUNT)
+    bnez t1, 1f
+    lbu t3, %lo(RND_HDR + SNESMIX_R_COUNT)
+    sw t3, %lo(RND_COUNT)           # the first slot's: the rounds to run
+1:  lbu t1, %lo(RND_HDR + SNESMIX_R_VOICES)
+    sw t1, %lo(RND_LEFT)
+    lbu t1, %lo(RND_HDR + SNESMIX_R_NOISE)
+    beqz t1, Round_voices
+    lw a0, %lo(RND_HDR + SNESMIX_R_NOISE_ARG)
+    jal MixCmd_Noise
+    nop
+Round_voices:
+    lw t1, %lo(RND_LEFT)
+    lw a0, %lo(RND_PTR)
+    beqz t1, Round_output
+    addiu t1, t1, -1
+    sw t1, %lo(RND_LEFT)
+    addiu t3, a0, SNESMIX_PARAMS_SIZE
+    jal MixCmd_Voice
+    sw t3, %lo(RND_PTR)
+    b Round_voices
+    nop
+Round_output:
+    jal MixCmd_Output               # (a0: the output block)
+    nop
+    lw t1, %lo(RND_COUNT)
+    lw t3, %lo(RND_SLOT)
+    addiu t1, t1, -1
+    sw t1, %lo(RND_COUNT)
+    addiu t3, t3, SNESMIX_SLOT
+    bgtz t1, Round_next
+    sw t3, %lo(RND_SLOT)
+    lw ra, %lo(SAVE_RA3)
     jr ra
     nop
 

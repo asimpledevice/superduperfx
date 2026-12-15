@@ -39,22 +39,33 @@ typedef struct {
 } OPar;
 _Static_assert(sizeof(OPar) == SNESMIX_OUT_SIZE, "the microcode's output block");
 
-enum { kXSlots = 8 };
+enum { kXSlots = 24 };
+/* A round is one command (MixCmd_Round: Red's ring holds three): a
+ * header, its voice blocks, its output block, one after another. */
 typedef struct {
-  VPar vp[kYmixCmds] __attribute__((aligned(16)));
-  OPar op __attribute__((aligned(16)));
+  uint8_t rnd[SNESMIX_R_SIZE + kYmixCmds * SNESMIX_PARAMS_SIZE + SNESMIX_OUT_SIZE] __attribute__((aligned(16)));
   uint8_t blocks[kYmixBlocks * 9 + 16] __attribute__((aligned(16)));
   int16_t out[2 * SNESMIX_ROUND] __attribute__((aligned(16)));   /* (lines of its own: the RSP writes it) */
   uint32_t seq __attribute__((aligned(16)));
+  uint8_t pad[SNESMIX_SLOT - 1984 - 4];
 } Slot;
+_Static_assert(sizeof(Slot) == SNESMIX_SLOT, "the microcode's slot stride");
 static Slot s_slot[kXSlots] __attribute__((aligned(16)));
+/* Rounds are queued in their slots and handed to the RSP in runs: one
+ * command for the consecutive slots ready, with one done message from
+ * the last. At most two commands are out at a time, so the ring (three
+ * entries) always has room and the CPU never waits on it. */
+static uint32_t s_sent;            /* rounds handed to the RSP (of s_queued) */
+static uint32_t s_run_last[2];     /* the last round's sequence number of each command out */
+static uint32_t s_runs_out;
+uint32_t g_snesmix_runs;
 static int16_t s_vstate[8][SNESMIX_STATE_SIZE / 2] __attribute__((aligned(16)));
 static int16_t s_st[SNESMIX_ST_SIZE / 2 + 8] __attribute__((aligned(16)));
 static uint8_t *s_aram;
 static uint32_t s_id, s_seq, s_queued, s_done, s_released;
 static bool s_registered;
 uint32_t g_snesmix_slot_waits, g_snesmix_poke_waits, g_snesmix_fallbacks, g_snesmix_ring_split;
-uint64_t g_snesmix_wait_ticks;
+uint64_t g_snesmix_wait_ticks, g_snesmix_round_ticks;
 
 #ifdef N64_YMIX_LOG
 #define YLOG(...) do { if (s_ylog < 400) { s_ylog++; debugf(__VA_ARGS__); } } while (0)
@@ -83,17 +94,40 @@ static void wait_seq(uint32_t seq) {
     g_snesmix_fallbacks++;
     YLOG("[ymix] no done message for %lu in 50 ms (last %lu)\n", (unsigned long)seq, (unsigned long)g_red_dsp_done);
     rspq_ring_wait();
-    if (!red_dsp_done(seq)) g_red_dsp_done = s_seq;   /* (everything posted has run) */
+    if (!red_dsp_done(seq)) g_red_dsp_done = seq;   /* (everything handed over has run) */
   }
   g_snesmix_wait_ticks += (uint32_t)get_ticks() - t0;
 }
 
+/* Hand the rounds queued to the RSP, if a command is free. */
+static void kick(void) {
+  while (s_runs_out && red_dsp_done(s_run_last[0])) { s_run_last[0] = s_run_last[1]; s_runs_out--; }
+  while (s_sent != s_queued && s_runs_out < 2) {
+    const uint32_t first = s_sent % kXSlots;
+    uint32_t n = s_queued - s_sent;
+    if (n > kXSlots - first) n = kXSlots - first;   /* (consecutive slots) */
+    Slot *sl = &s_slot[first], *last = &s_slot[first + n - 1];
+    sl->rnd[SNESMIX_R_COUNT] = (uint8_t)n;
+    /* (the done message: the last round's output block carries it) */
+    OPar *lo = (OPar *)(last->rnd + SNESMIX_R_SIZE + last->rnd[SNESMIX_R_VOICES] * SNESMIX_PARAMS_SIZE);
+    lo->done = RED_MSG(RED_MSG_DSP_DONE, last->seq);
+    data_cache_hit_writeback(sl->rnd, 16);
+    data_cache_hit_writeback(&lo->done, 8);
+    s_run_last[s_runs_out++] = last->seq;
+    s_sent += n;
+    g_snesmix_runs++;
+    cmd(6, PhysicalAddr(sl->rnd));
+  }
+}
 uint32_t ymix_x_done(void) {
-  while (s_done != s_queued && red_dsp_done(s_slot[s_done % kXSlots].seq)) s_done++;
+  kick();
+  /* (a done message covers every round before its own) */
+  while (s_done != s_sent && red_dsp_done(s_slot[s_done % kXSlots].seq)) s_done++;
+  if (s_done != s_queued) kick();
   return s_done;
 }
 void ymix_x_wait(uint32_t rounds) {
-  while ((int32_t)(rounds - ymix_x_done()) > 0) wait_seq(s_slot[s_done % kXSlots].seq);
+  while ((int32_t)(rounds - ymix_x_done()) > 0) wait_seq(s_run_last[0]);
 }
 const int16_t *ymix_x_out(uint32_t round) { return (const int16_t *)UncachedAddr(s_slot[round % kXSlots].out); }
 void ymix_x_release(uint32_t rounds) { s_released = rounds; }
@@ -123,7 +157,7 @@ void ymix_x_start(const DspMixVoice v[8], const DspMixBus *bus, uint8_t *aram) {
   data_cache_hit_writeback_invalidate(s_st, sizeof s_st);
   cmd(4, PhysicalAddr(s_st));
   YLOG("[ymix] start: state sent\n");
-  s_queued = s_done = s_released = 0;
+  s_queued = s_done = s_released = s_sent = 0; s_runs_out = 0;
 }
 
 void ymix_x_stop(DspMixVoice v[8], DspMixBus *bus) {
@@ -148,6 +182,7 @@ void ymix_x_stop(DspMixVoice v[8], DspMixBus *bus) {
 static void pokes(const YmixRound *r, int from, int to) {
   for (int i = from; i < to; i++) *(volatile uint8_t *)UncachedAddr(s_aram + r->poke[i].adr) = r->poke[i].val;
 }
+uint32_t ymix_x_ticks(void) { return (uint32_t)get_ticks(); }
 void ymix_x_poke(uint16_t adr, uint8_t val) { *(volatile uint8_t *)UncachedAddr(s_aram + adr) = val; }
 static inline void split(int32_t m, int shift, int16_t *lo, int16_t *hi) {
   const int32_t x = m * (1 << shift);
@@ -155,6 +190,8 @@ static inline void split(int32_t m, int shift, int16_t *lo, int16_t *hi) {
 }
 
 void ymix_x_round(const YmixRound *r) {
+  const uint32_t t_in = get_ticks();
+  const uint64_t w_in = g_snesmix_wait_ticks;
   while (s_queued - s_released == kXSlots) {
     g_snesmix_slot_waits++;
     ymix_x_wait(s_released + 1);
@@ -168,9 +205,10 @@ void ymix_x_round(const YmixRound *r) {
   Slot *sl = &s_slot[s_queued % kXSlots];
   if (r->s0 % 4096 < 32 || r->npoke) YLOG("[ymix] round %lu: s0 %lu len %u, %u commands, %u blocks, done %lu, pokes %u\n", (unsigned long)s_queued, (unsigned long)r->s0, r->len, r->ncmd, r->nblk, (unsigned long)s_done, r->npoke);
   memcpy(sl->blocks, r->blocks, 9u * r->nblk);
+  VPar *const vp = (VPar *)(sl->rnd + SNESMIX_R_SIZE);
   for (int k = 0; k < r->ncmd; k++) {
     const YmixCmd *c = &r->cmd[k];
-    VPar *p = &sl->vp[k];
+    VPar *p = &vp[k];
     p->state = PhysicalAddr(s_vstate[c->voice]);
     p->blk0 = p->blk1 = PhysicalAddr(sl->blocks) + 9u * c->blk;
     p->n0 = c->nblocks; p->n1 = 0; p->from = c->from; p->to = c->to;
@@ -181,7 +219,7 @@ void ymix_x_round(const YmixRound *r) {
     split(c->vol_r, 10, &p->vol[2], &p->vol[3]);
   }
   const DspMixOutCmd *o = &r->out;
-  OPar *p = &sl->op;
+  OPar *p = (OPar *)&vp[r->ncmd];
   uint32_t flags = (o->echo_writes ? SNESMIX_OF_WRITES : 0) | (o->mute ? SNESMIX_OF_MUTE : 0);
   /* The ring's slots for the round: up to the ring's wrap, or to the end
    * of sound RAM, then the rest. (Both in one round: no write-back.) */
@@ -203,23 +241,26 @@ void ymix_x_round(const YmixRound *r) {
   }
   s_seq = (s_seq + 1) & 0xffffffu;
   sl->seq = s_seq;
-  p->done = RED_MSG(RED_MSG_DSP_DONE, s_seq); p->pad2 = 0;
-  data_cache_hit_writeback(sl, offsetof(Slot, out));
+  p->done = 0; p->pad2 = 0;          /* (kick sets it in a run's last round) */
+  memset(sl->rnd, 0, SNESMIX_R_SIZE);
+  sl->rnd[SNESMIX_R_VOICES] = r->ncmd; sl->rnd[SNESMIX_R_NOISE] = r->noise;
+  { const uint32_t arg = (uint32_t)dsp_mix_noise_period(r->flg) | (uint32_t)r->len << 16;
+    memcpy(sl->rnd + SNESMIX_R_NOISE_ARG, &arg, 4); }
+  data_cache_hit_writeback(sl->rnd, SNESMIX_R_SIZE + r->ncmd * SNESMIX_PARAMS_SIZE + SNESMIX_OUT_SIZE);
+  if (r->nblk) data_cache_hit_writeback(sl->blocks, 9u * r->nblk);
   data_cache_hit_writeback_invalidate(sl->out, sizeof sl->out);
   if (o->delay >= kDspMixRound) {   /* (a ring in use: its lines to RDRAM and out of the cache) */
     const uint32_t l0 = a0 & ~15u, e0 = (a0 + 4 * n0 + 15) & ~15u;
     data_cache_hit_writeback_invalidate(s_aram + l0, e0 - l0);
     if (n1) data_cache_hit_writeback_invalidate(s_aram + (a1 & ~15u), (4 * n1 + 15 + (a1 & 15u)) & ~15u);
   }
-  if (r->noise) cmd(2, (uint32_t)dsp_mix_noise_period(r->flg) | (uint32_t)r->len << 16);
-  for (int k = 0; k < r->ncmd; k++) cmd(0, PhysicalAddr(&sl->vp[k]));
-  cmd(3, PhysicalAddr(p));
   s_queued++;
   if (r->npoke > r->npoke_before) {
     g_snesmix_poke_waits++;
     ymix_x_wait(s_queued);
     pokes(r, r->npoke_before, r->npoke);
   }
+  g_snesmix_round_ticks += (uint32_t)get_ticks() - t_in - (g_snesmix_wait_ticks - w_in);
 }
 
 #endif

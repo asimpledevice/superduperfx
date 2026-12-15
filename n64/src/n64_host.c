@@ -1483,6 +1483,32 @@ static int host_main(void) {
                          g_apu_stream_slow_adr, ap->dspRegs[0x6d], ap->dspRegs[0x7d] & 15, ap->dspRegs[0x6c]);
         w0 = g_apu_stream_slow_w; rd0 = g_apu_stream_slow_r; }
 #endif
+#if SNESRECOMP_YELLOW_MIX
+      { extern uint32_t g_ymix_rounds, g_ymix_short_rounds, g_ymix_cmds, g_ymix_blocks, g_ymix_starts, g_ymix_untracked_rounds,
+                        g_ymix_over, g_ymix_outx_reads, g_ymix_pokes;
+        extern uint32_t g_snesmix_slot_waits, g_snesmix_poke_waits, g_snesmix_fallbacks, g_snesmix_ring_split, g_red_messages;
+        extern uint64_t g_snesmix_wait_ticks, g_snesmix_round_ticks;
+        static uint32_t r0, s0, c0, b0, st0, sw0, pw0, m0;
+        extern uint64_t g_ymix_round_ticks; static uint64_t ct0;
+        static uint64_t wt0, rt0;
+        extern uint32_t rspq_ring_wait_ticks; static uint32_t rw0;
+        n64_platform_log("[ymix] 60 frames: %lu rounds (%lu short), %lu voice commands, %lu blocks, %lu starts; per frame: %lu us in the rounds' callback, of it %lu us making "
+                         "and queueing rounds, %lu us waiting for the RSP; %lu waits for a slot, %lu for a store; %lu messages from the RSP, %lu us in the ring\n",
+                         (unsigned long)(g_ymix_rounds - r0), (unsigned long)(g_ymix_short_rounds - s0), (unsigned long)(g_ymix_cmds - c0),
+                         (unsigned long)(g_ymix_blocks - b0), (unsigned long)(g_ymix_starts - st0),
+                         (unsigned long)((g_ymix_round_ticks - ct0) / 60 / 47),
+                         (unsigned long)((g_snesmix_round_ticks - rt0) / 60 / 47), (unsigned long)((g_snesmix_wait_ticks - wt0) / 60 / 47),
+                         (unsigned long)(g_snesmix_slot_waits - sw0), (unsigned long)(g_snesmix_poke_waits - pw0),
+                         (unsigned long)(g_red_messages - m0), (unsigned long)((rspq_ring_wait_ticks - rw0) / 60 / 47));
+        rw0 = rspq_ring_wait_ticks;
+        ct0 = g_ymix_round_ticks;
+        n64_platform_log("[ymix] so far: %lu rounds with an untracked voice, %lu over, %lu OUTX reads, %lu stores into the ring, "
+                         "%lu waits without a done message, %lu rounds whose ring ran over two ends\n",
+                         (unsigned long)g_ymix_untracked_rounds, (unsigned long)g_ymix_over, (unsigned long)g_ymix_outx_reads,
+                         (unsigned long)g_ymix_pokes, (unsigned long)g_snesmix_fallbacks, (unsigned long)g_snesmix_ring_split);
+        r0 = g_ymix_rounds; s0 = g_ymix_short_rounds; c0 = g_ymix_cmds; b0 = g_ymix_blocks; st0 = g_ymix_starts;
+        sw0 = g_snesmix_slot_waits; pw0 = g_snesmix_poke_waits; m0 = g_red_messages; wt0 = g_snesmix_wait_ticks; rt0 = g_snesmix_round_ticks; }
+#endif
 #endif
 #if defined(SNESRECOMP_STREAM_SLOW_BITS) && SNESRECOMP_STREAM_SLOW_BITS == 2
       { extern uint32_t g_apu_stream_slow_bad;

@@ -52,6 +52,15 @@
 #define SNESMIX_OF_WRITES    1      /* echo writes on: the ring is written back */
 #define SNESMIX_OF_MUTE      2
 
+/* A whole round (MixCmd_Round): a slot starts with this header, then the
+ * round's voice blocks (SNESMIX_PARAMS_SIZE each), then its output block. */
+#define SNESMIX_R_SIZE       8
+#define SNESMIX_R_VOICES     0      /* (byte) voice blocks */
+#define SNESMIX_R_NOISE      1      /* (byte) not 0: the round's noise is made first */
+#define SNESMIX_R_COUNT      2      /* (byte) in the slot the command names: the rounds to run, in consecutive slots */
+#define SNESMIX_SLOT         2048   /* bytes from a slot to the next */
+#define SNESMIX_R_NOISE_ARG  4      /* (word) MixCmd_Noise's argument: the period, the round's samples << 16 */
+
 /* What outlasts a round (MixCmd_StateIn, MixCmd_StateOut): the noise
  * generator, and the ring's last 7 samples (halved; left, right, oldest
  * first). */

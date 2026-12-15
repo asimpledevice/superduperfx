@@ -62,8 +62,10 @@ void ymix_x_poke(uint16_t adr, uint8_t val);  /* every round done: a byte of sou
 /* For an executor that needs room: the done rounds' outputs into the ring. */
 void ymix_reap(void);
 
+uint32_t ymix_x_ticks(void);                 /* a clock for the report (0 where there is none) */
 /* Counters (a build's report). */
 extern uint32_t g_ymix_rounds, g_ymix_short_rounds, g_ymix_cmds, g_ymix_blocks, g_ymix_starts;
+extern uint64_t g_ymix_round_ticks;   /* in the round's making and queueing, all of it */
 extern uint32_t g_ymix_untracked_rounds, g_ymix_over, g_ymix_outx_reads, g_ymix_pokes, g_ymix_filler;
 
 #endif

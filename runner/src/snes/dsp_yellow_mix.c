@@ -14,6 +14,7 @@
 #endif
 
 uint32_t g_ymix_rounds, g_ymix_short_rounds, g_ymix_cmds, g_ymix_blocks, g_ymix_starts;
+uint64_t g_ymix_round_ticks;
 uint32_t g_ymix_untracked_rounds, g_ymix_over, g_ymix_outx_reads, g_ymix_pokes, g_ymix_filler;
 
 enum { kEnds = 256 };   /* rounds whose end sample is remembered (more than an executor queues) */
@@ -83,6 +84,7 @@ static void on_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) 
   (void)ctx;
   DspFrontEnd *fe = y.fe;
   if (!y.running) mix_start(first);
+  const uint32_t t_in = ymix_x_ticks();
   YmixRound *r = &s_round;
   const uint32_t len = fe->round_len;
   r->s0 = first; r->len = (uint8_t)len;
@@ -163,6 +165,7 @@ static void on_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) 
   if (y.sent - y.reaped >= kEnds - 1) { ymix_x_wait(y.sent - kEnds / 2); reap(); }
   ymix_x_round(r);
   y.sent++;
+  g_ymix_round_ticks += (uint32_t)(ymix_x_ticks() - t_in);
 }
 
 void apu_yellow_mix_attach(DspFrontEnd *fe, Dsp *dsp, uint8_t *aram) {
@@ -332,6 +335,7 @@ const int16_t *ymix_x_out(uint32_t round) { return x.out[round % kQueue]; }
 void ymix_x_release(uint32_t rounds) { x.released = rounds; }
 void ymix_x_stop(DspMixVoice v[8], DspMixBus *bus) { memcpy(v, x.v, sizeof x.v); *bus = x.bus; }
 void ymix_x_poke(uint16_t adr, uint8_t val) { x.aram[adr] = val; }
+uint32_t ymix_x_ticks(void) { return 0; }
 #endif
 
 #endif
