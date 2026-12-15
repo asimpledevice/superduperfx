@@ -27,9 +27,9 @@
 # written back, the buses cleared. MixCmd_Flush writes the dry buses out
 # as they are (the voice test).
 #
-# The buses and the round's noise are in .bss, so a round's commands must
-# not be split by another overlay. The noise generator and the filter's
-# last 7 samples are in the saved state.
+# The buses, the round's noise, the noise generator and the filter's last
+# 7 samples are in the saved state: another overlay's commands may come
+# between a round's.
 ########################################################################
 
 #include <rsp_queue.inc>
@@ -45,16 +45,27 @@ RSPQ_BeginOverlayHeader
     RSPQ_DefineCommand MixCmd_Flush, 8
     RSPQ_DefineCommand MixCmd_Noise, 8
     RSPQ_DefineCommand MixCmd_Output, 8
+    RSPQ_DefineCommand MixCmd_StateIn, 8
+    RSPQ_DefineCommand MixCmd_StateOut, 8
 RSPQ_EndOverlayHeader
 
 RSPQ_BeginSavedState
     .align 4
+# A round's commands may be parted by another overlay's (the display's):
+# what one leaves for the next is saved state.
+ACC_L:      .ds.b 2 * SNESMIX_ROUND   # the buses: dry left, right; echo in left, right
+ACC_R:      .ds.b 2 * SNESMIX_ROUND
+ACC_EL:     .ds.b 2 * SNESMIX_ROUND
+ACC_ER:     .ds.b 2 * SNESMIX_ROUND
+NOISE:      .ds.b 2 * SNESMIX_ROUND   # the round's noise, doubled (after the buses: Mix_group)
+# What MixCmd_StateIn and MixCmd_StateOut carry (SNESMIX_ST_*):
 NOISE_ST:   .half -0x4000, 0        # the noise generator: its value, its count
             .ds.b 12
             .ds.b 4
 HIST_PREV:  .ds.b 28                # the echo ring's last 7 samples, halved: left, right, ...
-HIST_NEW:   .ds.b 4 * SNESMIX_ROUND # and the round's (16-byte aligned)
 RSPQ_EndSavedState
+HIST_NEW:   .ds.b 4 * SNESMIX_ROUND # the round's samples of the ring, right after the 7 kept (16-byte aligned)
+# (HIST_NEW = HIST_PREV + 28: the test ROM's whole rounds fail otherwise)
 
 #include "../rspdsp/rsp_snesdsp_tables.inc"
 
@@ -76,11 +87,6 @@ STG_ADR:    .ds.b 48                # a group's tap, coefficient and mirrored-co
 STG_RAW:    .ds.b 16                # a group's interpolated samples
 VPAR:       .ds.b 32                # the group loop's operands (below)
     .align 4
-ACC_L:      .ds.b 2 * SNESMIX_ROUND   # the buses: dry left, right; echo in left, right
-ACC_R:      .ds.b 2 * SNESMIX_ROUND
-ACC_EL:     .ds.b 2 * SNESMIX_ROUND
-ACC_ER:     .ds.b 2 * SNESMIX_ROUND
-NOISE:      .ds.b 2 * SNESMIX_ROUND   # the round's noise, doubled (after the buses: Mix_group)
 OPAR:       .ds.b SNESMIX_OUT_SIZE
 DRYI:       .ds.b 4 * SNESMIX_ROUND   # the dry buses as left, right, ...: then the output
 EINI:       .ds.b 4 * SNESMIX_ROUND   # the echo-in buses, the same way
@@ -838,7 +844,7 @@ Out_vec:
     li t0, DMA_SIZE(4 * SNESMIX_ROUND, 1)
 
     andi t1, s7, SNESMIX_OF_WRITES
-    beqz t1, Mix_clear
+    beqz t1, Out_done
     lbu t3, %lo(OPAR + SNESMIX_O_N1)
     beqz t3, 2f
     lw t1, %lo(OPAR + SNESMIX_O_RING1)
@@ -864,5 +870,31 @@ Out_vec:
     lbu t3, %lo(OPAR + SNESMIX_O_N0)
     jal DMAOut
     li s4, %lo(RAW)
+Out_done:
+    # Tell the CPU, if it asked (the word it chose; 0: nothing).
+    lw t1, %lo(OPAR + SNESMIX_O_DONE)
+    beqz t1, Mix_clear
+    nop
+    RSPQ_MailboxPost t1, t0
     b Mix_clear
     nop
+
+########################################################################
+# The state that outlasts a round (SNESMIX_ST_*: the noise generator, the
+# ring's last 7 samples), from RDRAM a0 with the buses cleared, or to it.
+########################################################################
+MixCmd_StateIn:
+    sw ra, %lo(SAVE_RA)
+    li t0, 0xffffff
+    and s0, a0, t0
+    li s4, %lo(NOISE_ST)
+    jal DMAIn
+    li t0, DMA_SIZE(SNESMIX_ST_SIZE, 1)
+    b Mix_clear
+    nop
+MixCmd_StateOut:
+    li t0, 0xffffff
+    and s0, a0, t0
+    li s4, %lo(NOISE_ST)
+    j DMAOut
+    li t0, DMA_SIZE(SNESMIX_ST_SIZE, 1)

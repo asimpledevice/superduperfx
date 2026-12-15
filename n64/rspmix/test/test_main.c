@@ -50,6 +50,7 @@ typedef struct {
   uint32_t out, ring0, ring1;
   uint8_t n0, n1, flags, pad;
   int16_t fb[16], mv[16], ev[16], fir[16];
+  uint32_t done, pad2;
 } OutParams;
 _Static_assert(sizeof(OutParams) == SNESMIX_OUT_SIZE, "the microcode's output block");
 static OutParams s_opar __attribute__((aligned(16)));
@@ -262,6 +263,18 @@ int main(void) {
         }
         index++;
         if (--remain == 0) { remain = c.delay; index = 0; }
+      }
+      if (t % 64 == 63) {   /* the state, out and back in */
+        static int16_t st[SNESMIX_ST_SIZE / 2] __attribute__((aligned(16)));
+        data_cache_hit_writeback_invalidate(st, sizeof st);
+        rspq_write(s_id, 5, PhysicalAddr(st), 0);
+        rspq_wait();
+        const int16_t *u = (const int16_t *)UncachedAddr(st);
+        if (u[SNESMIX_ST_NOISE / 2] != mb.noise || (uint16_t)u[SNESMIX_ST_COUNT / 2] != mb.noise_count) bad = 1;
+        for (int i = 0; i < 7; i++)
+          if (u[SNESMIX_ST_FIR / 2 + 2 * i] != mb.fir_l[i] || u[SNESMIX_ST_FIR / 2 + 2 * i + 1] != mb.fir_r[i]) bad = 1;
+        if (bad && ofails < 4) debugf("  the state read back differs (noise %d count %d, C %d %d)\n", u[0], (uint16_t)u[1], mb.noise, mb.noise_count);
+        rspq_write(s_id, 4, PhysicalAddr(st), 0);
       }
       if (bad) {
         if (ofails++ < 4) debugf("FAIL whole round %d\n", t);
