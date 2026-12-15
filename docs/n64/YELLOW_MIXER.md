@@ -550,9 +550,16 @@ The RSP reads sound RAM after the SPC has gone on. Two things follow.
   cache, not in RDRAM. Before a post, the CPU writes back the dirty lines
   of sound RAM. To find them without a cost on every store: read the
   data cache's tags (8 KB, 512 lines, `Index_Load_Tag`) and write back
-  those that are dirty and inside sound RAM. To verify in ares and on
-  hardware: that the tag gives the physical address and the dirty bit as
-  I expect.
+  those that are dirty and inside sound RAM. ares models the tag as
+  expected (`ares/n64/cpu/interpreter-ipu.cpp`, `Index_Load_Tag`: the
+  physical address's bits 12-31 and valid and dirty bits in TagLo);
+  hardware is to confirm. Its cost is the loop, about 40 us, which at a
+  post every 2 ms is 0.3 ms a frame: too much. Cheaper: the RSP
+  publishes which pages of sound RAM its voices read from; an SPC store
+  into such a page takes the slow store path that exists for the echo
+  ring's pages and writes its line back at once; and the full scan runs
+  once a frame and at each start, for a page a voice begins to read
+  after the SPC wrote it.
 - **Order.** In B the RSP may read a byte the SPC stored after the
   sample the RSP is at: it sees data too new, never too old. That
   matters only for a driver that rewrites sample data a voice is
@@ -586,7 +593,8 @@ reads about 8 times a frame; SMW and JM2 never.
 To be filled in from measurements: the front end's time a frame
 (`N64_FE_PROF`), the round building of step 5, the block records, the
 log's decode into the old microcode's operations. Added: the tag scan
-at each post (512 tag reads), the posting itself.
+once a frame (about 40 us), stores into pages the voices read taking
+the slow path, the posting itself.
 
 ### What it does not settle
 
