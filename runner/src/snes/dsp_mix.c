@@ -205,3 +205,91 @@ int dsp_mix_commands(const DspFeSeg *seg, DspMixCmd *out, int max) {
     if (last) return count;
   }
 }
+
+/* ---- Buses, echo, output (dsp_mix.h) ------------------------------------- */
+static inline int clamp16(int x) { return x < -0x8000 ? -0x8000 : x > 0x7fff ? 0x7fff : x; }
+
+void dsp_mix_bus_reset(DspMixBus *b) { memset(b, 0, sizeof *b); b->noise = -0x4000; }
+
+int dsp_mix_noise_period(int flg_rate) {
+  /* (dsp.c, rateValues) */
+  static const uint16_t kRate[32] = {0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
+                                     64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1};
+  return kRate[flg_rate & 31];
+}
+
+void dsp_mix_noise(DspMixBus *b, int flg_rate, int n, int16_t *out) {
+  /* (dsp_handleNoise: a sample plays the value from before its own step) */
+  const unsigned rate = (unsigned)dsp_mix_noise_period(flg_rate);
+  for (int j = 0; j < n; j++) {
+    out[j] = b->noise;
+    if (!rate) continue;
+    if (++b->noise_count >= rate) {
+      const int bit = (b->noise ^ (b->noise >> 1)) & 1;
+      const int x = ((b->noise >> 1) & 0x3fff) | bit << 14;
+      b->noise = (int16_t)((int16_t)((x & 0x7fff) << 1) >> 1);
+      b->noise_count = 0;
+    }
+  }
+}
+
+void dsp_mix_voice_noise(const int16_t *noise, int from, int to, int g0, int32_t dg, int vol_l, int vol_r,
+                         int32_t *left, int32_t *right) {
+  for (int j = from; j < to; j++) {
+    const int g = g0 + (int)(((int64_t)(j - from) * dg) >> 16);
+    const int16_t s = (int16_t)((noise[j] * g) >> 11);
+    left[j] = (s * vol_l) >> 6;
+    right[j] = (s * vol_r) >> 6;
+  }
+}
+
+void dsp_mix_add(int16_t bus[4][kDspMixRoundMax], const int32_t *left, const int32_t *right, int from, int to, bool echo) {
+  for (int j = from; j < to; j++) {
+    /* (A voice's sample is within 16 bits but for one case, the lowest
+     * sample at volume -128, which the S-DSP adds as 32768.) */
+    const int l = clamp16(left[j]), r = clamp16(right[j]);
+    bus[0][j] = (int16_t)clamp16(bus[0][j] + l);
+    bus[1][j] = (int16_t)clamp16(bus[1][j] + r);
+    if (echo) {
+      bus[2][j] = (int16_t)clamp16(bus[2][j] + l);
+      bus[3][j] = (int16_t)clamp16(bus[3][j] + r);
+    }
+  }
+}
+
+void dsp_mix_output(DspMixBus *b, uint8_t *ring, const DspMixOutCmd *c, int16_t bus[4][kDspMixRoundMax], int16_t *out) {
+  int16_t h[2][7 + kDspMixRoundMax];
+  uint16_t adr[kDspMixRoundMax];
+  const int n = c->n;
+  memcpy(h[0], b->fir_l, sizeof b->fir_l);
+  memcpy(h[1], b->fir_r, sizeof b->fir_r);
+  /* The round's slots, read before any is written. */
+  uint32_t index = c->index, remain = c->remain;
+  for (int j = 0; j < n; j++) {
+    const uint16_t a = adr[j] = (uint16_t)(c->esa + index * 4);
+    h[0][7 + j] = (int16_t)((int16_t)(ring[a] | ring[(uint16_t)(a + 1)] << 8) >> 1);
+    h[1][7 + j] = (int16_t)((int16_t)(ring[(uint16_t)(a + 2)] | ring[(uint16_t)(a + 3)] << 8) >> 1);
+    index++;
+    if (--remain == 0) { remain = c->delay; index = 0; }
+  }
+  const int mvol[2] = {c->mvol_l, c->mvol_r}, evol[2] = {c->evol_l, c->evol_r};
+  for (int j = 0; j < n; j++) {
+    for (int ch = 0; ch < 2; ch++) {
+      /* (dsp_handleEcho: seven taps summed in 16 bits, the eighth added with a clamp, the low bit cleared) */
+      int sum = 0;
+      for (int i = 0; i < 7; i++) sum += (h[ch][j + i] * c->fir[i]) >> 6;
+      sum = (int16_t)sum;
+      sum += (int16_t)((h[ch][j + 7] * c->fir[7]) >> 6);
+      sum = clamp16(sum) & ~1;
+      const int dry = clamp16((bus[ch][j] * mvol[ch]) >> 7);
+      out[2 * j + ch] = c->mute ? 0 : (int16_t)clamp16(dry + ((sum * evol[ch]) >> 7));
+      if (c->echo_writes) {
+        const int in = clamp16(bus[2 + ch][j] + ((sum * c->feedback) >> 7)) & 0xfffe;
+        const uint16_t a = (uint16_t)(adr[j] + 2 * ch);
+        ring[a] = (uint8_t)in; ring[(uint16_t)(a + 1)] = (uint8_t)(in >> 8);
+      }
+    }
+  }
+  memcpy(b->fir_l, h[0] + n, sizeof b->fir_l);
+  memcpy(b->fir_r, h[1] + n, sizeof b->fir_r);
+}

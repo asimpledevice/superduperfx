@@ -1,5 +1,5 @@
 ########################################################################
-# The S-DSP as a mixer: the voice kernel (docs/n64/YELLOW_MIXER.md, step 2)
+# The S-DSP as a mixer (docs/n64/YELLOW_MIXER.md, steps 2 and 4)
 #
 # One command mixes one voice for one round, as runner/src/snes/dsp_mix.c
 # does, which it must equal sample for sample:
@@ -17,11 +17,19 @@
 #     volumes, and add into the round's two buffers, saturating;
 #   - store the state back.
 #
-# A second command writes the round's buffers out and clears them.
+# The voice's samples go into the round's buses: dry left and right, and
+# the echo's input, left and right, if the voice has echo on. A noise
+# voice plays the round's noise (MixCmd_Noise) in place of its sample.
 #
-# This is the kernel to be timed, not the mixer: no echo, no noise, no
-# output ring. The buffers are in .bss, so a round's commands must not be
-# split by another overlay.
+# The round's last command (MixCmd_Output, step 4) is dsp_mix_output: the
+# echo ring's slots for the round from sound RAM, the 8-tap filter over
+# them, the output from the dry bus and the filter's result, the ring
+# written back, the buses cleared. MixCmd_Flush writes the dry buses out
+# as they are (the voice test).
+#
+# The buses and the round's noise are in .bss, so a round's commands must
+# not be split by another overlay. The noise generator and the filter's
+# last 7 samples are in the saved state.
 ########################################################################
 
 #include <rsp_queue.inc>
@@ -35,11 +43,17 @@
 RSPQ_BeginOverlayHeader
     RSPQ_DefineCommand MixCmd_Voice, 8
     RSPQ_DefineCommand MixCmd_Flush, 8
+    RSPQ_DefineCommand MixCmd_Noise, 8
+    RSPQ_DefineCommand MixCmd_Output, 8
 RSPQ_EndOverlayHeader
 
 RSPQ_BeginSavedState
-    .align 3
-SAVED_UNUSED: .ds.b 8               # rspq needs a non-empty saved state
+    .align 4
+NOISE_ST:   .half -0x4000, 0        # the noise generator: its value, its count
+            .ds.b 12
+            .ds.b 4
+HIST_PREV:  .ds.b 28                # the echo ring's last 7 samples, halved: left, right, ...
+HIST_NEW:   .ds.b 4 * SNESMIX_ROUND # and the round's (16-byte aligned)
 RSPQ_EndSavedState
 
 #include "../rspdsp/rsp_snesdsp_tables.inc"
@@ -48,6 +62,8 @@ RSPQ_EndSavedState
 MIX_K:      .half 0, 1, 2, 3, 4, 5, 6, 7
 # e0: high-nibble mask; e1: offset * 4 mask; e2: 1; e3: 8; e4: 32
 MIX_C:      .half 0xf000, 0x03fc, 1, 8, 32, 0, 0, 0
+# e0: the low bit cleared; e1: the mute's mask (set by the command)
+OUT_K:      .half 0xfffe, 0, 0, 0, 0, 0, 0, 0
 
     .bss
     .align 4
@@ -60,8 +76,16 @@ STG_ADR:    .ds.b 48                # a group's tap, coefficient and mirrored-co
 STG_RAW:    .ds.b 16                # a group's interpolated samples
 VPAR:       .ds.b 32                # the group loop's operands (below)
     .align 4
-ACC_L:      .ds.b 2 * SNESMIX_ROUND
+ACC_L:      .ds.b 2 * SNESMIX_ROUND   # the buses: dry left, right; echo in left, right
 ACC_R:      .ds.b 2 * SNESMIX_ROUND
+ACC_EL:     .ds.b 2 * SNESMIX_ROUND
+ACC_ER:     .ds.b 2 * SNESMIX_ROUND
+NOISE:      .ds.b 2 * SNESMIX_ROUND   # the round's noise, doubled (after the buses: Mix_group)
+OPAR:       .ds.b SNESMIX_OUT_SIZE
+DRYI:       .ds.b 4 * SNESMIX_ROUND   # the dry buses as left, right, ...: then the output
+EINI:       .ds.b 4 * SNESMIX_ROUND   # the echo-in buses, the same way
+RAW:        .ds.b 4 * SNESMIX_ROUND + 16    # the ring's bytes for the round (from RAW + 0 or 4)
+RAW2:       .ds.b 4 * SNESMIX_ROUND + 8     # the second run's, as fetched
     .align 3
 WSTATE:     .ds.b 4                 # older, old
 WIN:        .ds.b 2 * (19 + 16 * SNESMIX_MAX_BLOCKS) + 12
@@ -125,6 +149,7 @@ MixCmd_Voice:
     lbu a1, %lo(PARAMS + SNESMIX_P_N1)
 
     # ---- the samples from..to-1 -------------------------------------
+    lbu s7, %lo(PARAMS + SNESMIX_P_FLAGS)
     lbu t1, %lo(PARAMS + SNESMIX_P_FROM)
     lbu t3, %lo(PARAMS + SNESMIX_P_TO)
     sltu t5, t1, t3
@@ -199,6 +224,10 @@ MixCmd_Voice:
     addiu s1, t6, %lo(ACC_L)        # the group's place in the buffers
 
 Mix_group:
+    # A noise voice: the round's noise in place of the interpolation.
+    andi t1, s7, SNESMIX_F_NOISE
+    bnez t1, Mix_have_raw
+    lqv $v13, 8 * SNESMIX_ROUND, s1
     # Addresses of each sample's taps and coefficients (phase B's).
     li t9, %lo(STG_ADR)
     vaddc $v16, $v20, $v20          # sample index * 2
@@ -266,6 +295,7 @@ Mix_quad:
 
     li t1, %lo(STG_RAW)
     lqv $v13, 0x00, t1
+Mix_have_raw:
     vmudm $v13, $v13, $v31, e(0)    # * 0x8000 >> 16: >> 1 (arithmetic)
     vmudn $v14, $v22, $v28, e(4)    # envelope << 5
     vmudm $v03, $v13, $v14          # (sample * envelope) >> 11
@@ -288,6 +318,15 @@ Mix_quad:
     vadd $v16, $v16, $v12
     sqv $v15, 0x00, s1
     sqv $v16, 2 * SNESMIX_ROUND, s1
+    andi t1, s7, SNESMIX_F_ECHO
+    beqz t1, 1f
+    lqv $v15, 4 * SNESMIX_ROUND, s1
+    lqv $v16, 6 * SNESMIX_ROUND, s1
+    vadd $v15, $v15, $v11
+    vadd $v16, $v16, $v12
+    sqv $v15, 4 * SNESMIX_ROUND, s1
+    sqv $v16, 6 * SNESMIX_ROUND, s1
+1:
     # the next group
     vaddc $v21, $v21, $v25, e(1)
     vadd $v20, $v20, $v25, e(0)
@@ -553,12 +592,277 @@ MixCmd_Flush:
     li s4, %lo(ACC_L)
     jal DMAOut
     li t0, DMA_SIZE(4 * SNESMIX_ROUND, 1)
+Mix_clear:
     li t1, %lo(ACC_L)
-    li t3, 4 * SNESMIX_ROUND / 16
+    li t3, 8 * SNESMIX_ROUND / 16
 1:  sqv vzero, 0x00, t1
     addiu t3, t3, -1
     bnez t3, 1b
     addiu t1, t1, 16
     lw ra, %lo(SAVE_RA)
     jr ra
+    nop
+
+########################################################################
+# The round's noise (dsp_mix_noise). a0: the generator's period in
+# samples, 0 if it stands. A sample plays the value from before its step.
+########################################################################
+MixCmd_Noise:
+    andi a0, a0, 0xffff
+    lh t1, %lo(NOISE_ST)
+    lhu t2, %lo(NOISE_ST + 2)
+    li t6, %lo(NOISE)
+    addiu t7, t6, 2 * SNESMIX_ROUND
+1:  sll t3, t1, 1
+    sh t3, 0(t6)
+    beqz a0, 2f
+    addiu t6, t6, 2
+    addiu t2, t2, 1
+    sltu t3, t2, a0
+    bnez t3, 2f
+    srl t4, t1, 1
+    xor t3, t1, t4
+    andi t3, t3, 1
+    andi t4, t4, 0x3fff
+    sll t3, t3, 14
+    or t4, t4, t3
+    sll t4, t4, 17
+    sra t1, t4, 17                  # 15 bits, signed
+    li t2, 0
+2:  bne t6, t7, 1b
+    nop
+    sh t1, %lo(NOISE_ST)
+    jr ra
+    sh t2, %lo(NOISE_ST + 2)
+
+########################################################################
+# The round's echo and output (dsp_mix_output), then the buses cleared.
+# a0: RDRAM address of its parameters (SNESMIX_O_*).
+#
+# Everything here is in stereo order: a vector is four samples, left,
+# right, left, ... as the ring and the output have them.
+########################################################################
+# A run of the ring (t1: RDRAM address, t3: samples) as a DMA: s0, t0;
+# k1: where its first byte lands in the first 8.
+Out_dma_args:
+    andi k1, t1, 7
+    subu s0, t1, k1
+    sll t3, t3, 2
+    addu t3, t3, k1
+    addiu t3, t3, 7
+    srl t3, t3, 3
+    sll t3, t3, 3
+    jr ra
+    addiu t0, t3, -1
+
+# Two buses (t1: the left one, the right one 2 * SNESMIX_ROUND after) as
+# left, right, ... at t3.
+Out_interleave:
+    li t5, SNESMIX_ROUND / 8
+1:  lqv $v01, 0x00, t1
+    lqv $v02, 2 * SNESMIX_ROUND, t1
+    ssv $v01, 0, 0, t3
+    ssv $v02, 0, 2, t3
+    ssv $v01, 2, 4, t3
+    ssv $v02, 2, 6, t3
+    ssv $v01, 4, 8, t3
+    ssv $v02, 4, 10, t3
+    ssv $v01, 6, 12, t3
+    ssv $v02, 6, 14, t3
+    ssv $v01, 8, 16, t3
+    ssv $v02, 8, 18, t3
+    ssv $v01, 10, 20, t3
+    ssv $v02, 10, 22, t3
+    ssv $v01, 12, 24, t3
+    ssv $v02, 12, 26, t3
+    ssv $v01, 14, 28, t3
+    ssv $v02, 14, 30, t3
+    addiu t1, t1, 16
+    addiu t5, t5, -1
+    bnez t5, 1b
+    addiu t3, t3, 32
+    jr ra
+    nop
+
+# One of the seven older taps: the samples 7 - i before (t1), times tap i,
+# the exact low 16 bits of (sample * tap) >> 6, summed with wrap.
+.macro out_tap i, first
+    lqv $v01, 0x00, t1
+    lrv $v01, 0x10, t1
+    vmudm $v02, $v01, $v20, e(\i)
+    vmadh $v02, $v01, $v21, e(\i)
+    addiu t1, t1, 4
+  .if \first
+    vsar $v10, COP2_ACC_MD
+  .else
+    vsar $v02, COP2_ACC_MD
+    vaddc $v10, $v10, $v02
+  .endif
+.endm
+
+MixCmd_Output:
+    sw ra, %lo(SAVE_RA)
+    li t0, 0xffffff
+    and s0, a0, t0
+    li s4, %lo(OPAR)
+    jal DMAIn
+    li t0, DMA_SIZE(SNESMIX_OUT_SIZE, 1)
+
+    # ---- the ring's slots for the round: one run of bytes from RAW + s3
+    lw t1, %lo(OPAR + SNESMIX_O_RING0)
+    jal Out_dma_args
+    lbu t3, %lo(OPAR + SNESMIX_O_N0)
+    move s3, k1
+    jal DMAIn
+    li s4, %lo(RAW)
+    lbu t3, %lo(OPAR + SNESMIX_O_N1)
+    beqz t3, Out_have_ring
+    lw t1, %lo(OPAR + SNESMIX_O_RING1)
+    jal Out_dma_args
+    nop
+    jal DMAIn
+    li s4, %lo(RAW2)
+    lbu t1, %lo(OPAR + SNESMIX_O_N0)
+    lbu t5, %lo(OPAR + SNESMIX_O_N1)
+    sll t1, t1, 2
+    addu t1, t1, s3
+    addiu t1, t1, %lo(RAW)
+    addiu t3, k1, %lo(RAW2)
+1:  lw t6, 0(t3)
+    addiu t3, t3, 4
+    sw t6, 0(t1)
+    addiu t5, t5, -1
+    bnez t5, 1b
+    addiu t1, t1, 4
+Out_have_ring:
+    # ---- as samples: the bytes swapped, halved, after the 7 kept ----
+    addiu t1, s3, %lo(RAW)
+    li t3, %lo(HIST_NEW)
+    li t5, SNESMIX_ROUND / 4
+1:  lqv $v01, 0x00, t1
+    lrv $v01, 0x10, t1
+    vmudn $v02, $v01, K256
+    vmudl $v03, $v01, K256
+    vor $v01, $v02, $v03
+    vmudm $v01, $v01, $v31, e(0)    # >> 1 (arithmetic)
+    sqv $v01, 0x00, t3
+    addiu t1, t1, 16
+    addiu t5, t5, -1
+    bnez t5, 1b
+    addiu t3, t3, 16
+
+    li t1, %lo(ACC_L)
+    jal Out_interleave
+    li t3, %lo(DRYI)
+    li t1, %lo(ACC_EL)
+    jal Out_interleave
+    li t3, %lo(EINI)
+
+    li t1, %lo(OPAR)
+    lqv $v28, SNESMIX_O_FB, t1
+    lqv $v29, SNESMIX_O_FB + 16, t1
+    lqv $v22, SNESMIX_O_MV, t1
+    lqv $v23, SNESMIX_O_MV + 16, t1
+    lqv $v24, SNESMIX_O_EV, t1
+    lqv $v25, SNESMIX_O_EV + 16, t1
+    lqv $v20, SNESMIX_O_FIR, t1
+    lqv $v21, SNESMIX_O_FIR + 16, t1
+    li t1, %lo(OUT_K)
+    lqv $v27, 0x00, t1
+    lbu s7, %lo(OPAR + SNESMIX_O_FLAGS)
+    andi t1, s7, SNESMIX_OF_MUTE
+    sltiu t1, t1, 1
+    subu t1, zero, t1               # 0xffff, or 0 when muted
+    mtc2 t1, $v27.e1
+    li s1, %lo(HIST_NEW)
+    li s2, %lo(DRYI)
+    addiu s6, s3, %lo(RAW)
+    li s5, SNESMIX_ROUND / 4
+Out_vec:
+    addiu t1, s1, -28
+    out_tap 0, 1
+    out_tap 1, 0
+    out_tap 2, 0
+    out_tap 3, 0
+    out_tap 4, 0
+    out_tap 5, 0
+    out_tap 6, 0
+    # the eighth tap is added with a clamp; then the low bit is cleared
+    lqv $v01, 0x00, s1
+    vmudm $v02, $v01, $v20, e(7)
+    vmadh $v02, $v01, $v21, e(7)
+    vsar $v02, COP2_ACC_MD
+    ctc2 zero, COP2_CTRL_VCO
+    vadd $v10, $v10, $v02
+    vand $v10, $v10, $v27, e(0)
+    # the output: clamp(clamp((dry * mvol) >> 7) + ((sum * evol) >> 7))
+    lqv $v03, 0x00, s2
+    vmudm $v04, $v03, $v22
+    vmadh $v04, $v03, $v23
+    vmudn $v05, $v24, $v10
+    vmadh $v05, $v25, $v10
+    vmadh $v05, $v04, K1
+    vand $v05, $v05, $v27, e(1)
+    # the ring: clamp(echo in + ((sum * feedback) >> 7)), the low bit cleared
+    lqv $v06, 4 * SNESMIX_ROUND, s2
+    vmudn $v07, $v28, $v10
+    vmadh $v07, $v29, $v10
+    vmadh $v07, $v06, K1
+    vand $v07, $v07, $v27, e(0)
+    sqv $v05, 0x00, s2
+    vmudn $v08, $v07, K256           # as the ring's bytes
+    vmudl $v09, $v07, K256
+    vor $v08, $v08, $v09
+    sqv $v08, 0x00, s6
+    srv $v08, 0x10, s6
+    addiu s1, s1, 16
+    addiu s2, s2, 16
+    addiu s5, s5, -1
+    bnez s5, Out_vec
+    addiu s6, s6, 16
+
+    # the last 7 samples are the next round's first taps
+    li t1, %lo(HIST_NEW + 4 * SNESMIX_ROUND - 28)
+    li t3, %lo(HIST_PREV)
+    li t5, 7
+1:  lw t6, 0(t1)
+    addiu t1, t1, 4
+    sw t6, 0(t3)
+    addiu t5, t5, -1
+    bnez t5, 1b
+    addiu t3, t3, 4
+
+    lw s0, %lo(OPAR + SNESMIX_O_OUT)
+    li s4, %lo(DRYI)
+    jal DMAOut
+    li t0, DMA_SIZE(4 * SNESMIX_ROUND, 1)
+
+    andi t1, s7, SNESMIX_OF_WRITES
+    beqz t1, Mix_clear
+    lbu t3, %lo(OPAR + SNESMIX_O_N1)
+    beqz t3, 2f
+    lw t1, %lo(OPAR + SNESMIX_O_RING1)
+    # the second run back to where it was fetched, and out
+    jal Out_dma_args
+    nop
+    lbu t1, %lo(OPAR + SNESMIX_O_N0)
+    lbu t5, %lo(OPAR + SNESMIX_O_N1)
+    sll t1, t1, 2
+    addu t1, t1, s3
+    addiu t1, t1, %lo(RAW)
+    addiu t3, k1, %lo(RAW2)
+1:  lw t6, 0(t1)
+    addiu t1, t1, 4
+    sw t6, 0(t3)
+    addiu t5, t5, -1
+    bnez t5, 1b
+    addiu t3, t3, 4
+    jal DMAOut
+    li s4, %lo(RAW2)
+2:  lw t1, %lo(OPAR + SNESMIX_O_RING0)
+    jal Out_dma_args
+    lbu t3, %lo(OPAR + SNESMIX_O_N0)
+    jal DMAOut
+    li s4, %lo(RAW)
+    b Mix_clear
     nop

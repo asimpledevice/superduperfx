@@ -452,6 +452,8 @@ static void round_start(DspFrontEnd *fe, uint32_t s0) {
     voice_catch_up(v, s0);
     r->seg[0].u0 = v->counter;
   }
+  echo_catch_up(fe, s0);
+  fe->round_echo_index = fe->echo_index; fe->round_echo_remain = fe->echo_remain;
   fe->round_kon = 0;
   fe->round_g0_due = true;
   fe->stop = s0 + 1;

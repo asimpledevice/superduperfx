@@ -1,7 +1,8 @@
 /* The mixer's voice kernel: random rounds through the C model
  * (runner/src/snes/dsp_mix.c, what the microcode must equal) and through
  * the microcode (rsp_snesmix.S); compares every voice's state after its
- * round and the round's two buffers. Then times the microcode on rounds
+ * round and the round's two buffers; then whole rounds with the noise and
+ * the output command. Then times the microcode on rounds
  * like a game's: every sample of the round, a pitch near 1. Reports over
  * the debug log. */
 #include <libdragon.h>
@@ -19,6 +20,9 @@ static uint32_t rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^=
 
 #ifndef RSPMIX_TESTS
 #define RSPMIX_TESTS 3000
+#endif
+#ifndef RSPMIX_OUT_TESTS
+#define RSPMIX_OUT_TESTS 2000
 #endif
 
 typedef struct {
@@ -41,12 +45,43 @@ static uint32_t s_id;
 static void rsp_voice(int v) { rspq_write(s_id, 0, PhysicalAddr(&s_par[v]), 0); }
 static void rsp_flush(void) { rspq_write(s_id, 1, PhysicalAddr(s_out), 0); }
 
+/* The round's output command (SNESMIX_O_*). */
+typedef struct {
+  uint32_t out, ring0, ring1;
+  uint8_t n0, n1, flags, pad;
+  int16_t fb[16], mv[16], ev[16], fir[16];
+} OutParams;
+_Static_assert(sizeof(OutParams) == SNESMIX_OUT_SIZE, "the microcode's output block");
+static OutParams s_opar __attribute__((aligned(16)));
+static int16_t s_out2[2 * SNESMIX_ROUND] __attribute__((aligned(16)));
+static uint8_t *s_ring;                                       /* the C model's echo ring: its own 64 KB */
+static void rsp_noise(int period) { rspq_write(s_id, 2, (uint32_t)period, 0); }
+static void rsp_output(void) { rspq_write(s_id, 3, PhysicalAddr(&s_opar), 0); }
+static void out_to_rsp(const DspMixOutCmd *c) {
+  OutParams *p = &s_opar;
+  memset(p, 0, sizeof *p);
+  p->out = PhysicalAddr(s_out2);
+  p->n0 = (uint8_t)(c->remain < c->n ? c->remain : c->n); p->n1 = (uint8_t)(c->n - p->n0);
+  p->ring0 = PhysicalAddr(s_aram) + c->esa + 4u * c->index;
+  p->ring1 = PhysicalAddr(s_aram) + c->esa;
+  p->flags = (uint8_t)((c->echo_writes ? SNESMIX_OF_WRITES : 0) | (c->mute ? SNESMIX_OF_MUTE : 0));
+  for (int k = 0; k < 8; k++) {
+    const int32_t fb = c->feedback * 512, mv = (k & 1 ? c->mvol_r : c->mvol_l) * 512, ev = (k & 1 ? c->evol_r : c->evol_l) * 512,
+                  fir = c->fir[k] * 1024;
+    p->fb[k] = (int16_t)(fb & 0xffff); p->fb[8 + k] = (int16_t)(fb >> 16);
+    p->mv[k] = (int16_t)(mv & 0xffff); p->mv[8 + k] = (int16_t)(mv >> 16);
+    p->ev[k] = (int16_t)(ev & 0xffff); p->ev[8 + k] = (int16_t)(ev >> 16);
+    p->fir[k] = (int16_t)(fir & 0xffff); p->fir[8 + k] = (int16_t)(fir >> 16);
+  }
+  data_cache_hit_writeback_invalidate(p, sizeof *p);
+}
+
 /* A voice's round: `pitchy` for a game's kind (the whole round, one or two
  * blocks), otherwise anything the command allows. */
 typedef struct {
   DspMixVoice mv;
   uint16_t blocks[SNESMIX_MAX_BLOCKS]; int n0, n1;
-  uint32_t pos, step; int from, to, g0, vl, vr; int32_t dg; bool keyon;
+  uint32_t pos, step; int from, to, g0, vl, vr; int32_t dg; bool keyon, echo, noise;
 } Round;
 
 static void random_round(Round *r, bool pitchy) {
@@ -54,6 +89,7 @@ static void random_round(Round *r, bool pitchy) {
   r->mv.old = (int16_t)((int32_t)(rnd() << 17) >> 17);
   r->mv.older = (int16_t)((int32_t)(rnd() << 17) >> 17);
   r->keyon = !pitchy && rnd() % 8 == 0;
+  r->echo = r->noise = false;
   r->from = pitchy ? 0 : (int)(rnd() % SNESMIX_ROUND);
   r->to = pitchy ? SNESMIX_ROUND : r->from + (int)(rnd() % (SNESMIX_ROUND - r->from + 1));
   const int n = r->to - r->from;
@@ -87,7 +123,7 @@ static void to_rsp(int v, const Round *r) {
   p->blk1 = PhysicalAddr(s_aram) + r->blocks[r->n0 < r->n0 + r->n1 ? r->n0 : 0];
   p->n0 = (uint8_t)r->n0; p->n1 = (uint8_t)r->n1; p->from = (uint8_t)r->from; p->to = (uint8_t)r->to;
   p->pos = r->pos; p->step = r->step; p->dg = r->dg; p->g0 = (int16_t)r->g0;
-  p->flags = r->keyon ? SNESMIX_F_KEYON : 0;
+  p->flags = (uint8_t)((r->keyon ? SNESMIX_F_KEYON : 0) | (r->echo ? SNESMIX_F_ECHO : 0) | (r->noise ? SNESMIX_F_NOISE : 0));
   const int32_t l = r->vl * 1024, rr = r->vr * 1024;
   p->vol[0] = (int16_t)(l & 0xffff); p->vol[1] = (int16_t)(l >> 16);
   p->vol[2] = (int16_t)(rr & 0xffff); p->vol[3] = (int16_t)(rr >> 16);
@@ -103,6 +139,10 @@ int main(void) {
   s_aram = memalign(16, 0x10000 + 256);
   for (int i = 0; i < 0x10000 + 256; i++) s_aram[i] = (uint8_t)rnd();
   data_cache_hit_writeback_invalidate(s_aram, 0x10000 + 256);
+  s_aram = UncachedAddr(s_aram);     /* (the RSP writes the echo ring into it) */
+  s_ring = malloc(0x10000);
+  memcpy(s_ring, s_aram, 0x10000);
+  data_cache_hit_writeback_invalidate(s_out2, sizeof s_out2);
   data_cache_hit_writeback_invalidate(s_out, sizeof s_out);
   rsp_flush(); rspq_wait();          /* (the buffers start clear) */
 
@@ -157,6 +197,97 @@ int main(void) {
       }
     if (bad && fails++ < 4) debugf("FAIL test %d\n", t);
   }
+
+  /* Whole rounds: voices with echo and noise among them, the round's
+   * noise, and the output command (echo ring, filter, volumes), against
+   * dsp_mix_noise / dsp_mix_add / dsp_mix_output. The noise generator and
+   * the filter's history carry from round to round on both sides. */
+  int ofails = 0;
+  {
+    static DspMixBus mb;
+    static int16_t bus[4][kDspMixRoundMax], noise[kDspMixRoundMax], mo[2 * SNESMIX_ROUND];
+    dsp_mix_bus_reset(&mb);
+    for (int t = 0; t < RSPMIX_OUT_TESTS; t++) {
+      const int nv = (int)(rnd() % 9);
+      const int flg = rnd() % 4 ? (int)(rnd() % 32) : 0;
+      memset(bus, 0, sizeof bus);
+      dsp_mix_noise(&mb, flg, SNESMIX_ROUND, noise);
+      rsp_noise(dsp_mix_noise_period(flg));
+      for (int v = 0; v < nv; v++) {
+        Round *r = &rd[v];
+        random_round(r, false);
+        r->echo = rnd() & 1; r->noise = rnd() % 4 == 0;
+        if (rnd() % 4) { r->vl /= 4; r->vr /= 4; }          /* (so that the buses do not sit at the clamp) */
+        to_rsp(v, r);
+        DspMixVoice mv = r->mv;
+        if (r->keyon) dsp_mix_key_on(&mv);
+        dsp_mix_decode(&mv, s_aram, r->blocks, r->n0 + r->n1, win, true);
+        memset(cl, 0, sizeof cl); memset(cr, 0, sizeof cr);
+        if (r->noise) dsp_mix_voice_noise(noise, r->from, r->to, r->g0, r->dg, r->vl, r->vr, cl, cr);
+        else dsp_mix_voice(win, r->pos, r->step, r->from, r->to, r->g0, r->dg, r->vl, r->vr, cl, cr);
+        dsp_mix_add(bus, cl, cr, 0, SNESMIX_ROUND, r->echo);
+        rsp_voice(v);
+      }
+      DspMixOutCmd c;
+      memset(&c, 0, sizeof c);
+      c.n = SNESMIX_ROUND;
+      c.echo_writes = rnd() % 4 != 0; c.mute = rnd() % 16 == 0;
+      const int small = rnd() % 4;
+      c.mvol_l = (int8_t)rnd(); c.mvol_r = (int8_t)rnd(); c.evol_l = (int8_t)rnd(); c.evol_r = (int8_t)rnd();
+      c.feedback = (int8_t)rnd();
+      for (int i = 0; i < 8; i++) c.fir[i] = small ? (int8_t)((int)(rnd() % 64) - 32) : (int8_t)rnd();
+      c.delay = (uint16_t)(512 * (1 + rnd() % 4));
+      c.esa = (uint16_t)((rnd() % 0xc0) << 8);
+      c.index = (uint16_t)(rnd() % 3 ? rnd() % c.delay : c.delay - 1 - rnd() % 40);
+      c.remain = (uint16_t)(c.delay - c.index);
+      dsp_mix_output(&mb, s_ring, &c, bus, mo);
+      out_to_rsp(&c);
+      rsp_output();
+      rspq_wait();
+      int bad = 0;
+      const int16_t *o = (const int16_t *)UncachedAddr(s_out2);
+      for (int j = 0; j < 2 * SNESMIX_ROUND && !bad; j++)
+        if (o[j] != mo[j]) {
+          if (ofails < 4) debugf("  output %d (%s): %d, C %d (%d voices, ring index %d of %d, flags %d)\n", j / 2, j & 1 ? "right" : "left", o[j], mo[j],
+                                 nv, c.index, c.delay, s_opar.flags);
+          bad = 1;
+        }
+      uint32_t index = c.index, remain = c.remain;
+      for (int j = 0; j < SNESMIX_ROUND; j++) {
+        const uint16_t a = (uint16_t)(c.esa + index * 4);
+        if (memcmp(s_aram + a, s_ring + a, 4) && !bad) {
+          if (ofails < 4) debugf("  ring slot of sample %d at %04x: %02x%02x %02x%02x, C %02x%02x %02x%02x (index %d of %d)\n", j, a, s_aram[a], s_aram[a + 1],
+                                 s_aram[a + 2], s_aram[a + 3], s_ring[a], s_ring[a + 1], s_ring[a + 2], s_ring[a + 3], c.index, c.delay);
+          bad = 1;
+        }
+        index++;
+        if (--remain == 0) { remain = c.delay; index = 0; }
+      }
+      if (bad) {
+        if (ofails++ < 4) debugf("FAIL whole round %d\n", t);
+        memcpy(s_ring, s_aram, 0x10000);   /* (go on from the microcode's ring) */
+      }
+    }
+    /* nothing but the ring's slots may have changed in sound RAM */
+    if (memcmp(s_aram, s_ring, 0x10000)) { debugf("FAIL: sound RAM differs from the C model's outside the compared slots\n"); ofails++; }
+    /* its time: the noise and the output command alone */
+    DspMixOutCmd c;
+    memset(&c, 0, sizeof c);
+    c.n = SNESMIX_ROUND; c.echo_writes = true; c.delay = 2048; c.esa = 0x4000; c.index = 64; c.remain = 2048 - 64;
+    c.mvol_l = c.mvol_r = 100; c.evol_l = c.evol_r = 40; c.feedback = 60; c.fir[7] = 127;
+    out_to_rsp(&c);
+    rspq_wait();
+    for (int w = 0; w < 2; w++) {
+      const uint32_t t0 = TICKS_READ();
+      for (int k = 0; k < 200; k++) { if (w) rsp_noise(8); rsp_output(); }
+      rspq_wait();
+      const uint32_t cy = (uint32_t)((uint64_t)(TICKS_READ() - t0) * 4 / 3 / 200);
+      debugf("timing, the output command%s: %lu RSP cycles a round, %lu.%lu a sample\n", w ? " and the noise" : "", (unsigned long)cy,
+             (unsigned long)(cy / SNESMIX_ROUND), (unsigned long)(cy * 10 / SNESMIX_ROUND % 10));
+    }
+    memcpy(s_ring, s_aram, 0x10000);
+  }
+  debugf("RSPMIX_OUT_TEST %s: %d/%d whole rounds equal to the C model\n", ofails ? "FAIL" : "PASS", RSPMIX_OUT_TESTS - ofails, RSPMIX_OUT_TESTS);
 
   /* Timing: rounds of 8 voices, every sample, two blocks each (a pitch
    * near 1); then the same with nothing decoded, with nothing mixed, and

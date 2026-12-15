@@ -13,7 +13,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-enum { kDspMixRound = 32, kDspMixMaxBlocks = 10, kDspMixWindow = 19 + 16 * kDspMixMaxBlocks };
+enum { kDspMixRound = 32, kDspMixRoundMax = 64, kDspMixMaxBlocks = 10, kDspMixWindow = 19 + 16 * kDspMixMaxBlocks };
 
 /* What a voice keeps between rounds: the window's first 19 samples, and
  * the last two samples it decoded, which the next block's filter starts
@@ -61,5 +61,41 @@ typedef struct {
 } DspMixCmd;
 struct DspFeSeg;
 int dsp_mix_commands(const struct DspFeSeg *seg, DspMixCmd *out, int max);
+
+/* ---- The round's buses, the echo and the output ---------------------------
+ * A round has four buses of 16-bit samples: dry left and right, and what
+ * goes into the echo, left and right. Each voice's command adds its
+ * samples to them in voice order with saturation, as the S-DSP's running
+ * sums do. The round's last command (dsp_mix_output) reads the round's
+ * slots of the echo ring, all of them before any is written, runs the
+ * 8-tap filter over them, and makes the output: the dry bus at the master
+ * volume plus the filter's result at the echo volume. It writes the ring
+ * back (echo in plus feedback) if echo writes are on. The arithmetic is
+ * the S-DSP's, so with a ring no shorter than a round (EDL not 0) and
+ * registers that hold through the round it is the S-DSP's output. */
+typedef struct {
+  int16_t fir_l[7], fir_r[7];   /* the ring's last 7 samples (halved), oldest first */
+  int16_t noise; uint16_t noise_count;
+} DspMixBus;
+void dsp_mix_bus_reset(DspMixBus *b);
+/* The noise generator's value at each of n samples, at the rate of FLG's
+ * low 5 bits; a noise voice plays it in place of its sample. */
+void dsp_mix_noise(DspMixBus *b, int flg_rate, int n, int16_t *out);
+int dsp_mix_noise_period(int flg_rate);   /* samples a step; 0: the generator stands */
+/* A noise voice's samples from..to-1: as dsp_mix_voice, from the noise. */
+void dsp_mix_voice_noise(const int16_t *noise, int from, int to, int g0, int32_t dg, int vol_l, int vol_r,
+                         int32_t *left, int32_t *right);
+/* Add a voice's samples from..to-1 to the buses (bus[0..1] dry, bus[2..3] echo in). */
+void dsp_mix_add(int16_t bus[4][kDspMixRoundMax], const int32_t *left, const int32_t *right, int from, int to, bool echo);
+typedef struct {
+  uint8_t n;                    /* samples in the round */
+  bool echo_writes, mute;
+  int8_t mvol_l, mvol_r, evol_l, evol_r, feedback, fir[8];
+  uint16_t esa;                 /* the ring's address in sound RAM */
+  uint16_t index, remain;       /* its slot at the round's first sample; samples before it wraps */
+  uint16_t delay;               /* its length in samples (1 for EDL 0) */
+} DspMixOutCmd;
+/* out: n stereo samples. ring: the 64K the echo ring is in (sound RAM). */
+void dsp_mix_output(DspMixBus *b, uint8_t *ring, const DspMixOutCmd *c, int16_t bus[4][kDspMixRoundMax], int16_t *out);
 
 #endif

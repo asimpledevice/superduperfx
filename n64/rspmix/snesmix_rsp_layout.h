@@ -28,5 +28,34 @@
 #define SNESMIX_P_FLAGS      30     /* (byte) */
 #define SNESMIX_P_VOL        32     /* left, right: volume << 10 as an unsigned low half and a signed high half */
 #define SNESMIX_F_KEYON      1      /* the window is cleared first */
+#define SNESMIX_F_ECHO       2      /* the voice goes into the echo buses too */
+#define SNESMIX_F_NOISE      4      /* it plays the round's noise (MixCmd_Noise), not its sample */
+
+/* The round's output (MixCmd_Output). The ring's slots for the round are
+ * one run in sound RAM, or two where the ring wraps in the round (N1
+ * samples at RING1). Sound RAM and the ring's two ends must be 8-byte
+ * aligned in RDRAM. A multiplier m (8 bits, signed) is given as m << 9 in
+ * two vectors of 8 lanes, the low half and the high half, lanes left,
+ * right, left, ...; a filter tap as m << 10, a lane a tap. */
+#define SNESMIX_OUT_SIZE     144
+#define SNESMIX_O_OUT        0      /* RDRAM address for the round's samples: left, right, ... (8-byte aligned) */
+#define SNESMIX_O_RING0      4      /* RDRAM address of the ring's slot at the round's first sample */
+#define SNESMIX_O_RING1      8      /* and of the slot after the wrap */
+#define SNESMIX_O_N0         12     /* samples in each run (bytes); N0 + N1 is the round */
+#define SNESMIX_O_N1         13
+#define SNESMIX_O_FLAGS      14     /* (byte) */
+#define SNESMIX_O_FB         16     /* feedback: low halves, high halves */
+#define SNESMIX_O_MV         48     /* master volume */
+#define SNESMIX_O_EV         80     /* echo volume */
+#define SNESMIX_O_FIR        112    /* the 8 taps */
+#define SNESMIX_OF_WRITES    1      /* echo writes on: the ring is written back */
+#define SNESMIX_OF_MUTE      2
+
+/* The overlay's saved state (rspq_overlay_get_state): the noise
+ * generator, and the ring's last 7 samples (halved; left, right, oldest
+ * first). */
+#define SNESMIX_ST_NOISE     0      /* (half) */
+#define SNESMIX_ST_COUNT     2      /* (half) */
+#define SNESMIX_ST_FIR       20     /* 14 halves */
 
 #endif

@@ -156,6 +156,7 @@ typedef struct DspFrontEnd {
    * through dsp_fe_run for them (UINT32_MAX: no rounds). */
   DspFeRoundFn *on_round;
   uint32_t round_n, round_s0, stop;
+  uint16_t round_echo_index, round_echo_remain;   /* the echo ring's position at the round's first sample */
   bool round_g0_due;         /* the envelopes after the round's first sample are still to be taken */
   uint8_t round_kon;         /* voices whose key on fell on a round's last sample */
   DspFeVoiceRound round[8];

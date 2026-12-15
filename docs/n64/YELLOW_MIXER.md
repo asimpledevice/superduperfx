@@ -283,6 +283,65 @@ step 6) and a parked voice (envelope 0: no command). The description is
 built at every sample event as today; nothing here is timed on the N64
 yet (step 5).
 
+## Step 4, done: noise, echo and output (2026-12-15)
+
+**In the C model** (`dsp_mix.h`, "The round's buses, the echo and the
+output"): four buses a round (dry left and right, echo in left and
+right), each voice added in voice order with saturation; the noise
+generator, a round at a time (`dsp_mix_noise`), which a noise voice plays
+in place of its sample; and the round's last command, `dsp_mix_output`:
+it reads the round's slots of the echo ring, all before any is written,
+runs the 8-tap filter with the S-DSP's own rounding, makes the output
+(dry at the master volume plus the filter's result at the echo volume),
+and writes the ring back with feedback when echo writes are on. The front
+end gives the ring's position at the round's first sample.
+
+Checked on the host (`mix_check`): the self-test now has echo, noise
+voices and writes to the echo, volume, filter and flag registers between
+rounds, and requires the mixer's final output to equal the S-DSP's on
+every sample, at rounds of 32 and 16 (it does; an error planted in the
+feedback or in the noise step fails it). On the games, the final output
+against the S-DSP's, from the front end's description alone:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Final output at 32 samples | 38.4 dB | 42.3 | 39.9 |
+
+which is the voices' closeness carried through: the echo and the output
+add no difference of their own.
+
+**In microcode** (`rsp_snesmix.S`: `MixCmd_Noise`, `MixCmd_Output`, and
+the voice command's echo and noise flags). The output command works in
+stereo order, four samples a vector, as the ring and the output are laid
+out: the ring's bytes are swapped and halved by vector, the filter is a
+load and three operations a tap, and only the buses are rearranged (a
+store a sample). In the test ROM (`n64/rspmix/test`, ares): 2000 of 2000
+random whole rounds (0 to 8 voices with echo and noise among them, the
+noise, the output with the ring wrapping inside a round or not) equal
+the C model in output and in the ring's bytes, and sound RAM is the
+model's everywhere else; the 3000 voice rounds of step 2 still pass.
+Microcode text 3544 bytes, data 1920, bss 1672.
+
+| RSP cycles | a round | a sample |
+|---|---|---|
+| The output command | 1954 | 61 |
+| The noise (only in a round where a noise voice sounds) | 466 | 15 |
+| A voice, as before (decode and mix, by filter) | | 44 to 60 a voice-sample |
+
+So the estimate for the whole mixer is about 290 (SMW), 180 (JM2) and
+120 (Pitfall) RSP cycles a sample against the present 880. The output
+command is twice what I estimated (about 30); what it spends is four
+DMAs and the filter. Not done: a short way for a round with the echo off
+(no ring to read, nothing to filter), which is most of SMW's rounds.
+
+Limits of this build, for step 6: the ring's run for a round is one piece
+or two (a wrap), so EDL 0 (a ring of one sample) is not handled; sound
+RAM and the ring's ends must be 8-byte aligned in RDRAM, and the ring's
+write-back rewrites up to 4 bytes of the slot beside the run with what
+was read at the round's start. Rounds of 64 need more blocks a voice
+than the commands and the descriptions carry (the self-test at 64 does
+not pass, and did not before this step).
+
 ## Sample data that changes
 
 The RSP fetches a voice's blocks when its round runs, after the driver
