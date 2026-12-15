@@ -149,19 +149,21 @@ through with the date and the answer once decided.
   at a time; it also steps each voice chip-exactly from the register
   log, which N64 games do on the CPU. OUTX comes from the RSP, late.
   Design: [YELLOW_MIXER.md](YELLOW_MIXER.md), "Voices on the RSP".
-- Where the RSP's voices get the bytes they play (raised 2026-12-15). The
-  RSP runs up to a frame behind the driver, so a block it reads from
-  sound RAM may already hold what the driver wrote later. In Pitfall a
-  noise voice plays through the driver's variables in page 0 and is cut
-  at other times then (7,770 rounds of 59,901 with a sounding voice
-  described otherwise; [YELLOW_MIXER.md](YELLOW_MIXER.md), "The voices,
-  stepped as the RSP will"). Options: the earless DSP, whenever awake,
-  takes each block's bytes when it is decoded and gives them to the RSP
-  (exact, CPU work only while awake), and it is woken, before the store,
-  by a store into a page the RSP's voices read; or every SPC store keeps
-  its old value in the undo ledger and the RSP reads through it (exact,
-  a cost on every store); or the RSP reads late and accepts it (no CPU
-  cost, Pitfall's noise voice differs).
+- ~~Where the RSP's voices get the bytes they play (raised 2026-12-15).~~
+  2026-12-15, decided: a selective undo ledger ("B"). The RSP runs up to
+  a frame behind the driver, so a block it reads may already hold what
+  the driver wrote later (Pitfall: a noise voice plays through the
+  driver's variables in page 0). Every store still lands in sound RAM;
+  a store into a page some voice may read before the RSP catches up also
+  keeps its old byte and its sample in the ledger, and the RSP reads a
+  page through the ledger when the page changed after the sample it is
+  at. The pages are those the RSP publishes for its voices at each run's
+  end, at their pitch, with their loop targets and directory entries,
+  and those the CPU adds at a key-on write. The earless DSP's sleeping
+  depends on reads alone. Rejected: the earless DSP supplying block
+  bytes (it would wake for every risky store), a ledger of every store
+  (700 to 1,000 a frame), and reading late (Pitfall's voice wrong).
+  [YELLOW_MIXER.md](YELLOW_MIXER.md), "Voices on the RSP".
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
   Tier 1 ([TIER1_C.md](TIER1_C.md), section 10) may replace it.
 - Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
