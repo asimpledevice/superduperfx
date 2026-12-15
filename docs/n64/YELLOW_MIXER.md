@@ -529,6 +529,47 @@ work 4 times a frame and nothing reads it back; ours had to be stepped
 exact at every sample. Done on the RSP, the bookkeeping sits beside the
 mixing it serves and the CPU's front end goes from the N64 build.
 
+### The earless DSP, run at reads (design, 2026-12-15)
+
+The earless DSP stays on the CPU as the driver's model of the chip. It
+answers ENVX and ENDX exactly and nobody waits. It has two states:
+
+- **Asleep.** The voices are not stepped and writes to them are not
+  made (`dsp_fe_sleep`); the registers and the echo ring's position
+  still are, for the CPU's own echo rules. The register log is kept from
+  the last point it could wake from. A driver that never reads ENVX or
+  ENDX keeps it asleep for good: SMW and JM2.
+- **Awake.** As today with `FEDEFER=1`: late, from the log, brought up to
+  date at a read, at a store into a line a voice may read (the store
+  watch), and at a write that changes what the voices read. It costs
+  what it costs today, minus the block records and round descriptions
+  it no longer makes.
+
+**Waking.** At a read while asleep: take the RSP's voices as of the end
+of its last run (it steps them exactly; at a run's end it writes their
+state, about 40 bytes a voice, to RDRAM beside its done signal), then
+replay the log from that sample to the SPC's, and answer. The log since
+the RSP's last run is at most about a frame of register writes. A wake
+costs about one frame of the earless DSP's work, once.
+
+**Falling asleep.** After a stretch with no read (a second, to start
+with), it drops its state. Pitfall reads 7.5 times a frame and never
+sleeps; a driver that reads only at song changes wakes for them.
+
+**Order of samples and sound RAM while asleep.** The replay at a wake
+reads sample data and directory entries as they are now, which may be
+newer than at the samples it replays, if the driver rewrote sample data
+a voice was playing in that stretch. That is the one way a wake can be
+inexact; none of the three games does it. The undo ledger would close
+it if a game needs that.
+
+**Measured so far** (`YNULL=1`: a silent back end, so that only the
+CPU's side is timed; `FESLEEP=1`: asleep from the start, no waking yet):
+host replays of the three games' port writes are equal to lockstep
+awake on all three, and asleep on SMW and JM2; Pitfall asleep departs
+at event 114,400 of 318,004, as it should, since its reads are then
+answered from voices that were not stepped. The time in ares: below.
+
 ### The split
 
 | Job | Today | With voices on the RSP |
