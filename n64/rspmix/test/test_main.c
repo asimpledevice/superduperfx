@@ -381,6 +381,31 @@ int main(void) {
     debugf(" %s %lu.%lu%s", what[w], (unsigned long)(cyc[w] / (8 * SNESMIX_ROUND)),
            (unsigned long)(cyc[w] * 10 / (8 * SNESMIX_ROUND) % 10), w < 3 ? "," : "\n");
   }
+#ifdef RSPMIX_SWITCH
+  /* What an overlay switch costs: a tiny mixer command (the noise of one
+   * sample, the generator standing) alternated with one of rdpq's, against
+   * the same commands in two blocks (two switches in all). */
+  {
+    rdpq_init();
+    enum { kN = 400 };
+    uint32_t t[2];
+    for (int w = 0; w < 2; w++) {
+      rspq_wait();
+      const uint32_t t0 = TICKS_READ();
+      if (w == 0)
+        for (int k = 0; k < kN; k++) { rspq_write(s_id, 2, 1u << 16, 0); rdpq_set_prim_color(RGBA32(k, 0, 0, 0)); }
+      else {
+        for (int k = 0; k < kN; k++) rspq_write(s_id, 2, 1u << 16, 0);
+        for (int k = 0; k < kN; k++) rdpq_set_prim_color(RGBA32(k, 0, 0, 0));
+      }
+      rspq_wait();
+      t[w] = (uint32_t)((uint64_t)(TICKS_READ() - t0) * 4 / 3);
+    }
+    debugf("overlay switch: %lu RSP cycles each (alternating %lu, in two blocks %lu, %d pairs); the mixer's text %lu bytes\n",
+           (unsigned long)((t[0] - t[1]) / (2 * kN)), (unsigned long)t[0], (unsigned long)t[1], kN,
+           (unsigned long)((uint8_t *)rsp_snesmix.code_end - rsp_snesmix.code));
+  }
+#endif
   debugf("RSPMIX_TEST %s: %d/%d rounds equal to the C model\n", fails ? "FAIL" : "PASS", RSPMIX_TESTS - fails, RSPMIX_TESTS);
   for (;;) {}
 }

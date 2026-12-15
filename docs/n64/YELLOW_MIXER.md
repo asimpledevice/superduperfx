@@ -534,6 +534,18 @@ position, step, envelope at both ends, blocks, key on), and publishes
 ENVX, ENDX and the sample they are as of. Then the mixer overlay runs
 those rounds, unchanged. Two overlay loads a run, not a round.
 
+What a load costs, measured in the mixer's test ROM
+(`RSPMIX_SWITCH=1`: a tiny mixer command alternated with one of rdpq's,
+against the same in two blocks): 601 RSP cycles a switch in ares, which
+gives RSP DMA no latency, so more on hardware. The game runs of step 5
+hand the RSP 3.6 to 4.5 runs a frame; each run is a switch in and,
+since it interrupts the display's command stream, a switch back. With
+the voices overlay that is 3 switches a run: about 12 a frame, 7,000 RSP
+cycles, under 1% of the RSP's time. Posting every 64 samples for fresher
+reads would double it. Runs need not follow posts: a game whose driver
+has not read ENVX or ENDX lately can be run less often, and one that
+reads more often.
+
 It reads block headers, block bytes and directory entries from sound RAM
 in RDRAM itself. The old microcode's own pieces for this (`Env_KeyOn`,
 the `PG_K` page's block walk, the ledger scan) are its starting point.
