@@ -488,6 +488,128 @@ bytes by closeness), a listen by the owner, and whether the RSP's lower
 load shows on hardware, where ares's timing of the RSP against the CPU
 cannot be trusted.
 
+## Voices on the RSP (design, 2026-12-15)
+
+Owner decision 2026-12-15 ([TODO.md](TODO.md), section 2): the RSP owns
+the voices; reads of ENVX and ENDX return what it last published ("B",
+the default), or, behind a flag, wait for it to reach the SPC's time
+("A", exact).
+
+**Why.** Step 5 put the round's bookkeeping on the CPU, as N64 games do
+(SM64's `src/audio/synthesis.c` steps each note's position and envelope
+and builds the RSP's command list itself). It measured 1.8 to 2.7 ms a
+frame more sound time than the present microcode. N64 games do that
+work 4 times a frame and nothing reads it back; ours had to be stepped
+32 samples at a time and chip-exact, on top of a front end that is
+exact at every sample. Done on the RSP, the bookkeeping sits beside the
+mixing it serves and the CPU's front end goes from the N64 build.
+
+### The split
+
+| Job | Today | With voices on the RSP |
+|---|---|---|
+| Register writes | the CPU's front end applies them at their sample | logged with their sample, as now; posted raw; applied by the RSP at their sample |
+| Positions, blocks, loops, key on/off, envelopes, ENDX | the CPU's front end, every sample exact | the RSP, every sample exact (event by event, not sample by sample) |
+| What to mix each round | the CPU describes it (step 5) | the RSP describes it to itself |
+| ENVX, ENDX reads | the CPU's front end, exact | B: the RSP's last published values; A: wait for the RSP, then read |
+| Block bytes | copied by the CPU when decoded | read by the RSP from sound RAM |
+| The echo ring's order against the SPC's stores | the CPU (diverted stores, waits) | unchanged |
+| Hand-back of the state (saves, song loads) | the front end's export plus the mixer's | the RSP's state alone |
+
+The CPU's front end stays on the host as the reference the RSP is
+tested against. The echo ring's position, which the CPU needs for its
+part, depends on ESA, EDL and time only: a small tracker of its own.
+
+### On the RSP: a voices overlay beside the mixer
+
+The mixer overlay is at 3,888 of 4,096 bytes of instruction memory, so
+the voice logic is a second overlay ("voices"). For each run of rounds
+the CPU hands over, it reads the run's register writes and steps each
+voice from event to event, as `dsp_frontend.c` does in C: the next write
+that concerns it, the next block (pitch counter wrap), the next envelope
+step, the next even sample for a latched key on or off. Between events a
+position is linear and an envelope stands still. At each round's end it
+writes, per voice, what step 5's CPU code made (the mixer's commands:
+position, step, envelope at both ends, blocks, key on), and publishes
+ENVX, ENDX and the sample they are as of. Then the mixer overlay runs
+those rounds, unchanged. Two overlay loads a run, not a round.
+
+It reads block headers, block bytes and directory entries from sound RAM
+in RDRAM itself. The old microcode's own pieces for this (`Env_KeyOn`,
+the `PG_K` page's block walk, the ledger scan) are its starting point.
+
+Its check, as the mixer's: a test ROM in ares runs random register logs
+through it and through `dsp_frontend.c` and compares every round's
+description and every published value (`n64/rspmix/test`).
+
+### Sound RAM that the SPC has written
+
+The RSP reads sound RAM after the SPC has gone on. Two things follow.
+
+- **The CPU's cache.** A store by the SPC may sit in the CPU's data
+  cache, not in RDRAM. Before a post, the CPU writes back the dirty lines
+  of sound RAM. To find them without a cost on every store: read the
+  data cache's tags (8 KB, 512 lines, `Index_Load_Tag`) and write back
+  those that are dirty and inside sound RAM. To verify in ares and on
+  hardware: that the tag gives the physical address and the dirty bit as
+  I expect.
+- **Order.** In B the RSP may read a byte the SPC stored after the
+  sample the RSP is at: it sees data too new, never too old. That
+  matters only for a driver that rewrites sample data a voice is
+  playing, which none of the three games does. In A the RSP reads
+  through the undo ledger (every store with its time and old value), as
+  the old microcode's voice-major variant does today; its cost on every
+  SPC store is A's price.
+
+### Reads in B: how stale, and the driver's own writes
+
+The RSP's published values lag the SPC by the samples not yet posted
+plus the rounds queued. Today the runner posts every 256 samples (8 ms)
+or at a frame's end; with this design it posts every 64 (2 ms), so a
+value is at most about 2 ms plus the RSP's queue behind. Where the
+driver itself changed a bit after the published sample, the CPU applies
+its own write: an ENDX write (which clears every bit) or a key on reads
+as ENDX 0 for those voices, and a key on reads as ENVX 0. So a driver
+that clears ENDX and polls it, or keys on and checks ENDX, does not see
+the old bit come back.
+
+### Exact reads in A
+
+A read of ENVX or ENDX posts what is owed, ends the round in the making
+at the SPC's sample (a short round), waits for the RSP to publish it,
+and reads. With the voices exact on the RSP, the value is the chip's.
+The wait is the cost: about 0.2 ms each, by step 5's waits. Pitfall
+reads about 8 times a frame; SMW and JM2 never.
+
+### What this removes from the CPU, and what it costs
+
+To be filled in from measurements: the front end's time a frame
+(`N64_FE_PROF`), the round building of step 5, the block records, the
+log's decode into the old microcode's operations. Added: the tag scan
+at each post (512 tag reads), the posting itself.
+
+### What it does not settle
+
+- **Pitch modulation.** A modulated voice's position follows the
+  previous voice's output, so its blocks are known only after that voice
+  is mixed. The voices overlay cannot describe it ahead; the mixer would
+  have to walk it itself, sample by sample. Step 6, as before.
+- **EDL 0** and voices reading the echo ring: step 6, as before.
+- **OUTX** becomes possible (the mixer has each voice's samples), a
+  round late.
+
+### Order of work
+
+1. Numbers first: the front end's share today; the old microcode's
+   envelope and counter phases by omission, as a bound on what the
+   voices overlay will cost.
+2. The voices overlay and its test ROM against `dsp_frontend.c`.
+3. The CPU side: raw log, posting every 64 samples, the tag scan,
+   published reads (B) and the waiting read (A), the echo tracker; the
+   front end off in the N64 build.
+4. The three games in ares against the present back end: game RAM,
+   output level, sound time a frame. Then a listen.
+
 ## Sample data that changes
 
 *(Superseded for sample data by point 3 of step 5's design: blocks are

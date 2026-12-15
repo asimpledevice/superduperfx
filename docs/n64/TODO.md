@@ -122,6 +122,22 @@ through with the date and the answer once decided.
   longer cycle-locked to the game and its hashes no longer repeat frame
   for frame: it is checked by listening and by looser comparisons. The
   work is in section 4 ("Sound without the front end").
+- ~~Where the mixer's voice state lives, and how exact the driver's
+  read-backs are.~~ 2026-12-15, decided: on the RSP. The mixer owns each
+  voice's position, blocks, loop, envelope and ENDX and steps them a
+  round at a time itself; the CPU forwards register writes with their
+  samples and how far the RSP may run, and no longer describes rounds.
+  By default a read of ENVX or ENDX returns what the RSP last published,
+  up to a round (1 ms) old, with no wait ("B"). A flag makes them exact:
+  the read waits for the RSP to reach the SPC's time ("A"). Why: the
+  mixer built on the CPU's front end (step 5 of
+  [YELLOW_MIXER.md](YELLOW_MIXER.md)) measured 10 to 22% slower in the
+  run stage, the CPU doing per round what the old microcode did on the
+  RSP; N64 games keep this bookkeeping on the CPU (SM64's
+  `src/audio/synthesis.c`), but at 4 updates a frame and with nothing
+  reading it back, where ours has to be chip-exact. This refines the
+  2026-12-14 decision on read-backs above. The design is in
+  YELLOW_MIXER.md, "Voices on the RSP".
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
   Tier 1 ([TIER1_C.md](TIER1_C.md), section 10) may replace it.
 - Batching the per-instruction cost subtraction (CPU_REDESIGN steps 1b and
