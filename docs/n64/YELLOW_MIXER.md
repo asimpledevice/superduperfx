@@ -655,6 +655,34 @@ In `tests/run_c_tests.sh` (no ROM): the self-test with stores into the
 sample data the voices play (`DV_POKE=1`): 59,983 rounds, all equal; the
 same with no page watched (`DV_PLANT=2`) differs in 55,445 and must fail.
 
+### The voices in microcode (2026-12-15)
+
+`n64/rspvox/rsp_snesvox.S`, its own overlay for now, with its test ROM
+`n64/rspvox/test`: `dsp_voices.c` in microcode. A run is a command: each
+voice through every round of the run, from event to event (a write, the
+sample a block is decoded on, a key on's even sample; the pitch counter
+is stepped 8 samples at a time and then one, as the RSP has no divide;
+the envelope jumps from step to step). Sound RAM is read by DMA through
+a 64-byte window, and through the ledger where a page changed after the
+sample read at. A record per round and voice goes to RDRAM.
+
+- **Equal to the C model:** 400 of 400 random runs (14,712 voice-rounds,
+  27,670 blocks, 1,112 key ons, 29,512 ledger entries), records and the
+  state after each run. Two planted errors (`RSPVOX_PLANT=1`: release by
+  4 a sample; `=2`: the ledger not read) are caught.
+- **Its time** (ares, runs of 17 rounds of 32): 326 RSP cycles a sample
+  with 3 voices sounding and 5 released, 352 with 8 sounding and a key
+  on every 4 rounds. That is more than I estimated (tens a voice, from
+  the old microcode's envelope phase of 131 for all 8): the work is
+  scalar, one voice at a time, with a stall on most loads. Not
+  optimized yet: stepping the counter by vector, not copying the bytes
+  of a released voice's blocks, fewer loads.
+- **Instruction memory:** the voices code is about 3.5 KB and the
+  mixer's own about 3.2 KB, beside the queue's kernel of 704 bytes. They
+  cannot share one 4 KB code memory: the voices code has to be paged in
+  for its pass and the mixer's back for its own, or they stay two
+  overlays, each loaded once a frame.
+
 ### The split
 
 | Job | Today | With voices on the RSP |

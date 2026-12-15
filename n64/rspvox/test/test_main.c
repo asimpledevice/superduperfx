@@ -1,0 +1,312 @@
+/* The voices microcode (rsp_snesvox.S) against its C model
+ * (runner/src/snes/dsp_voices.c): random runs of rounds (voice states,
+ * register writes, sound RAM, ledger entries) through both; every record
+ * and the state after each run must be equal. Then its time on rounds
+ * like a game's. Reports over the debug log. */
+#include <libdragon.h>
+#include <malloc.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dsp_voices.h"
+#include "snesvox_rsp_layout.h"
+
+DEFINE_RSP_UCODE(rsp_snesvox);
+
+#ifndef RSPVOX_TESTS
+#define RSPVOX_TESTS 400
+#endif
+
+static const int kRV[32] = {0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
+                            64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1};
+const int *dsp_rate_values(void) { return kRV; }
+
+static uint32_t s_rng = 0x51D3A7u;
+static uint32_t rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
+
+/* The RSP's layouts, as C (big-endian, as on the N64). */
+typedef struct {
+  uint16_t pitch, counter, offset, gain, rate_counter, sustain, gain_value, rates[4];
+  uint8_t srcn, prev_flags, state, gain_mode, flags, pad[5];
+} VVoice;
+_Static_assert(sizeof(VVoice) == SNESVOX_V_SIZE && offsetof(VVoice, flags) == SNESVOX_V_FLAGS, "voice layout");
+typedef struct {
+  VVoice v[8];
+  uint16_t dir; uint8_t endx, reset, odd, kon_next, pad[10];
+} VState;
+_Static_assert(sizeof(VState) == SNESVOX_STATE_SIZE && offsetof(VState, kon_next) == SNESVOX_G_KONNEXT, "state layout");
+typedef struct {
+  uint32_t state, aram, led, lhead, ltail, lmask, newest, writes, ridx, out, s0;
+  uint16_t nrounds, lastn;
+} VParams;
+_Static_assert(sizeof(VParams) == SNESVOX_PARAMS_SIZE, "params layout");
+typedef struct {
+  uint8_t from, to, key_on, nblocks;
+  uint32_t u0, u_end;
+  uint16_t g0, g1;
+  uint16_t blocks[SNESVOX_BLOCKS];
+  uint8_t data[SNESVOX_BLOCKS * 9];
+  uint8_t wraps, pad;
+} VSeg;
+_Static_assert(sizeof(VSeg) == SNESVOX_S_SIZE && offsetof(VSeg, data) == SNESVOX_S_DATA, "stretch layout");
+typedef struct {
+  uint8_t nseg, over, untracked, envx, endx, pad[3];
+  VSeg seg[SNESVOX_SEGS];
+  uint8_t pad2[4];
+} VRec;
+_Static_assert(sizeof(VRec) == SNESVOX_REC_SIZE, "record layout");
+
+static void pack(const DvState *st, VState *s) {
+  memset(s, 0, sizeof *s);
+  for (int i = 0; i < 8; i++) {
+    const DvVoice *v = &st->v[i];
+    VVoice *o = &s->v[i];
+    o->pitch = v->pitch; o->counter = v->counter; o->offset = v->offset; o->gain = v->gain;
+    o->rate_counter = v->rate_counter; o->sustain = v->sustain; o->gain_value = v->gain_value;
+    for (int k = 0; k < 4; k++) o->rates[k] = v->rates[k];
+    o->srcn = v->srcn; o->prev_flags = v->prev_flags; o->state = v->state; o->gain_mode = v->gain_mode;
+    o->flags = (uint8_t)((v->key_on ? SNESVOX_VF_KEYON : 0) | (v->key_off ? SNESVOX_VF_KEYOFF : 0) |
+                         (v->use_gain ? SNESVOX_VF_USEGAIN : 0) | (v->direct_gain ? SNESVOX_VF_DIRECT : 0) |
+                         (v->pmod ? SNESVOX_VF_PMOD : 0));
+  }
+  s->dir = st->dir; s->endx = st->endx; s->reset = st->reset; s->odd = st->odd; s->kon_next = st->kon_next;
+}
+
+/* A random state, sound RAM, run. */
+static uint8_t *s_aram;                 /* 64 KB and its bytes 0-15 again */
+static void random_aram(void) {
+  for (int i = 0; i < 0x10000; i++) s_aram[i] = (uint8_t)rnd();
+  /* samples at $2000-$7fff: blocks whose headers end or loop now and then;
+   * directory at $1000: 16 entries into them */
+  for (uint32_t a = 0x2000; a < 0x8000; a += 9) {
+    const uint32_t r = rnd() % 16;
+    s_aram[a] = (uint8_t)((rnd() % 13) << 4 | (rnd() % 4) << 2 | (r == 0 ? 1 : r == 1 ? 3 : 0));
+  }
+  for (int e = 0; e < 16; e++) {
+    const uint16_t st = (uint16_t)(0x2000 + 9 * (rnd() % 2600)), lp = (uint16_t)(0x2000 + 9 * (rnd() % 2600));
+    s_aram[0x1000 + 4 * e] = (uint8_t)st; s_aram[0x1001 + 4 * e] = (uint8_t)(st >> 8);
+    s_aram[0x1002 + 4 * e] = (uint8_t)lp; s_aram[0x1003 + 4 * e] = (uint8_t)(lp >> 8);
+  }
+  memcpy(s_aram + 0x10000, s_aram, 16);
+}
+static void random_state(DvState *st) {
+  memset(st, 0, sizeof *st);
+  for (int i = 0; i < 8; i++) {
+    DvVoice *v = &st->v[i];
+    v->pitch = (uint16_t)(rnd() % 8 == 0 ? 0 : rnd() % 4 ? 0x400 + rnd() % 0x1800 : rnd() & 0x3fff);
+    v->counter = (uint16_t)rnd();
+    v->offset = (uint16_t)(rnd() % 32 ? 0x2000 + 9 * (rnd() % 2600) : rnd());   /* (some in page 0 and anywhere) */
+    v->gain = (uint16_t)(rnd() % 0x800);
+    for (int k = 0; k < 4; k++) v->rates[k] = (uint16_t)kRV[rnd() % 32];
+    v->rate_counter = (uint16_t)(rnd() % 2048);
+    v->sustain = (uint16_t)((rnd() % 8 + 1) * 0x100);
+    v->gain_value = (uint16_t)((rnd() % 128) * 16);
+    v->srcn = (uint8_t)(rnd() % 16);
+    v->prev_flags = (uint8_t)(rnd() % 4);
+    v->state = (uint8_t)(rnd() % 5);
+    v->gain_mode = (uint8_t)(rnd() % 4);
+    v->key_on = rnd() % 8 == 0; v->key_off = rnd() % 8 == 0;
+    v->use_gain = rnd() & 1; v->direct_gain = rnd() & 1;
+    v->pmod = i > 0 && rnd() % 32 == 0;
+  }
+  st->dir = 0x1000; st->endx = (uint8_t)rnd(); st->reset = rnd() % 32 == 0; st->odd = rnd() & 1;
+  st->kon_next = (uint8_t)(rnd() % 8 == 0 ? rnd() : 0);
+}
+static DvWrite random_write(int n) {
+  DvWrite w = {(uint8_t)(rnd() % (unsigned)n), 0, (uint8_t)rnd(), 0};
+  const uint32_t r = rnd() % 16;
+  const unsigned v = rnd() % 8;
+  if (r < 8) w.reg = (uint8_t)(v << 4 | (2 + rnd() % 6));
+  else if (r < 11) { w.reg = 0x4c; w.val = (uint8_t)(1u << v); }
+  else if (r < 12) w.reg = 0x5c;
+  else if (r < 13) w.reg = 0x7c;
+  else if (r < 14) { w.reg = 0x5d; w.val = 0x10; }
+  else if (r < 15) { w.reg = 0x6c; w.val = (uint8_t)(rnd() % 8 ? rnd() & 0x7f : rnd()); }
+  else { w.reg = 0x2d; w.val = (uint8_t)(rnd() % 4 ? 0 : rnd()); }
+  if ((w.reg & 0xf) == 3 && w.reg < 0x80) w.val &= 0x3f;
+  return w;
+}
+
+enum { kMaxRounds = 8, kLed = 1024 };
+static VParams s_par __attribute__((aligned(16)));
+static VState s_st __attribute__((aligned(16)));
+static uint16_t s_ridx[72] __attribute__((aligned(16)));
+static DvWrite s_w[kMaxRounds * SNESVOX_MAX_WRITES] __attribute__((aligned(16)));
+static VRec s_out[17 * 8] __attribute__((aligned(16)));   /* (the timing runs are 17 rounds) */
+static DvLedgerEntry s_led[kLed] __attribute__((aligned(16)));
+static uint32_t s_newest[256] __attribute__((aligned(16)));
+static uint32_t s_id;
+
+static bool same_seg(const DspFeSeg *a, const VSeg *b) {
+  if (a->from != b->from || a->to != b->to || a->key_on != b->key_on || a->nblocks != b->nblocks || a->u0 != b->u0 ||
+      a->u_end != b->u_end || a->g0 != b->g0 || a->g1 != b->g1) return false;
+  for (int k = 0; k < a->nblocks && k < SNESVOX_BLOCKS; k++)
+    if (a->blocks[k] != b->blocks[k] || memcmp(a->data[k], b->data + 9 * k, 9)) return false;
+  return true;
+}
+
+int main(void) {
+  debug_init_isviewer();
+  rspq_init();
+  s_id = rspq_overlay_register(&rsp_snesvox);
+  s_aram = memalign(16, 0x10000 + 32);
+  int fails = 0;
+  static DvState st, ref;
+  static DspFeVoiceRound c[8];
+  uint64_t rounds = 0, blocks = 0, kons = 0, led_used = 0;
+  for (int t = 0; t < RSPVOX_TESTS; t++) {
+    random_aram();
+    random_state(&st);
+    const int nr = 1 + (int)(rnd() % kMaxRounds), lastn = 1 + (int)(rnd() % SNESVOX_ROUND);
+    const uint32_t s0 = rnd() & 0xffffff;
+    /* writes, round by round, in order of sample */
+    int nw = 0;
+    for (int r = 0; r < nr; r++) {
+      s_ridx[r] = (uint16_t)nw;
+      const int n = r == nr - 1 ? lastn : SNESVOX_ROUND, k = (int)(rnd() % 9);
+      DvWrite tmp[16];
+      for (int q = 0; q < k; q++) tmp[q] = random_write(n);
+      for (int a = 0; a < k; a++) for (int b = a + 1; b < k; b++) if (tmp[b].s < tmp[a].s) { DvWrite x = tmp[a]; tmp[a] = tmp[b]; tmp[b] = x; }
+      for (int q = 0; q < k; q++) s_w[nw++] = tmp[q];
+    }
+    s_ridx[nr] = (uint16_t)nw;
+    /* the ledger: stores into sound RAM during the run (sound RAM holds the newest) */
+    memset(s_newest, 0, sizeof s_newest);
+    int nl = 0;
+    const bool led = rnd() % 4 != 0;
+    if (led) {
+      const uint32_t span = (uint32_t)(SNESVOX_ROUND * (nr - 1) + lastn);
+      const int k = (int)(rnd() % 200);
+      uint32_t when = s0;
+      for (int q = 0; q < k && nl < kLed; q++) {
+        when += rnd() % (span / 8 + 2);
+        const uint16_t a = (uint16_t)(rnd() % 4 ? 0x1000 + rnd() % 0x7000 : rnd());
+        s_led[nl].s = when; s_led[nl].adr = a; s_led[nl].old = s_aram[a]; s_led[nl].pad = 0;
+        s_aram[a] = (uint8_t)rnd();
+        s_newest[a >> 8] = when;
+        nl++;
+      }
+      memcpy(s_aram + 0x10000, s_aram, 16);
+    }
+    led_used += (uint64_t)nl;
+    /* the C model */
+    ref = st;
+    static DspFeVoiceRound cr[kMaxRounds][8];
+    static uint8_t envx[kMaxRounds][8], endx[kMaxRounds];
+    const DvMem m = {s_aram, nl ? s_led : NULL, 0, (uint32_t)nl, kLed - 1, s_newest};
+    for (int r = 0; r < nr; r++) {
+      const int n = r == nr - 1 ? lastn : SNESVOX_ROUND;
+      dv_round(&ref, &m, s0 + (uint32_t)(SNESVOX_ROUND * r), &s_w[s_ridx[r]], s_ridx[r + 1] - s_ridx[r], n, cr[r]);
+      for (int i = 0; i < 8; i++) envx[r][i] = dv_envx(&ref, i);
+      endx[r] = dv_endx(&ref);
+    }
+    /* the RSP */
+    pack(&st, &s_st);
+    memset(&s_par, 0, sizeof s_par);
+    s_par.state = PhysicalAddr(&s_st); s_par.aram = PhysicalAddr(s_aram);
+    s_par.led = PhysicalAddr(s_led); s_par.lhead = 0; s_par.ltail = (uint32_t)nl; s_par.lmask = kLed - 1;
+    s_par.newest = PhysicalAddr(s_newest); s_par.writes = PhysicalAddr(s_w); s_par.ridx = PhysicalAddr(s_ridx);
+    s_par.out = PhysicalAddr(s_out); s_par.s0 = s0; s_par.nrounds = (uint16_t)nr; s_par.lastn = (uint16_t)lastn;
+    data_cache_hit_writeback_invalidate(s_aram, 0x10000 + 32);
+    data_cache_hit_writeback_invalidate(&s_par, sizeof s_par);
+    data_cache_hit_writeback_invalidate(&s_st, sizeof s_st);
+    data_cache_hit_writeback_invalidate(s_ridx, sizeof s_ridx);
+    data_cache_hit_writeback_invalidate(s_w, sizeof s_w);
+    data_cache_hit_writeback_invalidate(s_led, sizeof s_led);
+    data_cache_hit_writeback_invalidate(s_newest, sizeof s_newest);
+    data_cache_hit_writeback_invalidate(s_out, sizeof s_out);
+    rspq_write(s_id, 0, PhysicalAddr(&s_par), 0);
+    rspq_wait();
+    /* compare */
+    int bad = 0;
+    const VRec *out = (const VRec *)UncachedAddr(s_out);
+    for (int r = 0; r < nr && !bad; r++)
+      for (int i = 0; i < 8 && !bad; i++) {
+        const DspFeVoiceRound *a = &cr[r][i];
+        const VRec *b = &out[r * 8 + i];
+        rounds++;
+        blocks += a->seg[0].nblocks;
+        kons += a->nseg > 1;
+        const char *what = NULL;
+        if (a->nseg != b->nseg || a->over != b->over || a->untracked != b->untracked) what = "stretches";
+        for (int k = 0; k < a->nseg && !what; k++) if (!same_seg(&a->seg[k], &b->seg[k])) what = "a stretch";
+        if (!what && envx[r][i] != b->envx) what = "ENVX";
+        if (!what && ((endx[r] >> i) & 1) != b->endx) what = "ENDX";
+        if (what) {
+          bad = 1;
+          if (fails < 6) {
+            debugf("  test %d, round %d of %d, voice %d: %s differs (nseg %d/%d", t, r, nr, i, what, a->nseg, b->nseg);
+            for (int k = 0; k < a->nseg && k < b->nseg; k++)
+              debugf("; [%d,%d)/[%d,%d) kon %d/%d u %lu..%lu/%lu..%lu g %u..%u/%u..%u nb %d/%d", a->seg[k].from, a->seg[k].to,
+                     b->seg[k].from, b->seg[k].to, a->seg[k].key_on, b->seg[k].key_on, (unsigned long)a->seg[k].u0,
+                     (unsigned long)a->seg[k].u_end, (unsigned long)b->seg[k].u0, (unsigned long)b->seg[k].u_end, a->seg[k].g0,
+                     a->seg[k].g1, b->seg[k].g0, b->seg[k].g1, a->seg[k].nblocks, b->seg[k].nblocks);
+            debugf("; envx %u/%u endx %d/%d)\n", envx[r][i], b->envx, (endx[r] >> i) & 1, b->endx);
+          }
+        }
+      }
+    if (!bad) {
+      VState want;
+      pack(&ref, &want);
+      const VState *got = (const VState *)UncachedAddr(&s_st);
+      if (memcmp(&want, got, sizeof want)) {
+        bad = 1;
+        if (fails < 6)
+          for (unsigned o = 0; o < sizeof want; o++)
+            if (((const uint8_t *)&want)[o] != ((const uint8_t *)got)[o]) {
+              debugf("  test %d: the state after the run differs at byte %u (voice %u, field offset %u): %02x, RSP %02x\n", t, o, o / 32,
+                     o % 32, ((const uint8_t *)&want)[o], ((const uint8_t *)got)[o]);
+              break;
+            }
+      }
+    }
+    if (bad && fails++ < 6) debugf("FAIL test %d (%d rounds, %d writes, %d ledger entries)\n", t, nr, nw, nl);
+  }
+  /* Its time: runs of 17 rounds of 32 (about a frame), the voices at
+   * pitches like music's, a few writes, the ledger empty; then the same
+   * with 8 voices sounding and a key on every few rounds. */
+  for (int w = 0; w < 2; w++) {
+    random_aram();
+    random_state(&st);
+    for (int i = 0; i < 8; i++) {
+      DvVoice *v = &st.v[i];
+      v->pitch = (uint16_t)(0x600 + rnd() % 0xc00); v->pmod = false; v->key_on = v->key_off = false;
+      v->offset = (uint16_t)(0x2000 + 9 * (rnd() % 2600)); v->prev_flags = 0;
+      if (w == 0 && i >= 3) { v->state = 4; v->gain = 0; }   /* (3 sounding, as SMW's rounds have) */
+      else { v->state = 2; v->gain = 0x500; v->use_gain = false; v->rates[2] = 1024; }
+    }
+    st.reset = false;
+    const int nr = 17;
+    int nw = 0;
+    for (int r = 0; r < nr; r++) {
+      s_ridx[r] = (uint16_t)nw;
+      if (w == 1 && r % 4 == 0) { s_w[nw].s = 4; s_w[nw].reg = 0x4c; s_w[nw].val = (uint8_t)(1u << (r % 8)); s_w[nw].pad = 0; nw++; }
+    }
+    s_ridx[nr] = (uint16_t)nw;
+    pack(&st, &s_st);
+    s_par.ltail = s_par.lhead = 0; s_par.nrounds = nr; s_par.lastn = SNESVOX_ROUND;
+    data_cache_hit_writeback_invalidate(s_aram, 0x10000 + 32);
+    data_cache_hit_writeback_invalidate(&s_par, sizeof s_par);
+    data_cache_hit_writeback_invalidate(s_ridx, sizeof s_ridx);
+    data_cache_hit_writeback_invalidate(s_w, sizeof s_w);
+    enum { kTimes = 30 };
+    uint32_t total = 0;
+    for (int k = 0; k < kTimes; k++) {
+      pack(&st, &s_st);
+      data_cache_hit_writeback_invalidate(&s_st, sizeof s_st);
+      rspq_wait();
+      const uint32_t t0 = TICKS_READ();
+      rspq_write(s_id, 0, PhysicalAddr(&s_par), 0);
+      rspq_wait();
+      total += TICKS_READ() - t0;
+    }
+    const uint32_t cyc = (uint32_t)((uint64_t)total * 4 / 3 / kTimes);   /* (RSP cycles: the CPU's ticks are half its 93.75 MHz) */
+    debugf("timing, a run of 17 rounds (%s): %lu RSP cycles, %lu a sample\n", w ? "8 voices sounding, a key on every 4 rounds" : "3 voices sounding, 5 released",
+           (unsigned long)cyc, (unsigned long)(cyc / (17 * SNESVOX_ROUND)));
+  }
+  debugf("RSPVOX_TEST %s: %d/%d runs equal to the C model (%llu voice-rounds, %llu blocks, %llu key ons, %llu ledger entries)\n",
+         fails ? "FAIL" : "PASS", RSPVOX_TESTS - fails, RSPVOX_TESTS, (unsigned long long)rounds, (unsigned long long)blocks,
+         (unsigned long long)kons, (unsigned long long)led_used);
+  for (;;) {}
+}
