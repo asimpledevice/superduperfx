@@ -33,7 +33,12 @@ void apu_yellow_start(const Dsp *dsp, uint8_t *aram, uint32_t at, uint8_t untrac
 void apu_yellow_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   for (uint32_t i = 0; i < n; i++)
     if (log[i].isReg == 1) dsp_write(&y.shadow, (uint8_t)log[i].adr, log[i].val);
-    else if (log[i].isReg == 3) y.aram[log[i].adr] = log[i].val;   /* (the SPC's stores diverted to the S-DSP: the echo ring's lines) */
+    else if (log[i].isReg == 3) {   /* (the SPC's stores diverted to the S-DSP: the echo ring's lines) */
+      /* (to memory, past the CPU's cache, as the RSP would write it: the
+       * line was dropped from the cache when the store was diverted, and a
+       * read of it goes there too, apu_echo_read_uncached) */
+      *(volatile uint8_t *)apu_host_uncached(&y.aram[log[i].adr]) = log[i].val;
+    }
   y.progress += samples;
   g_ynull_posts++;
 }
