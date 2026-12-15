@@ -57,6 +57,10 @@ void ymix_x_wait(uint32_t rounds);           /* until done >= rounds (all of the
 const int16_t *ymix_x_out(uint32_t round);   /* a done round's samples: left, right, ...; until released */
 void ymix_x_release(uint32_t rounds);        /* the outputs of rounds below this are taken */
 void ymix_x_stop(DspMixVoice v[8], DspMixBus *bus);   /* every round done: the state back */
+void ymix_x_poke(uint16_t adr, uint8_t val);  /* every round done: a byte of sound RAM */
+
+/* For an executor that needs room: the done rounds' outputs into the ring. */
+void ymix_reap(void);
 
 /* Counters (a build's report). */
 extern uint32_t g_ymix_rounds, g_ymix_short_rounds, g_ymix_cmds, g_ymix_blocks, g_ymix_starts;

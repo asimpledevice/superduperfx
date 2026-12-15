@@ -51,6 +51,8 @@ static void reap(void) {
   ymix_x_release(y.reaped);
 }
 
+void ymix_reap(void) { reap(); }
+
 /* Take the state over from the Dsp, which is current at sample `at`. */
 static void mix_start(uint32_t at) {
   const Dsp *d = y.dsp;
@@ -121,15 +123,16 @@ static void on_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) 
   const uint8_t *reg = fe->reg;
   memset(o, 0, sizeof *o);
   o->n = (uint8_t)len;
-  o->echo_writes = !(reg[0x6c] & 0x20); o->mute = (reg[0x6c] & 0x40) != 0;
+  o->echo_writes = fe->echo_writes; o->mute = (reg[0x6c] & 0x40) != 0;
   o->mvol_l = (int8_t)reg[0x0c]; o->mvol_r = (int8_t)reg[0x1c];
   o->evol_l = (int8_t)reg[0x2c]; o->evol_r = (int8_t)reg[0x3c];
   o->feedback = (int8_t)reg[0x0d];
   for (int i = 0; i < 8; i++) o->fir[i] = (int8_t)reg[0x0f + 0x10 * i];
   o->esa = fe->esa; o->delay = fe->delay;
   o->index = fe->round_echo_index; o->remain = fe->round_echo_remain;
-  if (o->delay < len) {
-    /* EDL 0, a ring of one sample: not handled (step 6). No echo at all. */
+  if (o->delay < kDspMixRound) {
+    /* EDL 0, a ring of one sample: not handled (step 6). No echo at all,
+     * whatever the round's length. */
     o->echo_writes = false; o->evol_l = o->evol_r = 0;
     memset(o->fir, 0, sizeof o->fir);
   }
@@ -169,10 +172,17 @@ void apu_yellow_mix_attach(DspFrontEnd *fe, Dsp *dsp, uint8_t *aram) {
 
 void apu_yellow_mix_poke(uint32_t sample, uint16_t adr, uint8_t val) {
   g_ymix_pokes++;
-  if (y.npoke == kYmixPokes) {   /* (full: the oldest goes now, with the next round) */
-    memmove(&y.poke[0], &y.poke[1], sizeof y.poke[0] * (kYmixPokes - 1));
-    y.npoke--;
-    g_ymix_over++;
+  if (y.npoke == kYmixPokes) {
+    /* Full: bring the mixer to the oldest one's sample if the front end
+     * is there, so that it goes in in order; else it goes in early. */
+    apu_yellow_wait(y.poke[0].sample);
+    if (y.npoke == kYmixPokes) {
+      g_ymix_over++;
+      ymix_x_wait(y.sent);
+      ymix_x_poke(y.poke[0].adr, y.poke[0].val);
+      memmove(&y.poke[0], &y.poke[1], sizeof y.poke[0] * (kYmixPokes - 1));
+      y.npoke--;
+    }
   }
   y.poke[y.npoke].sample = sample; y.poke[y.npoke].adr = adr; y.poke[y.npoke].val = val;
   y.npoke++;
@@ -195,11 +205,22 @@ uint32_t apu_yellow_progress(void) { if (y.running) reap(); return y.progress; }
 
 /* Every sample before `sample` in the ring: the round in the making is
  * ended short if the front end has those samples. */
+/* The SPC's stores that no round has taken, made before `sample` or at
+ * it: every round up to them is done, so they go in now. */
+static void pokes_now(uint32_t sample) {
+  uint32_t keep = 0;
+  for (uint32_t i = 0; i < y.npoke; i++) {
+    if ((int32_t)(y.poke[i].sample - sample) > 0) y.poke[keep++] = y.poke[i];
+    else ymix_x_poke(y.poke[i].adr, y.poke[i].val);
+  }
+  y.npoke = keep;
+}
 void apu_yellow_wait(uint32_t sample) {
   if (!y.running) return;
   if ((int32_t)(sample - y.covered) > 0 && y.fe && (int32_t)(y.fe->now - y.covered) > 0) dsp_fe_round_flush(y.fe);
   ymix_x_wait(y.sent);
   reap();
+  if (y.npoke && (int32_t)(sample - y.covered) >= 0) pokes_now(sample);
 }
 
 const ApuYellowRegs *apu_yellow_regs(void) {
@@ -218,6 +239,7 @@ void apu_yellow_stop(Dsp *dsp) {
   if (fe) dsp_fe_round_flush(fe);
   ymix_x_wait(y.sent);
   reap();
+  if (y.npoke) pokes_now(y.covered + 0x40000000u);   /* (all of them) */
   DspMixVoice v[8];
   DspMixBus bus;
   ymix_x_stop(v, &bus);
@@ -309,6 +331,7 @@ void ymix_x_wait(uint32_t rounds) { while ((int32_t)(rounds - x.done) > 0 && x.d
 const int16_t *ymix_x_out(uint32_t round) { return x.out[round % kQueue]; }
 void ymix_x_release(uint32_t rounds) { x.released = rounds; }
 void ymix_x_stop(DspMixVoice v[8], DspMixBus *bus) { memcpy(v, x.v, sizeof x.v); *bus = x.bus; }
+void ymix_x_poke(uint16_t adr, uint8_t val) { x.aram[adr] = val; }
 #endif
 
 #endif

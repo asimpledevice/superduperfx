@@ -42,6 +42,21 @@ static int16_t s_state[8][SNESMIX_STATE_SIZE / 2] __attribute__((aligned(16)));
 static int16_t s_out[2 * SNESMIX_ROUND] __attribute__((aligned(16)));
 static uint32_t s_id;
 
+/* RSPMIX_RING=1: the commands go through Red's command ring, as the game
+ * sends them (n64/rspmix/snesmix_rsp.c), not through the RDRAM queue. */
+#ifndef RSPMIX_RING
+#define RSPMIX_RING 0
+#endif
+#if RSPMIX_RING
+static void ring_cmd(uint32_t id, unsigned k, uint32_t a0, uint32_t a1) {
+  (void)a1;
+  const uint32_t w[2] = {(id + ((uint32_t)k << 24)) | a0, 0};
+  rspq_ring_write(w, 2);
+}
+#undef rspq_write
+#define rspq_write(id, k, a0, a1) ring_cmd(id, k, a0, a1)
+#define rspq_wait() rspq_ring_wait()
+#endif
 static void rsp_voice(int v) { rspq_write(s_id, 0, PhysicalAddr(&s_par[v]), 0); }
 static void rsp_flush(void) { rspq_write(s_id, 1, PhysicalAddr(s_out), 0); }
 

@@ -695,6 +695,8 @@ void dsp_fe_init(DspFrontEnd *fe, const Dsp *d, const uint8_t *aram, uint32_t no
   fe->ctx = ctx;
   fe->stop = UINT32_MAX;
   memcpy(fe->reg, d->ram, sizeof fe->reg);
+  /* (FLG as the Dsp's fields have it: after a reset they are not what the register byte says) */
+  fe->reg[0x6c] = (uint8_t)((d->reset ? 0x80 : 0) | (d->mute ? 0x40 : 0) | (d->echoWrites ? 0 : 0x20) | (d->ram[0x6c] & 0x1f));
   for (int i = 0; i < 8; i++) {
     const DspChannel *c = &d->channel[i];
     DspFeVoice *v = &fe->v[i];

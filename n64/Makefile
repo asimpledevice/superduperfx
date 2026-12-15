@@ -123,6 +123,24 @@ endif
 ifeq ($(RSPDSP_ECHO_IN_PLACE),1)
 N64_CFLAGS += -DSNESRECOMP_ECHO_IN_PLACE=1
 endif
+# YMIX=1: the S-DSP as a mixer (docs/n64/YELLOW_MIXER.md): the audio split's
+# back end is the mixer microcode (rspmix/rsp_snesmix.S) fed a round at a
+# time from the front end (runner/src/snes/dsp_yellow_mix.c). It is not the
+# S-DSP sample for sample; the front end, and so what the SPC sees, is.
+# 0 (default): the present microcode, the reference.
+YMIX ?= 0
+ifeq ($(YMIX),1)
+N64_CFLAGS += -DSNESRECOMP_YELLOW_MIX=1 -DYMIX_EXEC_EXTERNAL=1 -Irspmix
+OBJS += $(BUILD_DIR)/runner/snes/dsp_mix.o $(BUILD_DIR)/runner/snes/dsp_yellow_mix.o \
+	$(BUILD_DIR)/rspmix/snesmix_rsp.o $(BUILD_DIR)/rsp_snesmix.o
+$(BUILD_DIR)/rspmix/snesmix_rsp.o: rspmix/snesmix_rsp.c rspmix/snesmix_rsp_layout.h
+	@mkdir -p $(dir $@)
+	@echo "    [CC] $<"
+	$(CC) -c $(CFLAGS) -o $@ $<
+$(BUILD_DIR)/rsp_snesmix.o: rspmix/rsp_snesmix.S rspmix/snesmix_rsp_layout.h rspdsp/rsp_snesdsp_tables.inc
+	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspmix \
+		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
+endif
 # RSPDSP_PREP=1 (audio ownership step 2a): register writes are decoded on the
 # RSP (rspdsp/rsp_snesdsp_prep.S, run on Red's ring just before each batch);
 # 0 keeps the C decode (the reference; rspdsp/preptest compares the two).

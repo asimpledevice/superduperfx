@@ -6,7 +6,7 @@ SOURCE_DIR = ..
 include ../../libdragon.mk
 
 RUNNER = ../../../runner/src
-N64_CFLAGS += -I.. -I$(RUNNER) -I$(RUNNER)/snes
+N64_CFLAGS += -I.. -I$(RUNNER) -I$(RUNNER)/snes $(N64_CFLAGS_EXTRA)
 
 all: rspmix_test.z64
 
