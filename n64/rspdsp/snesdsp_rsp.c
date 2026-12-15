@@ -1134,7 +1134,7 @@ uint32_t g_snesdsp_rsp_stream_posts, g_snesdsp_rsp_stream_slot_waits, g_snesdsp_
 static inline void put32(void *p, uint32_t v) { memcpy(p, &v, 4); }
 static inline void put16(void *p, uint16_t v) { memcpy(p, &v, 2); }
 
-#if !SNESRECOMP_YELLOW_MIX   /* (the mixer is the back end then: runner/src/snes/dsp_yellow_mix.c) */
+#if !SNESRECOMP_YELLOW_MIX && !SNESRECOMP_YELLOW_NULL   /* (another back end then: dsp_yellow_mix.c, dsp_yellow_null.c) */
 /* Wait for batch `seq` (the wait of the old join, without the join). */
 static void wait_seq(uint32_t seq) {
   if (red_dsp_done(seq)) return;
@@ -1374,5 +1374,5 @@ uint32_t apu_yellow_publish(void) {
   s_published = p;
   return p;
 }
-#endif /* !SNESRECOMP_YELLOW_MIX */
+#endif /* !SNESRECOMP_YELLOW_MIX && !SNESRECOMP_YELLOW_NULL */
 #endif

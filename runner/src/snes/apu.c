@@ -972,7 +972,7 @@ static void apu_feBatchStart(Apu* apu) {
   s_feRecOk = apu->feValid;
 }
 static void apu_feRecPlace(Apu* apu) {
-#if SNESRECOMP_DSP_STREAM && SNESRECOMP_YELLOW_MIX
+#if SNESRECOMP_DSP_STREAM && (SNESRECOMP_YELLOW_MIX || SNESRECOMP_YELLOW_NULL)
   /* (the mixer takes its blocks from the rounds: no records) */
   apu->fe.rec = NULL; apu->fe.on_block = NULL; apu->fe.on_keyon = NULL;
 #elif SNESRECOMP_FE_REC_INLINE
@@ -1309,7 +1309,9 @@ uint32_t g_fe_reads[5];
 #else
 #define FE_READ(k) ((void)0)
 #endif
+uint32_t g_apu_fe_asleep_reads;
 static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
+  if (apu->fe.asleep) g_apu_fe_asleep_reads++;
   if (apu->dspRegAt[r] == apu->dspEdges + 1) { FE_READ(4); return apu->dspRegs[r]; }   /* written this sample */
   DspFrontEnd *fe = &apu->fe;
   const int v = r >> 4;
@@ -1554,6 +1556,7 @@ static void apu_feLagPlan(Apu* apu) {
 /* A store to sound RAM at adr, while the front end runs late or has an
  * event due (APU_FE_BEFORE_ARAM_WRITE_AT). */
 void apu_feStore(Apu* apu, uint16_t adr) {
+  if (apu->fe.asleep) return;   /* (nothing to keep exact) */
   if (apu->feLag && apu->feWatchOld) apu_feLagPlan(apu);
   if (apu->feLag ? APU_FE_WATCHED(apu, adr) && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
 }
@@ -1627,6 +1630,12 @@ static void apu_feNow(Apu* apu) {
     apu->fe.on_keyon = apu_feKeyOn;
     apu->fe.on_read = apu_feRead;
     apu_feRecPlace(apu);
+#if SNESRECOMP_FE_SLEEP
+    /* The earless DSP asleep from the start: only the echo's registers
+     * (a measuring build, docs/n64/YELLOW_MIXER.md "Voices on the RSP";
+     * its reads are counted, g_apu_fe_asleep_reads, and not the chip's). */
+    dsp_fe_sleep(&apu->fe);
+#endif
 #if SNESRECOMP_ECHO_IN_PLACE
     apu->fe.on_echo = apu_feEcho;
     apu->dspAt = apu->dspEdges;    /* synced above */

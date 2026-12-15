@@ -129,6 +129,11 @@ typedef struct DspFrontEnd {
   uint8_t untracked;   /* voices not tracked (pitch modulation, or conflict below) */
   uint8_t conflict;    /* voices untracked by dsp_fe_untrack (a read of echo bytes) */
   bool reset;          /* FLG bit 7 */
+  /* Asleep (docs/n64/YELLOW_MIXER.md, "Voices on the RSP"): the voices are
+   * not stepped and writes to them are not made; the registers (reg[])
+   * and the echo's position still are. What it says about a voice is then
+   * not the chip's: it is woken from an exact state before it is asked. */
+  bool asleep;
   /* Echo position, as of the start of sample echo_t. */
   uint32_t echo_t;
   uint16_t esa, delay, echo_index, echo_remain;
@@ -204,6 +209,8 @@ void dsp_fe_round_flush(DspFrontEnd *fe);
  * decode to, decode buffers, outputs, the filter's history, the noise. */
 struct Dsp;
 void dsp_fe_export(DspFrontEnd *fe, struct Dsp *d);
+/* Put the voices to sleep (see asleep). */
+void dsp_fe_sleep(DspFrontEnd *fe);
 /* A register write at sample fe->now (call dsp_fe_advance first). */
 void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val);
 /* State queries at sample fe->now. */

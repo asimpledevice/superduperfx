@@ -1483,6 +1483,12 @@ static int host_main(void) {
                          g_apu_stream_slow_adr, ap->dspRegs[0x6d], ap->dspRegs[0x7d] & 15, ap->dspRegs[0x6c]);
         w0 = g_apu_stream_slow_w; rd0 = g_apu_stream_slow_r; }
 #endif
+#if SNESRECOMP_YELLOW_NULL
+      { extern uint32_t g_ynull_posts, g_ynull_regs, g_apu_fe_asleep_reads; static uint32_t p0;
+        n64_platform_log("[ynull] 60 frames: %lu posts; so far %lu reads answered by the back end, %lu by an earless DSP asleep\n",
+                         (unsigned long)(g_ynull_posts - p0), (unsigned long)g_ynull_regs, (unsigned long)g_apu_fe_asleep_reads);
+        p0 = g_ynull_posts; }
+#endif
 #if SNESRECOMP_YELLOW_MIX
       { extern uint32_t g_ymix_rounds, g_ymix_short_rounds, g_ymix_cmds, g_ymix_blocks, g_ymix_starts, g_ymix_untracked_rounds,
                         g_ymix_over, g_ymix_outx_reads, g_ymix_pokes;

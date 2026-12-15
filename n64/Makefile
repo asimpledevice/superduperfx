@@ -123,6 +123,18 @@ endif
 ifeq ($(RSPDSP_ECHO_IN_PLACE),1)
 N64_CFLAGS += -DSNESRECOMP_ECHO_IN_PLACE=1
 endif
+# YNULL=1, FESLEEP=1: measuring builds only (docs/n64/YELLOW_MIXER.md,
+# "Voices on the RSP"). YNULL=1: a silent S-DSP back end
+# (runner/src/snes/dsp_yellow_null.c): no sound. FESLEEP=1: the earless DSP
+# asleep, only the echo's registers kept; its answers to ENVX and ENDX
+# reads are then not the chip's (counted). Both 0 by default.
+YNULL ?= 0
+ifeq ($(YNULL),1)
+N64_CFLAGS += -DSNESRECOMP_YELLOW_NULL=1
+OBJS += $(BUILD_DIR)/runner/snes/dsp_yellow_null.o
+endif
+FESLEEP ?= 0
+N64_CFLAGS += -DSNESRECOMP_FE_SLEEP=$(FESLEEP)
 # YMIX=1: the S-DSP as a mixer (docs/n64/YELLOW_MIXER.md): the audio split's
 # back end is the mixer microcode (rspmix/rsp_snesmix.S) fed a round at a
 # time from the front end (runner/src/snes/dsp_yellow_mix.c). It is not the

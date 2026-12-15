@@ -740,9 +740,28 @@ uint16_t dsp_fe_counter(const DspFrontEnd *fe, int i) {
     fe->vnext[(i)] = voice_next(fe, v_, fe->now);                            \
   } while (0)
 
+void dsp_fe_sleep(DspFrontEnd *fe) {
+  fe->asleep = true;
+  for (int i = 0; i < 8; i++) fe->vnext[i] = UINT32_MAX;
+  fe->next = UINT32_MAX;
+}
 void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
   const int ch = adr >> 4;
   if (adr < 0x80) fe->reg[adr] = val;
+  if (fe->asleep) {   /* (the echo's registers only) */
+    switch (adr) {
+      case 0x5d: fe->dir = (uint16_t)(val << 8); break;
+      case 0x6c: echo_catch_up(fe, fe->now); fe->reset = (val & 0x80) != 0; fe->echo_writes = (val & 0x20) == 0; break;
+      case 0x6d: echo_catch_up(fe, fe->now); fe->esa = (uint16_t)(val << 8); break;
+      case 0x7d:
+        echo_catch_up(fe, fe->now);
+        fe->delay = (uint16_t)((val & 0xf) * 512);
+        if (!fe->delay) fe->delay = 1;
+        break;
+      default: break;
+    }
+    return;
+  }
   switch (adr & 0x0f) {
     case 0x02:
       if (adr < 0x80 && fe->v[ch].parked) VOICE_CHANGE(ch, ghost_pitch(fe, ch, (uint16_t)((v_->gpitch & 0x3f00) | val)));
