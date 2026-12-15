@@ -10,14 +10,18 @@ N64_CFLAGS += -I.. -I$(RUNNER) -I$(RUNNER)/snes $(N64_CFLAGS_EXTRA)
 
 all: rspvox_test.z64
 
-$(BUILD_DIR)/test_main.o: test_main.c ../snesvox_rsp_layout.h
+$(BUILD_DIR)/test_main.o: test_main.c ../snesvox_rsp_layout.h ../snesvox_ops.h
 	@mkdir -p $(dir $@)
 	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) -o $@ $<
 $(BUILD_DIR)/dsp_voices.o: $(RUNNER)/snes/dsp_voices.c
 	@mkdir -p $(dir $@)
 	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) -O2 -o $@ $<
 
-$(BUILD_DIR)/rspvox_test.elf: $(BUILD_DIR)/test_main.o $(BUILD_DIR)/dsp_voices.o $(BUILD_DIR)/rsp_snesvox.o
+$(BUILD_DIR)/snesvox_ops.o: ../snesvox_ops.c ../snesvox_ops.h ../snesvox_rsp_layout.h
+	@mkdir -p $(dir $@)
+	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) -O2 -o $@ $<
+
+$(BUILD_DIR)/rspvox_test.elf: $(BUILD_DIR)/test_main.o $(BUILD_DIR)/dsp_voices.o $(BUILD_DIR)/rsp_snesvox.o $(BUILD_DIR)/snesvox_ops.o
 $(BUILD_DIR)/rsp_snesvox.o: ../rsp_snesvox.S ../snesvox_rsp_layout.h
 # RSPVOX_PLANT=1 or 2: a deliberate error in the microcode, which the test must catch.
 RSPVOX_PLANT ?= 0
