@@ -249,6 +249,40 @@ kernel: the Gaussian table with a sample's four coefficients together
 toward half; and the round at 64 samples where the ear allows, which
 halves the top row.
 
+## Step 3, done: the front end describes each round (2026-12-15)
+
+The front end now says, at each round's end, what every voice did in it
+(`dsp_fe_rounds` in `dsp_frontend.h`): up to three stretches a voice (a
+key on ends one and starts the next), each with its samples, its position
+at both ends, its envelope after its first and last sample, and the blocks
+it decoded; and the voice's volumes, noise and echo bits at the round's
+end. Off unless asked for: with no rounds set the front end runs as
+before, and the host suite's front end tests pass unchanged.
+`dsp_mix_commands` (`dsp_mix.c`) turns a stretch into the mixer's
+commands, cutting it where it has more blocks than a command carries (two
+runs, 10 blocks).
+
+Checked in the harness with a front end run beside the S-DSP on the same
+register writes, the mixer fed only from the front end's description:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Voices' sum at 32 samples, from the S-DSP's own state | 38.4 dB | 42.6 | 39.8 |
+| the same, from the front end's description | 38.4 | 42.6 | 39.8 |
+| at 16 samples, both | 45.3 | 49.3 | 47.7 |
+
+No round was left out in 3600 frames a game. One voice of JM2 differs in
+the first decimal (60.6 against 61.8 dB at 32): the description carries
+one pair of volumes a round, the S-DSP-derived one a pair per stretch.
+The random self-test (`mix_check --self`, in `tests/run_c_tests.sh`)
+requires both to equal the S-DSP exactly when nothing changes inside a
+round.
+
+Not described yet: a voice under pitch modulation (marked `untracked`,
+step 6) and a parked voice (envelope 0: no command). The description is
+built at every sample event as today; nothing here is timed on the N64
+yet (step 5).
+
 ## Sample data that changes
 
 The RSP fetches a voice's blocks when its round runs, after the driver

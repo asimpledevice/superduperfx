@@ -28,20 +28,25 @@
 #include <string.h>
 #include "../../../runner/src/snes/dsp.h"
 #include "../../../runner/src/snes/dsp_mix.h"
+#include "../../../runner/src/snes/dsp_frontend.h"
 #include "../../../runner/src/audio_trace.h"
 
 static void mix_hook(Dsp *d);
+static void mix_write(Dsp *d, uint8_t adr, uint8_t val);
 #define dsp_cycle(d) mix_hook(d)
+#define dsp_write(d, a, v) mix_write(d, a, v)
 #include "../../../runner/src/snes/apu.c"
 #undef dsp_cycle
+#undef dsp_write
 uint64_t g_apu_timer0_total_ticks;
 int snes_frame_counter;
 void RtlApuLock(void) {}
 void RtlApuUnlock(void) {}
 
-enum { kMaxRound = 64, kVariants = 4 };   /* variants: the mixer; exact BRR; exact gain; exact position */
+enum { kMaxRound = 64, kVariants = 5, kFromFe = 4 };
 static const char *const kVariantName[kVariants] = {
-  "the mixer", "with BRR decoded eight samples a step", "with the envelope of every sample", "with the position of every sample"};
+  "the mixer", "with BRR decoded eight samples a step", "with the envelope of every sample", "with the position of every sample",
+  "the mixer, its rounds described by the front end"};
 static int s_round = 32;
 
 /* A stretch of a voice's samples in a round between key ons. */
@@ -60,8 +65,8 @@ typedef struct {
   bool overflow;
 } VoiceRound;
 static VoiceRound s_vr[8];
-static DspMixVoice s_mv[kVariants][8];
 static int s_j;                           /* the sample of the round */
+static DspMixVoice s_mv[kVariants][8];
 static uint64_t s_samples, s_rounds, s_dropped_rounds, s_noise_samples, s_kon, s_pmod_samples;
 /* what the mixer would be asked to do: voice-rounds with a command (a voice whose envelope is not 0
  * throughout), the samples in them, the blocks they decode by filter */
@@ -72,6 +77,47 @@ static uint64_t s_worst_n[kVariants];
 static double s_round_sig[kVariants], s_round_err[kVariants];
 static uint64_t s_bad_rounds[kVariants][3];   /* rounds whose difference is above -40, -30, -20 dB of the signal */
 static uint64_t s_loud_rounds;
+
+/* The front end beside the S-DSP (variant kFromFe): it gets the same
+ * register writes at the same samples, and describes each round itself
+ * (dsp_fe_rounds); its description is turned into the mixer's commands
+ * (dsp_mix_commands) and mixed. */
+static DspFrontEnd s_fe;
+static bool s_fe_on;
+static const uint8_t *s_fe_aram;
+static int32_t s_fe_l[8][kMaxRound], s_fe_r[8][kMaxRound];
+static bool s_fe_drop;
+static uint64_t s_fe_cmds, s_fe_split;
+static void fe_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) {
+  static int16_t win[kDspMixWindow];
+  (void)ctx; (void)first;
+  memset(s_fe_l, 0, sizeof s_fe_l); memset(s_fe_r, 0, sizeof s_fe_r);
+  s_fe_drop = false;
+  for (int c = 0; c < 8; c++) {
+    const DspFeVoiceRound *r = &round[c];
+    if (r->over || r->untracked) { s_fe_drop = true; continue; }
+    for (int k = 0; k < r->nseg; k++) {
+      DspMixCmd cmd[8];
+      const int n = dsp_mix_commands(&r->seg[k], cmd, 8);
+      if (n < 0) { s_fe_drop = true; break; }
+      if (n > 1) s_fe_split++;
+      for (int q = 0; q < n; q++) {
+        uint16_t blocks[kDspMixMaxBlocks];
+        for (int b = 0; b < cmd[q].n0; b++) blocks[b] = (uint16_t)(cmd[q].blk0 + 9 * b);
+        for (int b = 0; b < cmd[q].n1; b++) blocks[cmd[q].n0 + b] = (uint16_t)(cmd[q].blk1 + 9 * b);
+        if (cmd[q].key_on) dsp_mix_key_on(&s_mv[kFromFe][c]);
+        dsp_mix_decode(&s_mv[kFromFe][c], s_fe_aram, blocks, cmd[q].n0 + cmd[q].n1, win, true);
+        dsp_mix_voice(win, cmd[q].pos, cmd[q].step, cmd[q].from, cmd[q].to, cmd[q].g0, cmd[q].dg, r->vol_l, r->vol_r, s_fe_l[c], s_fe_r[c]);
+        dsp_mix_keep(&s_mv[kFromFe][c], win, cmd[q].n0 + cmd[q].n1);
+        s_fe_cmds++;
+      }
+    }
+  }
+}
+static void mix_write(Dsp *d, uint8_t adr, uint8_t val) {
+  if (s_fe_on) { dsp_fe_advance(&s_fe, (uint32_t)s_samples); dsp_fe_write(&s_fe, adr, val); }
+  (dsp_write)(d, adr, val);
+}
 
 static void seg_open(VoiceRound *r, int from, bool reset, uint32_t u0) {
   if (r->nseg == 4) { r->overflow = true; return; }
@@ -87,7 +133,7 @@ static void round_end(Dsp *d) {
   for (int c = 0; c < 8; c++) {
     VoiceRound *r = &s_vr[c];
     if (r->overflow) dropped = true;
-    for (int v = 0; v < kVariants; v++) {
+    for (int v = 0; v < kFromFe; v++) {
       for (int k = 0; k < r->nseg; k++) {
         const Seg *s = &r->seg[k];
         if (s->reset) dsp_mix_key_on(&s_mv[v][c]);
@@ -113,6 +159,9 @@ static void round_end(Dsp *d) {
         }
         dsp_mix_keep(&s_mv[v][c], win, s->nblocks);
       }
+    }
+    for (int j = 0; j < s_round; j++) { mix_l[kFromFe][c][j] = s_fe_l[c][j]; mix_r[kFromFe][c][j] = s_fe_r[c][j]; }
+    for (int v = 0; v < kVariants; v++) {
       /* a noise voice plays the S-DSP's noise, which the mixer is given: not compared */
       for (int j = 0; j < s_round; j++)
         if (r->noise[j] || !r->on[j]) { mix_l[v][c][j] = r->ref_l[j]; mix_r[v][c][j] = r->ref_r[j]; }
@@ -130,7 +179,7 @@ static void round_end(Dsp *d) {
     }
   }
   s_rounds++;
-  if (dropped) { s_dropped_rounds++; return; }
+  if (dropped || s_fe_drop) { s_dropped_rounds++; return; }
   for (int v = 0; v < kVariants; v++) {
     double rs = 0, re = 0;
     for (int j = 0; j < s_round; j++) {
@@ -162,6 +211,12 @@ static void mix_hook(Dsp *d) {
   for (int c = 0; c < 8; c++) {
     pre[c].counter = d->channel[c].pitchCounter; pre[c].offset = d->channel[c].decodeOffset;
     pre[c].kon = d->channel[c].keyOn; pre[c].flags = d->channel[c].previousFlags;
+  }
+  if (!s_fe_on) {
+    dsp_fe_init(&s_fe, d, d->apu_ram, (uint32_t)s_samples, NULL, NULL);
+    dsp_fe_rounds(&s_fe, (uint32_t)s_round, fe_round);
+    s_fe_aram = d->apu_ram;
+    s_fe_on = true;
   }
   if (s_j == 0)
     for (int c = 0; c < 8; c++) {
@@ -209,6 +264,7 @@ static void mix_hook(Dsp *d) {
     r->u[j] = s->u_end;
   }
   s_samples++;
+  dsp_fe_advance(&s_fe, (uint32_t)s_samples);   /* (to the next sample: a round's end describes it, fe_round) */
   if (++s_j == s_round) { round_end(d); s_j = 0; }
 }
 
@@ -240,37 +296,43 @@ static int self_test(void) {
       for (int k = 1; k < 9; k++) aram[at + k] = (uint8_t)rnd();
     }
   }
-  dsp_write(&d, 0x5d, 0x10);
-  dsp_write(&d, 0x6c, 0x20);
-  dsp_write(&d, 0x0c, 0x7f); dsp_write(&d, 0x1c, 0x7f);
+  mix_write(&d, 0x5d, 0x10);
+  mix_write(&d, 0x6c, 0x20);
+  mix_write(&d, 0x0c, 0x7f); mix_write(&d, 0x1c, 0x7f);
   for (int v = 0; v < 8; v++) {
-    dsp_write(&d, (uint8_t)(v * 16 + 4), (uint8_t)v);
-    dsp_write(&d, (uint8_t)(v * 16 + 5), 0x00);                       /* GAIN, not ADSR */
-    dsp_write(&d, (uint8_t)(v * 16 + 7), (uint8_t)(rnd() & 0x7f));    /* direct: the envelope is the value */
-    dsp_write(&d, (uint8_t)(v * 16 + 2), (uint8_t)rnd()); dsp_write(&d, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & 0x3f));
-    dsp_write(&d, (uint8_t)(v * 16 + 0), (uint8_t)rnd()); dsp_write(&d, (uint8_t)(v * 16 + 1), (uint8_t)rnd());
+    mix_write(&d, (uint8_t)(v * 16 + 4), (uint8_t)v);
+    mix_write(&d, (uint8_t)(v * 16 + 5), 0x00);                       /* GAIN, not ADSR */
+    mix_write(&d, (uint8_t)(v * 16 + 7), (uint8_t)(rnd() & 0x7f));    /* direct: the envelope is the value */
+    mix_write(&d, (uint8_t)(v * 16 + 2), (uint8_t)rnd()); mix_write(&d, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & 0x3f));
+    mix_write(&d, (uint8_t)(v * 16 + 0), (uint8_t)rnd()); mix_write(&d, (uint8_t)(v * 16 + 1), (uint8_t)rnd());
   }
-  dsp_write(&d, 0x4c, 0xff);
+  mix_write(&d, 0x4c, 0xff);
   for (int round = 0; round < 60000; round++) {
     for (int w = rnd() % 4; w > 0; w--) {
       const uint8_t v = (uint8_t)(rnd() % 8);
       switch (rnd() % 6) {
-        case 0: dsp_write(&d, (uint8_t)(v * 16 + 2), (uint8_t)rnd()); break;
-        case 1: dsp_write(&d, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & (rnd() % 4 ? 0x0f : 0x3f))); break;
-        case 2: dsp_write(&d, (uint8_t)(v * 16 + 7), (uint8_t)(rnd() & 0x7f)); break;
-        case 3: dsp_write(&d, (uint8_t)(v * 16 + (rnd() & 1)), (uint8_t)rnd()); break;
-        case 4: dsp_write(&d, 0x4c, (uint8_t)(1u << v)); break;
-        default: dsp_write(&d, (uint8_t)(v * 16 + 4), (uint8_t)(rnd() % 8)); break;
+        case 0: mix_write(&d, (uint8_t)(v * 16 + 2), (uint8_t)rnd()); break;
+        case 1: mix_write(&d, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & (rnd() % 4 ? 0x0f : 0x3f))); break;
+        case 2: mix_write(&d, (uint8_t)(v * 16 + 7), (uint8_t)(rnd() & 0x7f)); break;
+        case 3: mix_write(&d, (uint8_t)(v * 16 + (rnd() & 1)), (uint8_t)rnd()); break;
+        case 4: mix_write(&d, 0x4c, (uint8_t)(1u << v)); break;
+        default: mix_write(&d, (uint8_t)(v * 16 + 4), (uint8_t)(rnd() % 8)); break;
       }
     }
     for (int j = 0; j < s_round; j++) mix_hook(&d);
   }
   double sig = 0;
   int bad = 0;
-  for (int c = 0; c < 8; c++) { sig += s_sig[0][c]; if (s_err[0][c] != 0) bad++; }
+  int bad_fe = 0;
+  for (int c = 0; c < 8; c++) { sig += s_sig[0][c]; if (s_err[0][c] != 0) bad++; if (s_err[kFromFe][c] != 0) bad_fe++; }
   printf("mixer self-test: %llu samples in rounds of %d, %llu key ons, %llu rounds not compared; "
          "voices that differ from the S-DSP: %d of 8\n", (unsigned long long)s_samples, s_round,
          (unsigned long long)s_kon, (unsigned long long)s_dropped_rounds, bad);
+  printf("with its rounds described by the front end: voices that differ: %d of 8 (%llu commands, %llu stretches in more than one)\n",
+         bad_fe, (unsigned long long)s_fe_cmds, (unsigned long long)s_fe_split);
+  for (int c = 0; c < 8 && bad_fe; c++)
+    if (s_err[kFromFe][c] != 0) printf("  voice %d: %.1f dB of signal to difference\n", c, 10.0 * log10(s_sig[kFromFe][c] / s_err[kFromFe][c]));
+  bad += bad_fe;
   for (int c = 0; c < 8 && bad; c++)
     if (s_err[0][c] != 0) printf("  voice %d: %.1f dB of signal to difference\n", c, 10.0 * log10(s_sig[0][c] / s_err[0][c]));
   const bool ok = !bad && sig > 0 && s_dropped_rounds * 100 < s_rounds;

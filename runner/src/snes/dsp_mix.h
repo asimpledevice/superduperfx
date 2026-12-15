@@ -45,4 +45,21 @@ static inline int32_t dsp_mix_dg(int g0, int g1, int n) { return n > 1 ? (int32_
 /* After a round that decoded n blocks: the window's last 19 samples. */
 void dsp_mix_keep(DspMixVoice *v, const int16_t win[kDspMixWindow], int n);
 
+/* A stretch of a voice's samples as the front end describes it
+ * (DspFeSeg, dsp_frontend.h), as the commands the mixer takes: each with at
+ * most two runs of adjoining blocks and kDspMixMaxBlocks blocks, the
+ * samples its blocks reach, and the position, step and envelope they start
+ * from. Returns how many (0: nothing to do), or -1 if max is too few. */
+typedef struct {
+  uint8_t from, to;
+  bool key_on;
+  uint8_t n0, n1;
+  uint16_t blk0, blk1;
+  uint32_t pos, step;
+  int32_t dg;
+  int16_t g0;
+} DspMixCmd;
+struct DspFeSeg;
+int dsp_mix_commands(const struct DspFeSeg *seg, DspMixCmd *out, int max);
+
 #endif

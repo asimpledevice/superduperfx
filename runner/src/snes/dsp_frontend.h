@@ -82,6 +82,33 @@ typedef struct DspFeVoice {
   uint32_t gt, gowed, gend;
 } DspFeVoice;
 
+/* ---- Rounds, for the S-DSP as a mixer (docs/n64/YELLOW_MIXER.md) ---------
+ * With round_n set, the front end describes each round of round_n samples
+ * to on_round as the mixer takes it: for every voice, the stretches of
+ * samples between key ons, each with where the voice is before its first
+ * sample and after its last (1/4096 of a sample from the start of the
+ * block it is playing), the blocks it decodes meanwhile, and the envelope
+ * after its first sample's step and after its last's. The volumes and the
+ * noise and echo flags are the registers' at the round's end. */
+enum { kDspFeRoundSegs = 3, kDspFeRoundBlocks = 14 };
+typedef struct DspFeSeg {
+  uint8_t from, to;          /* samples [from, to) of the round */
+  bool key_on;               /* it starts at a key on: the mixer clears the voice's window first */
+  uint8_t nblocks, wraps;    /* (wraps: the blocks decoded by the counter's wrap; one more may follow, decoded on a key on's sample) */
+  uint32_t u0, u_end;
+  uint16_t g0, g1;
+  uint16_t blocks[kDspFeRoundBlocks];
+} DspFeSeg;
+typedef struct {
+  DspFeSeg seg[kDspFeRoundSegs];
+  uint8_t nseg;
+  bool over;                 /* more stretches or blocks than fit: the round is not described */
+  bool untracked;            /* pitch modulation: the front end does not have the voice */
+  bool noise, echo;
+  int8_t vol_l, vol_r;
+} DspFeVoiceRound;
+typedef void DspFeRoundFn(void *ctx, uint32_t first_sample, const DspFeVoiceRound round[8]);
+
 typedef struct DspFrontEnd {
   /* What every call reads, together: on the N64 the front end runs a few
    * hundred times a frame between stretches of SPC code, its data out of
@@ -125,6 +152,14 @@ typedef struct DspFrontEnd {
   DspFeBlockRec *rec, *rec_end;
   bool rec_full;
   DspFeParkFn *on_park;     /* optional */
+  /* Rounds (above). stop: the sample at which dsp_fe_advance must go
+   * through dsp_fe_run for them (UINT32_MAX: no rounds). */
+  DspFeRoundFn *on_round;
+  uint32_t round_n, round_s0, stop;
+  bool round_g0_due;         /* the envelopes after the round's first sample are still to be taken */
+  uint8_t round_kon;         /* voices whose key on fell on a round's last sample */
+  DspFeVoiceRound round[8];
+  uint8_t reg[128];          /* the registers as written, at fe->now */
   uint8_t parked;           /* voices parked */
   DspFeEchoFn *on_echo;     /* optional */
   void *ctx;
@@ -136,7 +171,7 @@ void dsp_fe_init(DspFrontEnd *fe, const struct Dsp *dsp, const uint8_t *aram, ui
 /* Process every sample before `sample` (no-op unless an event is due). */
 void dsp_fe_run(DspFrontEnd *fe, uint32_t sample);
 static inline void dsp_fe_advance(DspFrontEnd *fe, uint32_t sample) {
-  if (fe->next < sample) dsp_fe_run(fe, sample);
+  if (fe->next < sample || fe->stop <= sample) dsp_fe_run(fe, sample);
   else fe->now = sample;
 }
 /* Stop tracking a voice (as pitch modulation does): no more of its blocks,
@@ -147,6 +182,9 @@ static inline void dsp_fe_untrack(DspFrontEnd *fe, int voice) {
   fe->untracked |= (uint8_t)(1u << voice);
   fe->conflict |= (uint8_t)(1u << voice);
 }
+/* Start describing rounds of n samples to fn, from the round fe->now is in
+ * (rounds start at multiples of n). */
+void dsp_fe_rounds(DspFrontEnd *fe, uint32_t n, DspFeRoundFn *fn);
 /* A register write at sample fe->now (call dsp_fe_advance first). */
 void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val);
 /* State queries at sample fe->now. */

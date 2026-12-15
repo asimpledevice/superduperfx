@@ -1,5 +1,6 @@
 /* The S-DSP as a mixer: the C model (dsp_mix.h, docs/n64/YELLOW_MIXER.md). */
 #include "dsp_mix.h"
+#include "dsp_frontend.h"
 
 #include <string.h>
 
@@ -163,3 +164,44 @@ void dsp_mix_keep(DspMixVoice *v, const int16_t win[kDspMixWindow], int n) {
 }
 
 void dsp_mix_key_on(DspMixVoice *v) { memset(v->w, 0, sizeof v->w); }
+
+int dsp_mix_commands(const DspFeSeg *seg, DspMixCmd *out, int max) {
+  const int n = seg->to - seg->from;
+  if (n <= 0 && !seg->nblocks && !seg->key_on) return 0;
+  uint32_t pos = seg->u0 << 4;
+  const uint32_t step = n > 0 ? dsp_mix_step(seg->u0, seg->u_end, n) : 0;
+  const int32_t dg = n > 0 ? dsp_mix_dg(seg->g0, seg->g1, n) : 0;
+  int j = seg->from, b = 0, count = 0;
+  for (;;) {
+    if (count == max) return -1;
+    DspMixCmd *c = &out[count];
+    memset(c, 0, sizeof *c);
+    /* two runs of adjoining blocks */
+    int nb = 0;
+    for (int run = 0; run < 2 && b + nb < seg->nblocks && nb < kDspMixMaxBlocks; run++) {
+      const int first = b + nb;
+      int len = 1;
+      while (first + len < seg->nblocks && nb + len < kDspMixMaxBlocks &&
+             seg->blocks[first + len] == (uint16_t)(seg->blocks[first + len - 1] + 9)) len++;
+      if (run == 0) { c->blk0 = seg->blocks[first]; c->n0 = (uint8_t)len; }
+      else { c->blk1 = seg->blocks[first]; c->n1 = (uint8_t)len; }
+      nb += len;
+    }
+    const bool last = b + nb == seg->nblocks;
+    int to = seg->to;
+    if (!last && j < seg->to) {
+      /* the samples whose taps lie inside 19 + 16 nb: pos + k * step < 16 (nb + 1) */
+      const uint32_t limit = (uint32_t)(16 * (nb + 1)) << 16;
+      const uint32_t reach = step ? (limit - 1 - pos) / step : (uint32_t)(seg->to - j);
+      if ((uint32_t)(seg->to - j) > reach) to = j + (int)reach;
+    }
+    c->from = (uint8_t)j; c->to = (uint8_t)to;
+    c->key_on = seg->key_on && count == 0;
+    c->pos = pos; c->step = step; c->dg = dg;
+    c->g0 = (int16_t)(seg->g0 + (int)(((int64_t)(j - seg->from) * dg) >> 16));
+    count++;
+    pos += (uint32_t)(to - j) * step - ((uint32_t)(16 * nb) << 16);
+    j = to; b += nb;
+    if (last) return count;
+  }
+}
