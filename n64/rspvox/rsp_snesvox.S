@@ -21,6 +21,17 @@
 #include <rsp_queue.inc>
 #include "snesvox_rsp_layout.h"
 
+/* Timing (RSPVOX_PROF): RCP clocks spent in regions, accumulated in PROF
+ * (24-bit clock: the test takes differences mod 2^24) and written to the
+ * run's first record at its end. Uses sp and fp. */
+#ifdef RSPVOX_PROF
+#define PSTART(k) mfc0 sp, COP0_DP_CLOCK; sw sp, %lo(PROF + 64 + 4 * (k));
+#define PSTOP(k) mfc0 sp, COP0_DP_CLOCK; lw fp, %lo(PROF + 64 + 4 * (k)); subu sp, sp, fp; lw fp, %lo(PROF + 4 * (k)); addu fp, fp, sp; sw fp, %lo(PROF + 4 * (k));
+#else
+#define PSTART(k)
+#define PSTOP(k)
+#endif
+
     .set noreorder
     .set at
 
@@ -48,7 +59,6 @@ WBUF:       .ds.b SNESVOX_OP_SIZE * SNESVOX_MAX_OPS + 16
     .align 4
 REC:        .ds.b SNESVOX_R_COPY + SNESVOX_COPY_SIZE * SNESVOX_MAX_COPY
     .align 4
-TMPV:       .ds.b SNESVOX_V_SIZE
     .align 3
 #define RBUF_WIN 64
 RBUF:       .ds.b RBUF_WIN
@@ -58,12 +68,21 @@ NBUF:       .ds.b 16
     .align 3
 LBUF:       .ds.b 128
     .align 2
+#ifdef RSPVOX_PROF
+    .align 3
+PROF:       .ds.b 128
+#endif
 L_I:        .ds.b 4     # the voice
 L_R:        .ds.b 4     # the round
 L_KON:      .ds.b 4     # a key on fell on the round's last sample: the next round starts with it
 L_G0T:      .ds.b 4     # the first stretch's g0 taken
-L_E:        .ds.b 4     # the next event's sample
-L_C:        .ds.b 4     # the counter at it
+L_SREF:     .ds.b 4     # the counter L_CREF at sample L_SREF of the round (step: Vox_step)
+L_CREF:     .ds.b 4
+L_NW:       .ds.b 4     # the next block boundary's sample (from the round's start, maybe past it), the counter at it
+L_CW:       .ds.b 4
+L_OP:       .ds.b 4     # the step before a sample's writes
+L_F:        .ds.b 4     # floor($FFFF / the step) (0: not known for it), and the step times it
+L_PF:       .ds.b 4
 L_CB:       .ds.b 4     # Vox_sample: the counter before the sample, the gain before, the new counter
 L_GB:       .ds.b 4
 L_NC:       .ds.b 4
@@ -82,6 +101,10 @@ RA_ADV:     .ds.b 4
 RA_GAFTER:  .ds.b 4
 RA_PG:      .ds.b 4
 RA_CHG:     .ds.b 4
+RA_SEEK:    .ds.b 4
+RA_DIR:     .ds.b 4
+L_OUTV:     .ds.b 4     # the next voice's first record, the next record
+L_OUTP:     .ds.b 4
 L_CHG:      .ds.b 4     # Vox_decode: the block's page changed after its sample
 
 # The voice being run is at k0; the stretch being described at k1.
@@ -106,6 +129,8 @@ VoxCmd_Run:
     li s4, %lo(STATE)
     jal DMAIn
     li t0, DMA_SIZE(SNESVOX_STATE_SIZE, 1)
+    lw t3, %lo(PARAMS + SNESVOX_P_OUT)
+    sw t3, %lo(L_OUTV)
     li t3, -1
     sw t3, %lo(L_PAGE)
     li t3, -0x10000
@@ -137,8 +162,16 @@ Vox_voice:
     sltu t4, zero, t4
     sw t4, %lo(L_KON)
     sw zero, %lo(L_R)
+    lw t4, %lo(L_OUTV)              # (its records: round by round, 8 apart)
+    sw t4, %lo(L_OUTP)
+    addiu t4, t4, SNESVOX_REC_STRIDE
+    sw t4, %lo(L_OUTV)
+    lhu t5, SNESVOX_V_COUNTER(k0)
+    jal Next_from
+    move a0, zero
 
 Vox_round:
+    # (PSTART(1): no room)
     # The round's samples and first sample.
     lw t3, %lo(L_R)
     lhu t4, %lo(PARAMS + SNESVOX_P_NROUNDS)
@@ -181,7 +214,24 @@ Vox_round:
     sw t3, SNESVOX_S_U0(k1)
     sw zero, %lo(L_G0T)
     li s1, 0
+    # A quiet round (no writes, no key on or key off to come, no
+    # modulation, no reset): the chip's work only, by Vq.
+    bne s3, s5, Vox_loop
+    lbu t3, SNESVOX_S_KEYON(k1)
+    bnez t3, Vox_loop
+    lbu t3, %lo(STATE + SNESVOX_G_LRESET)
+    bnez t3, Vox_loop
+    lbu t3, SNESVOX_V_FLAGS(k0)
+    andi t4, t3, SNESVOX_VF_PMOD | SNESVOX_VF_KEYON
+    bnez t4, Vox_loop
+    andi t4, t3, SNESVOX_VF_KEYOFF
+    beqz t4, Vq
+    lbu t4, SNESVOX_V_STATE(k0)
+    li t5, 4
+    beq t4, t5, Vq
+    nop
 
+    # (PSTOP(1))
 Vox_loop:
     # The first stretch's envelope is the voice's after sample 0 (before
     # any write at sample 1).
@@ -197,22 +247,50 @@ Vox_loop:
     move t4, zero
     lhu t4, SNESVOX_V_GAIN(k0)
 0:  sh t4, %lo(REC + SNESVOX_R_SEG + SNESVOX_S_G0)
-    # The writes before sample s1.
+    # The writes before sample s1. If they change the counter's step (the
+    # pitch, or modulation), the counter at s1 by the old step, and the
+    # next block boundary by the new.
 1:  beq s3, s5, 2f
     lbu t3, 0(s3)
     bne t3, s1, 2f
     nop
-    jal Vox_op
+    jal Vox_step
     nop
-    b 1b
+    sw t6, %lo(L_OP)
+11: lhu t4, SNESVOX_O_OFF(s3)       # (the operation: the half at STATE + OFF becomes (it & AND) | OR)
+    lhu t5, SNESVOX_O_AND(s3)
+    lhu t7, %lo(STATE)(t4)
+    lhu t6, SNESVOX_O_OR(s3)
+    and t7, t7, t5
+    or t7, t7, t6
+    sh t7, %lo(STATE)(t4)
     addiu s3, s3, SNESVOX_OP_SIZE
+    beq s3, s5, 12f
+    lbu t3, 0(s3)
+    beq t3, s1, 11b
+    nop
+12: jal Vox_step
+    lw t7, %lo(L_OP)
+    beq t6, t7, 2f
+    nop
+    lw t3, %lo(L_NW)
+    lw t5, %lo(L_CW)
+    beq t3, s1, 13f
+    move t6, t7
+    jal Cnow
+    move a0, s1
+13: sh t5, SNESVOX_V_COUNTER(k0)
+    jal Next_from
+    move a0, s1
 2:  beq s1, s2, Vox_round_end
-    # The next event: a write, a key on's even sample, the sample a block is decoded on.
+    # The next event: the round's end, a write, a key on's sample, the
+    # next block boundary (L_NW), sample 1 (for the first
+    # stretch's envelope).
     move t8, s2
     lw t3, %lo(L_G0T)
     bnez t3, 21f
     nop
-    li t8, 1                        # (sample 1, for the first stretch's envelope; s1 is 0)
+    li t8, 1                        # (s1 is 0)
 21: beq s3, s5, 3f
     lbu t3, 0(s3)
     sltu t4, t3, t8
@@ -220,95 +298,204 @@ Vox_loop:
     nop
     move t8, t3
 3:  lbu t3, SNESVOX_V_FLAGS(k0)
-    andi t4, t3, SNESVOX_VF_PMOD
-    bnez t4, 6f
-    lhu t5, SNESVOX_V_COUNTER(k0)
-    andi t4, t3, SNESVOX_VF_KEYON | SNESVOX_VF_KEYOFF
+    andi t4, t3, SNESVOX_VF_PMOD | SNESVOX_VF_KEYON | SNESVOX_VF_KEYOFF
     li t6, SNESVOX_VF_KEYON
     bne t4, t6, 4f
-    addu t6, s1, s7
-    andi t6, t6, 1
-    addu t6, s1, t6                 # the next even sample
-    sltu t4, t6, t8
-    beqz t4, 4f
     nop
-    move t8, t6
-4:  lhu t6, SNESVOX_V_PITCH(k0)
-    beqz t6, 6f
-    subu v0, t8, s1                 # L: the samples to the event found so far
-    # m: the most samples from s1 on with counter + pitch * m <= $FFFF, up
-    # to L, by halves (the RSP has no divide): the sample s1 + m is the
-    # first whose step wraps, if m < L; the counter at it is t5.
-    li t9, 0
-    li t4, 32
-    sll t7, t6, 5                   # pitch * 32
-51: addu t3, t9, t4
-    sltu t3, v0, t3
-    bnez t3, 52f                    # (past L)
-    addu a0, t5, t7
-    srl t3, a0, 16
-    bnez t3, 52f                    # (wraps)
+    move t8, s1                     # (a key on to come: sample by sample to its even one)
+4:  lw t3, %lo(L_NW)
+    sltu t4, t3, t8
+    beqz t4, 5f
     nop
-    move t5, a0
-    addu t9, t9, t4
-52: srl t4, t4, 1
-    bnez t4, 51b
-    srl t7, t7, 1
-    sltu t3, t9, v0
-    beqz t3, 6f
-    nop
-    addu t8, s1, t9                 # it wraps on sample s1 + m
-6:  sw t8, %lo(L_E)
-    sw t5, %lo(L_C)
-7:  # Plainly to the event.
-    lbu t3, SNESVOX_V_FLAGS(k0)
-    andi t3, t3, SNESVOX_VF_PMOD
-    bnez t3, 8f
-    lw t5, %lo(L_C)
-    sh t5, SNESVOX_V_COUNTER(k0)
-8:  move a1, k0
+    move t8, t3
+5:  beq t8, s1, 9f                 # (the event is on s1: a boundary or a key on's)
     move a0, s1
+    move a1, k0
+    jal Env_advance                 # the envelope to the event, then its sample at the loop's top
+    move a2, t8
+    b Vox_loop
+    move s1, t8
+9:  # Sample s1 is a block boundary or a key on's: step it (never modulated).
+    lw t3, %lo(L_NW)
+    lw t5, %lo(L_CW)
+    beq t3, s1, 91f
+    lhu t6, SNESVOX_V_PITCH(k0)     # (the step: not modulated)
+    jal Cnow
+    move a0, s1
+91: jal Vox_sample
+    sh t5, SNESVOX_V_COUNTER(k0)
+    lw t3, %lo(L_KONF)
+    beqz t3, 92f
+    lw t3, %lo(L_NW)
+    addiu a0, s1, 1                 # a key on: the counter restarts
+    jal Next_from
+    lhu t5, SNESVOX_V_COUNTER(k0)
+    b Vox_loop
+    addiu s1, s1, 1
+92: bne t3, s1, Vox_loop
+    addiu s1, s1, 1
+    jal Wrap_next
+    nop
+    b Vox_loop
+    nop
+
+########################################################################
+# A quiet round: blocks on their boundaries, the envelope between.
+########################################################################
+Vq:
+    lw t3, %lo(L_NW)
+    bnez t3, 1f
+    nop
+    jal Vox_decode                  # a block on sample 0
+    nop
+    jal Wrap_next
+    nop
+1:  move a0, zero                   # sample 0, then the first stretch's envelope
+    move a1, k0
     jal Env_advance
-    lw a2, %lo(L_E)
-    lw s1, %lo(L_E)
-    beq s1, s2, Vox_loop
-    lw t3, %lo(L_G0T)
-    bnez t3, 11f
-    li t4, 1
-    beq s1, t4, Vox_loop            # (the loop's top takes the first stretch's envelope)
+    li a2, 1
+    lhu t4, SNESVOX_V_GAIN(k0)
+    sh t4, %lo(REC + SNESVOX_R_SEG + SNESVOX_S_G0)
+    li s1, 1
+Vq_loop:
+    lw t8, %lo(L_NW)
+    sltu t3, t8, s2
+    bnez t3, 2f
+    move a0, s1
+    move t8, s2
+2:  move a1, k0
+    jal Env_advance
+    move a2, t8
+    beq t8, s2, Vox_round_end
+    move s1, t8
+    jal Vox_decode
     nop
-11: beq s3, s5, 9f
-    lbu t3, 0(s3)
-    beq t3, s1, Vox_loop
+    jal Wrap_next
     nop
-9:  # Sample s1 has an event.
+    b Vq_loop
+    nop
+
+# The counter's step (t6): the pitch, or 0 if modulated (not tracked). Uses t3.
+Vox_step:
     lbu t3, SNESVOX_V_FLAGS(k0)
     andi t3, t3, SNESVOX_VF_PMOD
-    bnez t3, 10f
+    bnez t3, 1f
+    move t6, zero
+    lhu t6, SNESVOX_V_PITCH(k0)
+1:  jr ra
     nop
-    jal Vox_sample
+
+# The counter at sample a0 (t5), by step t6, from L_CREF at L_SREF (a0 is
+# no later than L_NW): step * (a0 - L_SREF) by shifts and adds (the RSP has
+# no multiply; at most 32). Uses t3, t7, a0.
+Cnow:
+    lw t3, %lo(L_SREF)
+    lw t5, %lo(L_CREF)
+    subu a0, a0, t3
+    move t7, t6
+1:  beqz a0, 3f
+    andi t3, a0, 1
+    beqz t3, 2f
+    srl a0, a0, 1
+    addu t5, t5, t7
+2:  b 1b
+    sll t7, t7, 1
+3:  jr ra
     nop
-10: b Vox_loop
-    addiu s1, s1, 1
+
+# From counter t5, by step t6: t9, the most steps with counter + step * t9
+# <= $FFFF (16 bits by halves: the RSP has no divide), and t5, the counter
+# after them. Uses t3, t4, t7, v0.
+Search16:
+    li t9, 0
+    li t4, 0x8000
+    sll t7, t6, 15
+1:  addu v0, t5, t7
+    srl t3, v0, 16
+    bnez t3, 2f
+    nop
+    move t5, v0
+    addu t9, t9, t4
+2:  srl t4, t4, 1
+    bnez t4, 1b
+    srl t7, t7, 1
+    jr ra
+    nop
+
+# The next block boundary from counter t5 at sample a0: L_SREF, L_CREF,
+# L_NW, L_CW. (A step of 0 puts it $FFFF samples on: past any run.)
+Next_from:
+    PSTART(3)
+    sw ra, %lo(RA_SEEK)
+    sw a0, %lo(L_SREF)
+    jal Vox_step
+    sw t5, %lo(L_CREF)
+    jal Search16
+    nop
+    sw t5, %lo(L_CW)
+    lw t3, %lo(L_SREF)
+    addu t9, t9, t3
+    sw t9, %lo(L_NW)
+    jal Search16                    # floor($FFFF / step), and step times it
+    move t5, zero
+    sw t9, %lo(L_F)
+    sw t5, %lo(L_PF)
+    PSTOP(3)
+    lw ra, %lo(RA_SEEK)
+    jr ra
+    nop
+
+# After the block boundary L_NW (its step wrapped the counter, no key on):
+# the next. The counter after it is below the step, so the steps to the
+# next are floor($FFFF / step) (L_F, from Next_from) or one less. Uses t4-t8.
+Wrap_next:
+    lhu t6, SNESVOX_V_PITCH(k0)
+    lw t5, %lo(L_CW)
+    lw t8, %lo(L_NW)
+    addu t5, t5, t6
+    andi t5, t5, 0xffff             # the counter after the boundary's step
+    addiu t8, t8, 1
+    sw t8, %lo(L_SREF)
+    lw t7, %lo(L_F)
+    sw t5, %lo(L_CREF)
+    lw t4, %lo(L_PF)
+    addu t4, t5, t4
+    srl t9, t4, 16                  # (past $FFFF: one less)
+    beqz t9, 2f
+    subu t7, t7, t9
+    subu t4, t4, t6
+2:  sw t4, %lo(L_CW)
+    addu t8, t8, t7
+    jr ra
+    sw t8, %lo(L_NW)
 
 Vox_round_end:
-    lbu t5, SNESVOX_V_FLAGS(k0)
-    andi t5, t5, SNESVOX_VF_PMOD
+    jal Vox_step
+    nop
+    jal Cnow
+    move a0, s2
+    sh t5, SNESVOX_V_COUNTER(k0)
+    sw zero, %lo(L_SREF)            # (the next round's start)
+    sw t5, %lo(L_CREF)
+    lw t3, %lo(L_NW)
+    subu t3, t3, s2
+    sw t3, %lo(L_NW)
+    lbu t6, SNESVOX_V_FLAGS(k0)
+    andi t6, t6, SNESVOX_VF_PMOD
     lw t3, %lo(L_KON)
     bnez t3, 1f
     nop
     sb s2, SNESVOX_S_TO(k1)
     lw t3, %lo(L_WRAPS)
     sll t3, t3, 16
-    lhu t4, SNESVOX_V_COUNTER(k0)
-    addu t3, t3, t4
+    addu t3, t3, t5
     sw t3, SNESVOX_S_UEND(k1)
     lhu t4, SNESVOX_V_GAIN(k0)
-    bnez t5, 1f
+    bnez t6, 1f
     sh zero, SNESVOX_S_G1(k1)
     sh t4, SNESVOX_S_G1(k1)
-1:  sltu t5, zero, t5
-    sb t5, %lo(REC + SNESVOX_R_UNTRACKED)
+1:  sltu t6, zero, t6
+    sb t6, %lo(REC + SNESVOX_R_UNTRACKED)
     lhu t4, SNESVOX_V_GAIN(k0)
     srl t4, t4, 4
     sb t4, %lo(REC + SNESVOX_R_ENVX)
@@ -316,38 +503,27 @@ Vox_round_end:
     and t4, t4, a3
     sltu t4, zero, t4
     sb t4, %lo(REC + SNESVOX_R_ENDX)
-    # The record out, as far as it is used, at (round * 8 + voice) * 336:
+    # The record out, as far as it is used, at (round * 8 + voice) * SNESVOX_REC_STRIDE:
     # to the copies' end if there are any, else to the addresses' end.
     lw t3, %lo(L_NADR)
     sb t3, %lo(REC + SNESVOX_R_NADR)
     sll t0, t3, 1
-    addiu t0, t0, SNESVOX_R_ADR
+    addiu t0, t0, SNESVOX_R_ADR - 1
     lw t4, %lo(L_NCOPY)
     beqz t4, 2f
     sb t4, %lo(REC + SNESVOX_R_NCOPY)
-    sll t5, t4, 1
-    addu t4, t4, t5
-    sll t4, t4, 2
-    addiu t0, t4, SNESVOX_R_COPY    # (12 a copy)
-2:  addiu t0, t0, 7
-    srl t0, t0, 3
-    sll t0, t0, 3
-    addiu t0, t0, -1
-    lw t3, %lo(L_R)
-    lw t4, %lo(L_I)
-    sll t3, t3, 3
-    addu t3, t3, t4
-    sll t4, t3, 8                   # 336 = 256 + 64 + 16
-    sll t6, t3, 6
-    addu t4, t4, t6
-    sll t3, t3, 4
-    addu t3, t3, t4
-    lw s0, %lo(PARAMS + SNESVOX_P_OUT)
-    addu s0, s0, t3
+    sll t4, t4, 4
+    addiu t0, t4, SNESVOX_R_COPY - 1   # (16 a copy)
+2:  ori t0, t0, 7                   # (the length less 1, to 8 bytes)
+    lw s0, %lo(L_OUTP)
+    addiu t3, s0, 8 * SNESVOX_REC_STRIDE
+    sw t3, %lo(L_OUTP)
+    PSTART(12)
 #ifndef RSPVOX_PROF_NOREC               /* (timing: the record not written) */
     jal DMAOut
 #endif
     li s4, %lo(REC)
+    PSTOP(12)
     andi t3, s2, 1
     xor s7, s7, t3
     lw t3, %lo(L_R)
@@ -379,6 +555,12 @@ Vox_round_end:
     li s4, %lo(STATE)
     jal DMAOut
     li t0, DMA_SIZE(SNESVOX_STATE_SIZE, 1)
+#ifdef RSPVOX_PROF
+    lw s0, %lo(PARAMS + SNESVOX_P_OUT)
+    li s4, %lo(PROF)
+    jal DMAOut
+    li t0, DMA_SIZE(64, 1)
+#endif
     lw ra, %lo(RA_RUN)
     jr ra
     nop
@@ -393,32 +575,10 @@ Seg_clear:
     sw zero, %lo(L_WRAPS)
 
 ########################################################################
-# The operation at s3 (a register write, as it concerns this voice: the
-# CPU makes them, snesvox_ops.c): the half or byte at STATE + OFF becomes
-# (it & AND) | OR.
-########################################################################
-Vox_op:
-    lbu t3, SNESVOX_O_BYTE(s3)
-    lhu t4, SNESVOX_O_OFF(s3)
-    lhu t5, SNESVOX_O_AND(s3)
-    lhu t6, SNESVOX_O_OR(s3)
-    bnez t3, 1f
-    addiu t4, t4, %lo(STATE)
-    lhu t7, 0(t4)
-    and t7, t7, t5
-    or t7, t7, t6
-    jr ra
-    sh t7, 0(t4)
-1:  lbu t7, 0(t4)
-    and t7, t7, t5
-    or t7, t7, t6
-    jr ra
-    sb t7, 0(t4)
-
-########################################################################
 # Sample s1 of the voice (dsp_voices.c sample).
 ########################################################################
 Vox_sample:
+    PSTART(5)
     sw ra, %lo(RA_SAMPLE)
     lhu t3, SNESVOX_V_COUNTER(k0)
     lhu t4, SNESVOX_V_PITCH(k0)
@@ -450,19 +610,8 @@ Vox_sample:
     andi t3, t3, 0xff - SNESVOX_VF_KEYON
     sb t3, SNESVOX_V_FLAGS(k0)
     sb zero, SNESVOX_V_PREVFLAGS(k0)
-    lbu t3, SNESVOX_V_SRCN(k0)
-    sll t3, t3, 2
-    lhu a0, %lo(STATE + SNESVOX_G_LDIR)
-    addu a0, a0, t3
-    andi a0, a0, 0xffff
-    li a1, 2
-    jal Vox_read
-    addu a2, s6, s1
-    lbu t3, %lo(ROUT + 0)
-    lbu t4, %lo(ROUT + 1)
-    sll t4, t4, 8
-    or t3, t3, t4
-    sh t3, SNESVOX_V_OFFSET(k0)
+    jal Dir_read
+    li a0, 0
     sh zero, SNESVOX_V_GAIN(k0)
     sb zero, SNESVOX_V_STATE(k0)
     lhu t3, SNESVOX_V_PITCH(k0)
@@ -491,13 +640,10 @@ Vox_sample:
     and t3, t3, t4
     sb t3, %lo(STATE + SNESVOX_G_ENDX)
 Vs_keys_done:
-    lbu t3, %lo(STATE + SNESVOX_G_LRESET)
-    beqz t3, 4f
-    li t4, 4
-    sb t4, SNESVOX_V_STATE(k0)
-    sh zero, SNESVOX_V_GAIN(k0)
-4:  jal Env_tick
-    move a1, k0
+    move a1, k0                     # the sample's envelope (and FLG's reset)
+    move a0, s1
+    jal Env_advance
+    addiu a2, s1, 1
     lw t3, %lo(L_KONF)
     beqz t3, Vs_done
     addiu t4, s1, 1
@@ -523,10 +669,10 @@ Vs_keys_done:
     sb t3, SNESVOX_S_KEYON(k1)
     lhu t3, SNESVOX_V_COUNTER(k0)
     sw t3, SNESVOX_S_U0(k1)
-    jal Gain_after
+    jal Gain_after                  # (its g0)
     addiu a0, s1, 1
-    sh v0, SNESVOX_S_G0(k1)
 Vs_done:
+    PSTOP(5)
     lw ra, %lo(RA_SAMPLE)
     jr ra
     nop
@@ -535,24 +681,14 @@ Vs_done:
 # The block decoded on sample s1 (dsp_voices.c decode).
 ########################################################################
 Vox_decode:
+    PSTART(6)
     sw ra, %lo(RA_DECODE)
     lbu t3, SNESVOX_V_PREVFLAGS(k0)
     andi t4, t3, 1
     beqz t4, 1f                     # (1 or 3: the loop)
-    lbu t4, SNESVOX_V_SRCN(k0)
-    sll t4, t4, 2
-    lhu a0, %lo(STATE + SNESVOX_G_LDIR)
-    addu a0, a0, t4
-    addiu a0, a0, 2
-    andi a0, a0, 0xffff
-    li a1, 2
-    jal Vox_read
-    addu a2, s6, s1
-    lbu t3, %lo(ROUT + 0)
-    lbu t4, %lo(ROUT + 1)
-    sll t4, t4, 8
-    or t3, t3, t4
-    sh t3, SNESVOX_V_OFFSET(k0)
+    nop
+    jal Dir_read
+    li a0, 2
     lbu t3, SNESVOX_V_PREVFLAGS(k0)
     li t4, 1
     bne t3, t4, 2f
@@ -578,7 +714,7 @@ Vox_decode:
     sltiu t4, t3, SNESVOX_BLOCKS
     bnez t4, 3f
     addiu t3, t3, 1
-    li t4, 1
+8:  li t4, 1                        # (more than the record holds)
     b 5f
     sb t4, %lo(REC + SNESVOX_R_OVER)
 3:  sb t3, SNESVOX_S_NBLOCKS(k1)
@@ -595,16 +731,11 @@ Vox_decode:
     beqz t4, 5f
     lw t4, %lo(L_NCOPY)             # the copy
     sltiu t5, t4, SNESVOX_MAX_COPY
-    bnez t5, 7f
+    beqz t5, 8b
     addiu t5, t4, 1
-    li t4, 1
-    b 5f
-    sb t4, %lo(REC + SNESVOX_R_OVER)
-7:  sw t5, %lo(L_NCOPY)
-    sll t5, t4, 1
-    addu t4, t4, t5
-    sll t4, t4, 2
-    addiu t4, t4, %lo(REC + SNESVOX_R_COPY)   # + 12 * copy
+    sw t5, %lo(L_NCOPY)
+    sll t4, t4, 4
+    addiu t4, t4, %lo(REC + SNESVOX_R_COPY)   # + 16 * copy
     sb t3, 0(t4)                    # the block's index among the addresses
     li t5, %lo(ROUT)
     li t6, 9
@@ -620,9 +751,31 @@ Vox_decode:
     lhu t3, SNESVOX_V_OFFSET(k0)
     addiu t3, t3, 9
     sh t3, SNESVOX_V_OFFSET(k0)
+    PSTOP(6)
     lw ra, %lo(RA_DECODE)
     jr ra
     nop
+
+# The voice's offset from its directory entry, the half at a0 (0: the
+# start, 2: the loop), as read at sample s1.
+Dir_read:
+    sw ra, %lo(RA_DIR)
+    lbu t4, SNESVOX_V_SRCN(k0)
+    lhu t3, %lo(STATE + SNESVOX_G_LDIR)
+    sll t4, t4, 2
+    addu a0, a0, t4
+    addu a0, a0, t3
+    andi a0, a0, 0xffff
+    li a1, 2
+    jal Vox_read
+    addu a2, s6, s1
+    lbu t3, %lo(ROUT + 0)
+    lbu t4, %lo(ROUT + 1)
+    sll t4, t4, 8
+    or t3, t3, t4
+    lw ra, %lo(RA_DIR)
+    jr ra
+    sh t3, SNESVOX_V_OFFSET(k0)
 
 ########################################################################
 # Sound RAM as the chip read it at sample a2: a1 bytes (up to 9) from
@@ -631,6 +784,7 @@ Vox_decode:
 # a2 through the ledger. Keeps a0-a2.
 ########################################################################
 Vox_read:
+    # (PSTART(7): no room)
 #ifdef RSPVOX_PROF_NOREAD              /* (timing: nothing read) */
     jr ra
     nop
@@ -652,9 +806,11 @@ Vox_read:
     sw t3, %lo(L_WIN)
     lw s0, %lo(PARAMS + SNESVOX_P_ARAM)
     addu s0, s0, t3
+    PSTART(9)
     li s4, %lo(RBUF)
     jal DMAIn
     li t0, DMA_SIZE(RBUF_WIN, 1)
+    PSTOP(9)
     lw t3, %lo(L_WIN)
     subu t3, a0, t3
 2:  addiu t3, t3, %lo(RBUF)
@@ -691,6 +847,7 @@ Vr_byte:
     bne v1, a1, Vr_byte
     nop
 Vr_done:
+    # (PSTOP(7))
     lw ra, %lo(RA_READ)
     jr ra
     nop
@@ -724,23 +881,25 @@ Vox_changed:
     sw ra, %lo(RA_CHG)
     jal Pg_new
     srl t9, a0, 8
-    bgtz t3, 1f
-    li v0, 1
+    move v0, t3
     addiu t9, a0, 8
     andi t9, t9, 0xffff
     jal Pg_new
     srl t9, t9, 8
-    sltu v0, zero, t3
-    slt t4, t3, zero
-    xori t4, t4, 1
-    and v0, v0, t4                  # (above 0)
-1:  lw ra, %lo(RA_CHG)
+    slt t4, zero, t3
+    slt v0, zero, v0
+    or v0, v0, t4                   # (either above 0)
+    lw ra, %lo(RA_CHG)
 2:  jr ra
     nop
 
 # The old byte of the oldest ledger entry for address t8 with a sample
 # after a2, or -1 (v0). Keeps a0-a2, v1, t8.
 Vox_scan:
+#ifdef RSPVOX_PROF                   /* (no room: the timing runs have no ledger) */
+    jr ra
+    li v0, -1
+#else
     move t9, ra
     lw t3, %lo(PARAMS + SNESVOX_P_LHEAD)
 Vsc_chunk:
@@ -748,14 +907,8 @@ Vsc_chunk:
     beq t3, t4, Vsc_none
     subu t5, t4, t3                 # entries left
     lw t6, %lo(PARAMS + SNESVOX_P_LMASK)
-    and t7, t3, t6                  # where in the ring
-    addiu t6, t6, 1
-    subu t6, t6, t7                 # to the ring's end
-    sltu t4, t6, t5
-    beqz t4, 1f
-    nop
-    move t5, t6
-1:  sltiu t4, t5, 17
+    and t7, t3, t6                  # where in the ring (its first 16 entries are after its end again)
+    sltiu t4, t5, 17
     bnez t4, 2f
     nop
     li t5, 16
@@ -784,6 +937,7 @@ Vsc_chunk:
 Vsc_none:
     jr t9
     li v0, -1
+#endif
 
 ########################################################################
 # The envelope (dsp_voices.c env_gain, env_tick, env_advance) of the
@@ -859,50 +1013,17 @@ Eg_trans:
 5:  jr ra
     sh t4, SNESVOX_V_GAIN(a1)
 
-Env_tick:
-    lbu t3, SNESVOX_V_STATE(a1)
-    li t4, 4
-    beq t3, t4, Env_gain            # (releasing: t5 = 0 below, in the delay slot)
-    li t5, 0
-    lbu t7, SNESVOX_V_FLAGS(a1)
-    andi t5, t7, SNESVOX_VF_USEGAIN
-    sltu t5, zero, t5               # live gain
-    beqz t5, 1f
-    andi t6, t7, SNESVOX_VF_DIRECT
-    beqz t6, 2f
-    nop
-    lhu t4, SNESVOX_V_GAINVAL(a1)   # direct gain
-    jr ra
-    sh t4, SNESVOX_V_GAIN(a1)
-2:  b 3f
-    lhu t6, SNESVOX_V_RATES + 6(a1)
-1:  sltiu t6, t3, 3
-    bnez t6, 4f
-    move t6, t3
-    li t6, 2
-4:  sll t6, t6, 1
-    addu t6, t6, a1
-    lhu t6, SNESVOX_V_RATES(t6)
-3:  beqz t6, 5f                     # rate 0: still
-    lhu t4, SNESVOX_V_RATECTR(a1)
-    addiu t4, t4, 1
-    sltu t7, t4, t6
-    bnez t7, 5f
-    sh t4, SNESVOX_V_RATECTR(a1)    # (the rate not reached: the counter goes on)
-    j Env_gain
-    sh zero, SNESVOX_V_RATECTR(a1)
-5:  jr ra
-    nop
-
 # Samples [a0, a2) of the envelope (env_advance). Keeps a1, a2; a0 moves.
 Env_advance:
+    PSTART(4)
     lbu t3, SNESVOX_V_FLAGS(a1)
     andi t3, t3, SNESVOX_VF_PMOD
     bnez t3, Ea_ret
     sw ra, %lo(RA_ADV)
 Ea_loop:
     sltu t3, a0, a2
-    beqz t3, Ea_done
+    beqz t3, Ea_ret0
+    move v1, a2                     # (this pass's end)
     lbu t3, %lo(STATE + SNESVOX_G_LRESET)
     beqz t3, 1f
     li t4, 4
@@ -917,18 +1038,16 @@ Ea_loop:
     beq t4, t5, 2f
     addu t3, a0, s7                 # key off held, not released yet: a sample at a time
     andi t3, t3, 1
-    bnez t3, 11f
-    nop
-    sb t5, SNESVOX_V_STATE(a1)      # (an even sample: release)
-11: jal Env_tick
-    nop
-    b Ea_loop
-    addiu a0, a0, 1
+    bnez t3, 2f
+    addiu v1, a0, 1                 # (odd: one sample)
+    sb t5, SNESVOX_V_STATE(a1)      # (even: release)
+    move v1, a2
+    lbu t4, SNESVOX_V_STATE(a1)
 2:  li t5, 4
     bne t4, t5, 3f
     lhu t5, SNESVOX_V_GAIN(a1)
     beqz t5, Ea_done                # release at 0
-    subu t6, a2, a0                 # n
+    subu t6, v1, a0                 # n
     addiu t7, t5, 7
     srl t7, t7, 3                   # the steps to 0
     sltu t3, t7, t6
@@ -972,7 +1091,7 @@ Ea_loop:
     beqz t3, 8f                     # until = 1
     li t3, 1
     subu t3, t6, t7                 # until = rate - counter
-8:  subu t4, a2, a0                 # n
+8:  subu t4, v1, a0                 # n
     sltu t6, t4, t3
     beqz t6, 9f
     nop
@@ -988,30 +1107,36 @@ Ea_loop:
     b Ea_loop
     nop
 Ea_done:
+    sltu t3, v1, a2                 # (a held key off's sample: on)
+    bnez t3, Ea_loop
+    move a0, v1
+Ea_ret0:
     lw ra, %lo(RA_ADV)
 Ea_ret:
+    PSTOP(4)
     jr ra
     nop
 
-# The envelope after sample a0's step, from here (gain_after): v0. (For
-# the stretch after a key on.)
+# The envelope after sample a0's step, from here (gain_after), to the
+# stretch at k1's g0 (the stretch after a key on; never modulated).
 Gain_after:
-    lbu t3, SNESVOX_V_FLAGS(k0)
-    andi t4, t3, SNESVOX_VF_PMOD
-    bnez t4, 2f
-    li v0, 0
+#ifdef RSPVOX_PROF                   /* (no room: timing only) */
+    jr ra
+    nop
+#else
     sw ra, %lo(RA_GAFTER)
-    li t3, 0
-1:  addu t4, k0, t3
-    lw t5, 0(t4)
-    sw t5, %lo(TMPV)(t3)
-    addiu t3, t3, 4
-    sltiu t4, t3, SNESVOX_V_SIZE
-    bnez t4, 1b
-    li a1, %lo(TMPV)
+    lhu t8, SNESVOX_V_GAIN(k0)      # (the fields the envelope changes, kept)
+    lhu t9, SNESVOX_V_RATECTR(k0)
+    lbu v0, SNESVOX_V_STATE(k0)
+    move a1, k0
     jal Env_advance
     addiu a2, a0, 1
-    lhu v0, %lo(TMPV + SNESVOX_V_GAIN)
+    lhu t3, SNESVOX_V_GAIN(k0)
+    sh t3, SNESVOX_S_G0(k1)
+    sh t8, SNESVOX_V_GAIN(k0)
+    sh t9, SNESVOX_V_RATECTR(k0)
+    sb v0, SNESVOX_V_STATE(k0)
     lw ra, %lo(RA_GAFTER)
-2:  jr ra
+    jr ra
     nop
+#endif

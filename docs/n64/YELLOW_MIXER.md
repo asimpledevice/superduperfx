@@ -683,6 +683,57 @@ sample read at. A record per round and voice goes to RDRAM.
   for its pass and the mixer's back for its own, or they stay two
   overlays, each loaded once a frame.
 
+#### Locked to the chip's work (2026-12-15)
+
+The first version spent most of its time on its own machinery, not on
+the chip's rules. Reworked so that a round of a voice does what the chip
+requires and little else:
+
+- **Register writes as operations.** The CPU turns each round's writes
+  into per-voice operations (`snesvox_ops.c`: the half at a state offset
+  becomes `(it & AND) | OR`; the envelope rates come from the rate table
+  there). The microcode no longer decodes DSP registers.
+- **Compact records.** A record keeps each block's address; the 9 bytes
+  are copied only when the block's page changed after the sample it was
+  read at (the ledger says so). Otherwise only the header byte is read.
+- **The next block boundary, tracked.** It is found once, when something
+  changes it (the run's start, a pitch write, a key on: a 16-step search,
+  as the RSP has no divide), and after each boundary it follows from
+  `floor($FFFF / pitch)` (the steps to the next are that or one less).
+  The counter at any other sample is the counter at the last boundary
+  plus pitch times at most 32, by shifts and adds.
+- **Quiet rounds.** A round with no writes, no key on or held key off,
+  no modulation and no reset (most rounds of most voices) takes a short
+  path: the envelope to the next boundary, the block, and on. Every
+  other round takes the general path, event by event.
+- **Code room.** One sample of the envelope is the batched routine run
+  for one sample (the separate per-sample routine is gone); the
+  directory read is shared by key ons and loops; the run's ledger
+  entries are read in contiguous chunks (the CPU keeps the ring's first
+  16 entries again after its end). The code fills the 4 KB exactly with
+  the queue's kernel.
+
+Still equal to the C model on 400 of 400 runs (the same 14,712
+voice-rounds, 27,670 blocks, 1,112 key ons, 29,512 ledger entries; 10,278
+blocks copied because their page changed), and both planted errors are
+caught. A voice-round (RSP cycles, runs of 17 rounds of 32, ares):
+
+| Voices | Before | Now |
+|---|---|---|
+| pitch 0, silent | 453 | 407 |
+| pitches like music's, all released | 1,162 | 688 |
+| 3 sounding, 5 released | 1,456 | 818 |
+| 8 sounding, a key on every 4 rounds | 1,405 | 970 |
+
+A frame of 17 rounds with 3 voices sounding is about 111,000 RSP
+cycles (1.8 ms), from 198,000. A run's start costs about 300 cycles a
+voice (the boundary search), so short runs cost more a round. Still
+spent on fixed costs a round (about 400 for a silent voice): the record
+(about 35 for its DMA), the round's setup and end, and the envelope
+call for the first stretch's starting value. Profiling
+(`RSPVOX_PROF`, the RCP clock around regions) no longer fits beside the
+code; it needs regions removed to build.
+
 ### The split
 
 | Job | Today | With voices on the RSP |

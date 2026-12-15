@@ -44,7 +44,7 @@
 #define SNESVOX_P_STATE      0      /* RDRAM: the state, read and written back */
 #define SNESVOX_P_ARAM       4      /* RDRAM: sound RAM, with bytes 0-15 again after it */
 #define SNESVOX_P_LED        8      /* RDRAM: the ledger's entries (8 bytes each: sample, address, old byte) */
-#define SNESVOX_P_LHEAD      12     /* its entries [head, tail), a ring of mask + 1 */
+#define SNESVOX_P_LHEAD      12     /* its entries [head, tail), a ring of mask + 1 whose first 16 entries are again after its end */
 #define SNESVOX_P_LTAIL      16
 #define SNESVOX_P_LMASK      20
 #define SNESVOX_P_NEWEST     24     /* RDRAM: each page's newest entry's sample (256 words) */
@@ -60,7 +60,7 @@
  * them: snesvox_ops.c). Before sample S of the round, the half or byte at
  * STATE + OFF becomes (it & AND) | OR. */
 #define SNESVOX_O_S          0      /* (byte) */
-#define SNESVOX_O_BYTE       1      /* (byte) 1: a byte, 0: a half */
+#define SNESVOX_O_BYTE       1      /* (byte) unused: 0 (snesvox_ops makes byte writes halves) */
 #define SNESVOX_O_OFF        2      /* (half) */
 #define SNESVOX_O_AND        4      /* (half) */
 #define SNESVOX_O_OR         6      /* (half) */
@@ -98,8 +98,8 @@
 #define SNESVOX_R_ADR        56     /* halves, SNESVOX_R_NADR of them */
 #define SNESVOX_MAX_ADR      (SNESVOX_SEGS * SNESVOX_BLOCKS)
 #define SNESVOX_R_COPY       (SNESVOX_R_ADR + 2 * SNESVOX_MAX_ADR)   /* 140: the copies, SNESVOX_R_NCOPY of them */
-#define SNESVOX_COPY_SIZE    12     /* the block's index among the addresses (byte), its 9 bytes, 2 unused */
+#define SNESVOX_COPY_SIZE    16     /* the block's index among the addresses (byte), its 9 bytes, 6 unused */
 #define SNESVOX_MAX_COPY     16     /* more: R_OVER */
-#define SNESVOX_REC_STRIDE   336    /* 140 + 192, to 16 (only what is used is written) */
+#define SNESVOX_REC_STRIDE   400    /* 140 + 256, to 16 (only what is used is written) */
 
 #endif

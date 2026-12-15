@@ -143,7 +143,7 @@ static bool make_ops(int nr) {
   return true;
 }
 static uint8_t s_out[17 * 8 * SNESVOX_REC_STRIDE] __attribute__((aligned(16)));   /* (the timing runs are 17 rounds) */
-static DvLedgerEntry s_led[kLed] __attribute__((aligned(16)));
+static DvLedgerEntry s_led[kLed + 16] __attribute__((aligned(16)));   /* (the ring's first 16 entries again after it) */
 static uint32_t s_newest[256] __attribute__((aligned(16)));
 static uint32_t s_id;
 
@@ -330,6 +330,11 @@ int main(void) {
 
     enum { kTimes = 30 };
     uint32_t total = 0;
+#ifdef RSPVOX_PROF
+    rspq_wait();
+    uint32_t prof0[16];
+    memcpy(prof0, UncachedAddr(s_out), sizeof prof0);
+#endif
     for (int k = 0; k < kTimes; k++) {
       pack(&st, &s_st);
       data_cache_hit_writeback_invalidate(&s_st, sizeof s_st);
@@ -342,6 +347,17 @@ int main(void) {
     const uint32_t cyc = (uint32_t)((uint64_t)total * 4 / 3 / kTimes);   /* (RSP cycles: the CPU's ticks are 3/4 of the RSP's clock) */
     debugf("timing %d (%s): %lu RSP cycles a run, %lu a voice-round\n", w, kKind[w], (unsigned long)cyc,
            (unsigned long)(cyc / (8u * (unsigned)nr)));
+#ifdef RSPVOX_PROF
+    {
+      /* RCP clocks a voice-round in each timed region (rsp_snesvox.S PSTART/PSTOP) */
+      static const char *const kReg[16] = {"", "round setup", "", "event search", "Env_advance", "Vox_sample",
+                                           "Vox_decode", "Vox_read", "", "window DMA", "", "", "record DMA"};
+      const uint32_t *p1 = (const uint32_t *)UncachedAddr(s_out);
+      for (int k = 0; k < 16; k++)
+        if (kReg[k] && kReg[k][0])
+          debugf("  prof %-13s %5lu\n", kReg[k], (unsigned long)(((p1[k] - prof0[k]) & 0xffffff) / (kTimes * 8u * (unsigned)nr)));
+    }
+#endif
   }
   debugf("RSPVOX_TEST %s: %d/%d runs equal to the C model (%llu voice-rounds, %llu blocks, %llu of them copied, %llu key ons, %llu ledger entries)\n",
          fails ? "FAIL" : "PASS", RSPVOX_TESTS - fails, RSPVOX_TESTS, (unsigned long long)rounds, (unsigned long long)blocks,

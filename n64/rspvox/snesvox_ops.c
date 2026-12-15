@@ -8,7 +8,11 @@ static const uint16_t kRV[32] = {0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 
 static int put(SnesVoxOp *ops, int *n, uint8_t s, int byte, unsigned off, unsigned and_, unsigned or_) {
   if (*n == SNESVOX_MAX_OPS) return -1;
   SnesVoxOp *o = &ops[(*n)++];
-  o->s = s; o->byte = (uint8_t)byte; o->off = (uint16_t)off; o->and_ = (uint16_t)and_; o->or_ = (uint16_t)or_;
+  if (byte) {   /* (as a half: the microcode's state is big-endian) */
+    if (off & 1) { off -= 1; and_ = 0xff00u | (and_ & 0xffu); or_ &= 0xffu; }
+    else { and_ = (and_ & 0xffu) << 8 | 0xffu; or_ = (or_ & 0xffu) << 8; }
+  }
+  o->s = s; o->byte = 0; o->off = (uint16_t)off; o->and_ = (uint16_t)and_; o->or_ = (uint16_t)or_;
   return 0;
 }
 
