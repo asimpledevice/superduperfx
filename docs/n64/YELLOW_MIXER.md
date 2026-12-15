@@ -608,7 +608,16 @@ Against the present back end the gain is the front end's share plus the
 block records and the log's decode into the old microcode's operations
 (not yet measured): about 1 ms a frame in SMW and JM2 at most, about
 0.5 ms in Pitfall, whose sound time is mostly the driver's time-keeping
-(TODO.md, section 4). Added: the tag scan
+(TODO.md, section 4).
+
+On the RSP, a bound on the voices overlay: the old microcode's phase C
+(key on and off, reset, envelope; 8 voices in the lanes, every sample)
+costs 131 RSP cycles a sample (883 with it, 752 without, its test ROM
+with `RSPDSP_VM=0 RSPDSP_REAL_PITCH`, ares; the first try timed the
+voice-major variant, which the switch does not touch). Done sample by
+sample, the voices would cost about that; stepped from event to event,
+as planned, a voice whose envelope and pitch stand still costs a few
+dozen cycles a round, not 32 samples' worth. Added: the tag scan
 once a frame (about 40 us), stores into pages the voices read taking
 the slow path, the posting itself.
 
