@@ -254,7 +254,9 @@ Vox_loop:
     or t3, t3, t4                   # (taken, not at sample 0, or an event at 0)
     bnez t3, 7f
     nop
+#ifndef RSPVOX_PROF_NOGAFTER            /* (timing: not taken) */
     jal Gain_after
+#endif
     li a0, 0
     sh v0, %lo(REC + SNESVOX_R_SEG + SNESVOX_S_G0)
     li t3, 1
@@ -680,7 +682,11 @@ Vox_decode:
     addu t4, t4, t3
     addu t4, t4, k1                 # + 9 * block
     li t5, %lo(ROUT)
+#ifdef RSPVOX_PROF_NODATA              /* (timing: the bytes not copied) */
+    li t6, 1
+#else
     li t6, 9
+#endif
 4:  lbu t7, 0(t5)
     sb t7, SNESVOX_S_DATA(t4)
     addiu t5, t5, 1
@@ -709,6 +715,10 @@ Vox_decode:
 # a2 through the ledger. Keeps a0-a2.
 ########################################################################
 Vox_read:
+#ifdef RSPVOX_PROF_NOREAD              /* (timing: nothing read) */
+    jr ra
+    nop
+#endif
     sw ra, %lo(RA_READ)
     # From the window of sound RAM if it holds [a0, a0 + a1), else a new
     # window of 64 bytes from a0 rounded down to 8. (The window is the

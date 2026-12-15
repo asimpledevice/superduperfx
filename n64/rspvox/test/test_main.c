@@ -263,29 +263,36 @@ int main(void) {
     }
     if (bad && fails++ < 6) debugf("FAIL test %d (%d rounds, %d writes, %d ledger entries)\n", t, nr, nw, nl);
   }
-  /* Its time: runs of 17 rounds of 32 (about a frame), the voices at
-   * pitches like music's, a few writes, the ledger empty; then the same
-   * with 8 voices sounding and a key on every few rounds. */
-  for (int w = 0; w < 2; w++) {
+  /* Its time: runs of 17 rounds of 32 (about a frame), the ledger empty,
+   * in five kinds, to tell the costs apart:
+   *   0: one round, every voice at pitch 0 and silent (the run's own cost)
+   *   1: 17 rounds, every voice at pitch 0 and silent (a voice-round's fixed cost)
+   *   2: 17 rounds, pitches like music's, every voice released at 0 (+ stepping and blocks)
+   *   3: as 2, 3 voices sounding in sustain (+ their envelopes), as SMW's rounds have
+   *   4: as 2, all 8 sounding and a key on every 4 rounds */
+  static const char *const kKind[5] = {"1 round, pitch 0, silent", "pitch 0, silent", "pitches, all released",
+                                       "pitches, 3 sounding", "pitches, 8 sounding, key ons"};
+  for (int w = 0; w < 5; w++) {
     random_aram();
     random_state(&st);
     for (int i = 0; i < 8; i++) {
       DvVoice *v = &st.v[i];
-      v->pitch = (uint16_t)(0x600 + rnd() % 0xc00); v->pmod = false; v->key_on = v->key_off = false;
+      v->pitch = w < 2 ? 0 : (uint16_t)(0x600 + rnd() % 0xc00); v->pmod = false; v->key_on = v->key_off = false;
       v->offset = (uint16_t)(0x2000 + 9 * (rnd() % 2600)); v->prev_flags = 0;
-      if (w == 0 && i >= 3) { v->state = 4; v->gain = 0; }   /* (3 sounding, as SMW's rounds have) */
+      const bool sounding = w == 4 || (w == 3 && i < 3);
+      if (!sounding) { v->state = 4; v->gain = 0; }
       else { v->state = 2; v->gain = 0x500; v->use_gain = false; v->rates[2] = 1024; }
     }
     st.reset = false;
-    const int nr = 17;
+    const int nr = w == 0 ? 1 : 17;
     int nw = 0;
     for (int r = 0; r < nr; r++) {
       s_ridx[r] = (uint16_t)nw;
-      if (w == 1 && r % 4 == 0) { s_w[nw].s = 4; s_w[nw].reg = 0x4c; s_w[nw].val = (uint8_t)(1u << (r % 8)); s_w[nw].pad = 0; nw++; }
+      if (w == 4 && r % 4 == 0) { s_w[nw].s = 4; s_w[nw].reg = 0x4c; s_w[nw].val = (uint8_t)(1u << (r % 8)); s_w[nw].pad = 0; nw++; }
     }
     s_ridx[nr] = (uint16_t)nw;
     pack(&st, &s_st);
-    s_par.ltail = s_par.lhead = 0; s_par.nrounds = nr; s_par.lastn = SNESVOX_ROUND;
+    s_par.ltail = s_par.lhead = 0; s_par.nrounds = (uint16_t)nr; s_par.lastn = SNESVOX_ROUND;
     data_cache_hit_writeback_invalidate(s_aram, 0x10000 + 32);
     data_cache_hit_writeback_invalidate(&s_par, sizeof s_par);
     data_cache_hit_writeback_invalidate(s_ridx, sizeof s_ridx);
@@ -301,9 +308,9 @@ int main(void) {
       rspq_wait();
       total += TICKS_READ() - t0;
     }
-    const uint32_t cyc = (uint32_t)((uint64_t)total * 4 / 3 / kTimes);   /* (RSP cycles: the CPU's ticks are half its 93.75 MHz) */
-    debugf("timing, a run of 17 rounds (%s): %lu RSP cycles, %lu a sample\n", w ? "8 voices sounding, a key on every 4 rounds" : "3 voices sounding, 5 released",
-           (unsigned long)cyc, (unsigned long)(cyc / (17 * SNESVOX_ROUND)));
+    const uint32_t cyc = (uint32_t)((uint64_t)total * 4 / 3 / kTimes);   /* (RSP cycles: the CPU's ticks are 3/4 of the RSP's clock) */
+    debugf("timing %d (%s): %lu RSP cycles a run, %lu a voice-round\n", w, kKind[w], (unsigned long)cyc,
+           (unsigned long)(cyc / (8u * (unsigned)nr)));
   }
   debugf("RSPVOX_TEST %s: %d/%d runs equal to the C model (%llu voice-rounds, %llu blocks, %llu key ons, %llu ledger entries)\n",
          fails ? "FAIL" : "PASS", RSPVOX_TESTS - fails, RSPVOX_TESTS, (unsigned long long)rounds, (unsigned long long)blocks,
