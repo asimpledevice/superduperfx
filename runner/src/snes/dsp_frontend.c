@@ -6,7 +6,6 @@
 
 #include "dsp.h"
 
-const int *dsp_rate_values(void);   /* dsp.c */
 
 #ifndef SNESRECOMP_FE_ECHO_LAZY
 #define SNESRECOMP_FE_ECHO_LAZY 1   /* 0: the echo position is caught up at every block and key on */

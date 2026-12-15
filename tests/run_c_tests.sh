@@ -344,7 +344,7 @@ echo "=== S-DSP front end: parked voices vs the C S-DSP ==="
 echo "=== The S-DSP as a mixer (dsp_mix.c): equal to the S-DSP when nothing changes inside a round ==="
 "$CC" -std=gnu11 -O2 -w -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tools/n64/mix/mix_check.c" "$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" \
-    "$ROOT/runner/src/snes/dsp_mix.c" "$ROOT/runner/src/snes/dsp_frontend.c" "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
+    "$ROOT/runner/src/snes/dsp_mix.c" "$ROOT/runner/src/snes/dsp_frontend.c" "$ROOT/runner/src/snes/dsp_voices.c" "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
     "$ROOT/runner/src/audio_trace.c" -lm -o "$OUT/mix_check"
 "$OUT/mix_check" --self 32
 "$OUT/mix_check" --self 16

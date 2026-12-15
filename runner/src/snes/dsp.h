@@ -31,6 +31,8 @@ typedef struct Apu Apu;
  * in step, whatever their counters were. The sample that takes the key on
  * is silent, and so are the three after it (the decode buffer is cleared);
  * the envelope itself is not held at 0 for them as on the S-DSP. */
+/* The envelope rate table (dsp.c rateValues), for the front end and the voices model. */
+const int *dsp_rate_values(void);
 static inline uint16_t dsp_konCounter(uint16_t pitch) { return (uint16_t)(0u - 4u * pitch); }
 
 typedef struct DspChannel {

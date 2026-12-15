@@ -29,6 +29,7 @@
 #include "../../../runner/src/snes/dsp.h"
 #include "../../../runner/src/snes/dsp_mix.h"
 #include "../../../runner/src/snes/dsp_frontend.h"
+#include "../../../runner/src/snes/dsp_voices.h"
 #include "../../../runner/src/audio_trace.h"
 
 static void mix_hook(Dsp *d);
@@ -101,7 +102,68 @@ static uint16_t s_ring_adr[kMaxRound];
 static int16_t s_out[2 * kMaxRound], s_ref_out[2 * kMaxRound];
 static double s_out_sig, s_out_err;
 static uint64_t s_out_diff, s_ring_adr_bad, s_echo_rounds;
+/* The voices a round at a time (dsp_voices.c) beside the front end: fed
+ * the same writes, each round they describe must equal the front end's. */
+static DvState s_dv;
+static DvWrite s_dvw[4096];
+static int s_ndvw;
+static uint32_t s_dv_round0;
+static uint64_t s_dv_rounds, s_dv_bad, s_dv_bad_regs, s_dv_bad_loud;
+static void dv_compare(uint32_t first, int n, const DspFeVoiceRound fe[8]) {
+  static DspFeVoiceRound dv[8];
+  DvWrite w[4096];
+  int nw = 0;
+  for (int k = 0; k < s_ndvw; k++) {
+    if (s_dvw[k].pad) { w[nw] = s_dvw[k]; w[nw].pad = 0; nw++; }
+  }
+  s_ndvw = 0;
+  dv_round(&s_dv, s_fe_aram, w, nw, n, dv);
+  s_dv_rounds++;
+  bool bad = false;
+  for (int c = 0; c < 8 && !bad; c++) {
+    const DspFeVoiceRound *a = &fe[c], *b = &dv[c];
+    if (a->nseg != b->nseg || a->over != b->over || a->untracked != b->untracked || a->noise != b->noise || a->echo != b->echo ||
+        a->vol_l != b->vol_l || a->vol_r != b->vol_r) bad = true;
+    for (int k = 0; k < a->nseg && !bad; k++) {
+      const DspFeSeg *x = &a->seg[k], *y = &b->seg[k];
+      if (x->from != y->from || x->to != y->to || x->key_on != y->key_on || x->nblocks != y->nblocks || x->u0 != y->u0 ||
+          x->u_end != y->u_end || x->g0 != y->g0 || x->g1 != y->g1) bad = true;
+      for (int q = 0; q < x->nblocks && q < kDspFeRoundBlocks && !bad; q++)
+        if (x->blocks[q] != y->blocks[q] || memcmp(x->data[q], y->data[q], 9)) bad = true;
+    }
+    if (bad && s_dv_bad < 6) {
+      printf("voices model: round at sample %u, voice %d differs: nseg %d/%d", first, c, a->nseg, b->nseg);
+      for (int k = 0; k < a->nseg && k < b->nseg; k++)
+        printf(" | [%d,%d)/[%d,%d) kon %d/%d u %u..%u / %u..%u g %u..%u / %u..%u nb %d/%d", a->seg[k].from, a->seg[k].to, b->seg[k].from, b->seg[k].to,
+               a->seg[k].key_on, b->seg[k].key_on, a->seg[k].u0, a->seg[k].u_end, b->seg[k].u0, b->seg[k].u_end, a->seg[k].g0, a->seg[k].g1,
+               b->seg[k].g0, b->seg[k].g1, a->seg[k].nblocks, b->seg[k].nblocks);
+      printf(" over %d/%d untracked %d/%d vol %d,%d/%d,%d noise %d/%d echo %d/%d", a->over, b->over, a->untracked, b->untracked,
+             a->vol_l, a->vol_r, b->vol_l, b->vol_r, a->noise, b->noise, a->echo, b->echo);
+      for (int k = 0; k < a->nseg && k < b->nseg; k++)
+        for (int q = 0; q < a->seg[k].nblocks && q < b->seg[k].nblocks && q < kDspFeRoundBlocks; q++)
+          if (a->seg[k].blocks[q] != b->seg[k].blocks[q] || memcmp(a->seg[k].data[q], b->seg[k].data[q], 9))
+            printf(" | block %d: at %04x/%04x, bytes %02x%02x../%02x%02x..", q, a->seg[k].blocks[q], b->seg[k].blocks[q],
+                   a->seg[k].data[q][0], a->seg[k].data[q][1], b->seg[k].data[q][0], b->seg[k].data[q][1]);
+      printf("\n");
+    }
+  }
+  if (bad) {
+    s_dv_bad++;
+    for (int c = 0; c < 8; c++) {
+      const DspFeVoiceRound *x = &fe[c];
+      bool loud = false;
+      for (int k = 0; k < x->nseg; k++) loud |= x->seg[k].g0 || x->seg[k].g1;
+      if (loud) { s_dv_bad_loud++; break; }
+    }
+  }
+  /* what the driver reads, at the round's end */
+  bool regs = dsp_fe_endx(&s_fe) != dv_endx(&s_dv);
+  for (int c = 0; c < 8; c++) if (!(s_fe.untracked >> c & 1) && dsp_fe_envx(&s_fe, c) != dv_envx(&s_dv, c)) regs = true;
+  if (regs) s_dv_bad_regs++;
+}
+
 static void fe_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) {
+  dv_compare(first, (int)s_fe.round_len, round);
   static int16_t win[kDspMixWindow];
   (void)ctx; (void)first;
   memset(s_fe_l, 0, sizeof s_fe_l); memset(s_fe_r, 0, sizeof s_fe_r);
@@ -160,7 +222,10 @@ static void fe_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) 
   dsp_mix_output(&s_bus, s_ring, &o, bus, s_out);
 }
 static void mix_write(Dsp *d, uint8_t adr, uint8_t val) {
-  if (s_fe_on) { dsp_fe_advance(&s_fe, (uint32_t)s_samples); dsp_fe_write(&s_fe, adr, val); }
+  if (s_fe_on) {
+    dsp_fe_advance(&s_fe, (uint32_t)s_samples); dsp_fe_write(&s_fe, adr, val);
+    if (s_ndvw < 4096 && adr < 0x80) { DvWrite *w = &s_dvw[s_ndvw++]; w->s = (uint8_t)(s_samples - s_fe.round_s0); w->reg = adr; w->val = val; w->pad = 1; }
+  }
   if (adr == 0x6d || adr == 0x7d) memset(s_owned, 0, sizeof s_owned);
   (dsp_write)(d, adr, val);
 }
@@ -290,6 +355,7 @@ static void mix_hook(Dsp *d) {
   }
   if (!s_fe_on) {
     dsp_fe_init(&s_fe, d, d->apu_ram, (uint32_t)s_samples, NULL, NULL);
+    dv_init(&s_dv, d);
     dsp_fe_rounds(&s_fe, (uint32_t)s_round, fe_round);
     s_fe_aram = d->apu_ram;
     s_fe_on = true;
@@ -433,6 +499,9 @@ static int self_test(void) {
   printf("the whole output (buses, noise, echo, master volume): %llu samples differ from the S-DSP's; the echo ring's address differs at %llu; "
          "%llu rounds with echo writes on\n", (unsigned long long)s_out_diff, (unsigned long long)s_ring_adr_bad, (unsigned long long)s_echo_rounds);
   if (s_out_diff || s_ring_adr_bad || !s_echo_rounds || s_out_sig <= 0) bad_fe++;
+  printf("the voices a round at a time (dsp_voices.c): %llu rounds, %llu described otherwise than the front end, %llu with ENVX or ENDX otherwise\n",
+         (unsigned long long)s_dv_rounds, (unsigned long long)s_dv_bad, (unsigned long long)s_dv_bad_regs);
+  if (!s_dv_rounds || s_dv_bad || s_dv_bad_regs) bad_fe++;
   printf("the front end's state written into a Dsp: %llu times, %llu differ from the S-DSP (rate counters that differ: %llu)\n",
          (unsigned long long)s_exports, (unsigned long long)s_export_bad, (unsigned long long)s_export_rate);
   if (!s_exports || s_export_bad) bad_fe++;
@@ -448,7 +517,7 @@ int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: mix_check DIR [ROUND] | mix_check --self [ROUND]\n"); return 2; }
   if (!strcmp(argv[1], "--self")) { if (argc > 2) s_round = atoi(argv[2]); return self_test(); }
   if (argc > 2) s_round = atoi(argv[2]);
-  if (s_round < 2 || s_round > kMaxRound) { fprintf(stderr, "ROUND: 2 to %d\n", kMaxRound); return 2; }
+  if (s_round < 1 || s_round > kMaxRound) { fprintf(stderr, "ROUND: 2 to %d\n", kMaxRound); return 2; }
   char n[1024];
   Apu *apu = apu_init(); apu_reset(apu);
   snprintf(n, sizeof n, "%s/pw.txt", argv[1]);
@@ -479,6 +548,8 @@ int main(int argc, char **argv) {
          "%llu rounds with echo writes on\n", db(s_out_sig, s_out_err), (unsigned long long)s_ring_adr_bad, (unsigned long long)s_echo_rounds);
   printf("the front end's state written into a Dsp: %llu times, %llu differ from the S-DSP (rate counters that differ: %llu)\n",
          (unsigned long long)s_exports, (unsigned long long)s_export_bad, (unsigned long long)s_export_rate);
+  printf("the voices a round at a time (dsp_voices.c): %llu rounds, %llu described otherwise than the front end (%llu with a voice sounding), %llu with ENVX or ENDX otherwise\n",
+         (unsigned long long)s_dv_rounds, (unsigned long long)s_dv_bad, (unsigned long long)s_dv_bad_loud, (unsigned long long)s_dv_bad_regs);
   for (int v = 0; v < kVariants; v++) {
     printf("%s: the voices' sum %.1f dB; a voice", kVariantName[v], db(s_sig[v][8], s_err[v][8]));
     for (int c = 0; c < 8; c++) if (s_sig[v][c] > 0) printf(" %d: %.1f", c, db(s_sig[v][c], s_err[v][c])); else printf(" %d: -", c);

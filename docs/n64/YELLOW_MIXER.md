@@ -595,6 +595,33 @@ passes it), not yet found. To frame 180, awake and asleep both run
 7% faster than present, as expected: it has made no read by then.
 Pitfall reads, so it would stay awake in the design.
 
+### The voices, stepped as the RSP will (C model, 2026-12-15)
+
+`runner/src/snes/dsp_voices.c` steps the voices a voice and a round at a
+time from the round's register writes, event to event, with a state
+block of fixed size: the shape the RSP's code will have. Its description
+of each round must equal the earless DSP's (`mix_check` compares them
+field by field and block byte by block byte, and ENVX and ENDX at each
+round's end). The random self-test: 60,000 rounds at 32 and at 16
+samples, all equal. The three games' port writes, 3600 frames each:
+
+| Round | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| 1 sample: rounds that differ | 0 of 1.9 M | 0 of 1.9 M | 0 of 1.9 M |
+| 32 samples: rounds that differ (with a voice sounding) | 8 (4) | 7 (0) | 12,440 (7,770) |
+| 32 samples: rounds with ENVX or ENDX otherwise | 0 | 0 | 13,980 |
+
+With rounds of one sample the model reads sound RAM when the chip does,
+and nothing differs: its rules are the earless DSP's. With rounds of 32
+it reads a block at the round's end, after the driver may have written
+it. In Pitfall a noise voice's sample points into page 0, where the
+driver keeps its variables; its walk through them, and so when an end
+flag cuts that voice, depends on the bytes at the sample it reads them.
+The RSP, up to a frame behind, would follow another walk and cut the
+voice at other times, audibly, and its ENDX would not be the chip's.
+So the RSP cannot read sound RAM late where the driver writes what a
+voice plays. Where it gets its bytes is open (TODO.md, section 2).
+
 ### The split
 
 | Job | Today | With voices on the RSP |
