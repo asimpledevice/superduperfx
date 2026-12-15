@@ -88,6 +88,7 @@ STG_RAW:    .ds.b 16                # a group's interpolated samples
 VPAR:       .ds.b 32                # the group loop's operands (below)
     .align 4
 OPAR:       .ds.b SNESMIX_OUT_SIZE
+    .align 4
 DRYI:       .ds.b 4 * SNESMIX_ROUND   # the dry buses as left, right, ...: then the output
 EINI:       .ds.b 4 * SNESMIX_ROUND   # the echo-in buses, the same way
 RAW:        .ds.b 4 * SNESMIX_ROUND + 16    # the ring's bytes for the round (from RAW + 0 or 4)
