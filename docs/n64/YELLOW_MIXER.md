@@ -423,12 +423,70 @@ so the runner changes little. What that needs:
   random about every 0.7 ms, far more than a game (the games' own
   writes: 38 to 42 dB, above).
 
-Still to do in step 5: the executor on the RSP
-(`n64/rspmix/snesmix_rsp.c`: slots, cache lines, the ring's runs, the
-done message), the build switch `YMIX=1`, the same host test with the
-echo script (ring bytes compared by closeness, not by hash), the block
-records the present back end needs taken out of the mixer build, then
-the three games in ares.
+### Step 5, the three games (2026-12-15)
+
+**On the host**, a game's recorded port writes replayed through the
+runner's APU (`tests/audio/apu_replay.c`; the recordings derive from the
+ROMs and stay outside the repository), lockstep against the mixer back
+end with parked voices and the late front end on, 3600 frames a game:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| What the 65816 reads from the SPC's ports | equal | equal | equal |
+| Final output, signal to difference | 38.3 dB | 43.4 | 39.1 |
+| Voice commands a round | 3.6 | 2.9 | 1.6 |
+| Blocks a round | 9.4 | 2.7 | 1.0 |
+
+Three mistakes were found this way and fixed: an SPC store into a line
+the S-DSP owns was delivered only with the next round (the boot loader
+reads its pointer back at once); FLG after a reset was read from the
+register byte, which says echo writes are on; a one-sample ring was
+written in a round of one sample.
+
+**On the N64 in ares** (`YMIX=1`; `n64/rspmix/snesmix_rsp.c` is the
+executor): Red's command ring holds three commands, so a round is one
+command (`MixCmd_Round`: a header, its voice blocks, its output block)
+and consecutive rounds are handed over in one, with one done message
+from the last. 60 seconds a game, against the present microcode, both
+with `FEPARK=1 FEDEFER=1`:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| Game RAM, frame by frame | equal (15 of 15) | equal (23 of 23) | equal (20 of 20) |
+| Sound RAM | equal | equal | differs from frame 540: the echo ring, which holds sound |
+| Output level a frame, mixer / present | 0.999 to 1.000 | 1.000 | 1.000 to 1.002 |
+| Run stage | +18% | +22% | +16% |
+| Frame (run + PPU + present) | +10% | +1% | +12% |
+
+(SMW after the last change; the other two before it, when SMW stood at
++20% and +12%.)
+
+**So it works, and it is slower so far.** The RSP's work fell as
+planned, but the CPU's rose by more than that buys, except in JM2. Per
+frame the mixer's CPU side spends about 1.7 ms in the rounds' callback
+(17 rounds a frame: about 100 us a round), of which 0.75 ms is the
+executor filling a slot and its cache lines, and more in the front end's
+own bookkeeping at each round's two ends. The present back end is given
+its work 8 times a frame; the mixer 17 times, 8 voices each. This is
+CPU work of my making, not the design's floor. What to try, in order:
+
+1. Measure where the 100 us go (the front end's timers and a PC
+   profile) before changing anything.
+2. The round's description is large (a voice's three stretches with
+   their blocks' bytes, 4 KB for the 8 voices) and is read out of an
+   8 KB data cache: a small header a voice and one pool of block bytes
+   a round.
+3. The output block carries 128 bytes of volumes and filter taps that
+   change a few times a song: send them when they change.
+4. The front end at a round's ends: nothing for a parked voice, and the
+   envelope of a voice in steady sustain needs no catch-up.
+5. A round of 64 samples would halve all of it; the microcode's buffers
+   are sized for 32 and its data memory is nearly full.
+
+Not done in step 5: the echo script on the host through the mixer (ring
+bytes by closeness), a listen by the owner, and whether the RSP's lower
+load shows on hardware, where ares's timing of the RSP against the CPU
+cannot be trusted.
 
 ## Sample data that changes
 

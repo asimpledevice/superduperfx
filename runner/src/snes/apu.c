@@ -972,7 +972,10 @@ static void apu_feBatchStart(Apu* apu) {
   s_feRecOk = apu->feValid;
 }
 static void apu_feRecPlace(Apu* apu) {
-#if SNESRECOMP_FE_REC_INLINE
+#if SNESRECOMP_DSP_STREAM && SNESRECOMP_YELLOW_MIX
+  /* (the mixer takes its blocks from the rounds: no records) */
+  apu->fe.rec = NULL; apu->fe.on_block = NULL; apu->fe.on_keyon = NULL;
+#elif SNESRECOMP_FE_REC_INLINE
   apu->fe.rec = &s_feBlk[s_feBuf][s_feNblk];
   apu->fe.rec_end = &s_feBlk[s_feBuf][kFeMaxBlocks];
   apu->fe.rec_full = false;

@@ -200,6 +200,16 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 ## 4. Sound
 
+- **The mixer, state on 2026-12-15** ([YELLOW_MIXER.md](YELLOW_MIXER.md),
+  steps 1 to 5): built behind `YMIX=1`, default 0. On the three games in
+  ares the game RAM equals the present back end's frame by frame and the
+  output level is within 0.2%; the run stage is 16 to 22% slower and the
+  frame 1 to 12% slower, from CPU work at each round that is still to be
+  cut (the list is at the end of step 5 there). Open: that cut; the echo
+  script through the mixer on the host; pitch modulation, EDL 0 and
+  voices that read the echo ring (step 6: silent for now, counted); a
+  listen by the owner; the RSP's load on hardware. Not a candidate for a
+  default until it is faster than the present back end on all three.
 - A mixer of the N64's own shape in place of the sample-exact S-DSP
   microcode (owner decision 2026-12-14, section 2). The design and the
   order of work are in [YELLOW_MIXER.md](YELLOW_MIXER.md). Read first, in full:

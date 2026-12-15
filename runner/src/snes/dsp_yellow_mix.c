@@ -94,6 +94,8 @@ static void on_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) 
     const DspFeVoiceRound *vr = &round[c];
     if (vr->untracked) { skipped = true; continue; }
     if (vr->over) { g_ymix_over++; continue; }
+    /* (most voices most rounds: nothing decoded, no key on, no envelope) */
+    if (vr->nseg == 1 && !vr->seg[0].nblocks && !vr->seg[0].key_on && !vr->seg[0].g0 && !vr->seg[0].g1) continue;
     for (int k = 0; k < vr->nseg; k++) {
       const DspFeSeg *g = &vr->seg[k];
       DspMixCmd mc[8];
