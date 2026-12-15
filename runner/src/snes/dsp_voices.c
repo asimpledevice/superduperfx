@@ -53,6 +53,8 @@ static void env_tick(DvVoice *v) {
 /* The voice's own state while a round is stepped. */
 typedef struct {
   DvVoice *v;
+  const DvMem *m;
+  uint32_t s0;       /* the round's first sample */
   int bit;
   uint8_t odd;       /* the round's first sample is odd */
   uint16_t dir;
@@ -100,16 +102,17 @@ static uint16_t gain_after(const Run *r, const DvVoice *v, int j) {
 }
 
 /* A block decoded on sample j (dsp_frontend.c decode). */
-static void decode(Run *r, DvState *st, const uint8_t *aram, DspFeVoiceRound *out) {
+static void decode(Run *r, DvState *st, int j, DspFeVoiceRound *out) {
   DvVoice *v = r->v;
+  const uint32_t t = r->s0 + (uint32_t)j;
   if (v->prev_flags == 1 || v->prev_flags == 3) {
     const uint16_t p = (uint16_t)(r->dir + 4 * v->srcn);
-    v->offset = (uint16_t)(aram[(uint16_t)(p + 2)] | aram[(uint16_t)(p + 3)] << 8);
+    v->offset = (uint16_t)(dv_read(r->m, (uint16_t)(p + 2), t) | dv_read(r->m, (uint16_t)(p + 3), t) << 8);
     if (v->prev_flags == 1) { v->state = 4; v->gain = 0; }
     st->endx |= (uint8_t)r->bit;
   }
   uint8_t b[9];
-  for (int k = 0; k < 9; k++) b[k] = aram[(uint16_t)(v->offset + k)];
+  for (int k = 0; k < 9; k++) b[k] = dv_read(r->m, (uint16_t)(v->offset + k), t);
   DspFeSeg *g = &out->seg[out->nseg - 1];
   if (g->nblocks < kDspFeRoundBlocks) {
     memcpy(g->data[g->nblocks], b, 9);
@@ -125,12 +128,12 @@ static void seg_init(DspFeSeg *g) {
 }
 
 /* Sample j (voice_sample, the envelope stepped at every sample). */
-static void sample(Run *r, DvState *st, const uint8_t *aram, int j, int n, DspFeVoiceRound *out) {
+static void sample(Run *r, DvState *st, int j, int n, DspFeVoiceRound *out) {
   DvVoice *v = r->v;
   const uint32_t nc = (uint32_t)v->counter + v->pitch;
   const uint16_t c_before = v->counter, g_before = v->gain;
   bool kon = false;
-  if (nc > 0xffff) decode(r, st, aram, out);
+  if (nc > 0xffff) decode(r, st, j, out);
   v->counter = (uint16_t)nc;
   if (even(r, j)) {
     if (v->key_off) {
@@ -139,7 +142,7 @@ static void sample(Run *r, DvState *st, const uint8_t *aram, int j, int n, DspFe
       v->key_on = false;
       v->prev_flags = 0;
       const uint16_t p = (uint16_t)(r->dir + 4 * v->srcn);
-      v->offset = (uint16_t)(aram[p] | aram[(uint16_t)(p + 1)] << 8);
+      v->offset = (uint16_t)(dv_read(r->m, p, r->s0 + (uint32_t)j) | dv_read(r->m, (uint16_t)(p + 1), r->s0 + (uint32_t)j) << 8);
       v->gain = 0;
       v->state = 0;
       v->counter = dsp_konCounter(v->pitch);
@@ -206,8 +209,8 @@ static void write(Run *r, DvState *st, int i, uint8_t adr, uint8_t val) {
 }
 
 /* One voice through the round. */
-static void voice_round(DvState *st, int i, const uint8_t *aram, const DvWrite *w, int nw, int n, DspFeVoiceRound *out) {
-  Run r = {&st->v[i], 1 << i, st->odd, st->dir, st->reset};
+static void voice_round(DvState *st, int i, const DvMem *m, uint32_t s0, const DvWrite *w, int nw, int n, DspFeVoiceRound *out) {
+  Run r = {&st->v[i], m, s0, 1 << i, st->odd, st->dir, st->reset};
   DvVoice *v = r.v;
   out->nseg = 1; out->over = out->untracked = out->noise = out->echo = false; out->vol_l = out->vol_r = 0;
   seg_init(&out->seg[0]);
@@ -239,7 +242,7 @@ static void voice_round(DvState *st, int i, const uint8_t *aram, const DvWrite *
     j = e;
     if (j == n || (wi < nw && w[wi].s == j)) continue;
     /* sample j has an event */
-    if (!v->pmod) sample(&r, st, aram, j, n, out);
+    if (!v->pmod) sample(&r, st, j, n, out);
     j++;
     if (!g0_taken && j == 1) { out->seg[0].g0 = v->pmod ? 0 : v->gain; g0_taken = true; }
   }
@@ -254,8 +257,8 @@ static void voice_round(DvState *st, int i, const uint8_t *aram, const DvWrite *
   if (i == 7) { st->dir = r.dir; st->reset = r.reset; }
 }
 
-void dv_round(DvState *st, const uint8_t *aram, const DvWrite *w, int nw, int n, DspFeVoiceRound out[8]) {
-  for (int i = 0; i < 8; i++) voice_round(st, i, aram, w, nw, n, &out[i]);
+void dv_round(DvState *st, const DvMem *m, uint32_t s0, const DvWrite *w, int nw, int n, DspFeVoiceRound out[8]) {
+  for (int i = 0; i < 8; i++) voice_round(st, i, m, s0, w, nw, n, &out[i]);
   for (int k = 0; k < nw; k++) if (w[k].reg < 0x80) st->reg[w[k].reg] = w[k].val;
   for (int i = 0; i < 8; i++) {
     out[i].vol_l = (int8_t)st->reg[i << 4]; out[i].vol_r = (int8_t)st->reg[i << 4 | 1];
@@ -281,5 +284,38 @@ void dv_init(DvState *st, const Dsp *d) {
     v->gain = c->gain; v->rate_counter = c->rateCounter; v->sustain = c->sustainLevel; v->gain_value = c->gainValue;
     for (int k = 0; k < 4; k++) v->rates[k] = c->adsrRates[k];
     v->state = c->adsrState; v->gain_mode = c->gainMode; v->use_gain = c->useGain; v->direct_gain = c->directGain;
+  }
+}
+
+/* ---- Watched pages (dv_watch) ------------------------------------------ */
+static void watch_range(uint8_t pages[32], uint16_t from, uint32_t bytes) {
+  if (!bytes) return;
+  uint32_t p = from >> 8;
+  const uint32_t last = ((uint32_t)from + bytes - 1u) >> 8;
+  for (; p <= last && p < (from >> 8) + 257u; p++) pages[(p & 255) >> 3] |= (uint8_t)(1u << (p & 7));
+}
+/* The bytes of the blocks a voice at this pitch can decode in `samples`
+ * samples, and one more on each side. */
+static uint32_t reach(uint16_t pitch, uint32_t samples) {
+  return 9u * (uint32_t)((((uint64_t)pitch * samples) >> 16) + 2u);
+}
+void dv_watch_keyon(const uint8_t *aram, uint16_t dir, uint8_t srcn, uint16_t pitch, uint32_t samples, uint8_t pages[32]) {
+  const uint16_t p = (uint16_t)(dir + 4 * srcn);
+  watch_range(pages, p, 4);
+  const uint16_t start = (uint16_t)(aram[p] | aram[(uint16_t)(p + 1)] << 8);
+  const uint16_t loop = (uint16_t)(aram[(uint16_t)(p + 2)] | aram[(uint16_t)(p + 3)] << 8);
+  watch_range(pages, start, reach(pitch, samples));
+  watch_range(pages, loop, reach(pitch, samples));
+}
+void dv_watch(const DvState *st, const uint8_t *aram, uint32_t samples, uint8_t pages[32]) {
+  for (int i = 0; i < 8; i++) {
+    const DvVoice *v = &st->v[i];
+    if (v->pmod) continue;
+    const uint16_t p = (uint16_t)(st->dir + 4 * v->srcn);
+    watch_range(pages, p, 4);
+    watch_range(pages, v->offset, reach(v->pitch, samples));
+    const uint16_t loop = (uint16_t)(aram[(uint16_t)(p + 2)] | aram[(uint16_t)(p + 3)] << 8);
+    watch_range(pages, loop, reach(v->pitch, samples));
+    if (v->key_on) dv_watch_keyon(aram, st->dir, v->srcn, v->pitch, samples, pages);
   }
 }

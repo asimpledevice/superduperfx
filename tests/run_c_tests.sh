@@ -348,6 +348,13 @@ echo "=== The S-DSP as a mixer (dsp_mix.c): equal to the S-DSP when nothing chan
     "$ROOT/runner/src/audio_trace.c" -lm -o "$OUT/mix_check"
 "$OUT/mix_check" --self 32
 "$OUT/mix_check" --self 16
+echo "    (the voices model a frame behind, reading through the selective undo ledger, with stores into the"
+echo "     sample data the voices play; and the same with no page watched, which must fail)"
+DV_POKE=1 "$OUT/mix_check" --self 32
+if DV_POKE=1 DV_PLANT=2 "$OUT/mix_check" --self 32 > "$OUT/dv_plant.txt"; then
+  echo "the voices model: the planted error (no page watched) was NOT caught"; exit 1
+fi
+echo "the voices model: the planted error (no page watched) is caught"
 
 echo "=== Echo in place: deferred S-DSP owning its echo ring vs lockstep ==="
 EIP_SRCS=("$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_frontend.c"

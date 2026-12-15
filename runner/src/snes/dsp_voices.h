@@ -46,12 +46,43 @@ typedef struct {
   uint8_t kon_next;         /* voices whose key on fell on a round's last sample */
 } DvState;
 
+/* Sound RAM as the voices read it (docs/n64/YELLOW_MIXER.md, "Voices on
+ * the RSP": the selective undo ledger). `aram` is sound RAM now, ahead of
+ * the voices; a store into a watched page since keeps its old byte in the
+ * ledger, with the sample it was made before. A read at sample t takes the
+ * old byte of the oldest entry for the address with a sample after t, or
+ * sound RAM if there is none: what the chip read at t. `newest` is each
+ * page's newest entry's sample: a page whose newest entry is not after t
+ * needs no look. (Entries in order of sample, a ring of mask + 1.) */
+typedef struct { uint32_t s; uint16_t adr; uint8_t old, pad; } DvLedgerEntry;
+typedef struct {
+  const uint8_t *aram;
+  const DvLedgerEntry *led;
+  uint32_t head, tail, mask;
+  const uint32_t *newest;   /* [256] */
+} DvMem;
+static inline uint8_t dv_read(const DvMem *m, uint16_t adr, uint32_t t) {
+  if (m->led && (int32_t)(m->newest[adr >> 8] - t) > 0)
+    for (uint32_t k = m->head; k != m->tail; k++) {
+      const DvLedgerEntry *e = &m->led[k & m->mask];
+      if (e->adr == adr && (int32_t)(e->s - t) > 0) return e->old;
+    }
+  return m->aram[adr];
+}
+
 /* From a Dsp current at the round's start. */
 void dv_init(DvState *st, const struct Dsp *d);
-/* One round of n samples (1 to 64) with its writes, in order of sample:
- * the round described in out[8], as dsp_fe_rounds describes it. `aram`
- * is sound RAM as the voices read it. */
-void dv_round(DvState *st, const uint8_t *aram, const DvWrite *w, int nw, int n, DspFeVoiceRound out[8]);
+/* One round of n samples (1 to 64) from sample s0, with its writes, in
+ * order of sample: the round described in out[8], as dsp_fe_rounds
+ * describes it. */
+void dv_round(DvState *st, const DvMem *m, uint32_t s0, const DvWrite *w, int nw, int n, DspFeVoiceRound out[8]);
+/* The pages the voices may read in the next `samples` samples, from where
+ * they are and at their pitch, with their loop targets and their
+ * directory entries (bits in pages[32]; or'ed in). Voices not tracked are
+ * left out. And those a key on of voice i would read (dv_watch_keyon,
+ * from the registers as they are: the CPU's at a KON write). */
+void dv_watch(const DvState *st, const uint8_t *aram, uint32_t samples, uint8_t pages[32]);
+void dv_watch_keyon(const uint8_t *aram, uint16_t dir, uint8_t srcn, uint16_t pitch, uint32_t samples, uint8_t pages[32]);
 /* ENVX of a voice and ENDX, at the end of the last round. */
 static inline uint8_t dv_envx(const DvState *st, int i) { return (uint8_t)(st->v[i].gain >> 4); }
 static inline uint8_t dv_endx(const DvState *st) { return st->endx; }

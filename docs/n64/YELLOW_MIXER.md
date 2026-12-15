@@ -622,6 +622,39 @@ voice at other times, audibly, and its ENDX would not be the chip's.
 So the RSP cannot read sound RAM late where the driver writes what a
 voice plays. Where it gets its bytes is open (TODO.md, section 2).
 
+### The voices a frame behind, through the selective undo ledger (2026-12-15)
+
+Owner decision 2026-12-15 ("B", TODO.md section 2). Built in the model:
+`dv_round` reads sound RAM through a view (`DvMem`: sound RAM now, the
+ledger of old bytes, each page's newest entry) as of the sample the chip
+reads on; `dv_watch` gives the pages the voices may read in a number of
+samples, from where they are at their pitch, with their loop targets
+and directory entries; `dv_watch_keyon` those a key on would read.
+
+Checked in `mix_check`: the model runs 17 rounds (about a frame) behind
+the earless DSP, as the RSP will. Before each sample every byte changed
+in a watched page goes into the ledger; the watched pages are published
+from the model's state every 17 rounds, for the samples until the next
+publication is caught up with, and added at a key-on, source or
+directory write.
+
+| A frame behind | SMW | JM2 | Pitfall | Pitfall, page 0 not watched |
+|---|---|---|---|---|
+| Rounds differing (with a voice sounding) | 0 | 0 | 0 | 10,888 (8,681) |
+| Rounds with ENVX or ENDX different | 0 | 0 | 0 | 15,168 |
+| Ledger entries a frame | 44 | 122 | 512 | |
+| Most held at once | 710 | 1,084 | 1,152 | |
+| Pages watched, on average | 26.5 | 24.9 | 18.8 | |
+
+The ledger counts are an upper bound: the harness enters every byte that
+changed in a watched page, the chip model's echo writes included, which
+on the N64 are the RSP's own and not SPC stores. A store that writes the
+byte it finds needs no entry.
+
+In `tests/run_c_tests.sh` (no ROM): the self-test with stores into the
+sample data the voices play (`DV_POKE=1`): 59,983 rounds, all equal; the
+same with no page watched (`DV_PLANT=2`) differs in 55,445 and must fail.
+
 ### The split
 
 | Job | Today | With voices on the RSP |

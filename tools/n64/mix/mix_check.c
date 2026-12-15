@@ -102,23 +102,103 @@ static uint16_t s_ring_adr[kMaxRound];
 static int16_t s_out[2 * kMaxRound], s_ref_out[2 * kMaxRound];
 static double s_out_sig, s_out_err;
 static uint64_t s_out_diff, s_ring_adr_bad, s_echo_rounds;
-/* The voices a round at a time (dsp_voices.c) beside the front end: fed
- * the same writes, each round they describe must equal the front end's. */
+/* The voices a round at a time (dsp_voices.c) beside the front end, run
+ * DV_LAG rounds behind it (default 17, about a frame), as the RSP will be,
+ * reading sound RAM through the selective undo ledger
+ * (docs/n64/YELLOW_MIXER.md, "Voices on the RSP"): before each sample,
+ * every byte that changed in a watched page goes into the ledger with the
+ * sample. The watched pages are published from the model's own state every
+ * 17 rounds (dv_watch, for the samples until the next publication is
+ * caught up with), and added at a key-on, source or directory write
+ * (dv_watch_keyon). Each round the model describes must equal the front
+ * end's. DV_PLANT=1: page 0 is never watched; 2: no page is (deliberate
+ * errors, which Pitfall, and the self-test with DV_POKE, must show). */
 static DvState s_dv;
-static DvWrite s_dvw[4096];
+enum { kDvQ = 128, kDvW = 512, kLed = 1 << 16 };
+typedef struct {
+  uint32_t first; int n, nw;
+  DspFeVoiceRound fe[8];
+  DvWrite w[kDvW];
+  uint8_t endx, envx[8], untracked;
+} DvQueued;
+static DvQueued s_dvq[kDvQ];
+static uint32_t s_dvq_head, s_dvq_tail;
+static int s_dv_lag = 17, s_dv_plant;
+static DvWrite s_dvw[kDvW];
 static int s_ndvw;
-static uint32_t s_dv_round0;
 static uint64_t s_dv_rounds, s_dv_bad, s_dv_bad_regs, s_dv_bad_loud;
-static void dv_compare(uint32_t first, int n, const DspFeVoiceRound fe[8]) {
-  static DspFeVoiceRound dv[8];
-  DvWrite w[4096];
-  int nw = 0;
-  for (int k = 0; k < s_ndvw; k++) {
-    if (s_dvw[k].pad) { w[nw] = s_dvw[k]; w[nw].pad = 0; nw++; }
+static DvLedgerEntry s_led[kLed];
+static uint32_t s_led_head, s_led_tail, s_led_max;
+static uint32_t s_newest[256];
+static uint8_t s_prev[0x10000];
+static uint8_t s_watch[32], s_cpu_watch[2][32];
+static uint64_t s_watch_pages, s_watch_pubs, s_led_entries;
+static inline bool watched(unsigned p) { return (s_watch[p >> 3] >> (p & 7)) & 1; }
+/* Stores since the last sample, in the watched pages: into the ledger as made before sample t. */
+static void dv_capture(uint32_t t) {
+  if (!s_fe_aram) return;
+  for (unsigned p = 0; p < 256; p++) {
+    if (!watched(p)) continue;
+    const uint8_t *a = s_fe_aram + 256 * p;
+    uint8_t *b = s_prev + 256 * p;
+    if (!memcmp(a, b, 256)) continue;
+    for (unsigned k = 0; k < 256; k++)
+      if (a[k] != b[k]) {
+        if (s_led_tail - s_led_head < kLed) {
+          DvLedgerEntry *e = &s_led[s_led_tail++ & (kLed - 1)];
+          e->s = t; e->adr = (uint16_t)(256 * p + k); e->old = b[k]; e->pad = 0;
+          s_newest[p] = t; s_led_entries++;
+        }
+        b[k] = a[k];
+      }
   }
-  s_ndvw = 0;
-  dv_round(&s_dv, s_fe_aram, w, nw, n, dv);
+  if (s_led_tail - s_led_head > s_led_max) s_led_max = s_led_tail - s_led_head;
+}
+static void dv_set_watch(const uint8_t pages[32]) {
+  for (unsigned p = 0; p < 256; p++) {
+    const bool now = (pages[p >> 3] >> (p & 7)) & 1;
+    if (now && !watched(p)) memcpy(s_prev + 256 * p, s_fe_aram + 256 * p, 256);   /* (from here on) */
+  }
+  memcpy(s_watch, pages, 32);
+  if (s_dv_plant == 1) s_watch[0] &= (uint8_t)~1u;
+  if (s_dv_plant == 2) memset(s_watch, 0, 32);
+}
+static uint32_t dv_window(void) { return (uint32_t)(2 * s_dv_lag + 17 + 1) * (uint32_t)s_round; }
+static void dv_publish(void) {
+  uint8_t pages[32] = {0};
+  dv_watch(&s_dv, s_fe_aram, dv_window(), pages);
+  for (int k = 0; k < 32; k++) pages[k] |= s_cpu_watch[0][k] | s_cpu_watch[1][k];
+  memcpy(s_cpu_watch[1], s_cpu_watch[0], 32); memset(s_cpu_watch[0], 0, 32);
+  for (int k = 0; k < 32; k++) s_watch_pages += (uint64_t)__builtin_popcount(pages[k]);
+  s_watch_pubs++;
+  dv_set_watch(pages);
+}
+/* A write the CPU sees: a key on, a source or the directory may send a voice to pages not watched yet. */
+static void dv_cpu_write(uint8_t adr, uint8_t val) {
+  if (!s_fe_aram) return;
+  uint8_t add[32] = {0};
+  const uint8_t *reg = s_fe.reg;
+  for (int i = 0; i < 8; i++) {
+    const bool hit = (adr == 0x4c && ((val >> i) & 1)) || adr == 0x5d || adr == (uint8_t)(i << 4 | 4);
+    if (!hit) continue;
+    const uint16_t dir = (uint16_t)((adr == 0x5d ? val : reg[0x5d]) << 8);
+    const uint8_t srcn = adr == (uint8_t)(i << 4 | 4) ? val : reg[i << 4 | 4];
+    const uint16_t pitch = (uint16_t)((reg[i << 4 | 2] | reg[i << 4 | 3] << 8) & 0x3fff);
+    dv_watch_keyon(s_fe_aram, dir, srcn, pitch, dv_window(), add);
+  }
+  uint8_t pages[32];
+  for (int k = 0; k < 32; k++) { s_cpu_watch[0][k] |= add[k]; pages[k] = s_watch[k] | add[k]; }
+  dv_set_watch(pages);
+}
+static void dv_run_one(void) {
+  DvQueued *q = &s_dvq[s_dvq_head++ % kDvQ];
+  static DspFeVoiceRound dv[8];
+  const DvMem m = {s_fe_aram, s_led, s_led_head, s_led_tail, kLed - 1, s_newest};
+  dv_round(&s_dv, &m, q->first, q->w, q->nw, q->n, dv);
+  /* (entries the voices have passed are not needed again) */
+  while (s_led_head != s_led_tail && (int32_t)(s_led[s_led_head & (kLed - 1)].s - (q->first + (uint32_t)q->n)) <= 0) s_led_head++;
   s_dv_rounds++;
+  const DspFeVoiceRound *fe = q->fe;
   bool bad = false;
   for (int c = 0; c < 8 && !bad; c++) {
     const DspFeVoiceRound *a = &fe[c], *b = &dv[c];
@@ -128,38 +208,35 @@ static void dv_compare(uint32_t first, int n, const DspFeVoiceRound fe[8]) {
       const DspFeSeg *x = &a->seg[k], *y = &b->seg[k];
       if (x->from != y->from || x->to != y->to || x->key_on != y->key_on || x->nblocks != y->nblocks || x->u0 != y->u0 ||
           x->u_end != y->u_end || x->g0 != y->g0 || x->g1 != y->g1) bad = true;
-      for (int q = 0; q < x->nblocks && q < kDspFeRoundBlocks && !bad; q++)
-        if (x->blocks[q] != y->blocks[q] || memcmp(x->data[q], y->data[q], 9)) bad = true;
+      for (int k2 = 0; k2 < x->nblocks && k2 < kDspFeRoundBlocks && !bad; k2++)
+        if (x->blocks[k2] != y->blocks[k2] || memcmp(x->data[k2], y->data[k2], 9)) bad = true;
     }
-    if (bad && s_dv_bad < 6) {
-      printf("voices model: round at sample %u, voice %d differs: nseg %d/%d", first, c, a->nseg, b->nseg);
-      for (int k = 0; k < a->nseg && k < b->nseg; k++)
-        printf(" | [%d,%d)/[%d,%d) kon %d/%d u %u..%u / %u..%u g %u..%u / %u..%u nb %d/%d", a->seg[k].from, a->seg[k].to, b->seg[k].from, b->seg[k].to,
-               a->seg[k].key_on, b->seg[k].key_on, a->seg[k].u0, a->seg[k].u_end, b->seg[k].u0, b->seg[k].u_end, a->seg[k].g0, a->seg[k].g1,
-               b->seg[k].g0, b->seg[k].g1, a->seg[k].nblocks, b->seg[k].nblocks);
-      printf(" over %d/%d untracked %d/%d vol %d,%d/%d,%d noise %d/%d echo %d/%d", a->over, b->over, a->untracked, b->untracked,
-             a->vol_l, a->vol_r, b->vol_l, b->vol_r, a->noise, b->noise, a->echo, b->echo);
-      for (int k = 0; k < a->nseg && k < b->nseg; k++)
-        for (int q = 0; q < a->seg[k].nblocks && q < b->seg[k].nblocks && q < kDspFeRoundBlocks; q++)
-          if (a->seg[k].blocks[q] != b->seg[k].blocks[q] || memcmp(a->seg[k].data[q], b->seg[k].data[q], 9))
-            printf(" | block %d: at %04x/%04x, bytes %02x%02x../%02x%02x..", q, a->seg[k].blocks[q], b->seg[k].blocks[q],
-                   a->seg[k].data[q][0], a->seg[k].data[q][1], b->seg[k].data[q][0], b->seg[k].data[q][1]);
-      printf("\n");
-    }
+    if (bad && s_dv_bad < 4)
+      printf("voices model: round at sample %u, voice %d differs (blocks at %04x/%04x)\n", q->first, c,
+             a->seg[0].nblocks ? a->seg[0].blocks[0] : 0, b->seg[0].nblocks ? b->seg[0].blocks[0] : 0);
   }
   if (bad) {
     s_dv_bad++;
     for (int c = 0; c < 8; c++) {
-      const DspFeVoiceRound *x = &fe[c];
       bool loud = false;
-      for (int k = 0; k < x->nseg; k++) loud |= x->seg[k].g0 || x->seg[k].g1;
+      for (int k = 0; k < fe[c].nseg; k++) loud |= fe[c].seg[k].g0 || fe[c].seg[k].g1;
       if (loud) { s_dv_bad_loud++; break; }
     }
   }
-  /* what the driver reads, at the round's end */
-  bool regs = dsp_fe_endx(&s_fe) != dv_endx(&s_dv);
-  for (int c = 0; c < 8; c++) if (!(s_fe.untracked >> c & 1) && dsp_fe_envx(&s_fe, c) != dv_envx(&s_dv, c)) regs = true;
+  bool regs = q->endx != dv_endx(&s_dv);
+  for (int c = 0; c < 8; c++) if (!(q->untracked >> c & 1) && q->envx[c] != dv_envx(&s_dv, c)) regs = true;
   if (regs) s_dv_bad_regs++;
+  if (s_dv_rounds % 17 == 0) dv_publish();
+}
+static void dv_compare(uint32_t first, int n, const DspFeVoiceRound fe[8]) {
+  DvQueued *q = &s_dvq[s_dvq_tail++ % kDvQ];
+  q->first = first; q->n = n; q->nw = 0;
+  memcpy(q->fe, fe, sizeof q->fe);
+  for (int k = 0; k < s_ndvw; k++) if (s_dvw[k].pad) { q->w[q->nw] = s_dvw[k]; q->w[q->nw].pad = 0; q->nw++; }
+  s_ndvw = 0;
+  q->endx = dsp_fe_endx(&s_fe); q->untracked = s_fe.untracked;
+  for (int c = 0; c < 8; c++) q->envx[c] = dsp_fe_envx(&s_fe, c);
+  while (s_dvq_tail - s_dvq_head > (uint32_t)s_dv_lag) dv_run_one();
 }
 
 static void fe_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) {
@@ -224,7 +301,8 @@ static void fe_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) 
 static void mix_write(Dsp *d, uint8_t adr, uint8_t val) {
   if (s_fe_on) {
     dsp_fe_advance(&s_fe, (uint32_t)s_samples); dsp_fe_write(&s_fe, adr, val);
-    if (s_ndvw < 4096 && adr < 0x80) { DvWrite *w = &s_dvw[s_ndvw++]; w->s = (uint8_t)(s_samples - s_fe.round_s0); w->reg = adr; w->val = val; w->pad = 1; }
+    if (s_ndvw < kDvW && adr < 0x80) { DvWrite *w = &s_dvw[s_ndvw++]; w->s = (uint8_t)(s_samples - s_fe.round_s0); w->reg = adr; w->val = val; w->pad = 1; }
+    if (adr == 0x4c || adr == 0x5d || (adr & 0x8f) == 4) dv_cpu_write(adr, val);
   }
   if (adr == 0x6d || adr == 0x7d) memset(s_owned, 0, sizeof s_owned);
   (dsp_write)(d, adr, val);
@@ -356,10 +434,16 @@ static void mix_hook(Dsp *d) {
   if (!s_fe_on) {
     dsp_fe_init(&s_fe, d, d->apu_ram, (uint32_t)s_samples, NULL, NULL);
     dv_init(&s_dv, d);
+    s_fe_aram = d->apu_ram;
+    memcpy(s_prev, d->apu_ram, sizeof s_prev);
+    if (getenv("DV_LAG")) s_dv_lag = atoi(getenv("DV_LAG"));
+    s_dv_plant = getenv("DV_PLANT") ? atoi(getenv("DV_PLANT")) : 0;
+    dv_publish();
     dsp_fe_rounds(&s_fe, (uint32_t)s_round, fe_round);
     s_fe_aram = d->apu_ram;
     s_fe_on = true;
   }
+  dv_capture((uint32_t)s_samples);   /* (the stores made before this sample) */
   if (s_j == 0)
     for (int c = 0; c < 8; c++) {
       VoiceRound *r = &s_vr[c];
@@ -424,7 +508,9 @@ static double db(double sig, double err) { return err <= 0 ? 999.0 : 10.0 * log1
  * in how a round is described to it. */
 static uint32_t s_rng = 0x6C8E9CF5u;
 static uint32_t rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
+static bool s_poke;
 static int self_test(void) {
+  s_poke = getenv("DV_POKE") != NULL;
   static Dsp d;
   static uint8_t aram[0x10000];
   memset(&d, 0, sizeof d);
@@ -483,7 +569,13 @@ static int self_test(void) {
         default: mix_write(&d, (uint8_t)(v * 16 + 4), (uint8_t)(rnd() % 8)); break;
       }
     }
-    for (int j = 0; j < s_round; j++) mix_hook(&d);
+    for (int j = 0; j < s_round; j++) {
+      /* DV_POKE: stores into the sample data the voices play, between
+       * samples (the earless DSP reads them when the chip does; the
+       * voices model, a frame behind, through the ledger) */
+      if (s_poke && rnd() % 8 == 0) aram[0x2000 + rnd() % (unsigned)(at - 0x2000)] = (uint8_t)rnd();
+      mix_hook(&d);
+    }
   }
   double sig = 0;
   int bad = 0;
@@ -499,16 +591,18 @@ static int self_test(void) {
   printf("the whole output (buses, noise, echo, master volume): %llu samples differ from the S-DSP's; the echo ring's address differs at %llu; "
          "%llu rounds with echo writes on\n", (unsigned long long)s_out_diff, (unsigned long long)s_ring_adr_bad, (unsigned long long)s_echo_rounds);
   if (s_out_diff || s_ring_adr_bad || !s_echo_rounds || s_out_sig <= 0) bad_fe++;
-  printf("the voices a round at a time (dsp_voices.c): %llu rounds, %llu described otherwise than the front end, %llu with ENVX or ENDX otherwise\n",
-         (unsigned long long)s_dv_rounds, (unsigned long long)s_dv_bad, (unsigned long long)s_dv_bad_regs);
-  if (!s_dv_rounds || s_dv_bad || s_dv_bad_regs) bad_fe++;
+  printf("the voices a round at a time (dsp_voices.c), %d rounds behind: %llu rounds, %llu described otherwise than the front end, %llu with ENVX or ENDX otherwise\n",
+         s_dv_lag, (unsigned long long)s_dv_rounds, (unsigned long long)s_dv_bad, (unsigned long long)s_dv_bad_regs);
+  if (!s_poke && (!s_dv_rounds || s_dv_bad || s_dv_bad_regs)) bad_fe++;
+  if (s_poke) printf("  (DV_POKE: %llu ledger entries, %u at most held)\n", (unsigned long long)s_led_entries, s_led_max);
   printf("the front end's state written into a Dsp: %llu times, %llu differ from the S-DSP (rate counters that differ: %llu)\n",
          (unsigned long long)s_exports, (unsigned long long)s_export_bad, (unsigned long long)s_export_rate);
   if (!s_exports || s_export_bad) bad_fe++;
   bad += bad_fe;
   for (int c = 0; c < 8 && bad; c++)
     if (s_err[0][c] != 0) printf("  voice %d: %.1f dB of signal to difference\n", c, 10.0 * log10(s_sig[0][c] / s_err[0][c]));
-  const bool ok = !bad && sig > 0 && s_dropped_rounds * 100 < s_rounds;
+  /* (with DV_POKE the sample data changes inside rounds: only the voices model is judged) */
+  const bool ok = s_poke ? s_dv_rounds && !s_dv_bad && !s_dv_bad_regs : !bad && sig > 0 && s_dropped_rounds * 100 < s_rounds;
   printf("%s\n", ok ? "PASS" : "FAIL");
   return ok ? 0 : 1;
 }
@@ -548,8 +642,11 @@ int main(int argc, char **argv) {
          "%llu rounds with echo writes on\n", db(s_out_sig, s_out_err), (unsigned long long)s_ring_adr_bad, (unsigned long long)s_echo_rounds);
   printf("the front end's state written into a Dsp: %llu times, %llu differ from the S-DSP (rate counters that differ: %llu)\n",
          (unsigned long long)s_exports, (unsigned long long)s_export_bad, (unsigned long long)s_export_rate);
-  printf("the voices a round at a time (dsp_voices.c): %llu rounds, %llu described otherwise than the front end (%llu with a voice sounding), %llu with ENVX or ENDX otherwise\n",
-         (unsigned long long)s_dv_rounds, (unsigned long long)s_dv_bad, (unsigned long long)s_dv_bad_loud, (unsigned long long)s_dv_bad_regs);
+  printf("the voices a round at a time (dsp_voices.c), %d rounds behind%s: %llu rounds, %llu described otherwise than the front end (%llu with a voice sounding), %llu with ENVX or ENDX otherwise\n",
+         s_dv_lag, s_dv_plant ? ", page 0 never watched (planted)" : "", (unsigned long long)s_dv_rounds, (unsigned long long)s_dv_bad,
+         (unsigned long long)s_dv_bad_loud, (unsigned long long)s_dv_bad_regs);
+  printf("  the ledger: %llu entries (%.1f a frame), at most %u held; %.1f pages watched on average\n", (unsigned long long)s_led_entries,
+         (double)s_led_entries / ((double)s_samples / 533.0), s_led_max, s_watch_pubs ? (double)s_watch_pages / (double)s_watch_pubs : 0.0);
   for (int v = 0; v < kVariants; v++) {
     printf("%s: the voices' sum %.1f dB; a voice", kVariantName[v], db(s_sig[v][8], s_err[v][8]));
     for (int c = 0; c < 8; c++) if (s_sig[v][c] > 0) printf(" %d: %.1f", c, db(s_sig[v][c], s_err[v][c])); else printf(" %d: -", c);
