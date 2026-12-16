@@ -58,8 +58,15 @@
 #define SNESMIX_R_VOICES     0      /* (byte) voice blocks */
 #define SNESMIX_R_NOISE      1      /* (byte) not 0: the round's noise is made first */
 #define SNESMIX_R_COUNT      2      /* (byte) in the slot the command names: the rounds to run, in consecutive slots */
+#define SNESMIX_R_POKES      3      /* (byte) the SPC's stores into the echo ring with the round (SNESMIX_POKES); 0: none */
 #define SNESMIX_SLOT         2048   /* bytes from a slot to the next */
 #define SNESMIX_R_NOISE_ARG  4      /* (word) MixCmd_Noise's argument: the period, the round's samples << 16 */
+/* The stores (R_POKES of them), at this offset in the slot: a byte, how
+ * many come before the round (the rest after its output); 7 unused; then
+ * 8 bytes a store: the RDRAM address of the 8 bytes it falls in (word),
+ * its place among them, its value, 2 unused. */
+#define SNESMIX_POKES        1120
+#define SNESMIX_MAX_POKES    16
 
 /* What outlasts a round (MixCmd_StateIn, MixCmd_StateOut): the noise
  * generator, and the ring's last 7 samples (halved; left, right, oldest

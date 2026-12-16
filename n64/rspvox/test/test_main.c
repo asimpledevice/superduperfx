@@ -13,8 +13,10 @@
 #include "snesvox_ops.h"
 #include "snesvox_rsp_layout.h"
 #include "snesvox_state.h"
+#include "snesvoxcmd_ref.h"
 
 DEFINE_RSP_UCODE(rsp_snesvox);
+DEFINE_RSP_UCODE(rsp_snesvoxcmd);
 
 #ifndef RSPVOX_TESTS
 #define RSPVOX_TESTS 400
@@ -130,7 +132,7 @@ static const char *same_seg(const DspFeSeg *a, const uint8_t *rec, int k, int *a
     const uint16_t at = (uint16_t)(rec[SNESVOX_R_ADR + 2 * *adr] << 8 | rec[SNESVOX_R_ADR + 2 * *adr + 1]);
     if (at != a->blocks[q]) return "a block's address";
     const uint8_t *bytes = NULL;
-    for (int c = 0; c < ncopy; c++) if (copies[SNESVOX_COPY_SIZE * c] == *adr) bytes = copies + SNESVOX_COPY_SIZE * c + 1;
+    if (*adr < ncopy) bytes = copies + SNESVOX_COPY_SIZE * *adr;
     uint8_t now[9];
     for (int x = 0; x < 9; x++) now[x] = s_aram[(uint16_t)(at + x)];
     if (memcmp(bytes ? bytes : now, a->data[q], 9)) return bytes ? "a block's copy" : "a block not copied whose page changed";
@@ -138,10 +140,49 @@ static const char *same_seg(const DspFeSeg *a, const uint8_t *rec, int k, int *a
   return NULL;
 }
 
+/* The converter (rsp_snesvoxcmd.S) on a run's records (s_out), against
+ * its C reference: random registers, header fields and output blocks. */
+static uint32_t s_cid;
+static uint32_t s_conv_rounds, s_conv_fails, s_conv_cmds;
+static uint8_t s_info[16][SNESVOXCMD_INFO_SIZE] __attribute__((aligned(16)));
+static uint8_t s_slotbuf[16][1120] __attribute__((aligned(16)));
+static uint32_t s_slots[16] __attribute__((aligned(16))), s_vst[8] __attribute__((aligned(16)));
+static struct { uint32_t rec, slots, vstate, rounds; uint16_t nr, pad; uint32_t pad2[3]; } s_cp __attribute__((aligned(16)));
+static void conv_test(int t, int nr) {
+  for (int q = 0; q < nr; q++) {
+    for (int k = 0; k < SNESVOXCMD_INFO_SIZE; k++) s_info[q][k] = (uint8_t)rnd();
+    s_slots[q] = PhysicalAddr(s_slotbuf[q]);
+  }
+  for (int i = 0; i < 8; i++) s_vst[i] = rnd();
+  memset(s_slotbuf, 0xee, sizeof s_slotbuf);
+  data_cache_hit_writeback_invalidate(s_slotbuf, sizeof s_slotbuf);
+  s_cp.rec = PhysicalAddr(s_out); s_cp.slots = PhysicalAddr(s_slots); s_cp.vstate = PhysicalAddr(s_vst);
+  s_cp.rounds = PhysicalAddr(s_info); s_cp.nr = (uint16_t)nr;
+  data_cache_hit_writeback(s_info, sizeof s_info); data_cache_hit_writeback(s_slots, sizeof s_slots);
+  data_cache_hit_writeback(s_vst, sizeof s_vst); data_cache_hit_writeback(&s_cp, sizeof s_cp);
+  rspq_write(s_cid, 0, PhysicalAddr(&s_cp), 0);
+  rspq_wait();
+  static uint8_t ref[1120];
+  for (int q = 0; q < nr; q++) {
+    const uint32_t off = (uint32_t)q * 8 * SNESVOX_REC_STRIDE;
+    const uint32_t len = snesvoxcmd_ref((const uint8_t *)UncachedAddr(s_out) + off, PhysicalAddr(s_out) + off, s_vst, s_info[q], ref);
+    const uint8_t *got = UncachedAddr(s_slotbuf[q]);
+    s_conv_rounds++; s_conv_cmds += ref[SNESMIX_R_VOICES];
+    if (memcmp(ref, got, len)) {
+      if (s_conv_fails++ < 6) {
+        unsigned o = 0; while (ref[o] == got[o]) o++;
+        debugf("  converter: test %d round %d differs at byte %u of %lu (%u voice blocks): %02x, RSP %02x\n", t, q, o,
+               (unsigned long)len, ref[SNESMIX_R_VOICES], ref[o], got[o]);
+      }
+    }
+  }
+}
+
 int main(void) {
   debug_init_isviewer();
   rspq_init();
   s_id = rspq_overlay_register(&rsp_snesvox);
+  s_cid = rspq_overlay_register(&rsp_snesvoxcmd);
   s_aram = memalign(16, 0x10000 + 32);
   int fails = 0;
   static DvState st, ref;
@@ -290,6 +331,7 @@ int main(void) {
             }
       }
     }
+    conv_test(t, nr);
     if (bad && fails++ < 6) debugf("FAIL test %d (%d rounds, %d writes, %d ledger entries)\n", t, nr, nw, nl);
   }
   /* Its time: runs of 17 rounds of 32 (about a frame), the ledger empty,
@@ -360,7 +402,9 @@ int main(void) {
 #endif
   }
   debugf("RSPVOX_TEST %s: %d/%d runs equal to the C model (%llu voice-rounds, %llu blocks, %llu of them copied, %llu key ons, %llu ledger entries)\n",
-         fails ? "FAIL" : "PASS", RSPVOX_TESTS - fails, RSPVOX_TESTS, (unsigned long long)rounds, (unsigned long long)blocks,
+         fails || s_conv_fails ? "FAIL" : "PASS", RSPVOX_TESTS - fails, RSPVOX_TESTS, (unsigned long long)rounds, (unsigned long long)blocks,
          (unsigned long long)copies, (unsigned long long)kons, (unsigned long long)led_used);
+  debugf("RSPVOX_CONV %s: %lu/%lu rounds equal to the C reference (%lu voice blocks)\n", s_conv_fails ? "FAIL" : "PASS",
+         (unsigned long)(s_conv_rounds - s_conv_fails), (unsigned long)s_conv_rounds, (unsigned long)s_conv_cmds);
   for (;;) {}
 }

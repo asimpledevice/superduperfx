@@ -822,6 +822,41 @@ test ROM.
   commands from the records and applying those stores itself; the
   selective ledger.
 
+**Stage C: the mixer's rounds made on the RSP** (2026-12-16). The voices'
+records keep a stretch's blocks one after another; a converter overlay
+(`n64/rspvox/rsp_snesvoxcmd.S`, its C reference `snesvoxcmd_ref.h`)
+makes each round's voice blocks from them, a stretch one command
+(`dsp_mix_command_whole`, which the host's C path uses too); the mixer
+applies the SPC's stores into the echo ring itself (`SNESMIX_R_POKES`),
+so the CPU no longer waits for it to. Per run the CPU gives each round
+its output block, header fields and stores, and queues the voices, the
+converter and the mixer in that order. The converter equals its
+reference on 1,791 random rounds (12,899 voice blocks); the mixer's test
+ROM passes; the host harness is sample-exact with rounds of 1; game RAM
+is equal to the present back end's on the three games; no done message
+missed. The CPU makes no mixer command: the mixer's per-round CPU time
+fell from about 2.4 ms a frame to 0.3-0.4 ms.
+
+But the whole frame did not get faster. The time category quoted so far
+as "sound" (`spc`, `N64_TIME_CATS`) is only the time inside the SPC's
+catch-up: the round making that stage C removed ran mostly outside it
+(at frame ends, in the audio callback), so that figure could not show
+it. Whole-frame run time a frame, steady play (ares, 60 s):
+
+| ms a frame | Present back end | Stage C | Silent back end, earless DSP asleep |
+|---|---|---|---|
+| SMW | 17.6 | 18.8 | 14.6 |
+| JM2 | 12.4 | 12.7 | 7.4 |
+| Pitfall | about 13.3 | about 24 | about 10.8 |
+
+The silent back end is the floor of this design (the driver and the log,
+nothing done with them): stage C is 4 to 5 ms above it in SMW and JM2,
+13 in Pitfall. Profiled (SMW), the sound path's own functions account
+for about 2 ms of it: the ledger (an entry, uncached, for every store),
+making runs and their operations, taking the output; the rest is not yet
+attributed (the RSP queue's calls from the CPU, the caches). Pitfall
+adds the earless DSP awake and waits for the voices' runs.
+
 ### The split
 
 | Job | Today | With voices on the RSP |

@@ -206,6 +206,20 @@ int dsp_mix_commands(const DspFeSeg *seg, DspMixCmd *out, int max) {
   }
 }
 
+int dsp_mix_command_whole(const DspFeSeg *seg, DspMixCmd *c) {
+  const int n = seg->to - seg->from;
+  if (n <= 0 && !seg->nblocks && !seg->key_on) return 0;
+  if (seg->nblocks > kDspMixMaxBlocks) return -1;
+  memset(c, 0, sizeof *c);
+  c->blk0 = seg->nblocks ? seg->blocks[0] : 0; c->n0 = seg->nblocks;
+  c->from = seg->from; c->to = seg->to; c->key_on = seg->key_on;
+  c->pos = seg->u0 << 4;
+  c->step = n > 0 ? dsp_mix_step(seg->u0, seg->u_end, n) : 0;
+  c->dg = n > 0 ? dsp_mix_dg(seg->g0, seg->g1, n) : 0;
+  c->g0 = (int16_t)seg->g0;
+  return 1;
+}
+
 /* ---- Buses, echo, output (dsp_mix.h) ------------------------------------- */
 static inline int clamp16(int x) { return x < -0x8000 ? -0x8000 : x > 0x7fff ? 0x7fff : x; }
 

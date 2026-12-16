@@ -61,6 +61,11 @@ typedef struct {
 } DspMixCmd;
 struct DspFeSeg;
 int dsp_mix_commands(const struct DspFeSeg *seg, DspMixCmd *out, int max);
+/* The same as one command, the stretch's blocks one run (they lie one
+ * after another where they are kept: the voices' records): 0, 1, or -1
+ * if they are more than kDspMixMaxBlocks. What the RSP's converter makes
+ * (n64/rspvox/rsp_snesvoxcmd.S). */
+int dsp_mix_command_whole(const struct DspFeSeg *seg, DspMixCmd *c);
 
 /* ---- The round's buses, the echo and the output ---------------------------
  * A round has four buses of 16-bit samples: dry left and right, and what

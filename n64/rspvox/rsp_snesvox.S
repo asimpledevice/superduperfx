@@ -512,8 +512,9 @@ Vox_round_end:
     lw t4, %lo(L_NCOPY)
     beqz t4, 2f
     sb t4, %lo(REC + SNESVOX_R_NCOPY)
-    sll t4, t4, 4
-    addiu t0, t4, SNESVOX_R_COPY - 1   # (16 a copy)
+    sll t5, t4, 3
+    addu t4, t4, t5
+    addiu t0, t4, SNESVOX_R_COPY - 1   # (9 a copy)
 2:  ori t0, t0, 7                   # (the length less 1, to 8 bytes)
     lw s0, %lo(L_OUTP)
     addiu t3, s0, 8 * SNESVOX_REC_STRIDE
@@ -724,11 +725,10 @@ Vox_decode:
     sh t6, %lo(REC + SNESVOX_R_ADR)(t5)
     addiu t5, t3, 1
     sw t5, %lo(L_NADR)
-    sll t4, t4, 4
-    addiu t4, t4, %lo(REC + SNESVOX_R_COPY)   # + 16 * copy
-    sb t3, 0(t4)                    # the block's index among the addresses
+    sll t5, t4, 3
+    addu t4, t4, t5
     b 9f
-    addiu t4, t4, 1                 # (its bytes after it)
+    addiu t4, t4, %lo(REC + SNESVOX_R_COPY)   # + 9 * copy (the copies one after another, as the addresses)
 8:  li t3, 1                        # (more than the record holds: read, not kept)
     sb t3, %lo(REC + SNESVOX_R_OVER)
     li t4, %lo(ROUT)

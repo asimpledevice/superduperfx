@@ -98,8 +98,8 @@
 #define SNESVOX_R_ADR        56     /* halves, SNESVOX_R_NADR of them */
 #define SNESVOX_MAX_ADR      (SNESVOX_SEGS * SNESVOX_BLOCKS)
 #define SNESVOX_R_COPY       (SNESVOX_R_ADR + 2 * SNESVOX_MAX_ADR)   /* 140: the copies, SNESVOX_R_NCOPY of them */
-#define SNESVOX_COPY_SIZE    16     /* the block's index among the addresses (byte), its 9 bytes, 6 unused */
+#define SNESVOX_COPY_SIZE    9      /* a block's 9 bytes; copy k is address k's (the mixer reads a stretch's blocks from here, one after another) */
 #define SNESVOX_MAX_COPY     16     /* more: R_OVER */
-#define SNESVOX_REC_STRIDE   400    /* 140 + 256, to 16 (only what is used is written) */
+#define SNESVOX_REC_STRIDE   288    /* 140 + 144, to 16 (only what is used is written) */
 
 #endif

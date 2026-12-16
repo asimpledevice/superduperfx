@@ -164,12 +164,15 @@ YVOX ?= 0
 ifeq ($(YVOX),1)
 N64_CFLAGS += -DSNESRECOMP_YELLOW_VOX=1 -DYVOX_EXEC_EXTERNAL=1 -Irspvox
 OBJS += $(BUILD_DIR)/runner/snes/dsp_voices.o $(BUILD_DIR)/rspvox/snesvox_x.o $(BUILD_DIR)/rspvox/snesvox_ops.o \
-	$(BUILD_DIR)/rsp_snesvox.o
+	$(BUILD_DIR)/rsp_snesvox.o $(BUILD_DIR)/rsp_snesvoxcmd.o
 $(BUILD_DIR)/rspvox/%.o: rspvox/%.c rspvox/snesvox_rsp_layout.h rspvox/snesvox_state.h rspvox/snesvox_ops.h
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	$(CC) -c $(CFLAGS) -o $@ $<
 $(BUILD_DIR)/rsp_snesvox.o: rspvox/rsp_snesvox.S rspvox/snesvox_rsp_layout.h
+	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspvox \
+		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
+$(BUILD_DIR)/rsp_snesvoxcmd.o: rspvox/rsp_snesvoxcmd.S rspvox/snesvoxcmd_layout.h rspvox/snesvox_rsp_layout.h rspmix/snesmix_rsp_layout.h
 	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspvox \
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
 endif

@@ -250,11 +250,15 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   time a frame (ares, the last builds): SMW 6.1 ms against 4.6 for the
   present back end, JM2 6.3 against 5.5, Pitfall about 19 against 7 in
   steady play (an earlier build measured SMW and JM2 level with the
-  present back end: not yet understood). Open: stage C (the mixer makes its
-  own commands from the voices' records on the RSP, and applies the SPC's
-  stores into the echo ring itself: Pitfall's waits); the selective ledger
-  (only the lines the voices may read); one overlay or two once a frame
-  (the voices run as a command a run now); a listen.
+  present back end: not yet understood). Stage C (the mixer's rounds
+  made on the RSP, the stores into the echo ring applied by the mixer) is
+  built too, and correct, but the whole frame is not faster: SMW 18.8 ms
+  against 17.6 for the present back end, JM2 12.7 against 12.4, Pitfall
+  about 24 against 13 (the silent back end, the floor: 14.6, 7.4, 10.8).
+  The "sound" time quoted before (`spc`) leaves out what runs at frame
+  ends and in the audio callback. Open: attribute the 4 to 5 ms above the
+  floor (about 2 ms is the ledger, the runs, the output); the selective
+  ledger; Pitfall's earless DSP and waits; a listen.
 - **The mixer, state on 2026-12-15** ([YELLOW_MIXER.md](YELLOW_MIXER.md),
   steps 1 to 5): built behind `YMIX=1`, default 0. On the three games in
   ares the game RAM equals the present back end's frame by frame and the

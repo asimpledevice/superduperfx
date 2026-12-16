@@ -89,25 +89,30 @@ typedef struct {
   const uint8_t *reg;
   bool echo_writes;
   uint16_t esa, delay, index, remain;
+  bool whole;              /* a stretch is one command (its blocks kept one after another) */
 } RoundCtx;
-static void make_round(uint32_t first, uint32_t len, const DspFeVoiceRound round[8], const RoundCtx *cx);
+static void make_round(uint32_t first, uint32_t len, const DspFeVoiceRound round[8], const RoundCtx *cx, uint8_t *info, uint32_t *slot);
 
 /* The round the front end has just described (fe->now is its end). */
 static void on_round(void *ctx, uint32_t first, const DspFeVoiceRound round[8]) {
   (void)ctx;
   DspFrontEnd *fe = y.fe;
   if (!y.running) mix_start(first);
-  const RoundCtx cx = {fe->reg, fe->echo_writes, fe->esa, fe->delay, fe->round_echo_index, fe->round_echo_remain};
-  make_round(first, fe->round_len, round, &cx);
+  const RoundCtx cx = {fe->reg, fe->echo_writes, fe->esa, fe->delay, fe->round_echo_index, fe->round_echo_remain, false};
+  make_round(first, fe->round_len, round, &cx, NULL, NULL);
 }
 
-static void make_round(uint32_t first, uint32_t len, const DspFeVoiceRound round[8], const RoundCtx *cx) {
+/* A round to the executor. Without `round` (the voices on the RSP: its
+ * converter makes the voice blocks, YVOX_EXEC_EXTERNAL), only the output
+ * and the stores, for the converter's block `info`; its slot's RDRAM
+ * address to `slot` (ymix_x_conv_round). */
+static void make_round(uint32_t first, uint32_t len, const DspFeVoiceRound round[8], const RoundCtx *cx, uint8_t *info, uint32_t *slot) {
   const uint32_t t_in = ymix_x_ticks();
   YmixRound *r = &s_round;
   r->s0 = first; r->len = (uint8_t)len;
   r->ncmd = r->nblk = 0; r->noise = false; r->flg = cx->reg[0x6c];
   bool skipped = false;
-  for (int c = 0; c < 8; c++) {
+  for (int c = 0; round && c < 8; c++) {
     const DspFeVoiceRound *vr = &round[c];
     if (vr->untracked) { skipped = true; continue; }
     if (vr->over) { g_ymix_over++; continue; }
@@ -116,7 +121,7 @@ static void make_round(uint32_t first, uint32_t len, const DspFeVoiceRound round
     for (int k = 0; k < vr->nseg; k++) {
       const DspFeSeg *g = &vr->seg[k];
       DspMixCmd mc[8];
-      const int n = dsp_mix_commands(g, mc, 8);
+      const int n = cx->whole ? dsp_mix_command_whole(g, mc) : dsp_mix_commands(g, mc, 8);
       if (n < 0) { g_ymix_over++; break; }
       int bi = 0;
       /* An envelope at 0 at both ends is 0 between: nothing to mix. */
@@ -184,7 +189,12 @@ static void make_round(uint32_t first, uint32_t len, const DspFeVoiceRound round
   if (len != SNESRECOMP_YMIX_ROUND) g_ymix_short_rounds++;
   /* (No more rounds outstanding than end samples are kept.) */
   if (y.sent - y.reaped >= kEnds - 1) { ymix_x_wait(y.sent - kEnds / 2); reap(); }
+#if SNESRECOMP_YELLOW_VOX && defined(YVOX_EXEC_EXTERNAL)
+  if (info) *slot = ymix_x_conv_round(r, info);
+  else
+#endif
   ymix_x_round(r);
+  (void)info; (void)slot;
   y.sent++;
   g_ymix_round_ticks += (uint32_t)(ymix_x_ticks() - t_in);
 }
@@ -256,6 +266,10 @@ static void vox_collect(bool wait) {
   while (vx.done != vx.filling) {
     const uint32_t k = vx.done % kYvoxSlots;
     if (!yvox_x_done(k)) { if (!wait) return; yvox_x_wait(k); }
+#ifdef YVOX_EXEC_EXTERNAL
+    vx.done++;   /* (its rounds were made at its submission, on the RSP) */
+    continue;
+#endif
     VoxRun *run = &s_vrun[k];
     uint32_t s0 = run->r.s0;
     for (int q = 0; q < run->r.nr; q++) {
@@ -265,8 +279,8 @@ static void vox_collect(bool wait) {
         round[i].vol_l = (int8_t)in->reg[i << 4]; round[i].vol_r = (int8_t)in->reg[i << 4 | 1];
         round[i].noise = (in->reg[0x3d] >> i) & 1; round[i].echo = (in->reg[0x4d] >> i) & 1;
       }
-      const RoundCtx cx = {in->reg, in->echo_writes, in->esa, in->delay, in->index, in->remain};
-      make_round(s0, run->len[q], round, &cx);
+      const RoundCtx cx = {in->reg, in->echo_writes, in->esa, in->delay, in->index, in->remain, true};
+      make_round(s0, run->len[q], round, &cx, NULL, NULL);
       s0 += run->len[q];
     }
     vx.done++;
@@ -276,7 +290,30 @@ static void vox_collect(bool wait) {
 static void vox_submit(void) {
   VoxRun *run = &s_vrun[vx.filling % kYvoxSlots];
   if (!run->r.nr) return;
-  yvox_x_submit(vx.filling % kYvoxSlots, &run->r);
+  const int slot = (int)(vx.filling % kYvoxSlots);
+  yvox_x_submit(slot, &run->r);
+#ifdef YVOX_EXEC_EXTERNAL
+  /* The run's rounds, now: the output and the stores here, the voice
+   * blocks by the converter from the run's records; then the mixer runs
+   * them (all on the RSP, in that order). */
+  {
+    uint32_t s0 = run->r.s0;
+    for (int q = 0; q < run->r.nr; q++) {
+      const VoxRoundInfo *in = &run->info[q];
+      const RoundCtx cx = {in->reg, in->echo_writes, in->esa, in->delay, in->index, in->remain, true};
+      uint8_t *info = yvox_x_info(slot, q);
+      for (int i = 0; i < 8; i++) {
+        info[SNESVOXCMD_I_VOLL + i] = in->reg[i << 4]; info[SNESVOXCMD_I_VOLR + i] = in->reg[i << 4 | 1];
+      }
+      info[SNESVOXCMD_I_ECHO] = in->reg[0x4d]; info[SNESVOXCMD_I_NOISE] = in->reg[0x3d];
+      make_round(s0, run->len[q], NULL, &cx, info, yvox_x_slot(slot, q));
+      s0 += run->len[q];
+    }
+    ymix_x_conv_close();
+    yvox_x_convert(slot, run->r.nr);
+    ymix_x_conv_end();
+  }
+#endif
   g_yvox_runs++;
   vx.filling++;
   /* (a free run for the next: the oldest's rounds out first) */

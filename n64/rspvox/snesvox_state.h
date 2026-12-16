@@ -61,7 +61,7 @@ static inline void snesvox_unpack(const VState *s, DvState *st) {
 }
 /* A voice-round's record (at `rec`) as the voices model describes it; its
  * vol, noise and echo are the caller's. Every block's bytes are in the
- * record (copies in the order of its addresses). */
+ * record (copy k is address k's, one after another). */
 static inline void snesvox_record(const uint8_t *rec, DspFeVoiceRound *out) {
   out->nseg = rec[SNESVOX_R_NSEG]; out->over = rec[SNESVOX_R_OVER] != 0; out->untracked = rec[SNESVOX_R_UNTRACKED] != 0;
   const int ncopy = rec[SNESVOX_R_NCOPY];
@@ -75,7 +75,7 @@ static inline void snesvox_record(const uint8_t *rec, DspFeVoiceRound *out) {
     for (int q = 0; q < b.nblocks && q < kDspFeRoundBlocks; q++, adr++) {
       g->blocks[q] = (uint16_t)(rec[SNESVOX_R_ADR + 2 * adr] << 8 | rec[SNESVOX_R_ADR + 2 * adr + 1]);
       const uint8_t *c = rec + SNESVOX_R_COPY + SNESVOX_COPY_SIZE * adr;
-      if (adr < ncopy && c[0] == adr) memcpy(g->data[q], c + 1, 9);
+      if (adr < ncopy) memcpy(g->data[q], c, 9);
       else out->over = true;   /* (not kept: the round is not described) */
     }
   }

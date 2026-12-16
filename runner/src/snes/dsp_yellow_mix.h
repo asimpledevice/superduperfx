@@ -85,6 +85,23 @@ bool yvox_x_done(int slot);
 void yvox_x_wait(int slot);
 void yvox_x_round(int slot, int q, DspFeVoiceRound out[8]);
 void yvox_x_state(DvState *st);
+#ifdef YVOX_EXEC_EXTERNAL
+/* The RSP makes the mixer's voice blocks from the records (the converter,
+ * n64/rspvox/rsp_snesvoxcmd.S): per round of a run in a slot, its block for
+ * the converter (snesvoxcmd_layout.h) and its mixer slot's address; then
+ * convert, after the run's voices command. ymix_x_conv_round: the round's
+ * output, header fields and stores to its block and slot (the mixer
+ * applies the stores itself); conv_end: the mixer to run the rounds since
+ * the last (they wait until then). */
+#include "snesvoxcmd_layout.h"
+uint8_t *yvox_x_info(int slot, int q);
+uint32_t *yvox_x_slot(int slot, int q);
+void yvox_x_convert(int slot, int nr);
+uint32_t ymix_x_conv_round(const YmixRound *r, uint8_t *info);
+void ymix_x_conv_close(void);   /* (the rounds' counts and done messages into their blocks: before convert) */
+void ymix_x_conv_end(void);
+void ymix_x_vstates(uint32_t out[8]);
+#endif
 /* The runner's side: the S-DSP at the last posted sample, for the earless
  * DSP to wake from (dsp_yellow_mix.c). */
 void apu_yellow_vox_dsp_now(struct Dsp *d);

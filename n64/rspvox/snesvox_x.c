@@ -26,6 +26,7 @@ _Static_assert(SNESVOX_ROUND == kDspMixRound, "the voices' rounds are the mixer'
 _Static_assert(kYvoxRunRounds <= SNESVOX_MAX_ROUNDS, "a run's rounds");
 
 DEFINE_RSP_UCODE(rsp_snesvox);
+DEFINE_RSP_UCODE(rsp_snesvoxcmd);
 
 uint32_t ymix_x_seq_reserve(void);
 void ymix_x_wait_seq(uint32_t seq);
@@ -39,7 +40,13 @@ static uint8_t s_out[kYvoxSlots][kYvoxRunRounds * 8 * SNESVOX_REC_STRIDE] __attr
 static uint32_t s_seq[kYvoxSlots];
 static uint8_t s_nr[kYvoxSlots];
 static uint8_t *s_aram;
-static uint32_t s_id;
+static uint32_t s_id, s_cid;
+/* The converter's input, a run's rounds a slot, and its argument. */
+static uint8_t s_info[kYvoxSlots][kYvoxRunRounds][SNESVOXCMD_INFO_SIZE] __attribute__((aligned(16)));
+static uint32_t s_slots[kYvoxSlots][16] __attribute__((aligned(16)));
+static uint32_t s_vst[8] __attribute__((aligned(16)));
+static struct { uint32_t rec, slots, vstate, rounds; uint16_t nr, pad; uint32_t pad2[3]; } s_cp[kYvoxSlots] __attribute__((aligned(16)));
+uint64_t g_yvox_convert_ticks;
 static bool s_registered;
 uint32_t g_yvox_ops_over, g_yvox_lines, g_yvox_waits;
 uint64_t g_yvox_wait_ticks, g_yvox_submit_ticks;
@@ -69,7 +76,13 @@ static void aram_out(void) {
 }
 
 void yvox_x_start(const DvState *st, const uint8_t *aram) {
-  if (!s_registered) { s_id = rspq_overlay_register(&rsp_snesvox); s_registered = true; }
+  if (!s_registered) {
+    s_id = rspq_overlay_register(&rsp_snesvox);
+    s_cid = rspq_overlay_register(&rsp_snesvoxcmd);
+    s_registered = true;
+  }
+  ymix_x_vstates(s_vst);
+  data_cache_hit_writeback(s_vst, sizeof s_vst);
   VLOG("[yvox] start: overlay %08lx\n", (unsigned long)s_id);
 #ifdef N64_YVOX_PROF_HANG
   { extern void n64_platform_profile_start(unsigned); static bool once; if (!once) { once = true; n64_platform_profile_start(2000); } }
@@ -188,6 +201,24 @@ void yvox_x_round(int slot, int q, DspFeVoiceRound out[8]) {
 void yvox_x_state(DvState *st) {   /* (every run done: the caller waited) */
   VLOG("[yvox] state\n");
   snesvox_unpack((const VState *)UncachedAddr(&s_st), st);
+}
+
+uint8_t *yvox_x_info(int slot, int q) { return s_info[slot][q]; }
+uint32_t *yvox_x_slot(int slot, int q) { return &s_slots[slot][q]; }
+/* The run's records into the mixer's rounds, on the RSP (after its voices
+ * command, before the mixer's). */
+void yvox_x_convert(int slot, int nr) {
+  const uint32_t t0 = (uint32_t)get_ticks();
+  s_cp[slot].rec = PhysicalAddr(s_out[slot]); s_cp[slot].slots = PhysicalAddr(s_slots[slot]);
+  s_cp[slot].vstate = PhysicalAddr(s_vst); s_cp[slot].rounds = PhysicalAddr(s_info[slot]);
+  s_cp[slot].nr = (uint16_t)nr;
+  data_cache_hit_writeback(s_info[slot], (uint32_t)nr * SNESVOXCMD_INFO_SIZE);
+  data_cache_hit_writeback(s_slots[slot], sizeof s_slots[0]);
+  data_cache_hit_writeback(&s_cp[slot], sizeof s_cp[0]);
+  rspq_highpri_begin();
+  rspq_write(s_cid, 0, PhysicalAddr(&s_cp[slot]), 0);
+  rspq_highpri_end();
+  g_yvox_convert_ticks += (uint32_t)get_ticks() - t0;
 }
 
 #endif

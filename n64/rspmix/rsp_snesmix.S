@@ -107,6 +107,11 @@ RND_SLOT:   .ds.b 4                 # the slot being run
 RND_COUNT:  .ds.b 4                 # the rounds left, this one included
     .align 3
 RND_HDR:    .ds.b SNESMIX_R_SIZE
+    .align 3
+PBUF:       .ds.b 8 + 8 * SNESMIX_MAX_POKES   # the round's stores
+PTMP:       .ds.b 8                 # the 8 bytes a store falls in
+RND_POKES:  .ds.b 4
+RA_POKES:   .ds.b 4
 
 # VPAR, first vector: step * 8 (hi, lo), envelope increment * 8 (hi, lo),
 # from, to, WIN's address, GAUSSP's address.
@@ -644,7 +649,18 @@ Round_next:
     bnez t1, 1f
     lbu t3, %lo(RND_HDR + SNESMIX_R_COUNT)
     sw t3, %lo(RND_COUNT)           # the first slot's: the rounds to run
-1:  lbu t1, %lo(RND_HDR + SNESMIX_R_VOICES)
+1:  lbu t1, %lo(RND_HDR + SNESMIX_R_POKES)
+    beqz t1, 2f
+    sw t1, %lo(RND_POKES)
+    lw s0, %lo(RND_SLOT)            # the SPC's stores into the ring: those before the round
+    addiu s0, s0, SNESMIX_POKES
+    li s4, %lo(PBUF)
+    jal DMAIn
+    li t0, DMA_SIZE(8 + 8 * SNESMIX_MAX_POKES, 1)
+    li a1, 0
+    jal Pokes
+    lbu a2, %lo(PBUF)
+2:  lbu t1, %lo(RND_HDR + SNESMIX_R_VOICES)
     sw t1, %lo(RND_LEFT)
     lbu t1, %lo(RND_HDR + SNESMIX_R_NOISE)
     beqz t1, Round_voices
@@ -665,6 +681,12 @@ Round_voices:
 Round_output:
     jal MixCmd_Output               # (a0: the output block)
     nop
+    lw a2, %lo(RND_POKES)           # the stores after the round
+    beqz a2, 3f
+    nop
+    jal Pokes
+    lbu a1, %lo(PBUF)
+3:
     lw t1, %lo(RND_COUNT)
     lw t3, %lo(RND_SLOT)
     addiu t1, t1, -1
@@ -673,6 +695,30 @@ Round_output:
     bgtz t1, Round_next
     sw t3, %lo(RND_SLOT)
     lw ra, %lo(SAVE_RA3)
+    jr ra
+    nop
+
+# The stores [a1, a2) of PBUF into sound RAM: the 8 bytes each falls in,
+# read, changed, written back.
+Pokes:
+    sw ra, %lo(RA_POKES)
+1:  beq a1, a2, 2f
+    sll t3, a1, 3
+    lw s0, %lo(PBUF + 8)(t3)
+    li s4, %lo(PTMP)
+    jal DMAIn
+    li t0, DMA_SIZE(8, 1)
+    sll t3, a1, 3
+    lbu t4, %lo(PBUF + 12)(t3)
+    lbu t5, %lo(PBUF + 13)(t3)
+    sb t5, %lo(PTMP)(t4)
+    lw s0, %lo(PBUF + 8)(t3)
+    li s4, %lo(PTMP)
+    jal DMAOut
+    li t0, DMA_SIZE(8, 1)
+    b 1b
+    addiu a1, a1, 1
+2:  lw ra, %lo(RA_POKES)
     jr ra
     nop
 
