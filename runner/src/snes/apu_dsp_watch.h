@@ -30,6 +30,13 @@ static inline bool apu_streamLate(const Apu* apu, uint32_t stamp) {
   return (int32_t)(stamp - apu->dspAt) > 0;
 }
 void apu_streamLedger(Apu* apu, uint16_t adr);
+/* The ledger is kept while a voice is untracked; with the voices behind the
+ * runner (SNESRECOMP_YELLOW_VOX), always. */
+#if SNESRECOMP_YELLOW_VOX
+#define APU_LEDGER_ON(apu) ((void)(apu), 1)
+#else
+#define APU_LEDGER_ON(apu) ((apu)->fe.untracked != 0)
+#endif
 #ifndef SNESRECOMP_STREAM_SLOW_BITS
 #define SNESRECOMP_STREAM_SLOW_BITS 1   /* 0: test the stamps on every access; 2: both, compared */
 #endif
@@ -96,7 +103,7 @@ static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
   if (__builtin_expect(apu_streamWriteIsSlow(apu, p), 0)) {
     apu_dspWriteSlow(apu, adr, val);   /* (keeps the ledger if it stores) */
   } else {
-    if (__builtin_expect(apu->fe.untracked != 0, 0)) apu_streamLedger(apu, adr);
+    if (__builtin_expect(APU_LEDGER_ON(apu), 0)) apu_streamLedger(apu, adr);
     apu->ram[adr] = val;
   }
 }

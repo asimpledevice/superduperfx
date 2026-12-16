@@ -472,6 +472,21 @@ for round in 1 32; do
 done
 echo "the mixer behind the audio split: the control side is lockstep's"
 
+echo "=== The same with the rounds from the voices model on the posted log (SNESRECOMP_YELLOW_VOX, the earless DSP asleep) ==="
+for round in 1 32; do
+  "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
+      -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=0 \
+      -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_YELLOW_MIX=1 -DSNESRECOMP_YELLOW_VOX=1 -DSNESRECOMP_YMIX_ROUND=$round \
+      -DEIP_LATE=1 -DEIP_MIX=1 -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" \
+      "${EIP_SRCS[@]}" "$ROOT/runner/src/snes/dsp_mix.c" "$ROOT/runner/src/snes/dsp_voices.c" \
+      "$ROOT/runner/src/snes/dsp_yellow_mix.c" -o "$OUT/vox_split_test"
+  EIP_OUT="$OUT/vox_split_test.raw" "$OUT/vox_split_test" 40000 500 > "$OUT/vox_split_test.txt"
+  cmp "$OUT/mix_split_ref.txt" "$OUT/vox_split_test.txt"
+  if [ $round = 1 ]; then python3 "$ROOT/tests/audio/closeness.py" "$OUT/mix_split_ref.raw" "$OUT/vox_split_test.raw" 999
+  else python3 "$ROOT/tests/audio/closeness.py" "$OUT/mix_split_ref.raw" "$OUT/vox_split_test.raw" 12; fi
+done
+echo "the voices behind the audio split: the control side is lockstep's"
+
 echo "=== audio trace history modes ==="
 for mode in 0 1 2 3; do
     "$CC" -std=c11 -Wall -Wextra -Werror -O1 \

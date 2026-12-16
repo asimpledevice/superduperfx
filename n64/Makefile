@@ -155,6 +155,16 @@ $(BUILD_DIR)/rspmix/snesmix_rsp.o: rspmix/snesmix_rsp.c rspmix/snesmix_rsp_layou
 $(BUILD_DIR)/rsp_snesmix.o: rspmix/rsp_snesmix.S rspmix/snesmix_rsp_layout.h rspdsp/rsp_snesdsp_tables.inc
 	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspmix \
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
+# YVOX=1 (with YMIX=1): the mixer's rounds come from the voices model run on
+# the posted register log (runner/src/snes/dsp_voices.c), not from the
+# earless DSP, which sleeps; ENVX and ENDX reads are answered by the voices
+# (docs/n64/YELLOW_MIXER.md, "Integration"). Integration stage A: the voices
+# on the CPU.
+YVOX ?= 0
+ifeq ($(YVOX),1)
+N64_CFLAGS += -DSNESRECOMP_YELLOW_VOX=1
+OBJS += $(BUILD_DIR)/runner/snes/dsp_voices.o
+endif
 endif
 # RSPDSP_PREP=1 (audio ownership step 2a): register writes are decoded on the
 # RSP (rspdsp/rsp_snesdsp_prep.S, run on Red's ring just before each batch);

@@ -758,7 +758,7 @@ void apu_dspWriteSlow(Apu* apu, uint16_t adr, uint8_t val) {
   /* Stored writes go in the ledger while a voice is untracked; a diverted
    * write leaves ARAM as it is (the S-DSP applies it at its sample). */
   if (!apu_echoDivert(apu, adr, val)) {
-    if (apu->fe.untracked) apu_streamLedger(apu, adr);
+    if (APU_LEDGER_ON(apu)) apu_streamLedger(apu, adr);
     apu->ram[adr] = val;
   }
   return;
@@ -1313,6 +1313,12 @@ uint32_t g_apu_fe_asleep_reads;
 static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
   if (apu->fe.asleep) g_apu_fe_asleep_reads++;
   if (apu->dspRegAt[r] == apu->dspEdges + 1) { FE_READ(4); return apu->dspRegs[r]; }   /* written this sample */
+#if SNESRECOMP_YELLOW_VOX
+  {   /* (the voices, brought to the SPC's time) */
+    const ApuYellowRegs *y = apu_streamRegs(apu);
+    return r == 0x7c ? y->endx : (r & 0xf) == 8 ? y->envx[r >> 4] : y->outx[r >> 4];
+  }
+#endif
   DspFrontEnd *fe = &apu->fe;
   const int v = r >> 4;
   FE_READ(r == 0x7c ? 0 : (r & 0xf) != 8 ? 3 : dsp_fe_tracked(fe, v) ? 1 : 2);
@@ -1630,8 +1636,9 @@ static void apu_feNow(Apu* apu) {
     apu->fe.on_keyon = apu_feKeyOn;
     apu->fe.on_read = apu_feRead;
     apu_feRecPlace(apu);
-#if SNESRECOMP_FE_SLEEP
-    /* The earless DSP asleep from the start: only the echo's registers
+#if SNESRECOMP_FE_SLEEP || SNESRECOMP_YELLOW_VOX
+    /* The earless DSP asleep from the start (with SNESRECOMP_YELLOW_VOX the
+     * voices back end answers the reads): only the echo's registers
      * (a measuring build, docs/n64/YELLOW_MIXER.md "Voices on the RSP";
      * its reads are counted, g_apu_fe_asleep_reads, and not the chip's). */
     dsp_fe_sleep(&apu->fe);
