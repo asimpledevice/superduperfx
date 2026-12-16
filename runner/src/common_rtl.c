@@ -2183,7 +2183,12 @@ void rtl_sync_apu_to_cpu_locked(void) {
 #if SNESRECOMP_SND_FRAME && SNESRECOMP_SPC_HLE
     /* (Sound per frame: the ports are a mailbox; the driver runs at the
      * frame's end. A game that waits on its progress parks.) */
-    if (spc_hle_active()) { g_hle_draft_sound[8]++; g_hle_draft_timeblocked++; return; }
+    if (spc_hle_active()) {
+      g_hle_draft_sound[8]++;
+      /* (every 4th read of a run: the driver's next tick, early) */
+      if (!(++g_hle_draft_timeblocked & 3u)) spc_hle_next_tick(g_snes->apu);
+      return;
+    }
 #endif
     if (g_snes->apu->portClock < g_apu_draft_share_end) { g_hle_draft_timeblocked = 0; apu_runCycles(g_snes->apu, kDraftPoll); }
     else { g_hle_draft_sound[8]++; g_hle_draft_timeblocked++; }
