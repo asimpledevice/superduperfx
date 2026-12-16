@@ -718,19 +718,24 @@ voice-rounds, 27,670 blocks, 1,112 key ons, 29,512 ledger entries; 10,278
 blocks copied because their page changed), and both planted errors are
 caught. A voice-round (RSP cycles, runs of 17 rounds of 32, ares):
 
-| Voices | Before | Now |
-|---|---|---|
-| pitch 0, silent | 453 | 407 |
-| pitches like music's, all released | 1,162 | 688 |
-| 3 sounding, 5 released | 1,456 | 818 |
-| 8 sounding, a key on every 4 rounds | 1,405 | 970 |
+| Voices | Before | Locked | Fixed costs cut |
+|---|---|---|---|
+| pitch 0, silent | 453 | 407 | 320 |
+| pitches like music's, all released | 1,162 | 688 | 628 |
+| 3 sounding, 5 released | 1,456 | 818 | 765 |
+| 8 sounding, a key on every 4 rounds | 1,405 | 970 | 971 |
 
-A frame of 17 rounds with 3 voices sounding is about 111,000 RSP
-cycles (1.8 ms), from 198,000. A run's start costs about 300 cycles a
+"Fixed costs cut" (2026-12-16): the record goes out by an asynchronous
+DMA, waited for only when the next round starts its record (it cost
+about 44 cycles a round); the envelope returns at once for a voice
+released at 0 (nothing can change it); the counter's multiply returns at
+once for a step of 0. Paid for in code room by filling delay slots and
+merging the quiet path's block step. A frame of 17 rounds with 3 voices
+sounding is about 104,000 RSP cycles (1.7 ms), from 198,000. A run's start costs about 300 cycles a
 voice (the boundary search), so short runs cost more a round. Still
-spent on fixed costs a round (about 400 for a silent voice): the record
-(about 35 for its DMA), the round's setup and end, and the envelope
-call for the first stretch's starting value. Profiling
+spent on fixed costs a round (about 320 for a silent voice): the
+round's setup and end, the record's fields, and the envelope call for
+the first stretch's starting value. Profiling
 (`RSPVOX_PROF`, the RCP clock around regions) no longer fits beside the
 code; it needs regions removed to build.
 
