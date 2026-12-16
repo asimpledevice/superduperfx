@@ -2180,9 +2180,6 @@ void rtl_sync_apu_to_cpu_locked(void) {
     /* (within the frame's share; past it the read passes device time
      * instead, and the frame's end brings the next share) */
     g_hle_draft_sound[5]++;
-      return;
-    }
-#endif
     if (g_snes->apu->portClock < g_apu_draft_share_end) { g_hle_draft_timeblocked = 0; apu_runCycles(g_snes->apu, kDraftPoll); }
     else { g_hle_draft_sound[8]++; g_hle_draft_timeblocked++; }
   }
