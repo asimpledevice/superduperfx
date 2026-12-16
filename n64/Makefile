@@ -265,6 +265,14 @@ endif
 # piece at its timer read, its I/O not moving SPC time
 # (SNESRECOMP_SPC_HLE_ATOMIC, runner/src/snes/spc_hle.inc). Game RAM no
 # longer repeats a build's frame for frame against the reference (0).
+# SNDFRAME=1 (with HLEDRAFT=1; implies SNDRT=1): sound per frame (owner
+# decision 2026-12-16, docs/n64/SOUND_PER_FRAME.md): no SPC clock inside the
+# lifted driver's passes; time moves between its timer events only.
+SNDFRAME ?= 0
+ifeq ($(SNDFRAME),1)
+SNDRT := 1
+N64_CFLAGS += -DSNESRECOMP_SND_FRAME=1
+endif
 SNDRT ?= 0
 ifeq ($(SNDRT),1)
 N64_CFLAGS += -DSNESRECOMP_SND_REALTIME=1 -DSNESRECOMP_SPC_HLE_ATOMIC=1

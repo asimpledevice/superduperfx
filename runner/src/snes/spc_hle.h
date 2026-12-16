@@ -109,7 +109,11 @@ static inline void spc_hle_wr(uint16_t a, uint8_t v) {
 #define RD16w(a) ((uint16_t)(RAM[(uint16_t)(a)] | RAM[(uint16_t)((a) + 1)] << 8))
 #define PUSH(v) (RAM[0x100 | SP--] = (v))
 #define POP() (RAM[0x100 | ++SP])
+#if SNESRECOMP_SND_FRAME
+#define HLE_CYC(n) ((void)0)   /* (sound per frame: no clock inside a pass) */
+#else
 #define HLE_CYC(n) (g_spc_hle_cyc += (n))
+#endif
 #define HLE_YIELD() spc_hle_yield(0)
 #define HLE_HOOK(code) spc_hle_yield(code)
 #define HLE_LOST(pc) spc_hle_lost(pc)

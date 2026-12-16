@@ -783,6 +783,28 @@ static inline void apu_dspEdge(Apu* apu) {
   else if (!(apu->dspEdges & (APU_STREAM_RING - 1))) apu_dspSyncFor(apu, APU_DSP_SYNC_FULL_BATCH);
 #endif
 }
+#if SNESRECOMP_SND_FRAME
+/* k sample edges in one step, as k calls of apu_dspEdge (sound per frame:
+ * time moves between the driver's passes only). */
+static void apu_dspEdges(Apu* apu, uint32_t k) {
+#if SNESRECOMP_DSP_FRONTEND && SNESRECOMP_DSP_STREAM
+  while (k) {
+    if (!apu->dspPending) { apu_dspEdge(apu); k--; continue; }   /* (a batch's first edge, as ever) */
+    uint32_t m = APU_DSP_MAX_PENDING - apu->dspPending;
+    const uint32_t ring = APU_STREAM_RING - (apu->dspEdges & (APU_STREAM_RING - 1));
+    if (ring < m) m = ring;
+    if (k < m) m = k;
+    apu->dspEdges += m;
+    apu->dspPending += m;
+    k -= m;
+    if (apu->dspPending >= APU_DSP_MAX_PENDING) apu_dspSyncFor(apu, APU_DSP_SYNC_FULL_BATCH);
+    else if (!(apu->dspEdges & (APU_STREAM_RING - 1))) apu_dspSyncFor(apu, APU_DSP_SYNC_FULL_BATCH);
+  }
+#else
+  while (k--) apu_dspEdge(apu);
+#endif
+}
+#endif
 #else
 void apu_dspSync(Apu* apu) { (void)apu; }
 void apu_dspFrameSync(Apu* apu) { (void)apu; }
