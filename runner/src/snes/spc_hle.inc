@@ -586,7 +586,6 @@ static uint64_t spc_hle_timer_next(const Apu *apu, unsigned i) {
  * An event is a count of the driver's timer (a waiting loop: a pass), or
  * for a polling loop a count of a timer it reads or a change of a port it
  * read (a turn). Passes take no time. */
-static bool s_hle_one;   /* (spc_hle_next_tick: back after one pass or turn) */
 static void spc_hle_run_frame(Apu *apu, uint32_t clocks) {
   const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
   s_hle.run_end = apu->cycles + clocks;
@@ -616,7 +615,6 @@ static void spc_hle_run_frame(Apu *apu, uint32_t clocks) {
         s_hle.ready = apu->cycles;
         spc_hle_poll_turn(apu);
         s_hle.quiet = true;
-        if (s_hle_one) return;
         continue;
       }
     } else {
@@ -627,7 +625,6 @@ static void spc_hle_run_frame(Apu *apu, uint32_t clocks) {
         g_spc_hle_regs.y = g_spc_hle_regs.z = g_spc_hle_regs.n = count;
         g_spc_hle_stats[0]++;
         spc_hle_pass(apu, d->iter, NULL, 0, kJobTimerPass);
-        if (s_hle_one) return;
         continue;
       }
       const uint64_t at = spc_hle_timer_next(apu, d->timer);
@@ -644,14 +641,6 @@ static void spc_hle_run_frame(Apu *apu, uint32_t clocks) {
     }
     spc_hle_advance(apu, (uint32_t)n);
   }
-}
-/* The driver's next pass or turn now, wherever its time is (a game that
- * keeps reading a port waits on it: the time is taken from the frame's). */
-void spc_hle_next_tick(Apu *apu) {
-  if (s_hle.in_transfer) return;
-  s_hle_one = true;
-  apu_runCycles(apu, 33000u);   /* (at most a timer's longest period, 256 x 128 cycles) */
-  s_hle_one = false;
 }
 #endif
 void spc_hle_run(Apu *apu, uint32_t clocks) {

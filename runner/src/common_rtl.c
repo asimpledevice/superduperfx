@@ -2180,21 +2180,6 @@ void rtl_sync_apu_to_cpu_locked(void) {
     /* (within the frame's share; past it the read passes device time
      * instead, and the frame's end brings the next share) */
     g_hle_draft_sound[5]++;
-#if SNESRECOMP_SND_FRAME && SNESRECOMP_SPC_HLE
-    /* (Sound per frame: the ports are a mailbox; the driver runs at the
-     * frame's end. A game that waits on its progress parks.) */
-    if (spc_hle_active()) {
-      g_hle_draft_sound[8]++;
-      /* (every 4th read of a run: the driver's next tick, early) */
-      if (!(++g_hle_draft_timeblocked & 3u)) spc_hle_next_tick(g_snes->apu);
-#ifdef HLE_DRAFT_DBG
-      { static uint32_t s_n; extern uint32_t g_spc_hle_stats[6];
-        if (!(++s_n & 0xffffu)) { extern void n64_platform_log(const char *fmt, ...); const Apu *a = g_snes->apu;
-          n64_platform_log("[sndframe] %lu mailbox reads; spc cycles %llu, in %02x %02x %02x %02x out %02x %02x %02x %02x, passes %lu, timer %u en %u ctr %u tgt %u, ctl %02x\n",
-                           (unsigned long)s_n, (unsigned long long)a->cycles, a->inPorts[0], a->inPorts[1], a->inPorts[2], a->inPorts[3],
-                           a->outPorts[0], a->outPorts[1], a->outPorts[2], a->outPorts[3], (unsigned long)g_spc_hle_stats[0],
-                           0u, a->timer[0].enabled, a->timer[0].counter, a->timer[0].target, a->ram[0xf1]); } }
-#endif
       return;
     }
 #endif
