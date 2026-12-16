@@ -40,6 +40,15 @@
  * is not run again until a timer it reads counts or a port it reads is
  * written (spc_hle_poll_due).
  *
+ * SNESRECOMP_SPC_HLE_ATOMIC (with sound by real time): only a pass's reads
+ * of a port or a timer's counter move SPC time to them (a loop may be
+ * waiting on one); its accesses to the S-DSP's registers, the control
+ * registers and its writes are at the SPC time it is at, which is earlier
+ * than their cycle by what ran since its last such read. A key on can so
+ * come up to a pass's length early; the cost of keeping time at each
+ * access (spc_hle_sync: a third of Pitfall's sound time, the S-DSP's
+ * registers most of it) is gone for most of them.
+ *
  * What differs from the reference (SNESRECOMP_SPC_HLE = 0, the SPC700):
  * the timer wait of a driver that waits takes the turns kHleSpin says, not
  * the driver's own; the H flag is not kept (the SPC700 has it as it was
@@ -209,8 +218,18 @@ static void spc_hle_sync(void) {
 }
 bool spc_hle_active(void) { return s_hle.active; }
 bool spc_hle_fell(void) { return s_hle.fell; }
+#if SNESRECOMP_SPC_HLE_ATOMIC
+/* Only a read of a port or a timer's counter moves SPC time (a loop may be
+ * waiting on it); the S-DSP's registers, the control registers and every
+ * write are at the SPC time the pass is at. */
+#define HLE_SYNC_READ(adr) do { if ((unsigned)((adr) - 0xf4u) < 4u || (adr) >= 0xfdu) spc_hle_sync(); } while (0)
+#define HLE_SYNC_WRITE(adr) ((void)(adr))
+#else
+#define HLE_SYNC_READ(adr) spc_hle_sync()
+#define HLE_SYNC_WRITE(adr) spc_hle_sync()
+#endif
 uint8_t spc_hle_io_read(unsigned adr) {
-  spc_hle_sync();
+  HLE_SYNC_READ(adr);
   const uint8_t v = apu_cpuRead(g_spc_hle_apu, (uint16_t)adr);
   /* (A polling loop's turn: a count read from a timer or a register of the
    * S-DSP's is a change; a port's value is kept to compare.) */
@@ -226,7 +245,7 @@ uint8_t spc_hle_io_read(unsigned adr) {
   return v;
 }
 void spc_hle_io_write(unsigned adr, uint8_t val) {
-  spc_hle_sync();
+  HLE_SYNC_WRITE(adr);
   g_spc_hle_changed = 1;
   apu_cpuWrite(g_spc_hle_apu, (uint16_t)adr, val);
 }

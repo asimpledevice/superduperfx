@@ -124,6 +124,17 @@ void n64_platform_profile_stop_and_dump(void) {
 static void yield_test_vi(void) { run_flags_set_in_interrupt(RUN_FLAG_WANT_GREEN); }
 #endif
 
+/* Real time for sound by real time (SNESRECOMP_SND_REALTIME): the CPU's
+ * counter, widened past its wrap (called at least once a frame). */
+uint64_t snesrecomp_real_ns(void) {
+  static uint32_t last;
+  static uint64_t acc;
+  const uint32_t now = (uint32_t)get_ticks();
+  acc += (uint32_t)(now - last);
+  last = now;
+  return acc * 1000000u / (TICKS_PER_SECOND / 1000u);   /* (46,875 ticks a millisecond: exact) */
+}
+
 void n64_platform_init(void) {
 #if SNESRECOMP_BLUE_THREAD && defined(N64_YIELD_TEST)
   register_VI_handler(yield_test_vi);

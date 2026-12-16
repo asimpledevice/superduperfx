@@ -259,6 +259,16 @@ endif
 # SPC700, the reference.
 # HLEDRAFT=1: the HLE draft (docs/n64/HLE_DRAFT.md): frames of game logic in
 # place of the SNES's clock. 0 is the exact reference.
+# SNDRT=1 (with HLEDRAFT=1): sound by real time (owner decision 2026-12-14,
+# docs/n64/TODO.md section 4): a frame's share of sound time is the real
+# time since the last (SNESRECOMP_SND_REALTIME), and a driver pass is one
+# piece at its timer read, its I/O not moving SPC time
+# (SNESRECOMP_SPC_HLE_ATOMIC, runner/src/snes/spc_hle.inc). Game RAM no
+# longer repeats a build's frame for frame against the reference (0).
+SNDRT ?= 0
+ifeq ($(SNDRT),1)
+N64_CFLAGS += -DSNESRECOMP_SND_REALTIME=1 -DSNESRECOMP_SPC_HLE_ATOMIC=1
+endif
 HLEDRAFT ?= 0
 ifeq ($(HLEDRAFT),1)
 N64_CFLAGS += -DSNESRECOMP_HLE_DRAFT=1

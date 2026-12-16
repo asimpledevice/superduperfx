@@ -242,6 +242,26 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 ## 4. Sound
 
+- **Sound by real time, built 2026-12-16** (`SNDRT=1`, owner decision
+  2026-12-14): a frame's share of sound time is the real time since the
+  last frame's end (up to three frames' worth), and a driver pass's
+  accesses to the S-DSP's registers, the control registers and its writes
+  no longer move SPC time (only its reads of the ports and the timers'
+  counters do: a loop may wait on those; without that SMW and Pitfall
+  stalled). Runs on the three games with the present back end, and on SMW
+  and JM2 with the voices back end; Pitfall with the voices back end
+  slows to about 107 ms a frame in its loading scene (the SPC700
+  interpreter, asked for up to three frames' worth). What it shows: with
+  the reference's frame's worth a logic frame, the music has played at
+  the game's speed (SMW, 26.5 ms frames: about 63%), and every sound time
+  measured so far was for slowed music. At the right tempo, sound is
+  about 33% of the CPU's time in SMW, 43% in JM2, 45% in Pitfall (present
+  back end, ares). By audio time, about 5.4 and 7.2 ms of CPU for each
+  sixtieth of a second of sound in SMW and JM2, as before: leaving the
+  S-DSP's register accesses without time-keeping saved nothing
+  measurable. The floor (the driver and the log, no back end): about 2.4
+  and 2.9 ms. Open: where the rest goes; game RAM is no longer comparable
+  frame for frame with real time on (by design).
 - **Integration of the voices on the RSP, state on 2026-12-16**
   ([YELLOW_MIXER.md](YELLOW_MIXER.md), "Integration"): `YMIX=1 YVOX=1`.
   Stage A (rounds from the voices model on the posted log) and stage B

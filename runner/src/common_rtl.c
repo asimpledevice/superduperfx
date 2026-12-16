@@ -2404,8 +2404,27 @@ static void rtl_sync_apu_frame_boundary(void) {
   RtlApuLock();
 #if SNESRECOMP_HLE_DRAFT
   /* The frame's share of sound time, less what the game's own talking to
-   * the SPC700 already took. (Owner note: by real time later.) */
+   * the SPC700 already took. SNESRECOMP_SND_REALTIME: the real time since
+   * the last frame's end (up to three frames' worth: a frame that took
+   * longer lets the music fall behind rather than come in one lump), so
+   * that the music keeps its tempo when the game runs slow. Else a frame's
+   * worth, the reference. */
+#if SNESRECOMP_SND_REALTIME
+  {
+    extern uint64_t snesrecomp_real_ns(void);
+    static uint64_t s_rt_last;
+    const uint64_t now = snesrecomp_real_ns();
+    uint64_t share = RTL_APU_CYCLES_PER_FRAME;
+    if (s_rt_last) {
+      share = (now - s_rt_last) * 128u / 125000u;   /* (1,024,000 SPC cycles a second) */
+      if (share > 3 * RTL_APU_CYCLES_PER_FRAME) share = 3 * RTL_APU_CYCLES_PER_FRAME;
+    }
+    s_rt_last = now;
+    s_draft_sound_target += share;
+  }
+#else
   s_draft_sound_target += RTL_APU_CYCLES_PER_FRAME;
+#endif
   if (g_snes->apu->portClock >= s_draft_sound_target) {
     s_draft_sound_target = g_snes->apu->portClock;
     g_hle_draft_sound[7]++;
