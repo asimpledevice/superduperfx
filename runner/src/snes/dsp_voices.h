@@ -53,16 +53,19 @@ typedef struct {
  * old byte of the oldest entry for the address with a sample after t, or
  * sound RAM if there is none: what the chip read at t. `newest` is each
  * page's newest entry's sample: a page whose newest entry is not after t
- * needs no look. (Entries in order of sample, a ring of mask + 1.) */
+ * needs no look; with it, the ledger's tail just after that entry (pairs:
+newest[2 * page], newest[2 * page + 1]; the microcode reads both after
+the bytes, the C model scans to `tail`). (Entries in order of sample, a
+ring of mask + 1.) */
 typedef struct { uint32_t s; uint16_t adr; uint8_t old, pad; } DvLedgerEntry;
 typedef struct {
   const uint8_t *aram;
   const DvLedgerEntry *led;
   uint32_t head, tail, mask;
-  const uint32_t *newest;   /* [256] */
+  const uint32_t *newest;   /* [256][2] */
 } DvMem;
 static inline uint8_t dv_read(const DvMem *m, uint16_t adr, uint32_t t) {
-  if (m->led && (int32_t)(m->newest[adr >> 8] - t) > 0)
+  if (m->led && (int32_t)(m->newest[2 * (adr >> 8)] - t) > 0)
     for (uint32_t k = m->head; k != m->tail; k++) {
       const DvLedgerEntry *e = &m->led[k & m->mask];
       if (e->adr == adr && (int32_t)(e->s - t) > 0) return e->old;

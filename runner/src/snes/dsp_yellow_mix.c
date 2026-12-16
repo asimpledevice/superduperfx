@@ -236,7 +236,7 @@ static void vox_round(uint32_t n) {
   }
   vox_echo_advance(n - at);
   const DvMem m = {y.aram, (const DvLedgerEntry *)apu_host_uncached(g_apu_ledger), g_apu_ledger_head,
-                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_page)};
+                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_page2)};
   dv_round(&vx.st, &m, r0, dw, (int)k, (int)n, round);
   memmove(&vx.w[0], &vx.w[k], sizeof vx.w[0] * (vx.nw - k));
   vx.nw -= k;

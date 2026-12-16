@@ -1219,7 +1219,8 @@ void apu_dspOutput(Apu* apu) {
   if (apu_yellow_running()) apu->dsp->sampleWrite = apu_yellow_publish();
 }
 
-ApuLedgerEntry g_apu_ledger[APU_LEDGER_LEN] __attribute__((aligned(16)));
+ApuLedgerEntry g_apu_ledger[APU_LEDGER_LEN + 16] __attribute__((aligned(16)));
+uint32_t g_apu_ledger_page2[512] __attribute__((aligned(16)));
 uint32_t g_apu_ledger_head, g_apu_ledger_tail;
 uint32_t g_apu_ledger_tail_pub[4] __attribute__((aligned(16)));   /* (a cache line of its own) */
 uint32_t g_apu_ledger_page[256] __attribute__((aligned(16)));
@@ -1259,6 +1260,14 @@ void apu_streamLedger(Apu* apu, uint16_t adr) {
   g_apu_ledger_tail++;
   *(volatile uint32_t *)apu_host_uncached(&g_apu_ledger_tail_pub[0]) = g_apu_ledger_tail;
   ((volatile uint32_t *)apu_host_uncached(g_apu_ledger_page))[adr >> 8] = apu->dspEdges;
+#if SNESRECOMP_YELLOW_VOX
+  {
+    const uint32_t k = (g_apu_ledger_tail - 1) & (APU_LEDGER_LEN - 1);
+    if (k < 16) *(ApuLedgerEntry *)apu_host_uncached(&g_apu_ledger[APU_LEDGER_LEN + k]) = *e;   /* (the ring's start again) */
+    volatile uint32_t *pp = apu_host_uncached(&g_apu_ledger_page2[2 * (adr >> 8)]);
+    pp[1] = g_apu_ledger_tail; pp[0] = apu->dspEdges;
+  }
+#endif
 }
 
 static void apu_streamPost(Apu* apu) {

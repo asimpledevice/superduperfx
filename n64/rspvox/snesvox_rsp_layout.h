@@ -47,7 +47,7 @@
 #define SNESVOX_P_LHEAD      12     /* its entries [head, tail), a ring of mask + 1 whose first 16 entries are again after its end */
 #define SNESVOX_P_LTAIL      16
 #define SNESVOX_P_LMASK      20
-#define SNESVOX_P_NEWEST     24     /* RDRAM: each page's newest entry's sample (256 words) */
+#define SNESVOX_P_NEWEST     24     /* RDRAM: each page's newest entry's sample and the ledger's tail just after it (256 pairs; read after the bytes) */
 #define SNESVOX_P_OPS        28     /* RDRAM: the run's operations (below), voice by voice, round by round */
 #define SNESVOX_P_RIDX       32     /* RDRAM: each voice's first operation of each round: halves, SNESVOX_RIDX_STRIDE a voice, rounds + 1 of them */
 #define SNESVOX_P_OUT        36     /* RDRAM: a record for each round and voice, round by round */

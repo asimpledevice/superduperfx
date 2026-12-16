@@ -105,7 +105,8 @@ RA_SEEK:    .ds.b 4
 RA_DIR:     .ds.b 4
 L_OUTV:     .ds.b 4     # the next voice's first record, the next record
 L_OUTP:     .ds.b 4
-L_CHG:      .ds.b 4     # Vox_decode: the block's page changed after its sample
+L_DST:      .ds.b 4     # Vox_read: where the bytes go
+L_PTAIL:    .ds.b 4     # Pg_new: the ledger's tail after the page's newest entry
 
 # The voice being run is at k0; the stretch being described at k1.
 # s1: the sample of the round; s2: the round's samples; s3, s5: its
@@ -697,51 +698,42 @@ Vox_decode:
 2:  lbu t3, %lo(STATE + SNESVOX_G_ENDX)
     or t3, t3, a3
     sb t3, %lo(STATE + SNESVOX_G_ENDX)
-1:  # The block: its header byte, and all 9 bytes only if its page changed
-    # after this sample (then the record keeps a copy).
-    lhu a0, SNESVOX_V_OFFSET(k0)
-    jal Vox_changed
-    addu a2, s6, s1
-    sw v0, %lo(L_CHG)
-    sll a1, v0, 3
-    jal Vox_read
-    addiu a1, a1, 1                 # (1 byte, or 9 if changed)
+1:  # The block: its 9 bytes as the chip read them, into the record's next
+    # copy (the record's reader never reads sound RAM itself).
     lbu t3, SNESVOX_S_NBLOCKS(k1)
-    sltiu t4, t3, SNESVOX_BLOCKS
-    bnez t4, 3f
+    lw t4, %lo(L_NCOPY)
+    sltiu t5, t3, SNESVOX_BLOCKS
+    beqz t5, 8f
+    sltiu t5, t4, SNESVOX_MAX_COPY
+    beqz t5, 8f
     addiu t3, t3, 1
-8:  li t4, 1                        # (more than the record holds)
-    b 5f
-    sb t4, %lo(REC + SNESVOX_R_OVER)
-3:  sb t3, SNESVOX_S_NBLOCKS(k1)
+    sb t3, SNESVOX_S_NBLOCKS(k1)
+    addiu t5, t4, 1
+    sw t5, %lo(L_NCOPY)
     lw t3, %lo(L_WRAPS)
     addiu t3, t3, 1
     sw t3, %lo(L_WRAPS)
     lw t3, %lo(L_NADR)              # the address
-    sll t4, t3, 1
-    lhu t5, SNESVOX_V_OFFSET(k0)
-    sh t5, %lo(REC + SNESVOX_R_ADR)(t4)
-    addiu t4, t3, 1
-    sw t4, %lo(L_NADR)
-    lw t4, %lo(L_CHG)
-    beqz t4, 5f
-    lw t4, %lo(L_NCOPY)             # the copy
-    sltiu t5, t4, SNESVOX_MAX_COPY
-    beqz t5, 8b
-    addiu t5, t4, 1
-    sw t5, %lo(L_NCOPY)
+    sll t5, t3, 1
+    lhu t6, SNESVOX_V_OFFSET(k0)
+    sh t6, %lo(REC + SNESVOX_R_ADR)(t5)
+    addiu t5, t3, 1
+    sw t5, %lo(L_NADR)
     sll t4, t4, 4
     addiu t4, t4, %lo(REC + SNESVOX_R_COPY)   # + 16 * copy
     sb t3, 0(t4)                    # the block's index among the addresses
-    li t5, %lo(ROUT)
-    li t6, 9
-4:  lbu t7, 0(t5)
-    sb t7, 1(t4)
-    addiu t5, t5, 1
-    addiu t6, t6, -1
-    bnez t6, 4b
-    addiu t4, t4, 1
-5:  lbu t3, %lo(ROUT + 0)
+    b 9f
+    addiu t4, t4, 1                 # (its bytes after it)
+8:  li t3, 1                        # (more than the record holds: read, not kept)
+    sb t3, %lo(REC + SNESVOX_R_OVER)
+    li t4, %lo(ROUT)
+9:  sw t4, %lo(L_DST)
+    lhu a0, SNESVOX_V_OFFSET(k0)
+    li a1, 9
+    jal Vox_read
+    addu a2, s6, s1
+    lw t3, %lo(L_DST)
+    lbu t3, 0(t3)                   # (its header)
     andi t3, t3, 3
     sb t3, SNESVOX_V_PREVFLAGS(k0)
     lhu t3, SNESVOX_V_OFFSET(k0)
@@ -763,6 +755,8 @@ Dir_read:
     addu a0, a0, t3
     andi a0, a0, 0xffff
     li a1, 2
+    li t3, %lo(ROUT)
+    sw t3, %lo(L_DST)
     jal Vox_read
     addu a2, s6, s1
     lbu t3, %lo(ROUT + 0)
@@ -807,25 +801,27 @@ Vox_read:
     jal DMAIn
     li t0, DMA_SIZE(RBUF_WIN, 1)
     PSTOP(9)
+    li t3, -1                       # (the pages' newest stores are read again: after these bytes)
+    sw t3, %lo(L_PAGE)
     lw t3, %lo(L_WIN)
     subu t3, a0, t3
 2:  addiu t3, t3, %lo(RBUF)
-    li t4, %lo(ROUT)
-    move t5, a1
-3:  lbu t6, 0(t3)
-    sb t6, 0(t4)
-    addiu t3, t3, 1
-    addiu t5, t5, -1
-    bnez t5, 3b
-    addiu t4, t4, 1
-    lw t3, %lo(PARAMS + SNESVOX_P_LHEAD)
-#if RSPVOX_PLANT == 2                 /* (a deliberate error for the test: the ledger not read) */
-    move t4, t3
-#else
-    lw t4, %lo(PARAMS + SNESVOX_P_LTAIL)
-#endif
-    beq t3, t4, Vr_done
+    lw t4, %lo(L_DST)
+    lw t5, 0(t3)                    # (9 bytes whatever a1 is: the RSP's scalar loads and
+    lw t6, 4(t3)                    #  stores need no alignment; ROUT and a copy have room)
+    lbu t7, 8(t3)
+    sw t5, 0(t4)
+    sw t6, 4(t4)
+    sb t7, 8(t4)
+    # Then the ledger, read after the bytes (the CPU writes an entry, and
+    # its page's newest store, before the byte can reach memory).
+    jal Vox_changed
     li v1, 0                        # the byte
+#if RSPVOX_PLANT == 2                 /* (a deliberate error for the test: the ledger not read) */
+    move v0, zero
+#endif
+    beqz v0, Vr_done
+    nop
 Vr_byte:
     addu t8, a0, v1
     andi t8, t8, 0xffff             # its address
@@ -836,7 +832,7 @@ Vr_byte:
     jal Vox_scan
     nop
     bltz v0, 3f
-    li t3, %lo(ROUT)
+    lw t3, %lo(L_DST)
     addu t3, t3, v1
     sb v0, 0(t3)
 3:  addiu v1, v1, 1
@@ -856,11 +852,13 @@ Pg_new:
     sw t9, %lo(L_PAGE)
     sw ra, %lo(RA_PG)
     lw s0, %lo(PARAMS + SNESVOX_P_NEWEST)
-    sll t3, t9, 2
+    sll t3, t9, 3
     addu s0, s0, t3
     li s4, %lo(NBUF)
     jal DMAIn
     li t0, DMA_SIZE(8, 1)
+    lw t3, 4(s4)
+    sw t3, %lo(L_PTAIL)
     lw t3, 0(s4)
     sw t3, %lo(L_NEW)
     lw ra, %lo(RA_PG)
@@ -870,10 +868,6 @@ Pg_new:
 
 # Did a page of the block at a0 change after sample a2 (v0: 1 or 0)?
 Vox_changed:
-    lw t3, %lo(PARAMS + SNESVOX_P_LHEAD)
-    lw t4, %lo(PARAMS + SNESVOX_P_LTAIL)
-    beq t3, t4, 2f                  # (the ledger empty)
-    li v0, 0
     sw ra, %lo(RA_CHG)
     jal Pg_new
     srl t9, a0, 8
@@ -886,7 +880,7 @@ Vox_changed:
     slt v0, zero, v0
     or v0, v0, t4                   # (either above 0)
     lw ra, %lo(RA_CHG)
-2:  jr ra
+    jr ra
     nop
 
 # The old byte of the oldest ledger entry for address t8 with a sample
@@ -899,7 +893,7 @@ Vox_scan:
     move t9, ra
     lw t3, %lo(PARAMS + SNESVOX_P_LHEAD)
 Vsc_chunk:
-    lw t4, %lo(PARAMS + SNESVOX_P_LTAIL)
+    lw t4, %lo(L_PTAIL)
 Vsc_chunk1:
     beq t3, t4, Vsc_none
     subu t5, t4, t3                 # entries left
@@ -930,7 +924,7 @@ Vsc_chunk1:
     bnez t5, 3b
     addiu t6, t6, 8
     b Vsc_chunk1
-    lw t4, %lo(PARAMS + SNESVOX_P_LTAIL)
+    lw t4, %lo(L_PTAIL)
 Vsc_none:
     jr t9
     li v0, -1

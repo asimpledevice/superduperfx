@@ -144,7 +144,7 @@ static bool make_ops(int nr) {
 }
 static uint8_t s_out[17 * 8 * SNESVOX_REC_STRIDE] __attribute__((aligned(16)));   /* (the timing runs are 17 rounds) */
 static DvLedgerEntry s_led[kLed + 16] __attribute__((aligned(16)));   /* (the ring's first 16 entries again after it) */
-static uint32_t s_newest[256] __attribute__((aligned(16)));
+static uint32_t s_newest[512] __attribute__((aligned(16)));   /* (pairs: the newest entry's sample, the tail after it) */
 static uint32_t s_id;
 
 /* Stretch k of a record against the C model's: its fields, its blocks'
@@ -210,7 +210,7 @@ int main(void) {
         const uint16_t a = (uint16_t)(rnd() % 4 ? 0x1000 + rnd() % 0x7000 : rnd());
         s_led[nl].s = when; s_led[nl].adr = a; s_led[nl].old = s_aram[a]; s_led[nl].pad = 0;
         s_aram[a] = (uint8_t)rnd();
-        s_newest[a >> 8] = when;
+        s_newest[2 * (a >> 8)] = when; s_newest[2 * (a >> 8) + 1] = (uint32_t)nl + 1;
         nl++;
       }
       memcpy(s_aram + 0x10000, s_aram, 16);
@@ -325,6 +325,8 @@ int main(void) {
     make_ops(nr);
     pack(&st, &s_st);
     s_par.ltail = s_par.lhead = 0; s_par.nrounds = (uint16_t)nr; s_par.lastn = SNESVOX_ROUND;
+    memset(s_newest, 0, sizeof s_newest);   /* (the ledger empty: no page changed) */
+    data_cache_hit_writeback_invalidate(s_newest, sizeof s_newest);
     data_cache_hit_writeback_invalidate(s_aram, 0x10000 + 32);
     data_cache_hit_writeback_invalidate(&s_par, sizeof s_par);
 
