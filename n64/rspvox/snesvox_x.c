@@ -125,7 +125,7 @@ void yvox_x_submit(int slot, const YvoxRun *r) {
   VParams *p = &s_par[slot];
   p->state = PhysicalAddr(&s_st); p->aram = PhysicalAddr(s_aram);
   p->led = PhysicalAddr(g_apu_ledger); p->lhead = g_apu_ledger_head; p->lmask = APU_LEDGER_LEN - 1;
-  p->newest = PhysicalAddr(g_apu_ledger_page2);
+  p->newest = PhysicalAddr(g_apu_ledger_line);
   p->ops = PhysicalAddr(ops); p->ridx = PhysicalAddr(ridx); p->out = PhysicalAddr(s_out[slot]);
   p->s0 = r->s0; p->nrounds = (uint16_t)r->nr; p->lastn = r->len[r->nr - 1];
   s_seq[slot] = ymix_x_seq_reserve();
@@ -180,7 +180,7 @@ void yvox_x_round(int slot, int q, DspFeVoiceRound out[8]) {
 #ifdef N64_YVOX_LOG
   for (int i = 0; i < 8; i++)
     if (out[i].nseg != 1 || out[i].seg[0].nblocks || out[i].over || out[i].seg[0].g0 || out[i].seg[0].g1)
-      VLOG("[yvox] round %d v%d: nseg %u over %d nb %u kon %d [%u,%u) u %lu..%lu g %u..%u\n", q, i, out[i].nseg, out[i].over,
+      VLOG("[yvox] round %d v%d: at %04x nseg %u over %d nb %u kon %d [%u,%u) u %lu..%lu g %u..%u\n", q, i, out[i].seg[0].blocks[0], out[i].nseg, out[i].over,
            out[i].seg[0].nblocks, out[i].seg[0].key_on, out[i].seg[0].from, out[i].seg[0].to, (unsigned long)out[i].seg[0].u0,
            (unsigned long)out[i].seg[0].u_end, out[i].seg[0].g0, out[i].seg[0].g1);
 #endif

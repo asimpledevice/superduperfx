@@ -121,7 +121,7 @@ typedef struct ApuLedgerEntry {
   uint8_t old, pad;
 } ApuLedgerEntry;
 #define APU_LEDGER_LEN 4096u
-extern ApuLedgerEntry g_apu_ledger[APU_LEDGER_LEN + 16];   /* (+16: g_apu_ledger_page2) */
+extern ApuLedgerEntry g_apu_ledger[APU_LEDGER_LEN + 16];   /* (+16: the voices' chunked reads) */
 extern uint32_t g_apu_ledger_head, g_apu_ledger_tail;
 /* For a back end on another processor (the voice-major microcode): entries
  * are written through apu_host_uncached (an entry reaches RDRAM before the
@@ -131,11 +131,11 @@ extern uint32_t g_apu_ledger_head, g_apu_ledger_tail;
  * time is not after t needs no scan. The CPU only writes these. */
 extern uint32_t g_apu_ledger_tail_pub[4];   /* [0]; alone in its cache line */
 extern uint32_t g_apu_ledger_page[256];
-/* For the voices on the RSP (SNESRECOMP_YELLOW_VOX): per page, its newest
+/* For the voices on the RSP (SNESRECOMP_YELLOW_VOX): per 16-byte line, its newest
  * entry's time and the tail just after that entry, written (uncached)
  * before the store itself can reach memory; and the ring's first 16
  * entries again after its end (the microcode reads entries in chunks). */
-extern uint32_t g_apu_ledger_page2[512];
+extern uint32_t g_apu_ledger_line[8192];
 /* And sound RAM's 16-byte lines stored into since the executor last wrote
  * them to memory (a bit each; the executor clears them). */
 extern uint32_t g_apu_vox_dirty[128];

@@ -786,8 +786,41 @@ test ROM.
   722 RSP cycles a round, 3 sounding 765 to 892.
 - Bytes 0-15 again after `$FFFF` (`Apu.ramWrap`, from the padding after
   sound RAM), refreshed at each run.
-- Memory: the executor's buffers are about 120 KB (two slots); a first
-  version with three slots of 24 rounds ran out of heap.
+- Memory: the executor's buffers are about 120 KB (two slots of 16
+  rounds); a first version with three slots of 24 rounds ran out of heap
+  (SMW, then JM2). In mixer builds the old microcode's output ring and the
+  earless DSP's block records (64 KB each), which these builds never use,
+  are now a few bytes: the heap left at start is back to about the
+  present back end's.
+- The ledger, made cheap enough for Pitfall. Its silent voices loop over
+  blocks in page `$00`, which its driver stores into hundreds of times a
+  frame; every block read looked through the ledger, and a voices run
+  took over 50 ms (the mixer's waits ran out). Three changes, each exact:
+  the newest entry is kept per 16-byte line, not per page (4096 pairs);
+  a store of the byte's own value makes no entry; and the ledger is
+  looked through from the newest entry down, stopping at the first one
+  not after the read's sample (the C model and the microcode alike).
+- Reads of ENVX and ENDX: the earless DSP answers, as in the present
+  build. It sleeps; a read wakes it, from the S-DSP as it is at that
+  sample: the voices from the executor's state at the end of the posted
+  runs (a wait for those runs, not for the mixer), stepped through the
+  rest by the voices model through the ledger, the registers and the
+  echo ring's position from the back end. It sleeps again after 2 s
+  without a read (after 64 rounds, Pitfall woke about once a frame, and
+  each wake waited about 5 ms for the voices' run in flight); awake, its parked voices tell the voices on
+  the RSP nothing (they need no help). A first version stepped a copy of
+  the voices model instead: 11% of Pitfall's CPU time.
+- The three games (ares, 60 s, the last build): game RAM equal to the
+  present back end's at every frame both reached; no done message
+  missed. Sound time a frame: SMW 6.1 ms against 4.6, JM2 6.3 against
+  5.5, Pitfall about 19 against 7 in steady play. (An earlier build,
+  before the ledger changes and the earless DSP's wake, measured SMW 4.8
+  and JM2 5.5: the difference is not yet understood.) The CPU still makes
+  the mixer's rounds, and in Pitfall waits for the RSP at each of its
+  stores into the echo ring (17% of its time) and keeps the ledger for
+  every store (about 7%). Next: stage C, the mixer making its own
+  commands from the records and applying those stores itself; the
+  selective ledger.
 
 ### The split
 

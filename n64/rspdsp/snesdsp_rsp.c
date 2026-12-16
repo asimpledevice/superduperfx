@@ -1086,7 +1086,11 @@ static Slot s_slot[kSlots];
 static uint32_t s_head, s_tail;        /* slots posted (tail) and found done (head) */
 static uint32_t s_posted, s_done_end, s_published;
 static bool s_running;
+#if SNESRECOMP_YELLOW_MIX || SNESRECOMP_YELLOW_NULL   /* (another back end: its own ring) */
+static int16_t s_ring[8] __attribute__((aligned(16)));
+#else
 static int16_t s_ring[APU_STREAM_RING * 4 + 8] __attribute__((aligned(16)));
+#endif
 /* Untracked voices (apu_dsp_batch.h). Those untracked by pitch modulation
  * run exactly on the voice-major variant (RSPDSP_VM): a batch with any of
  * them goes there, reading every voice's directory entries and blocks from
@@ -1127,6 +1131,7 @@ static void stream_init(void) {
   data_cache_hit_writeback_invalidate(g_apu_ledger, sizeof g_apu_ledger);
   data_cache_hit_writeback_invalidate(g_apu_ledger_tail_pub, sizeof g_apu_ledger_tail_pub);
   data_cache_hit_writeback_invalidate(g_apu_ledger_page, sizeof g_apu_ledger_page);
+  data_cache_hit_writeback_invalidate(g_apu_ledger_line, sizeof g_apu_ledger_line);
 }
 void *apu_host_uncached(void *p) { return UncachedAddr(p); }
 uint32_t g_snesdsp_rsp_stream_posts, g_snesdsp_rsp_stream_slot_waits, g_snesdsp_rsp_stream_overflow;

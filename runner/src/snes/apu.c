@@ -758,7 +758,7 @@ void apu_dspWriteSlow(Apu* apu, uint16_t adr, uint8_t val) {
   /* Stored writes go in the ledger while a voice is untracked; a diverted
    * write leaves ARAM as it is (the S-DSP applies it at its sample). */
   if (!apu_echoDivert(apu, adr, val)) {
-    if (APU_LEDGER_ON(apu)) apu_streamLedger(apu, adr);
+    if (APU_LEDGER_ON(apu) && apu->ram[adr] != val) apu_streamLedger(apu, adr);   /* (a store of the same value: no entry) */
     apu->ram[adr] = val;
   }
   return;
@@ -943,7 +943,11 @@ uint32_t g_dsp_fe_blocks, g_dsp_fe_echo_conflicts;
 #endif
 static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len);
 ApuDspRecords g_apu_dsp_records;
+#if SNESRECOMP_DSP_STREAM && (SNESRECOMP_YELLOW_MIX || SNESRECOMP_YELLOW_NULL)
+enum { kFeMaxBlocks = 16, kFeMaxKeyons = 16 };   /* (these back ends take no block records: apu_feRecPlace) */
+#else
 enum { kFeMaxBlocks = 2048, kFeMaxKeyons = 1024 };
+#endif
 typedef DspFeBlockRec ApuFeBlockRec;
 /* SNESRECOMP_FE_REC_INLINE (1; 0: through apu_feBlock, the reference): the
  * front end writes each block record itself, where apu_feRecPlace says. */
@@ -1219,8 +1223,12 @@ void apu_dspOutput(Apu* apu) {
   if (apu_yellow_running()) apu->dsp->sampleWrite = apu_yellow_publish();
 }
 
+#if SNESRECOMP_YELLOW_VOX
+static uint32_t s_voxLastRead;
+enum { kVoxSleep = 64000 };   /* samples without a read (2 s): the earless DSP sleeps again (a wake waits for the RSP: more than staying awake) */
+#endif
 ApuLedgerEntry g_apu_ledger[APU_LEDGER_LEN + 16] __attribute__((aligned(16)));
-uint32_t g_apu_ledger_page2[512] __attribute__((aligned(16)));
+uint32_t g_apu_ledger_line[8192] __attribute__((aligned(16)));
 uint32_t g_apu_vox_dirty[128];
 uint32_t g_apu_ledger_head, g_apu_ledger_tail;
 uint32_t g_apu_ledger_tail_pub[4] __attribute__((aligned(16)));   /* (a cache line of its own) */
@@ -1259,13 +1267,14 @@ void apu_streamLedger(Apu* apu, uint16_t adr) {
   e->old = apu->ram[adr];
   e->pad = 0;
   g_apu_ledger_tail++;
+#if !SNESRECOMP_YELLOW_VOX   /* (the old microcode's: the voices read the lines' pairs below) */
   *(volatile uint32_t *)apu_host_uncached(&g_apu_ledger_tail_pub[0]) = g_apu_ledger_tail;
   ((volatile uint32_t *)apu_host_uncached(g_apu_ledger_page))[adr >> 8] = apu->dspEdges;
-#if SNESRECOMP_YELLOW_VOX
+#else
   {
     const uint32_t k = (g_apu_ledger_tail - 1) & (APU_LEDGER_LEN - 1);
     if (k < 16) *(ApuLedgerEntry *)apu_host_uncached(&g_apu_ledger[APU_LEDGER_LEN + k]) = *e;   /* (the ring's start again) */
-    volatile uint32_t *pp = apu_host_uncached(&g_apu_ledger_page2[2 * (adr >> 8)]);
+    volatile uint32_t *pp = apu_host_uncached(&g_apu_ledger_line[2 * (adr >> 4)]);
     pp[1] = g_apu_ledger_tail; pp[0] = apu->dspEdges;
     g_apu_vox_dirty[adr >> 9] |= 1u << ((adr >> 4) & 31);
   }
@@ -1277,6 +1286,9 @@ static void apu_streamPost(Apu* apu) {
   apu_feTakeRecords(apu);
   if (apu->dspPending && !g_apu_dsp_records.valid) g_apu_stream_unsupported++;
   apu_yellow_post(apu->dspLog, apu->dspLogN, apu->dspPending);
+#if SNESRECOMP_YELLOW_VOX
+  if (!apu->fe.asleep && apu->dspEdges - s_voxLastRead > kVoxSleep) dsp_fe_sleep(&apu->fe);
+#endif
   apu->dspPending = 0;
   apu->dspLogN = 0;
   apu->feLogDone = 0;
@@ -1310,6 +1322,27 @@ static const ApuYellowRegs *apu_streamRegs(Apu* apu) {
   return apu_yellow_regs();
 }
 
+#if SNESRECOMP_YELLOW_VOX
+static void apu_feParkVox(void *ctx, int voice, uint32_t sample, bool parked, uint16_t pitch) {
+  (void)ctx; (void)voice; (void)sample; (void)parked; (void)pitch;   /* (the voices on the RSP are exact: nothing to tell them) */
+}
+static void apu_feWakeVox(Apu* apu) {
+  static Dsp d;
+  apu_dspSyncFor(apu, APU_DSP_SYNC_REG_READ);   /* (every write and sample owed, posted) */
+  apu_streamEnsure(apu);
+  apu_yellow_vox_dsp_now(&d);
+  dsp_fe_init(&apu->fe, &d, apu->ram, apu->dspEdges, apu_feBlock, apu);
+  apu->fe.on_keyon = apu_feKeyOn;
+  apu->fe.on_read = apu_feRead;
+  apu_feRecPlace(apu);
+#if SNESRECOMP_ECHO_IN_PLACE
+  apu->fe.on_echo = apu_feEcho;
+#endif
+  apu->fe.on_park = apu_feParkVox;
+  apu->fePark = 0;
+  apu_streamRegion(apu);
+}
+#endif
 /* An SPC read of ENVX, OUTX or ENDX. */
 #ifdef N64_FE_PROF
 /* The SPC's reads of what only the S-DSP knows: ENDX, ENVX of a tracked
@@ -1325,12 +1358,12 @@ static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
   if (apu->fe.asleep) g_apu_fe_asleep_reads++;
   if (apu->dspRegAt[r] == apu->dspEdges + 1) { FE_READ(4); return apu->dspRegs[r]; }   /* written this sample */
 #if SNESRECOMP_YELLOW_VOX
-  {   /* (the earless DSP's copy of the voices, at the SPC's time: no wait for the mixer) */
-    apu_dspSyncFor(apu, APU_DSP_SYNC_REG_READ);
-    apu_streamEnsure(apu);
-    const ApuYellowRegs *y = apu_yellow_vox_regs();
-    return r == 0x7c ? y->endx : (r & 0xf) == 8 ? y->envx[r >> 4] : y->outx[r >> 4];
-  }
+  /* The earless DSP answers; asleep, it wakes first, from the voices as
+   * they are at the SPC's time (no wait for the mixer), and sleeps again
+   * after a stretch without reads (apu_streamPost). */
+  if (apu->fe.asleep) apu_feWakeVox(apu);
+  s_voxLastRead = apu->dspEdges;
+  g_yvox_shadow_reads++;
 #endif
   DspFrontEnd *fe = &apu->fe;
   const int v = r >> 4;

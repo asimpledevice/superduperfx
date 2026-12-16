@@ -129,7 +129,7 @@ static int s_ndvw;
 static uint64_t s_dv_rounds, s_dv_bad, s_dv_bad_regs, s_dv_bad_loud;
 static DvLedgerEntry s_led[kLed];
 static uint32_t s_led_head, s_led_tail, s_led_max;
-static uint32_t s_newest[512];   /* (pairs: newest, tail after it) */
+static uint32_t s_newest[8192];   /* (pairs by line: newest, tail after it) */
 static uint8_t s_prev[0x10000];
 static uint8_t s_watch[32], s_cpu_watch[2][32];
 static uint64_t s_watch_pages, s_watch_pubs, s_led_entries;
@@ -147,7 +147,7 @@ static void dv_capture(uint32_t t) {
         if (s_led_tail - s_led_head < kLed) {
           DvLedgerEntry *e = &s_led[s_led_tail++ & (kLed - 1)];
           e->s = t; e->adr = (uint16_t)(256 * p + k); e->old = b[k]; e->pad = 0;
-          s_newest[2 * p] = t; s_led_entries++;
+          s_newest[2 * ((256 * p + k) >> 4)] = t; s_led_entries++;
         }
         b[k] = a[k];
       }

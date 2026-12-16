@@ -85,8 +85,9 @@ bool yvox_x_done(int slot);
 void yvox_x_wait(int slot);
 void yvox_x_round(int slot, int q, DspFeVoiceRound out[8]);
 void yvox_x_state(DvState *st);
-/* The runner's side: ENVX and ENDX at the last posted sample (dsp_yellow_mix.c). */
-const struct ApuYellowRegs *apu_yellow_vox_regs(void);
+/* The runner's side: the S-DSP at the last posted sample, for the earless
+ * DSP to wake from (dsp_yellow_mix.c). */
+void apu_yellow_vox_dsp_now(struct Dsp *d);
 extern uint32_t g_yvox_rounds, g_yvox_short, g_yvox_writes_full, g_yvox_runs, g_yvox_syncs, g_yvox_wakes, g_yvox_shadow_reads;
 #endif
 

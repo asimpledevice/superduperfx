@@ -242,6 +242,19 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 ## 4. Sound
 
+- **Integration of the voices on the RSP, state on 2026-12-16**
+  ([YELLOW_MIXER.md](YELLOW_MIXER.md), "Integration"): `YMIX=1 YVOX=1`.
+  Stage A (rounds from the voices model on the posted log) and stage B
+  (the voices microcode in the game, the earless DSP woken by reads) are
+  built. Game RAM equals the present back end's on the three games. Sound
+  time a frame (ares, the last builds): SMW 6.1 ms against 4.6 for the
+  present back end, JM2 6.3 against 5.5, Pitfall about 19 against 7 in
+  steady play (an earlier build measured SMW and JM2 level with the
+  present back end: not yet understood). Open: stage C (the mixer makes its
+  own commands from the voices' records on the RSP, and applies the SPC's
+  stores into the echo ring itself: Pitfall's waits); the selective ledger
+  (only the lines the voices may read); one overlay or two once a frame
+  (the voices run as a command a run now); a listen.
 - **The mixer, state on 2026-12-15** ([YELLOW_MIXER.md](YELLOW_MIXER.md),
   steps 1 to 5): built behind `YMIX=1`, default 0. On the three games in
   ares the game RAM equals the present back end's frame by frame and the

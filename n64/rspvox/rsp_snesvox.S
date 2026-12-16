@@ -831,7 +831,7 @@ Vr_byte:
     addu t8, a0, v1
     andi t8, t8, 0xffff             # its address
     jal Pg_new
-    srl t9, t8, 8                   # its page
+    srl t9, t8, 4                   # its line
     blez t3, 3f                     # not changed after a2
     nop
     jal Vox_scan
@@ -871,16 +871,16 @@ Pg_new:
     jr ra
     subu t3, t3, a2
 
-# Did a page of the block at a0 change after sample a2 (v0: 1 or 0)?
+# Did a line of the block at a0 change after sample a2 (v0: 1 or 0)?
 Vox_changed:
     sw ra, %lo(RA_CHG)
     jal Pg_new
-    srl t9, a0, 8
+    srl t9, a0, 4
     move v0, t3
     addiu t9, a0, 8
     andi t9, t9, 0xffff
     jal Pg_new
-    srl t9, t9, 8
+    srl t9, t9, 4
     slt t4, zero, t3
     slt v0, zero, v0
     or v0, v0, t4                   # (either above 0)
@@ -895,44 +895,46 @@ Vox_scan:
     jr ra
     li v0, -1
 #else
+    # From the line's newest entry down, in chunks of up to 16: only the
+    # entries after a2 (the first one not after it ends the scan); the last
+    # match is the oldest.
     move t9, ra
-    lw t3, %lo(PARAMS + SNESVOX_P_LHEAD)
+    lw t3, %lo(L_PTAIL)
+    li v0, -1
 Vsc_chunk:
-    lw t4, %lo(L_PTAIL)
-Vsc_chunk1:
-    beq t3, t4, Vsc_none
-    subu t5, t4, t3                 # entries left
-    lw t6, %lo(PARAMS + SNESVOX_P_LMASK)
-    and t7, t3, t6                  # where in the ring (its first 16 entries are after its end again)
-    sltiu t4, t5, 17
-    bnez t4, 2f
+    lw t4, %lo(PARAMS + SNESVOX_P_LHEAD)
+    beq t3, t4, Vsc_done
+    subu t5, t3, t4                 # entries left below
+    sltiu t6, t5, 17
+    bnez t6, 2f
     nop
     li t5, 16
-2:  lw s0, %lo(PARAMS + SNESVOX_P_LED)
+2:  subu t3, t3, t5                 # this chunk: [t3, t3 + t5) (the ring's first 16 again after its end)
+    lw t6, %lo(PARAMS + SNESVOX_P_LMASK)
+    and t7, t3, t6
+    lw s0, %lo(PARAMS + SNESVOX_P_LED)
     sll t7, t7, 3
     addu s0, s0, t7
     sll t0, t5, 3
     addiu t0, t0, -1
     jal DMAIn
     li s4, %lo(LBUF)
-    li t6, %lo(LBUF)
-    addu t3, t3, t5                 # (past this chunk)
-3:  lhu t7, 4(t6)
-    bne t7, t8, 4f
-    lw t7, 0(t6)
+    sll t6, t5, 3
+    addiu t6, t6, %lo(LBUF) - 8     # its newest
+3:  lw t7, 0(t6)
     subu t7, t7, a2
-    blez t7, 4f
-    lbu v0, 6(t6)
+    blez t7, Vsc_done               # not after a2: nor is any older one
+    lhu t7, 4(t6)
+    bne t7, t8, 4f
+    addiu t5, t5, -1
+    lbu v0, 6(t6)                   # (an older match overrides it)
+4:  bnez t5, 3b
+    addiu t6, t6, -8
+    b Vsc_chunk
+    nop
+Vsc_done:
     jr t9
     nop
-4:  addiu t5, t5, -1
-    bnez t5, 3b
-    addiu t6, t6, 8
-    b Vsc_chunk1
-    lw t4, %lo(L_PTAIL)
-Vsc_none:
-    jr t9
-    li v0, -1
 #endif
 
 ########################################################################

@@ -103,7 +103,8 @@ static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
   if (__builtin_expect(apu_streamWriteIsSlow(apu, p), 0)) {
     apu_dspWriteSlow(apu, adr, val);   /* (keeps the ledger if it stores) */
   } else {
-    if (__builtin_expect(APU_LEDGER_ON(apu), 0)) apu_streamLedger(apu, adr);
+    /* (a store of the byte's own value changes nothing a read could see: no entry) */
+    if (__builtin_expect(APU_LEDGER_ON(apu), 0) && apu->ram[adr] != val) apu_streamLedger(apu, adr);
     apu->ram[adr] = val;
   }
 }

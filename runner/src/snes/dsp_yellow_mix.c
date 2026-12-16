@@ -228,18 +228,10 @@ static struct {
   DvState st;           /* the voices, when fetched (vox_sync) */
 } vx;
 uint32_t g_yvox_rounds, g_yvox_short, g_yvox_writes_full, g_yvox_runs, g_yvox_syncs;
-/* The earless DSP for reads (docs/n64/YELLOW_MIXER.md, "The earless DSP,
- * run at reads"): a copy of the voices on the CPU, stepped with each round
- * the back end makes while reads of ENVX or ENDX come, asleep after a
- * stretch without one. Woken, it starts from the voices' state at the end
- * of the runs posted (a wait for those runs, not for the mixer). A read in
- * the middle of a round steps a copy of it through the samples so far. */
-enum { kVoxShadowSleep = 64 };   /* rounds without a read */
-static struct { bool awake; uint32_t idle; DvState st; } sh;
 uint32_t g_yvox_wakes, g_yvox_shadow_reads;
 static DvMem vox_mem(void) {
   const DvMem m = {y.aram, (const DvLedgerEntry *)apu_host_uncached(g_apu_ledger), g_apu_ledger_head,
-                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_page2)};
+                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_line)};
   return m;
 }
 
@@ -323,12 +315,7 @@ static void vox_round(uint32_t n) {
   run->len[q] = (uint8_t)n;
   run->widx[q + 1] = (uint16_t)o;
   run->r.nr = q + 1;
-  if (sh.awake) {
-    static DspFeVoiceRound tmp[8];
-    const DvMem m = vox_mem();
-    dv_round(&sh.st, &m, vx.r0, &run->w[run->widx[q]], (int)k, (int)n, tmp);
-    if (++sh.idle > kVoxShadowSleep) sh.awake = false;
-  }
+
   memmove(&vx.w[0], &vx.w[k], sizeof vx.w[0] * (vx.nw - k));
   vx.nw -= k;
   vx.r0 += n;
@@ -381,7 +368,6 @@ static void vox_start(const Dsp *d, uint32_t at) {
   vx.echo_writes = (d->ram[0x6c] & 0x20) == 0;
   vx.filling = vx.done = 0;
   s_vrun[0].r.nr = 0; s_vrun[0].widx[0] = 0;
-  sh.awake = false;
   yvox_x_start(&st, y.aram);
 }
 static void vox_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
@@ -401,37 +387,41 @@ static void vox_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   if (s_vrun[vx.filling % kYvoxSlots].r.nr >= kVoxBatch) vox_submit();
   vox_collect(false);
 }
-/* ENVX and ENDX at the last posted sample, from the shadow (woken if need
- * be). OUTX is the mixer's: 0 (not kept). */
-const ApuYellowRegs *apu_yellow_vox_regs(void) {
-  if (!sh.awake) {
-    vox_submit();
-    vox_collect(true);
-    yvox_x_state(&sh.st);
-    memcpy(sh.st.reg, vx.reg, sizeof vx.reg);
-    sh.awake = true;
-    g_yvox_wakes++;
-  }
-  sh.idle = 0;
-  g_yvox_shadow_reads++;
+/* The S-DSP as it is at the last posted sample, every write posted made,
+ * into `d` (the registers and what they decode to, the voices, the echo
+ * ring's position): for the earless DSP to start from when a read wakes
+ * it (apu.c). The voices come from the executor's state at the end of
+ * the runs posted (a wait for those runs, not for the mixer), stepped
+ * through the rest by the model, through the ledger. */
+static void vox_export(Dsp *d);
+void apu_yellow_vox_dsp_now(Dsp *d) {
+  vox_submit();
+  vox_collect(true);
   static DvState c;
-  c = sh.st;
+  yvox_x_state(&c);
+  memcpy(c.reg, vx.reg, sizeof vx.reg);
+  const uint16_t esa = vx.esa, delay = vx.delay, index = vx.index, remain = vx.remain;
+  const bool ew = vx.echo_writes;
   const uint32_t n = vx.posted - vx.r0;
-  if (n) {
-    static DvWrite dw[kVoxWrites];
-    static DspFeVoiceRound tmp[8];
-    uint32_t k = 0;
-    for (; k < vx.nw && (int32_t)(vx.w[k].t - vx.posted) < 0; k++) {
-      dw[k].s = (uint8_t)(vx.w[k].t - vx.r0); dw[k].reg = vx.w[k].reg; dw[k].val = vx.w[k].val; dw[k].pad = 0;
-    }
-    const DvMem m = vox_mem();
-    dv_round(&c, &m, vx.r0, dw, (int)k, (int)n, tmp);
+  static DvWrite dw[kVoxWrites];
+  static DspFeVoiceRound tmp[8];
+  uint32_t k = 0, at = 0;
+  for (; k < vx.nw && (int32_t)(vx.w[k].t - vx.posted) <= 0; k++) {
+    const uint32_t s = vx.w[k].t - vx.r0;
+    dw[k].s = (uint8_t)s; dw[k].reg = vx.w[k].reg; dw[k].val = vx.w[k].val; dw[k].pad = 0;
+    vox_echo_advance(s - at); at = s;
+    vox_echo_reg(vx.w[k].reg, vx.w[k].val);
   }
-  memset(&y.regs, 0, sizeof y.regs);
-  for (int i = 0; i < 8; i++) y.regs.envx[i] = dv_envx(&c, i);
-  y.regs.endx = dv_endx(&c);
-  y.regs.at = vx.posted;
-  return &y.regs;
+  vox_echo_advance(n - at);
+  const DvMem m = vox_mem();
+  dv_round(&c, &m, vx.r0, dw, (int)k, (int)n, tmp);
+  memcpy(d, &y.shadow, offsetof(Dsp, sampleBuffer));
+  const DvState keep = vx.st;
+  vx.st = c;
+  vox_export(d);   /* (the voices, ENDX, the parity and the echo ring's position just reached) */
+  vx.st = keep;
+  vx.esa = esa; vx.delay = delay; vx.index = index; vx.remain = remain; vx.echo_writes = ew;
+  g_yvox_wakes++;
 }
 
 /* The voices' state into the Dsp (as dsp_fe_export does the front end's). */
@@ -461,7 +451,7 @@ static struct {
 void yvox_x_start(const DvState *st, const uint8_t *aram) { xv.st = *st; xv.aram = aram; }
 void yvox_x_submit(int slot, const YvoxRun *r) {
   const DvMem m = {xv.aram, (const DvLedgerEntry *)apu_host_uncached(g_apu_ledger), g_apu_ledger_head,
-                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_page2)};
+                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_line)};
   uint32_t s0 = r->s0;
   for (int q = 0; q < r->nr; q++) {
     dv_round(&xv.st, &m, s0, &r->w[r->widx[q]], r->widx[q + 1] - r->widx[q], r->len[q], xv.out[slot][q]);
