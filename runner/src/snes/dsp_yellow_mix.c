@@ -192,22 +192,56 @@ static void make_round(uint32_t first, uint32_t len, const DspFeVoiceRound round
 
 #if SNESRECOMP_YELLOW_VOX
 /* ---- The voices from the posted log (SNESRECOMP_YELLOW_VOX) ------------
- * The rounds come from the voices model (dsp_voices.h), run here on the
- * register writes the runner posts, not from the earless DSP (which
- * sleeps: docs/n64/YELLOW_MIXER.md, "Voices on the RSP"). Sound RAM is
- * read as the chip read it through the runner's undo ledger. The echo
- * ring's position is followed here as the front end follows it. */
-enum { kVoxWrites = 1024 };
+ * The rounds come from the voices (dsp_voices.h), run on the register
+ * writes the runner posts, not from the earless DSP (which sleeps:
+ * docs/n64/YELLOW_MIXER.md, "Voices on the RSP", "Integration"). Rounds
+ * are made here, with what the mixer needs of the registers and the echo
+ * ring's position (followed here as the front end follows it), and go to
+ * the voices' executor in runs: the C model, or the microcode on the RSP
+ * (n64/rspvox/snesvox_x.c). A run's records become the mixer's rounds
+ * when it is done. Sound RAM is read as the chip read it through the
+ * runner's undo ledger. */
+enum { kVoxWrites = 1024, kVoxRunWrites = 1024, kVoxBatch = 16 };
+typedef struct {
+  uint16_t index, remain, esa, delay;
+  bool echo_writes;
+  uint8_t reg[128];              /* the registers at the round's end */
+} VoxRoundInfo;
+typedef struct {
+  YvoxRun r;
+  DvWrite w[kVoxRunWrites];
+  uint8_t len[kYvoxRunRounds];
+  uint16_t widx[kYvoxRunRounds + 1];
+  VoxRoundInfo info[kYvoxRunRounds];
+} VoxRun;
+static VoxRun s_vrun[kYvoxSlots];
 static struct {
-  DvState st;
+  uint8_t reg[128];              /* the registers, as the rounds made so far leave them */
   struct { uint32_t t; uint8_t reg, val; } w[kVoxWrites];   /* writes not yet in a round, before sample t */
   uint32_t nw;
   uint32_t r0;          /* the next round's first sample */
   uint32_t posted;      /* samples posted, to here */
   uint16_t esa, delay, index, remain;
   bool echo_writes;
+  uint32_t filling;     /* the run being filled (runs [done, filling) are with the executor) */
+  uint32_t done;
+  DvState st;           /* the voices, when fetched (vox_sync) */
 } vx;
-uint32_t g_yvox_rounds, g_yvox_short, g_yvox_writes_full;
+uint32_t g_yvox_rounds, g_yvox_short, g_yvox_writes_full, g_yvox_runs, g_yvox_syncs;
+/* The earless DSP for reads (docs/n64/YELLOW_MIXER.md, "The earless DSP,
+ * run at reads"): a copy of the voices on the CPU, stepped with each round
+ * the back end makes while reads of ENVX or ENDX come, asleep after a
+ * stretch without one. Woken, it starts from the voices' state at the end
+ * of the runs posted (a wait for those runs, not for the mixer). A read in
+ * the middle of a round steps a copy of it through the samples so far. */
+enum { kVoxShadowSleep = 64 };   /* rounds without a read */
+static struct { bool awake; uint32_t idle; DvState st; } sh;
+uint32_t g_yvox_wakes, g_yvox_shadow_reads;
+static DvMem vox_mem(void) {
+  const DvMem m = {y.aram, (const DvLedgerEntry *)apu_host_uncached(g_apu_ledger), g_apu_ledger_head,
+                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_page2)};
+  return m;
+}
 
 static void vox_echo_advance(uint32_t n) {
   while (n) {
@@ -216,33 +250,88 @@ static void vox_echo_advance(uint32_t n) {
     if (!vx.remain) { vx.index = 0; vx.remain = vx.delay; }
   }
 }
+static void vox_echo_reg(uint8_t reg, uint8_t val) {
+  switch (reg) {
+    case 0x6c: vx.echo_writes = (val & 0x20) == 0; break;
+    case 0x6d: vx.esa = (uint16_t)(val << 8); break;
+    case 0x7d: vx.delay = (uint16_t)((val & 0xf) * 512); if (!vx.delay) vx.delay = 1; break;
+    default: break;
+  }
+}
+/* The rounds of done runs, in order, to the mixer. */
+static void vox_collect(bool wait) {
+  static DspFeVoiceRound round[8];
+  while (vx.done != vx.filling) {
+    const uint32_t k = vx.done % kYvoxSlots;
+    if (!yvox_x_done(k)) { if (!wait) return; yvox_x_wait(k); }
+    VoxRun *run = &s_vrun[k];
+    uint32_t s0 = run->r.s0;
+    for (int q = 0; q < run->r.nr; q++) {
+      const VoxRoundInfo *in = &run->info[q];
+      yvox_x_round(k, q, round);
+      for (int i = 0; i < 8; i++) {
+        round[i].vol_l = (int8_t)in->reg[i << 4]; round[i].vol_r = (int8_t)in->reg[i << 4 | 1];
+        round[i].noise = (in->reg[0x3d] >> i) & 1; round[i].echo = (in->reg[0x4d] >> i) & 1;
+      }
+      const RoundCtx cx = {in->reg, in->echo_writes, in->esa, in->delay, in->index, in->remain};
+      make_round(s0, run->len[q], round, &cx);
+      s0 += run->len[q];
+    }
+    vx.done++;
+  }
+}
+/* The run being filled, to the executor. */
+static void vox_submit(void) {
+  VoxRun *run = &s_vrun[vx.filling % kYvoxSlots];
+  if (!run->r.nr) return;
+  yvox_x_submit(vx.filling % kYvoxSlots, &run->r);
+  g_yvox_runs++;
+  vx.filling++;
+  /* (a free run for the next: the oldest's rounds out first) */
+  if (vx.filling - vx.done == kYvoxSlots) vox_collect(true);
+  VoxRun *next = &s_vrun[vx.filling % kYvoxSlots];
+  next->r.nr = 0; next->widx[0] = 0;
+}
 /* The next round, of n samples (its writes are those before r0 + n). */
 static void vox_round(uint32_t n) {
-  static DvWrite dw[kVoxWrites];
-  static DspFeVoiceRound round[8];
-  const uint32_t r0 = vx.r0;
-  const uint16_t index = vx.index, remain = vx.remain;
-  uint32_t k = 0, at = 0;
-  for (; k < vx.nw && (int32_t)(vx.w[k].t - (r0 + n)) < 0; k++) {
-    const uint32_t s = vx.w[k].t - r0;
-    dw[k].s = (uint8_t)s; dw[k].reg = vx.w[k].reg; dw[k].val = vx.w[k].val; dw[k].pad = 0;
+  VoxRun *run = &s_vrun[vx.filling % kYvoxSlots];
+  uint32_t k = 0;
+  while (k < vx.nw && (int32_t)(vx.w[k].t - (vx.r0 + n)) < 0) k++;
+  /* (a run's rounds are whole but its last: the microcode's rule) */
+  const bool short_last = run->r.nr && run->len[run->r.nr - 1] != SNESRECOMP_YMIX_ROUND;
+  if (run->r.nr == kYvoxRunRounds || run->widx[run->r.nr] + k > kVoxRunWrites || short_last) {
+    vox_submit();
+    run = &s_vrun[vx.filling % kYvoxSlots];
+  }
+  if (!run->r.nr) {
+    run->r.s0 = vx.r0; run->r.w = run->w; run->r.len = run->len; run->r.widx = run->widx; run->widx[0] = 0;
+  }
+  const int q = run->r.nr;
+  VoxRoundInfo *in = &run->info[q];
+  in->index = vx.index; in->remain = vx.remain;
+  uint32_t at = 0, o = run->widx[q];
+  for (uint32_t m = 0; m < k; m++, o++) {
+    const uint32_t s = vx.w[m].t - vx.r0;
+    run->w[o].s = (uint8_t)s; run->w[o].reg = vx.w[m].reg; run->w[o].val = vx.w[m].val; run->w[o].pad = 0;
     vox_echo_advance(s - at); at = s;
-    switch (vx.w[k].reg) {
-      case 0x6c: vx.echo_writes = (vx.w[k].val & 0x20) == 0; break;
-      case 0x6d: vx.esa = (uint16_t)(vx.w[k].val << 8); break;
-      case 0x7d: vx.delay = (uint16_t)((vx.w[k].val & 0xf) * 512); if (!vx.delay) vx.delay = 1; break;
-      default: break;
-    }
+    vox_echo_reg(vx.w[m].reg, vx.w[m].val);
+    if (vx.w[m].reg < 0x80) vx.reg[vx.w[m].reg] = vx.w[m].val;
   }
   vox_echo_advance(n - at);
-  const DvMem m = {y.aram, (const DvLedgerEntry *)apu_host_uncached(g_apu_ledger), g_apu_ledger_head,
-                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_page2)};
-  dv_round(&vx.st, &m, r0, dw, (int)k, (int)n, round);
+  in->esa = vx.esa; in->delay = vx.delay; in->echo_writes = vx.echo_writes;
+  memcpy(in->reg, vx.reg, sizeof in->reg);
+  run->len[q] = (uint8_t)n;
+  run->widx[q + 1] = (uint16_t)o;
+  run->r.nr = q + 1;
+  if (sh.awake) {
+    static DspFeVoiceRound tmp[8];
+    const DvMem m = vox_mem();
+    dv_round(&sh.st, &m, vx.r0, &run->w[run->widx[q]], (int)k, (int)n, tmp);
+    if (++sh.idle > kVoxShadowSleep) sh.awake = false;
+  }
   memmove(&vx.w[0], &vx.w[k], sizeof vx.w[0] * (vx.nw - k));
   vx.nw -= k;
-  vx.r0 = r0 + n;
-  const RoundCtx cx = {vx.st.reg, vx.echo_writes, vx.esa, vx.delay, index, remain};
-  make_round(r0, n, round, &cx);
+  vx.r0 += n;
   g_yvox_rounds++;
   if (n != SNESRECOMP_YMIX_ROUND) g_yvox_short++;
 }
@@ -253,32 +342,47 @@ static void vox_flush(void) {
     vox_round(left < SNESRECOMP_YMIX_ROUND ? left : SNESRECOMP_YMIX_ROUND);
   }
 }
-/* At a stop: the writes made at the last posted sample too (a round of no
- * samples: they change the state, nothing is mixed). */
-static void vox_settle(void) {
+/* The voices brought to every posted sample, their rounds to the mixer. */
+static void vox_drain(void) {
   vox_flush();
+  vox_submit();
+  vox_collect(true);
+}
+/* And the voices fetched (vx.st). */
+static void vox_sync(void) {
+  vox_drain();
+  yvox_x_state(&vx.st);
+  memcpy(vx.st.reg, vx.reg, sizeof vx.reg);
+  g_yvox_syncs++;
+}
+/* At a stop: the writes made at the last posted sample too (a round of no
+ * samples, on the fetched state: they change it, nothing is mixed). */
+static void vox_settle(void) {
+  vox_sync();
   if (!vx.nw) return;
   static DvWrite dw[kVoxWrites];
   static DspFeVoiceRound round[8];
   for (uint32_t k = 0; k < vx.nw; k++) {
     dw[k].s = 0; dw[k].reg = vx.w[k].reg; dw[k].val = vx.w[k].val; dw[k].pad = 0;
-    switch (vx.w[k].reg) {
-      case 0x6c: vx.echo_writes = (vx.w[k].val & 0x20) == 0; break;
-      case 0x6d: vx.esa = (uint16_t)(vx.w[k].val << 8); break;
-      case 0x7d: vx.delay = (uint16_t)((vx.w[k].val & 0xf) * 512); if (!vx.delay) vx.delay = 1; break;
-      default: break;
-    }
+    vox_echo_reg(vx.w[k].reg, vx.w[k].val);
+    if (vx.w[k].reg < 0x80) vx.reg[vx.w[k].reg] = vx.w[k].val;
   }
   const DvMem m = {y.aram, NULL, 0, 0, 0, NULL};
   dv_round(&vx.st, &m, vx.r0, dw, (int)vx.nw, 0, round);
   vx.nw = 0;
 }
 static void vox_start(const Dsp *d, uint32_t at) {
-  dv_init(&vx.st, d);
+  DvState st;
+  dv_init(&st, d);
+  memcpy(vx.reg, st.reg, sizeof vx.reg);
   vx.nw = 0; vx.r0 = vx.posted = at;
   vx.esa = d->echoBufferAdr; vx.delay = d->echoDelay;
   vx.index = d->echoBufferIndex; vx.remain = d->echoRemain;
   vx.echo_writes = (d->ram[0x6c] & 0x20) == 0;
+  vx.filling = vx.done = 0;
+  s_vrun[0].r.nr = 0; s_vrun[0].widx[0] = 0;
+  sh.awake = false;
+  yvox_x_start(&st, y.aram);
 }
 static void vox_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   const uint32_t base = vx.posted;
@@ -294,7 +398,42 @@ static void vox_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   }
   vx.posted = base + samples;
   while (vx.posted - vx.r0 >= SNESRECOMP_YMIX_ROUND) vox_round(SNESRECOMP_YMIX_ROUND);
+  if (s_vrun[vx.filling % kYvoxSlots].r.nr >= kVoxBatch) vox_submit();
+  vox_collect(false);
 }
+/* ENVX and ENDX at the last posted sample, from the shadow (woken if need
+ * be). OUTX is the mixer's: 0 (not kept). */
+const ApuYellowRegs *apu_yellow_vox_regs(void) {
+  if (!sh.awake) {
+    vox_submit();
+    vox_collect(true);
+    yvox_x_state(&sh.st);
+    memcpy(sh.st.reg, vx.reg, sizeof vx.reg);
+    sh.awake = true;
+    g_yvox_wakes++;
+  }
+  sh.idle = 0;
+  g_yvox_shadow_reads++;
+  static DvState c;
+  c = sh.st;
+  const uint32_t n = vx.posted - vx.r0;
+  if (n) {
+    static DvWrite dw[kVoxWrites];
+    static DspFeVoiceRound tmp[8];
+    uint32_t k = 0;
+    for (; k < vx.nw && (int32_t)(vx.w[k].t - vx.posted) < 0; k++) {
+      dw[k].s = (uint8_t)(vx.w[k].t - vx.r0); dw[k].reg = vx.w[k].reg; dw[k].val = vx.w[k].val; dw[k].pad = 0;
+    }
+    const DvMem m = vox_mem();
+    dv_round(&c, &m, vx.r0, dw, (int)k, (int)n, tmp);
+  }
+  memset(&y.regs, 0, sizeof y.regs);
+  for (int i = 0; i < 8; i++) y.regs.envx[i] = dv_envx(&c, i);
+  y.regs.endx = dv_endx(&c);
+  y.regs.at = vx.posted;
+  return &y.regs;
+}
+
 /* The voices' state into the Dsp (as dsp_fe_export does the front end's). */
 static void vox_export(Dsp *d) {
   d->evenCycle = !vx.st.odd;
@@ -311,6 +450,29 @@ static void vox_export(Dsp *d) {
   }
   d->ram[0x7c] = (uint8_t)((d->ram[0x7c] & pmod) | (vx.st.endx & ~pmod));
 }
+
+#ifndef YVOX_EXEC_EXTERNAL
+/* ---- The voices' executor in C: the model, run at once ------------------ */
+static struct {
+  DvState st;
+  const uint8_t *aram;
+  DspFeVoiceRound out[kYvoxSlots][kYvoxRunRounds][8];
+} xv;
+void yvox_x_start(const DvState *st, const uint8_t *aram) { xv.st = *st; xv.aram = aram; }
+void yvox_x_submit(int slot, const YvoxRun *r) {
+  const DvMem m = {xv.aram, (const DvLedgerEntry *)apu_host_uncached(g_apu_ledger), g_apu_ledger_head,
+                   g_apu_ledger_tail, APU_LEDGER_LEN - 1, (const uint32_t *)apu_host_uncached(g_apu_ledger_page2)};
+  uint32_t s0 = r->s0;
+  for (int q = 0; q < r->nr; q++) {
+    dv_round(&xv.st, &m, s0, &r->w[r->widx[q]], r->widx[q + 1] - r->widx[q], r->len[q], xv.out[slot][q]);
+    s0 += r->len[q];
+  }
+}
+bool yvox_x_done(int slot) { (void)slot; return true; }
+void yvox_x_wait(int slot) { (void)slot; }
+void yvox_x_round(int slot, int q, DspFeVoiceRound out[8]) { memcpy(out, xv.out[slot][q], sizeof xv.out[0][0]); }
+void yvox_x_state(DvState *st) { *st = xv.st; }
+#endif
 #endif
 
 void apu_yellow_mix_attach(DspFrontEnd *fe, Dsp *dsp, uint8_t *aram) {
@@ -377,7 +539,7 @@ static void pokes_now(uint32_t sample) {
 void apu_yellow_wait(uint32_t sample) {
   if (!y.running) return;
 #if SNESRECOMP_YELLOW_VOX
-  if ((int32_t)(sample - y.covered) > 0) vox_flush();
+  if ((int32_t)(sample - y.covered) > 0) vox_drain();
 #else
   if ((int32_t)(sample - y.covered) > 0 && y.fe && (int32_t)(y.fe->now - y.covered) > 0) dsp_fe_round_flush(y.fe);
 #endif
@@ -393,6 +555,7 @@ const ApuYellowRegs *apu_yellow_regs(void) {
   memset(&y.regs, 0, sizeof y.regs);
 #if SNESRECOMP_YELLOW_VOX
   /* (as of the rounds made: every posted sample, after a wait) */
+  vox_sync();
   for (int i = 0; i < 8; i++) y.regs.envx[i] = dv_envx(&vx.st, i);
   y.regs.endx = dv_endx(&vx.st);
 #else

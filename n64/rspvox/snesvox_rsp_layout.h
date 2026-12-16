@@ -44,8 +44,8 @@
 #define SNESVOX_P_STATE      0      /* RDRAM: the state, read and written back */
 #define SNESVOX_P_ARAM       4      /* RDRAM: sound RAM, with bytes 0-15 again after it */
 #define SNESVOX_P_LED        8      /* RDRAM: the ledger's entries (8 bytes each: sample, address, old byte) */
-#define SNESVOX_P_LHEAD      12     /* its entries [head, tail), a ring of mask + 1 whose first 16 entries are again after its end */
-#define SNESVOX_P_LTAIL      16
+#define SNESVOX_P_LHEAD      12     /* its entries from head, a ring of mask + 1 whose first 16 entries are again after its end (each page's end: P_NEWEST) */
+#define SNESVOX_P_DONE       16     /* a word for the mailbox at the run's end (0: none; red.h) */
 #define SNESVOX_P_LMASK      20
 #define SNESVOX_P_NEWEST     24     /* RDRAM: each page's newest entry's sample and the ledger's tail just after it (256 pairs; read after the bytes) */
 #define SNESVOX_P_OPS        28     /* RDRAM: the run's operations (below), voice by voice, round by round */

@@ -739,6 +739,56 @@ the first stretch's starting value. Profiling
 (`RSPVOX_PROF`, the RCP clock around regions) no longer fits beside the
 code; it needs regions removed to build.
 
+### Integration (2026-12-16)
+
+In stages, each checked against the present back end on the three games
+(game RAM frame by frame) and in the host's split harness against
+lockstep (`tests/run_c_tests.sh`).
+
+**Stage A: the rounds from the voices model** (`YMIX=1 YVOX=1`,
+`SNESRECOMP_YELLOW_VOX`). The mixer back end (`dsp_yellow_mix.c`) makes
+its rounds from the register writes the runner posts, through the voices
+(`dsp_voices.c`), instead of taking them from the earless DSP, which
+sleeps. The back end follows the echo ring's position itself; the undo
+ledger is kept for every store; ENVX and ENDX reads are answered by the
+voices (a wait). At a stop, the writes made at the last posted sample are
+applied too (a round of no samples). Two faults of the mixer back end
+showed up and are fixed: a store diverted into the echo ring is due
+before the sample after the one it was made in, and stores diverted
+while the back end was stopped were dropped at its start.
+
+- Host harness: with rounds of 1 sample, sample-exact against lockstep;
+  with rounds of 32, what the SPC sees is lockstep's.
+- The games: game RAM equal to the present back end at every frame both
+  reached. Sound time higher, as expected with the voices in C on the
+  CPU: SMW about 4.6 to 9.2 ms a frame, JM2 5.7 to 7.2; Pitfall much worse
+  (its ENVX reads wait for the RSP's mixer).
+
+**Stage B: the voices on the RSP.** The back end groups rounds into runs
+(up to 16 rounds, about a frame) for an executor: the C model on the host,
+the microcode on the N64 (`n64/rspvox/snesvox_x.c`), one command a run on
+libdragon's high-priority queue. A run's records become the mixer's
+rounds when it is done. Its done message takes the next of the mixer's
+sequence numbers, so that the mailbox (which keeps only the latest)
+stays in order. Shared converters (`n64/rspvox/snesvox_state.h`: state
+both ways, a record to a round) are checked against the C model in the
+test ROM.
+
+- Sound RAM and the RSP. The microcode reads sound RAM from memory while
+  the CPU stores into it. Stores made before a run go to memory before
+  it is posted (a bitmap of the 16-byte lines stored into, set with each
+  ledger entry). Stores made after can reach memory at any time (a cache
+  eviction): so the microcode reads each block's pages' newest entry,
+  and the ledger's tail just after it, after the bytes
+  (`g_apu_ledger_page2`, written uncached before the store), and every
+  block's bytes go into the record so that nothing reads sound RAM by
+  address later. Cost in the microcode's test: released voices 628 to
+  722 RSP cycles a round, 3 sounding 765 to 892.
+- Bytes 0-15 again after `$FFFF` (`Apu.ramWrap`, from the padding after
+  sound RAM), refreshed at each run.
+- Memory: the executor's buffers are about 120 KB (two slots); a first
+  version with three slots of 24 rounds ran out of heap.
+
 ### The split
 
 | Job | Today | With voices on the RSP |

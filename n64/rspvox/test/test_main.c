@@ -12,6 +12,7 @@
 #include "dsp_voices.h"
 #include "snesvox_ops.h"
 #include "snesvox_rsp_layout.h"
+#include "snesvox_state.h"
 
 DEFINE_RSP_UCODE(rsp_snesvox);
 
@@ -26,41 +27,7 @@ const int *dsp_rate_values(void) { return kRV; }
 static uint32_t s_rng = 0x51D3A7u;
 static uint32_t rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
 
-/* The RSP's layouts, as C (big-endian, as on the N64). */
-typedef struct {
-  uint16_t pitch, counter, offset, gain, rate_counter, sustain, gain_value, rates[4];
-  uint8_t srcn, prev_flags, state, gain_mode, flags, pad[5];
-} VVoice;
-_Static_assert(sizeof(VVoice) == SNESVOX_V_SIZE && offsetof(VVoice, flags) == SNESVOX_V_FLAGS, "voice layout");
-typedef struct {
-  VVoice v[8];
-  uint16_t dir; uint8_t endx, reset, odd, kon_next, pad[10];
-} VState;
-_Static_assert(sizeof(VState) == SNESVOX_STATE_SIZE && offsetof(VState, kon_next) == SNESVOX_G_KONNEXT, "state layout");
-typedef struct {
-  uint32_t state, aram, led, lhead, ltail, lmask, newest, ops, ridx, out, s0;
-  uint16_t nrounds, lastn;
-} VParams;
-_Static_assert(sizeof(VParams) == SNESVOX_PARAMS_SIZE, "params layout");
-/* A record (SNESVOX_R_*), read field by field from its bytes. */
-typedef struct { uint8_t from, to, key_on, nblocks; uint32_t u0, u_end; uint16_t g0, g1; } VSeg;
-_Static_assert(sizeof(VSeg) == SNESVOX_S_SIZE, "stretch layout");
-
-static void pack(const DvState *st, VState *s) {
-  memset(s, 0, sizeof *s);
-  for (int i = 0; i < 8; i++) {
-    const DvVoice *v = &st->v[i];
-    VVoice *o = &s->v[i];
-    o->pitch = v->pitch; o->counter = v->counter; o->offset = v->offset; o->gain = v->gain;
-    o->rate_counter = v->rate_counter; o->sustain = v->sustain; o->gain_value = v->gain_value;
-    for (int k = 0; k < 4; k++) o->rates[k] = v->rates[k];
-    o->srcn = v->srcn; o->prev_flags = v->prev_flags; o->state = v->state; o->gain_mode = v->gain_mode;
-    o->flags = (uint8_t)((v->key_on ? SNESVOX_VF_KEYON : 0) | (v->key_off ? SNESVOX_VF_KEYOFF : 0) |
-                         (v->use_gain ? SNESVOX_VF_USEGAIN : 0) | (v->direct_gain ? SNESVOX_VF_DIRECT : 0) |
-                         (v->pmod ? SNESVOX_VF_PMOD : 0));
-  }
-  s->dir = st->dir; s->endx = st->endx; s->reset = st->reset; s->odd = st->odd; s->kon_next = st->kon_next;
-}
+#define pack snesvox_pack
 
 /* A random state, sound RAM, run. */
 static uint8_t *s_aram;                 /* 64 KB and its bytes 0-15 again */
@@ -231,7 +198,7 @@ int main(void) {
     pack(&st, &s_st);
     memset(&s_par, 0, sizeof s_par);
     s_par.state = PhysicalAddr(&s_st); s_par.aram = PhysicalAddr(s_aram);
-    s_par.led = PhysicalAddr(s_led); s_par.lhead = 0; s_par.ltail = (uint32_t)nl; s_par.lmask = kLed - 1;
+    s_par.led = PhysicalAddr(s_led); s_par.lhead = 0; s_par.done = 0; s_par.lmask = kLed - 1;
     s_par.newest = PhysicalAddr(s_newest); s_par.ops = PhysicalAddr(s_ops); s_par.ridx = PhysicalAddr(s_ridx);
     s_par.out = PhysicalAddr(s_out); s_par.s0 = s0; s_par.nrounds = (uint16_t)nr; s_par.lastn = (uint16_t)lastn;
     data_cache_hit_writeback_invalidate(s_aram, 0x10000 + 32);
@@ -259,6 +226,18 @@ int main(void) {
         for (int k = 0; k < a->nseg && !what; k++) what = same_seg(&a->seg[k], rec, k, &adr);
         if (!what && envx[r][i] != rec[SNESVOX_R_ENVX]) what = "ENVX";
         if (!what && ((endx[r] >> i) & 1) != rec[SNESVOX_R_ENDX]) what = "ENDX";
+        if (!what && !a->over) {   /* (the executor's reading of the record: snesvox_record) */
+          static DspFeVoiceRound got;
+          snesvox_record(rec, &got);
+          if (got.nseg != a->nseg || got.over || got.untracked != a->untracked) what = "the record as read";
+          for (int k = 0; k < a->nseg && !what; k++) {
+            const DspFeSeg *x = &a->seg[k], *y = &got.seg[k];
+            if (x->from != y->from || x->to != y->to || x->key_on != y->key_on || x->nblocks != y->nblocks ||
+                x->u0 != y->u0 || x->u_end != y->u_end || x->g0 != y->g0 || x->g1 != y->g1) what = "a stretch as read";
+            for (int q = 0; q < x->nblocks && !what; q++)
+              if (x->blocks[q] != y->blocks[q] || memcmp(x->data[q], y->data[q], 9)) what = "a block as read";
+          }
+        }
         if (what) {
           bad = 1;
           if (fails < 6) {
@@ -281,6 +260,25 @@ int main(void) {
       const VState *got = (const VState *)UncachedAddr(&s_st);
       /* (the microcode's own working copies of DIR and the reset bit) */
       memcpy((uint8_t *)&want + SNESVOX_G_LDIR, (const uint8_t *)got + SNESVOX_G_LDIR, 4);
+      { /* (the executor's reading of the state: snesvox_unpack) */
+        static DvState back;
+        back = ref;
+        memset(back.v, 0x55, sizeof back.v);
+        snesvox_unpack(got, &back);
+        bool same = back.dir == ref.dir && back.endx == ref.endx && back.odd == ref.odd;
+        for (int i = 0; i < 8; i++) {
+          const DvVoice *x = &ref.v[i], *y = &back.v[i];
+#define F(f) same = same && x->f == y->f;
+          F(pitch) F(counter) F(offset) F(gain) F(rate_counter) F(sustain) F(gain_value) F(rates[0]) F(rates[1])
+          F(rates[2]) F(rates[3]) F(srcn) F(prev_flags) F(state) F(gain_mode) F(key_on) F(key_off) F(use_gain)
+          F(direct_gain) F(pmod)
+#undef F
+        }
+        if (!same) {
+          bad = 1;
+          if (fails < 6) debugf("  test %d: the state as read differs\n", t);
+        }
+      }
       if (memcmp(&want, got, sizeof want)) {
         bad = 1;
         if (fails < 6)
@@ -324,7 +322,7 @@ int main(void) {
     s_wridx[nr] = (uint16_t)nw;
     make_ops(nr);
     pack(&st, &s_st);
-    s_par.ltail = s_par.lhead = 0; s_par.nrounds = (uint16_t)nr; s_par.lastn = SNESVOX_ROUND;
+    s_par.done = s_par.lhead = 0; s_par.nrounds = (uint16_t)nr; s_par.lastn = SNESVOX_ROUND;
     memset(s_newest, 0, sizeof s_newest);   /* (the ledger empty: no page changed) */
     data_cache_hit_writeback_invalidate(s_newest, sizeof s_newest);
     data_cache_hit_writeback_invalidate(s_aram, 0x10000 + 32);

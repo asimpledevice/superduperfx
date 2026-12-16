@@ -561,7 +561,12 @@ Vox_round_end:
     jal DMAOut
     li t0, DMA_SIZE(64, 1)
 #endif
+    # Tell the CPU, if it asked (the word it chose; 0: nothing).
+    lw t1, %lo(PARAMS + SNESVOX_P_DONE)
+    beqz t1, 1f
     lw ra, %lo(RA_RUN)
+    RSPQ_MailboxPost t1, t0
+1:  lw ra, %lo(RA_RUN)
     jr ra
     nop
 

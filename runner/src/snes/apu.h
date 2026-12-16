@@ -88,7 +88,8 @@ struct Apu {
    * the SPC's zero page, and off the pinned statics (data_order.ld, 0 to
    * 0x1000). A pad of 0x800 put them on those statics: Pitfall's loading
    * scene, where the CPU waits on the APU, took 20,000 more misses a frame. */
-  uint8_t cachePad[0x1d20];
+  uint8_t ramWrap[16];   /* bytes 0-15 again, for the voices microcode (SNESRECOMP_YELLOW_VOX: n64/rspvox/snesvox_x.c) */
+  uint8_t cachePad[0x1d20 - 16];
   bool romReadable;
   uint8_t dspAdr;
   uint32_t cycles;

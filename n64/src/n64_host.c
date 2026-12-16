@@ -1515,6 +1515,21 @@ static int host_main(void) {
         r0 = g_ymix_rounds; s0 = g_ymix_short_rounds; c0 = g_ymix_cmds; b0 = g_ymix_blocks; st0 = g_ymix_starts;
         sw0 = g_snesmix_slot_waits; pw0 = g_snesmix_poke_waits; m0 = g_red_messages; wt0 = g_snesmix_wait_ticks; rt0 = g_snesmix_round_ticks; }
 #endif
+#if SNESRECOMP_YELLOW_VOX
+      { extern uint32_t g_yvox_rounds, g_yvox_short, g_yvox_runs, g_yvox_syncs, g_yvox_ops_over, g_yvox_lines, g_yvox_waits,
+                        g_apu_ledger_head, g_apu_ledger_tail;
+        extern uint64_t g_yvox_wait_ticks, g_yvox_submit_ticks;
+        static uint32_t r0, sh0, ru0, sy0, l0, w0, lt0; static uint64_t wt0, st0;
+        n64_platform_log("[yvox] 60 frames: %lu rounds (%lu short) in %lu runs, %lu syncs; per frame: %lu us posting runs, %lu us waiting "
+                         "for them (%lu waits); %lu lines of sound RAM written back, %lu ledger entries (%lu kept); %lu runs over their operations\n",
+                         (unsigned long)(g_yvox_rounds - r0), (unsigned long)(g_yvox_short - sh0), (unsigned long)(g_yvox_runs - ru0),
+                         (unsigned long)(g_yvox_syncs - sy0), (unsigned long)((g_yvox_submit_ticks - st0) / 60 / 47),
+                         (unsigned long)((g_yvox_wait_ticks - wt0) / 60 / 47), (unsigned long)(g_yvox_waits - w0),
+                         (unsigned long)(g_yvox_lines - l0), (unsigned long)(g_apu_ledger_tail - lt0),
+                         (unsigned long)(g_apu_ledger_tail - g_apu_ledger_head), (unsigned long)g_yvox_ops_over);
+        r0 = g_yvox_rounds; sh0 = g_yvox_short; ru0 = g_yvox_runs; sy0 = g_yvox_syncs; l0 = g_yvox_lines; w0 = g_yvox_waits;
+        lt0 = g_apu_ledger_tail; wt0 = g_yvox_wait_ticks; st0 = g_yvox_submit_ticks; }
+#endif
 #endif
 #if defined(SNESRECOMP_STREAM_SLOW_BITS) && SNESRECOMP_STREAM_SLOW_BITS == 2
       { extern uint32_t g_apu_stream_slow_bad;

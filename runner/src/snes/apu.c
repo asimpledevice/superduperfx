@@ -1221,6 +1221,7 @@ void apu_dspOutput(Apu* apu) {
 
 ApuLedgerEntry g_apu_ledger[APU_LEDGER_LEN + 16] __attribute__((aligned(16)));
 uint32_t g_apu_ledger_page2[512] __attribute__((aligned(16)));
+uint32_t g_apu_vox_dirty[128];
 uint32_t g_apu_ledger_head, g_apu_ledger_tail;
 uint32_t g_apu_ledger_tail_pub[4] __attribute__((aligned(16)));   /* (a cache line of its own) */
 uint32_t g_apu_ledger_page[256] __attribute__((aligned(16)));
@@ -1266,6 +1267,7 @@ void apu_streamLedger(Apu* apu, uint16_t adr) {
     if (k < 16) *(ApuLedgerEntry *)apu_host_uncached(&g_apu_ledger[APU_LEDGER_LEN + k]) = *e;   /* (the ring's start again) */
     volatile uint32_t *pp = apu_host_uncached(&g_apu_ledger_page2[2 * (adr >> 8)]);
     pp[1] = g_apu_ledger_tail; pp[0] = apu->dspEdges;
+    g_apu_vox_dirty[adr >> 9] |= 1u << ((adr >> 4) & 31);
   }
 #endif
 }
@@ -1323,8 +1325,10 @@ static uint8_t apu_streamRegRead(Apu* apu, uint8_t r) {
   if (apu->fe.asleep) g_apu_fe_asleep_reads++;
   if (apu->dspRegAt[r] == apu->dspEdges + 1) { FE_READ(4); return apu->dspRegs[r]; }   /* written this sample */
 #if SNESRECOMP_YELLOW_VOX
-  {   /* (the voices, brought to the SPC's time) */
-    const ApuYellowRegs *y = apu_streamRegs(apu);
+  {   /* (the earless DSP's copy of the voices, at the SPC's time: no wait for the mixer) */
+    apu_dspSyncFor(apu, APU_DSP_SYNC_REG_READ);
+    apu_streamEnsure(apu);
+    const ApuYellowRegs *y = apu_yellow_vox_regs();
     return r == 0x7c ? y->endx : (r & 0xf) == 8 ? y->envx[r >> 4] : y->outx[r >> 4];
   }
 #endif

@@ -136,6 +136,9 @@ extern uint32_t g_apu_ledger_page[256];
  * before the store itself can reach memory; and the ring's first 16
  * entries again after its end (the microcode reads entries in chunks). */
 extern uint32_t g_apu_ledger_page2[512];
+/* And sound RAM's 16-byte lines stored into since the executor last wrote
+ * them to memory (a bit each; the executor clears them). */
+extern uint32_t g_apu_vox_dirty[128];
 void *apu_host_uncached(void *p);   /* the back end's: identity on the host */
 const int16_t *apu_yellow_ring(uint32_t *mask);
 uint32_t apu_yellow_publish(void);

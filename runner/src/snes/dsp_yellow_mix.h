@@ -62,6 +62,34 @@ void ymix_x_poke(uint16_t adr, uint8_t val);  /* every round done: a byte of sou
 /* For an executor that needs room: the done rounds' outputs into the ring. */
 void ymix_reap(void);
 
+#if SNESRECOMP_YELLOW_VOX
+/* The voices' executor (SNESRECOMP_YELLOW_VOX): the C model in
+ * dsp_yellow_mix.c, or the microcode (n64/rspvox/snesvox_x.c, with
+ * YVOX_EXEC_EXTERNAL). A run is up to kYvoxRunRounds rounds, each with its
+ * writes (w[widx[q]] to w[widx[q + 1]], their samples from the round's
+ * start), in one of kYvoxSlots slots; its rounds are read (round) once it
+ * is done, before the slot takes another. state: every run done, the
+ * voices (all but the registers, which are the CPU's). */
+#include "dsp_voices.h"
+enum { kYvoxSlots = 2, kYvoxRunRounds = 16 };
+typedef struct {
+  uint32_t s0;
+  int nr;
+  const uint8_t *len;
+  const DvWrite *w;
+  const uint16_t *widx;
+} YvoxRun;
+void yvox_x_start(const DvState *st, const uint8_t *aram);
+void yvox_x_submit(int slot, const YvoxRun *r);
+bool yvox_x_done(int slot);
+void yvox_x_wait(int slot);
+void yvox_x_round(int slot, int q, DspFeVoiceRound out[8]);
+void yvox_x_state(DvState *st);
+/* The runner's side: ENVX and ENDX at the last posted sample (dsp_yellow_mix.c). */
+const struct ApuYellowRegs *apu_yellow_vox_regs(void);
+extern uint32_t g_yvox_rounds, g_yvox_short, g_yvox_writes_full, g_yvox_runs, g_yvox_syncs, g_yvox_wakes, g_yvox_shadow_reads;
+#endif
+
 uint32_t ymix_x_ticks(void);                 /* a clock for the report (0 where there is none) */
 /* Counters (a build's report). */
 extern uint32_t g_ymix_rounds, g_ymix_short_rounds, g_ymix_cmds, g_ymix_blocks, g_ymix_starts;

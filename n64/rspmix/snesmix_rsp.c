@@ -145,6 +145,17 @@ static void kick(void) {
     cmd(6, PhysicalAddr(sl->rnd));
   }
 }
+/* A sequence number for another overlay's command that posts a done
+ * message (the voices, n64/rspvox/snesvox_x.c): every round queued goes to
+ * the RSP first, so that done messages come in the order of their numbers
+ * (the mailbox keeps only the latest). */
+uint32_t ymix_x_seq_reserve(void) {
+  kick();
+  while (s_sent != s_queued) { wait_seq(s_slot[(s_sent - 1) % kXSlots].seq); kick(); }
+  s_seq = (s_seq + 1) & 0xffffffu;
+  return s_seq;
+}
+void ymix_x_wait_seq(uint32_t seq) { wait_seq(seq); }
 uint32_t ymix_x_done(void) {
   kick();
   /* (a done message covers every round before its own) */

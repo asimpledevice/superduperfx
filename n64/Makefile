@@ -162,8 +162,16 @@ $(BUILD_DIR)/rsp_snesmix.o: rspmix/rsp_snesmix.S rspmix/snesmix_rsp_layout.h rsp
 # on the CPU.
 YVOX ?= 0
 ifeq ($(YVOX),1)
-N64_CFLAGS += -DSNESRECOMP_YELLOW_VOX=1
-OBJS += $(BUILD_DIR)/runner/snes/dsp_voices.o
+N64_CFLAGS += -DSNESRECOMP_YELLOW_VOX=1 -DYVOX_EXEC_EXTERNAL=1 -Irspvox
+OBJS += $(BUILD_DIR)/runner/snes/dsp_voices.o $(BUILD_DIR)/rspvox/snesvox_x.o $(BUILD_DIR)/rspvox/snesvox_ops.o \
+	$(BUILD_DIR)/rsp_snesvox.o
+$(BUILD_DIR)/rspvox/%.o: rspvox/%.c rspvox/snesvox_rsp_layout.h rspvox/snesvox_state.h rspvox/snesvox_ops.h
+	@mkdir -p $(dir $@)
+	@echo "    [CC] $<"
+	$(CC) -c $(CFLAGS) -o $@ $<
+$(BUILD_DIR)/rsp_snesvox.o: rspvox/rsp_snesvox.S rspvox/snesvox_rsp_layout.h
+	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspvox \
+		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
 endif
 endif
 # RSPDSP_PREP=1 (audio ownership step 2a): register writes are decoded on the
