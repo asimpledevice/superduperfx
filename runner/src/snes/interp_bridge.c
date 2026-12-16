@@ -3283,6 +3283,11 @@ static BridgeLeanBack s_lean_back[16];
 #if !SNESRECOMP_INTERP_REGS
 #error "SNESRECOMP_JIT816 needs SNESRECOMP_INTERP_REGS=1 (the registers translated code uses)"
 #endif
+/* (the HLE draft's switch, off in this build: the translator's draft-only
+ * paths read it as a value) */
+#ifndef SNESRECOMP_HLE_DRAFT
+#define SNESRECOMP_HLE_DRAFT 0
+#endif
 #include "jit816.inc"
 #endif
 #ifdef N64_JIT_EXITS
