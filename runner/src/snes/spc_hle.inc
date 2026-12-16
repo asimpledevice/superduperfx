@@ -630,6 +630,13 @@ static void spc_hle_run_frame(Apu *apu, uint32_t clocks) {
       const uint64_t at = spc_hle_timer_next(apu, d->timer);
       if (at < next) next = at;
     }
+#ifdef HLE_DRAFT_DBG
+    { static uint32_t s_it; if (!(++s_it & 0x3ffffu)) { extern void n64_platform_log(const char *fmt, ...); const Timer *t = &apu->timer[d->timer];
+        n64_platform_log("[sndframe] it %lu cycles %llu next %llu end %llu passes %lu poll %u xfer %u timer %u en %u ctr %u div %u tgt %u tcyc %lu pend %lu\n",
+                         (unsigned long)s_it, (unsigned long long)apu->cycles, (unsigned long long)next, (unsigned long long)s_hle.run_end,
+                         (unsigned long)g_spc_hle_stats[0], d->poll, s_hle.in_transfer, d->timer, t->enabled, t->counter, t->divider, t->target,
+                         (unsigned long)t->cycles, (unsigned long)apu->dspPending); } }
+#endif
     if (apu->cycles >= s_hle.run_end) return;
     if (next > s_hle.run_end) next = s_hle.run_end;
     if (next <= apu->cycles) next = apu->cycles + 1u;

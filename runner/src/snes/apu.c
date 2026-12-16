@@ -794,6 +794,9 @@ static void apu_dspEdges(Apu* apu, uint32_t k) {
     const uint32_t ring = APU_STREAM_RING - (apu->dspEdges & (APU_STREAM_RING - 1));
     if (ring < m) m = ring;
     if (k < m) m = k;
+#ifdef HLE_DRAFT_DBG
+    if (!m) { extern void n64_platform_log(const char *fmt, ...); static unsigned s_n; if (s_n++ < 20) n64_platform_log("[sndframe] edges stuck: pending %lu edges %lu k %lu\n", (unsigned long)apu->dspPending, (unsigned long)apu->dspEdges, (unsigned long)k); }
+#endif
     apu->dspEdges += m;
     apu->dspPending += m;
     k -= m;
