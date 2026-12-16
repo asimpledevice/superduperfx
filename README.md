@@ -127,6 +127,7 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the sound driver as C (a trial); how games deliver it |
 | [`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md) | design: the sound driver through Tier 1's IR and passes (not built) |
 | [`HLE_DRAFT.md`](docs/n64/HLE_DRAFT.md) | the HLE draft: frame-step game logic, sound as messages |
+| [`SOUND_PER_FRAME.md`](docs/n64/SOUND_PER_FRAME.md) | the HLE draft's sound design: the driver's ticks per frame, no SPC clock |
 | [`TIER1_C.md`](docs/n64/TIER1_C.md) | Tier 1: 65816 lifted to C at recompile time |
 | [`research/LIFTING_PRIOR_WORK.md`](docs/n64/research/LIFTING_PRIOR_WORK.md) | literature search (2026-12-14): prior work on lifting machine code to C, what applies here; the researchers' notes are in `research/notes/` |
 | [`LIFTING_TRANSLATOR.md`](docs/n64/LIFTING_TRANSLATOR.md) | the lifting translator's design |

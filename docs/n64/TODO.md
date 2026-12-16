@@ -103,6 +103,17 @@ through with the date and the answer once decided.
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)), which was told to the owner
   as open and is for the owner to say otherwise. The numbers are in
   [SPC_LIFT_IR.md](SPC_LIFT_IR.md), "The default".
+- ~~Whether sound keeps the SPC700's clock in the HLE draft.~~ 2026-12-16,
+  decided: no. Sound follows the draft's per-frame standard
+  ([SOUND_PER_FRAME.md](SOUND_PER_FRAME.md)): the lifted driver's ticks
+  are counted per frame by real time and run without a clock inside them;
+  ports are a mailbox; S-DSP writes go to the back end as a list stamped
+  by tick; read-backs come from what the back end last published (up to a
+  frame stale); stores are plain, with sample memory made consistent at
+  the frame boundary; uploads are transfers. Sound is then checked by
+  listening, not against the exact reference. Built behind `SNDFRAME=1`;
+  `SNDFRAME=0` stays the reference, and the SPC700 keeps its clock while
+  it has the driver (the fallback).
 - ~~Whether the S-DSP on the RSP has to stay sample-exact against the chip
   model.~~ 2026-12-14, decided: no. The S-DSP on the RSP ("Yellow") is to
   become a mixer of the N64's own shape: a voice at a time, a buffer at a

@@ -182,6 +182,8 @@ proved WRAM accesses are direct ([TIER1_C.md](TIER1_C.md)).)
   game does. To be changed to ticks by real time with the game's port
   writes delivered at frame boundaries.
 - Throttle to 60 when the N64 runs faster.
+- 2026-12-16: sound's design for the draft is now
+  [SOUND_PER_FRAME.md](SOUND_PER_FRAME.md) (owner decision).
 
 ## Not checked (as of step 1, 2026-12-08)
 
