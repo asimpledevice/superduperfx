@@ -81,3 +81,34 @@ windows) before the next.
 ## Log
 
 (Results are added here as the steps are built.)
+
+**Step 1, first cut (2026-12-16), slower; not kept as is.** Built:
+passes with no cycle count (`HLE_CYC` empty), time moved only between the
+events of the timers the driver reads, the sample edges in one step
+(`apu_dspEdges`). Two corrections were needed before SMW ran:
+
+- A port read with nothing pending that ran no sound (the ports as a
+  mailbox), with the driver's next tick run early for a game that keeps
+  reading: SMW never left its first frame (it reads its ports many
+  thousands of times; an early tick moves sound time a timer period at
+  once). Taken out; the draft's rule is back for such reads.
+- A pass with no time in it cannot wait: SMW's driver runs its own block
+  transfer as C inside a pass and waits on port 0, and nothing could
+  answer. Now a read of a port or a timer's counter inside a pass takes 8
+  cycles, and a pass stops there when the catch-up has ended (the driver's
+  stack again), going on in the next.
+
+ares, `HLEDRAFT=1 TIER1=1 FEPARK=1 FEDEFER=1`, the same frames, medians of
+60-frame windows, against `SNDRT=1`:
+
+| | frames | run stage | whole frame |
+|---|---|---|---|
+| SMW | 540-1680 | 22.69 -> 22.74 ms (+0.2%) | 31.40 -> 31.55 ms (+0.5%) |
+| JM2 | 540-2700 | 14.62 -> 17.61 ms (+20.4%) | 31.80 -> 33.64 ms (+5.8%) |
+| Pitfall | 540-1980 | 18.69 -> 31.04 ms (+66.1%) | 25.70 -> 38.49 ms (+49.8%) |
+
+(The machine was loaded by other runs; ares's console timing does not
+depend on that, but how far each run got does.) Not yet looked into. A
+likely cause, not checked: a polling loop's quiet turns were skipped
+before (a turn that changed nothing was not run again until something it
+reads changed); here a turn runs at every count of every timer it reads.
