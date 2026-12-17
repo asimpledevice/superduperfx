@@ -866,6 +866,10 @@ static void run_job(const Job *j) {
  * fork: they inherit it, and keep what they add only for their batch */
 static int g_conc_on;   /* (COV_CONC; defined with the frontier jobs below) */
 static int g_dconc_made;   /* (jump tables' concolic jobs made) */
+/* COV_DCONC=1: concolic jobs for jump tables' targets. Off by default: on
+ * SMW 550 of 551 found the target constant (the index is a game variable the
+ * run wrote from a constant, a branch's business), and none solved. */
+static int g_dconc_on;
 static void conc_prefill(void) {
   static uint8_t *done;
   if (!done) done = calloc(1u << 24, 1);
@@ -935,7 +939,7 @@ static int make_dispatch_jobs(int cap) {
   for (int h = 0; h < SITE_CAP && made < cap; h++) {
     if (!SH->site_key[h]) continue;
     SiteRec *s = &SH->site[h];
-    if (s->used != 1 && !(g_conc_on && s->used == 2)) continue;   /* (COV_CONC: a site is looked at again, for the targets whose concolic job failed) */
+    if (s->used != 1 && !(g_dconc_on && s->used == 2)) continue;   /* (COV_CONC: a site is looked at again, for the targets whose concolic job failed) */
     s->used = 2;
     const uint32_t org = ORIGIN[s->site];
     if (!org) continue;
@@ -956,7 +960,7 @@ static int make_dispatch_jobs(int cap) {
         if (!plausible_target(tgt)) break;
         if (dir < 0) first = e; else last = e;
         if (COV[tgt]) continue;
-        if (g_conc_on) {   /* (a target's first job is the concolic one; the forced one only once it has failed) */
+        if (g_dconc_on) {   /* (COV_DCONC=1: a target's first job is the concolic one; the forced one only once it has failed) */
           if (!DISP_DONE[tgt]) {
             DISP_DONE[tgt] = 2;
             Job c = { .snap = (int)org - 1, .seed = rnd(), .frames = 480, .maxwait = 200, .trig_pc = s->site,
@@ -1036,6 +1040,12 @@ static uint32_t static_reach(uint32_t t, int st, uint32_t lim) {
   while (n && cnt < lim) {
     const uint32_t w = wl[--n], pc = w & 0xFFFFFF; const int s = w >> 24;
     if (COV[pc] & (1 << s)) continue;
+    /* (a byte unperturbed runs read as data ends the walk: the walk decodes
+     * anything, and a branch ranked by the data behind it led the frontier
+     * into data) */
+    { const int32_t o0 = rom_off(pc); bool data = false;
+      if (o0 >= 0) { const int l0 = ilen(g_rom[o0], s); for (int q = 0; q < l0; q++) { const int32_t oq = rom_off(adv(pc, q)); if (oq >= 0 && (ROMDATA[oq] & 2)) data = true; } }
+      if (data) continue; }
     cnt++;
     uint32_t succ[2]; int sst[2]; const int ns = static_succ(pc, s, succ, sst);
     for (int k = 0; k < ns; k++)
@@ -1480,7 +1490,8 @@ int main(int argc, char **argv) {
   g_rommask = 1; while (g_rommask < g_romsize) g_rommask <<= 1; g_rommask--;
   const uint8_t srs = g_rom[0x7FD8]; g_sramsize = srs ? (1024u << srs) : 0; if (g_sramsize > 0x8000) g_sramsize = 0x8000;
   const double budget = atof(argv[3]);
-  g_conc_on = getenv("COV_CONC") ? atoi(getenv("COV_CONC")) : 1;   /* (the concolic frontier is the default: owner decision 2026-12-17; 0 the reference) */
+  g_conc_on = getenv("COV_CONC") ? atoi(getenv("COV_CONC")) : 1;
+  g_dconc_on = g_conc_on && getenv("COV_DCONC") && atoi(getenv("COV_DCONC"));   /* (the concolic frontier is the default: owner decision 2026-12-17; 0 the reference) */
   char path[512]; snprintf(path, sizeof path, "%s/summary.txt", argv[2]);
   FILE *out = fopen(path, "w"); if (!out) { perror("out"); return 1; }
 
@@ -1620,11 +1631,13 @@ int main(int argc, char **argv) {
   }
   for (uint32_t i = 0; i < g_romsize; i++) { if (cls[i] == 3) data++; else if (cls[i] == 4) pad++; else if (!cls[i]) unknown++; }
 
-  /* superset: train on ran code (opcodes at starts) vs data bytes */
+  /* superset: train on the code clean runs ran (opcodes at starts) vs the
+   * bytes clean runs read as data, so that what perturbed runs ran (data run
+   * as code, it may be) does not move the model it is judged by */
   double pc_[256], pd_[256], nc = 256, nd2 = 256;
   for (int i = 0; i < 256; i++) pc_[i] = pd_[i] = 1;
-  for (uint32_t pc = 0; pc < (1u << 24); pc++) if (COV[pc] && rom_off(pc) >= 0) { pc_[g_rom[rom_off(pc)]]++; nc++; }
-  for (uint32_t i = 0; i < g_romsize; i++) if (cls[i] == 3) { pd_[g_rom[i]]++; nd2++; }
+  for (uint32_t pc = 0; pc < (1u << 24); pc++) if (CLEAN[pc] && rom_off(pc) >= 0) { pc_[g_rom[rom_off(pc)]]++; nc++; }
+  for (uint32_t i = 0; i < g_romsize; i++) if (cls[i] == 3 && (ROMDATA[i] & 2)) { pd_[g_rom[i]]++; nd2++; }
   for (int i = 0; i < 256; i++) g_lr[i] = log((pc_[i] / nc) / (pd_[i] / nd2));
   double *sc = malloc(sizeof(double) * g_romsize);
   for (uint32_t i = 0; i < g_romsize; i++) { double b = -1e9; for (int s = 0; s < 4; s++) { double v = score_at(i, s); if (v > b) b = v; } sc[i] = b; }
@@ -1671,7 +1684,7 @@ int main(int argc, char **argv) {
   fprintf(out, "  data read by the game    %8llu  %6.2f%%\n", (unsigned long long)data, 100.0 * data / g_romsize);
   fprintf(out, "  padding (runs >= 32)     %8llu  %6.2f%%\n", (unsigned long long)pad, 100.0 * pad / g_romsize);
   fprintf(out, "  unknown                  %8llu  %6.2f%%\n", (unsigned long long)unknown, 100.0 * unknown / g_romsize);
-  fprintf(out, "\nSuperset scoring (trained on this ROM's ran code vs read data):\n");
+  fprintf(out, "\nSuperset scoring (trained on the code clean runs ran vs the data they read):\n");
   fprintf(out, "  threshold at 1%% of data bytes passing: %.2f; ran instruction starts passing: %zu of %zu (%.1f%%)\n",
           thr, tp, npos, npos ? 100.0 * tp / npos : 0);
   fprintf(out, "  unknown bytes flagged as likely code: %llu (%.2f%% of ROM) from %llu candidate starts (unverified)\n",
