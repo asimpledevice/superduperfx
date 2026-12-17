@@ -26,11 +26,21 @@ static bool g_conc_quiet;   /* (DMA: its accesses are not the instruction's) */
 /* X_ROM: a ROM byte read at an address that depends on the inputs (a: the
  * address's expression, k: the address it had): ROM does not change, so its
  * value is the ROM byte at the address's value */
-enum { X_IN = LO_COUNT, X_K, X_HW, X_ROM, kExMax = 1 << 20, kConcMaxIn = 3, kConcMaxInZ3 = 32, kConcMaxNodes = 1 << 14, kConcMaxSize = 256 };   /* (kConcMaxSize: an expression's depth) */
+/* X_WRAM: a WRAM byte read at an address that depends on the inputs (a: the
+ * address's expression, k: the address it had, b: its window of cells in
+ * g_wcell, kWin either side of k, each as it stood at the read: an
+ * expression, or a value) */
+enum { X_IN = LO_COUNT, X_K, X_HW, X_ROM, X_WRAM, kExMax = 1 << 20, kConcMaxIn = 3, kConcMaxInZ3 = 32, kConcMaxNodes = 1 << 14, kConcMaxSize = 64 };   /* (kConcMaxSize: an expression's depth) */
 /* (hw: where a value the solver takes as constant came from: a hardware
  * register $2100-$5FFF, kTagDma a DMA write, kTagWmdata a write through
  * $2180, kTagOp + opcode a register after an instruction the lifter does
  * not take; 0 none) */
+enum { kWin = 32, kWCells = 1 << 22 };
+typedef struct { uint32_t e; uint8_t v; } WCell;
+static WCell *g_wcell; static uint32_t g_wcelln;
+/* (COV_CONC_TAGS=1, a diagnosis: constants carry where they came from, at
+ * the cost of a node each; else they are plain constants, 0) */
+static int g_conc_tags;
 enum { kTagDma = 0x6000, kTagWmdata = 0x6001, kTagCap = 0x6002, kTagAddr = 0x6003, kTagOp = 0x7000 };
 typedef struct { uint8_t op; uint16_t size /* (its depth) */, hw; uint32_t a, b, c, k; } Ex;   /* (a LiftOp's fields; X_IN: k = the WRAM byte, X_K: k = the value) */
 static Ex *g_ex; static uint32_t g_exn;
@@ -63,11 +73,14 @@ static void conc_init(void) {
   g_shw = calloc(0x20000, sizeof *g_shw);
   g_shwr = calloc(0x20000, 1);
   g_creg = malloc(sizeof *g_creg);
+  g_wcell = malloc(sizeof(WCell) * kWCells);
 }
 static void conc_start(void) {
   conc_init();
   g_exn = 1;   /* (0: concrete) */
   g_ex[0].op = X_K; g_ex[0].size = 0; g_ex[0].hw = 0;
+  g_wcelln = 0;
+  g_conc_tags = getenv("COV_CONC_TAGS") && atoi(getenv("COV_CONC_TAGS"));
   memset(g_shw, 0, 0x20000 * sizeof *g_shw);
   memset(g_shwr, 0, 0x20000);
   memset(g_shr, 0, sizeof g_shr);
@@ -84,14 +97,16 @@ static uint32_t ex_new(uint8_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t 
   uint32_t sz = 1;
   uint16_t hw = 0;
   if (op != X_IN && op != X_K && op != X_HW) {
-    hw = g_ex[a].hw ? g_ex[a].hw : g_ex[b].hw ? g_ex[b].hw : g_ex[c].hw;
+    hw = g_ex[a].hw ? g_ex[a].hw : op == X_WRAM ? 0 : g_ex[b].hw ? g_ex[b].hw : g_ex[c].hw;
     /* (depth, not size: shared parts would count again at each use, and
      * a word made of two bytes that share their history doubles) */
     uint32_t d = g_ex[a].size;
-    if (op != LO_SHL && op != LO_SHR && op != LO_EQ0 && op != LO_NE0 && op != X_ROM && g_ex[b].size > d) d = g_ex[b].size;
+    if (op == X_WRAM) { for (uint32_t q = 0; q <= 2 * kWin; q++) { const uint32_t ce = g_wcell[b + q].e; if (g_ex[ce].size > d) d = g_ex[ce].size; if (!hw && g_ex[ce].hw) hw = g_ex[ce].hw; } }
+    else if (op != LO_SHL && op != LO_SHR && op != LO_EQ0 && op != LO_NE0 && op != X_ROM && g_ex[b].size > d) d = g_ex[b].size;
     if (op == LO_SEL && g_ex[c].size > d) d = g_ex[c].size;
     sz += d;
     if (sz > kConcMaxSize) {
+      if (!g_conc_tags) return 0;
       if (getenv("CONC_DBG")) { static int nd; if (nd++ < 40) { const Ex *A_ = &g_ex[a], *B_ = &g_ex[b];
         fprintf(stderr, "[cap] op %u (a op %u size %u, b op %u size %u k %x)\n", op, A_->op, A_->size, B_->op, B_->size, B_->k); } }
       if (g_exn >= kExMax) return 0;
@@ -102,6 +117,14 @@ static uint32_t ex_new(uint8_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t 
   Ex *e = &g_ex[g_exn]; e->op = op; e->size = (uint16_t)sz; e->hw = hw; e->a = a; e->b = b; e->c = c; e->k = k;
   return g_exn++;
 }
+/* the nodes a node is made from: its operands, and for X_WRAM its window's
+ * cells' expressions; f is called on each (0 for none) */
+#define EX_KIDS(n_, f_) do { const Ex *ek_ = &g_ex[n_]; \
+    if (ek_->op == X_IN || ek_->op == X_K || ek_->op == X_HW) break; \
+    f_(ek_->a); \
+    if (ek_->op == X_WRAM) { for (uint32_t q_ = 0; q_ <= 2 * kWin; q_++) f_(g_wcell[ek_->b + q_].e); break; } \
+    if (ek_->op != LO_SHL && ek_->op != LO_SHR && ek_->op != LO_EQ0 && ek_->op != LO_NE0 && ek_->op != X_ROM) f_(ek_->b); \
+    if (ek_->op == LO_SEL) f_(ek_->c); } while (0)
 /* ex_new with exact simplifications, so that a counter or a loop variable
  * does not grow a node or two each time round: x + 0 = x; (x + a) + b =
  * x + (a + b); x - k = x + -k; (x & a) & b = x & (a & b); and for low-bit
@@ -135,7 +158,7 @@ static uint32_t ex_mk(uint8_t op, uint32_t a, uint32_t b) {
  * instructions, when the arena is three quarters full. */
 static void conc_compact(void) {
   static uint8_t *mark; static uint32_t *nw, *stack;
-  if (!mark) { mark = malloc(kExMax); nw = malloc(sizeof(uint32_t) * kExMax); stack = malloc(sizeof(uint32_t) * (kExMax + 0x20000 + LR_COUNT)); }
+  if (!mark) { mark = malloc(kExMax); nw = malloc(sizeof(uint32_t) * kExMax); stack = malloc(sizeof(uint32_t) * (kExMax * 4u + 0x20000 + LR_COUNT)); }
   memset(mark, 0, g_exn);
   uint32_t sp = 0;
   for (uint32_t i = 0; i < 0x20000; i++) if (g_shw[i]) stack[sp++] = g_shw[i];
@@ -145,17 +168,16 @@ static void conc_compact(void) {
     const uint32_t n = stack[--sp];
     if (!n || mark[n]) continue;
     mark[n] = 1;
-    const Ex *e = &g_ex[n];
-    if (e->op == X_IN || e->op == X_K || e->op == X_HW) continue;
-    stack[sp++] = e->a;
-    if (e->op != LO_SHL && e->op != LO_SHR && e->op != LO_EQ0 && e->op != LO_NE0 && e->op != X_ROM) stack[sp++] = e->b;
-    if (e->op == LO_SEL) stack[sp++] = e->c;
+#define PUSH_(x_) do { if ((x_) && !mark[(x_)]) stack[sp++] = (x_); } while (0)
+    EX_KIDS(n, PUSH_);
+#undef PUSH_
   }
   uint32_t m = 1; nw[0] = 0;
   for (uint32_t i = 1; i < g_exn; i++) {
     if (!mark[i]) { nw[i] = 0; continue; }
     Ex e = g_ex[i];
-    if (e.op != X_IN && e.op != X_K && e.op != X_HW) { e.a = nw[e.a]; e.b = nw[e.b]; e.c = nw[e.c]; }
+    if (e.op == X_WRAM) { e.a = nw[e.a]; for (uint32_t q = 0; q <= 2 * kWin; q++) g_wcell[e.b + q].e = nw[g_wcell[e.b + q].e]; }
+    else if (e.op != X_IN && e.op != X_K && e.op != X_HW) { e.a = nw[e.a]; e.b = nw[e.b]; e.c = nw[e.c]; }
     nw[i] = m; g_ex[m++] = e;
   }
   for (uint32_t i = 0; i < 0x20000; i++) g_shw[i] = nw[g_shw[i]];
@@ -174,7 +196,10 @@ static int32_t conc_wram(uint32_t a) {
 /* (bus hooks) a write to WRAM by anything: the byte is the run's, concrete
  * until the evaluator says otherwise */
 static uint32_t ex_new(uint8_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t k);
-static inline uint32_t ex_tag(uint32_t v, uint16_t tag) { const uint32_t x = ex_new(X_HW, 0, 0, 0, v); if (x) g_ex[x].hw = tag; return x; }
+static inline uint32_t ex_tag(uint32_t v, uint16_t tag) {
+  if (!g_conc_tags) return 0;
+  const uint32_t x = ex_new(X_HW, 0, 0, 0, v); if (x) g_ex[x].hw = tag; return x;
+}
 static inline void conc_wram_written(uint32_t idx, uint8_t v, uint16_t tag) {
   if (g_conc) { g_shwr[idx] = 1; g_shw[idx] = tag ? ex_tag(v, tag) : 0; }
 }
@@ -298,13 +323,28 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
           if (!g_joyin[key]) { g_joyin[key] = ex_new(X_IN, 0, 0, 0, 0x20000u + key); g_joyval[key] = (uint8_t)x; }
           xe = g_joyin[key];
         } else if (ab < 0x40 && ao >= 0x2100 && ao < 0x6000) {   /* a hardware register: its value, tagged */
-          xe = ex_new(X_HW, 0, 0, 0, x);
-          if (xe) g_ex[xe].hw = (uint16_t)ao;
+          xe = ex_tag(x, (uint16_t)ao);
         } else if (w >= 0) {
           if (g_shwr[w]) xe = g_shw[w];
           else { if (!g_shw[w]) g_shw[w] = ex_new(X_IN, 0, 0, 0, (uint32_t)w); xe = g_shw[w]; }
         }
         if (e[o->a] && rom_off(a) >= 0) { g_exval = x; xe = ex_new(X_ROM, e[o->a], 0, 0, a); }   /* (ROM at an address from the inputs) */
+        else if (e[o->a] && w >= 0 && g_wcelln + 2 * kWin + 1 <= kWCells) {   /* (WRAM at an address from the inputs: its window as it is) */
+          const uint32_t base = g_wcelln;
+          for (int q = -kWin; q <= kWin; q++) {
+            const uint32_t ca = (a & 0xFF0000u) | ((a + (uint32_t)q) & 0xFFFFu);
+            const int32_t cw = conc_wram(ca);
+            WCell *cl = &g_wcell[g_wcelln++];
+            cl->e = 0; cl->v = 0;
+            if (cw < 0) continue;
+            if (cw == w) { cl->e = xe; cl->v = (uint8_t)x; continue; }
+            cl->v = S.wram[cw];
+            if (g_shwr[cw] || g_shw[cw]) cl->e = g_shw[cw];   /* (written: its expression; or an input already) */
+          }
+          g_exval = x;
+          const uint32_t n = ex_new(X_WRAM, e[o->a], base, 0, a);
+          if (n && g_ex[n].op == X_WRAM) xe = n; else if (!n) g_wcelln = base;
+        }
         else if (!xe && e[o->a]) xe = ex_tag(x, kTagAddr);   /* (a constant read from an address that depends on the inputs) */
         break;
       }
@@ -367,9 +407,10 @@ static bool conc_collect(uint32_t x, uint32_t *adr, int *nin, int maxin) {
       continue;
     }
     if (e->op == X_K || e->op == X_HW) { if (e->op == X_HW && !g_reach_hw) g_reach_hw = e->hw; continue; }
-    if (sp + 3 >= kConcMaxNodes) return false;
-    stack[sp++] = e->a; if (e->op != LO_SHL && e->op != LO_SHR && e->op != LO_EQ0 && e->op != LO_NE0 && e->op != X_ROM) stack[sp++] = e->b;
-    if (e->op == LO_SEL) stack[sp++] = e->c;
+    if (sp + 2 * kWin + 4 >= kConcMaxNodes) return false;
+#define PUSH_(x_) do { if (x_) stack[sp++] = (x_); } while (0)
+    EX_KIDS(n, PUSH_);
+#undef PUSH_
   }
   /* (in index order: children first) */
   for (uint32_t i = 1; i < g_nreach; i++) { const uint32_t t = g_reach[i]; uint32_t j = i; while (j && g_reach[j - 1] > t) { g_reach[j] = g_reach[j - 1]; j--; } g_reach[j] = t; }
@@ -384,6 +425,14 @@ static uint32_t conc_eval(uint32_t x, const uint32_t *adr, const uint8_t *val, i
       case X_IN: { y = e->k < 0x20000 ? wram[e->k] : g_joyval[(e->k - 0x20000u) & (kJoyKeys - 1)]; for (int k = 0; k < nin; k++) if (adr[k] == e->k) y = val[k]; break; }
       case X_K: case X_HW: y = e->k; break;
       case X_ROM: { const uint32_t ad = r[e->a] & 0xFFFFFF; y = rom_off(ad) >= 0 ? peek(ad) : 0; break; }
+      case X_WRAM: {
+        const uint32_t ad = r[e->a] & 0xFFFFFF;
+        const int32_t q = (int32_t)(int16_t)(uint16_t)((ad & 0xFFFFu) - (e->k & 0xFFFFu));
+        if ((ad >> 16) != (e->k >> 16) || q < -kWin || q > kWin) { y = 0; break; }
+        const WCell *cl = &g_wcell[e->b + (uint32_t)(q + kWin)];
+        y = cl->e ? (r[cl->e] & 0xFF) : cl->v;
+        break;
+      }
       case LO_ADD: y = r[e->a] + r[e->b]; break;
       case LO_SUB: y = r[e->a] - r[e->b]; break;
       case LO_AND: y = r[e->a] & r[e->b]; break;
@@ -441,6 +490,21 @@ static int conc_z3(uint32_t x, uint32_t want, const uint32_t *adr, int nin, uint
           if (rom_off(ad) >= 0) arr = Z3_mk_store(c, arr, Z3_mk_unsigned_int(c, ad, s24), Z3_mk_unsigned_int(c, peek(ad), s8));
         const Z3_ast ad24 = Z3_mk_extract(c, 23, 0, t[e->a]);
         g_z3_extra[g_z3_nextra++ % 64] = Z3_mk_and(c, 2, (Z3_ast[]){ Z3_mk_bvuge(c, ad24, Z3_mk_unsigned_int(c, lo, s24)), Z3_mk_bvule(c, ad24, Z3_mk_unsigned_int(c, hi, s24)) });
+        y = Z3_mk_zero_ext(c, 24, Z3_mk_select(c, arr, ad24));
+        break;
+      }
+      case X_WRAM: {   /* (its window as an array of the cells' terms: the address kept inside it) */
+        Z3_sort s24 = Z3_mk_bv_sort(c, 24);
+        Z3_ast arr = Z3_mk_const_array(c, s24, Z3_mk_unsigned_int(c, 0, s8));
+        for (int q = -kWin; q <= kWin; q++) {
+          const WCell *cl = &g_wcell[e->b + (uint32_t)(q + kWin)];
+          const uint32_t ca = (e->k & 0xFF0000u) | ((e->k + (uint32_t)q) & 0xFFFFu);
+          const Z3_ast val8 = cl->e ? Z3_mk_extract(c, 7, 0, t[cl->e]) : Z3_mk_unsigned_int(c, cl->v, s8);
+          arr = Z3_mk_store(c, arr, Z3_mk_unsigned_int(c, ca, s24), val8);
+        }
+        const Z3_ast ad24 = Z3_mk_extract(c, 23, 0, t[e->a]);
+        const uint32_t lo = (e->k & 0xFF0000u) | ((e->k - kWin) & 0xFFFFu), hi = (e->k & 0xFF0000u) | ((e->k + kWin) & 0xFFFFu);
+        if (lo <= hi) g_z3_extra[g_z3_nextra++ % 64] = Z3_mk_and(c, 2, (Z3_ast[]){ Z3_mk_bvuge(c, ad24, Z3_mk_unsigned_int(c, lo, s24)), Z3_mk_bvule(c, ad24, Z3_mk_unsigned_int(c, hi, s24)) });
         y = Z3_mk_zero_ext(c, 24, Z3_mk_select(c, arr, ad24));
         break;
       }
