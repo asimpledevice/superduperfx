@@ -202,6 +202,79 @@ endif
 # SPC700 (runner/src/snes/spc_hle.inc). The C is generated here from ROM
 # and a description of the driver (tools/n64/spc_hle/*.json). Unset: the
 # SPC700, the reference.
+# TIER1=1 (docs/n64/TIER1_C.md step 2; on main not yet usable: Tier 1 keeps
+# no time, "Tier 1 on main" there): the game's Tier 1,
+# C made from the ROM and its coverage runs at build time by the host tool
+# tools/n64/t1/t1gen, runs where translated code would, before it
+# (SNESRECOMP_TIER1, runner/src/snes/t1_bind.inc). T1COV is the directory
+# with the coverage runs' cov.bin, and facts.bin and sites.txt if made.
+# The C is written into the build directory only: it is the game's code.
+# 0 is the reference.
+TIER1 ?= 0
+ifeq ($(TIER1),1)
+T1COV ?=
+T1OPT ?= 0xff
+# T1KEEP: the hottest functions written, in thousandths of the coverage runs'
+# region entries (t1gen KEEP; 1000: all). The rest is the JIT's: all of SMW's
+# or JM2's covered code does not fit beside the runtime in 8 MB, nor SMW's
+# at 999 (its ROM is loaded whole).
+T1KEEP ?= 990
+# T1OOL=1 (a trial, 2026-12-14): Tier 1's general reads and writes call one
+# shared copy of the fast path instead of inlining it at each access
+# (SNESRECOMP_T1_OOL, t1_bind.inc). 0 is the reference.
+T1OOL ?= 0
+N64_CFLAGS += -DSNESRECOMP_T1_OOL=$(T1OOL)
+HOSTCC ?= gcc
+T1SRC = ../tools/n64/t1
+N64_CFLAGS += -DSNESRECOMP_TIER1=1 -I$(BUILD_DIR)/t1
+$(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RUNNER)/snes/lift816.c $(RUNNER)/snes/lift816.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -O2 -I$(RUNNER)/snes -I$(RUNNER) -I$(T1SRC) -o $@ $(T1SRC)/t1gen.c $(T1SRC)/t1prog.c $(T1SRC)/t1c.c \
+		$(T1SRC)/t1opt.c $(RUNNER)/snes/lift816.c $(RUNNER)/snes/interp816.c
+$(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
+	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
+	$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
+		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
+$(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
+$(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/snes/t1_bind.inc
+# T1COLD=1 (default; owner direction 2026-12-14): the covered code T1KEEP
+# leaves out of RAM is optimized and compiled all the same, into
+# $(BUILD_DIR)/t1/t1_cold.o: interp_bridge.c compiled a second time with that
+# code alone (T1_COLD_UNIT, t1_bind.inc), in load units of T1UNIT 65816
+# instructions at most, a section each (1, the default: a function a unit;
+# units of 400 made the cache swap 42 KB neighbourhoods for a few
+# instructions each, and measured slower). The object is not linked:
+# tools/n64/pack_t1_cold.py links each unit against the program into
+# rom:/t1c.pack. T1CACHE (KB; 0: none, the reference) is the code cache in
+# RAM that loads the units as their code is reached (SNESRECOMP_T1_CACHE,
+# t1_bind.inc; docs/n64/TIER1_C.md, "The code cache"). 256 is the default
+# by owner decision 2026-12-14, although it measured slower on SMW and
+# Pitfall (units come and go every frame): it is how the left-out code is
+# to run, and it grows when RAM allows. With 0 the pack is not read and the
+# program runs as with T1COLD=0, which skips the compile.
+# T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
+# JIT meanwhile.
+T1COLD ?= 1
+T1UNIT ?= 1
+T1CACHE ?= 256
+T1CWAIT ?= 0
+N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
+ifeq ($(T1COLD),1)
+# (after the program is linked: the unit needs what the build makes first.
+# No jump tables: a unit is its code alone. No -fipa-ra: its calls reach the
+# program's copies of the runtime's static functions, not the ones compiled
+# beside it, so only the ABI says what they keep; and no clones of them, for
+# the same reason.)
+$(BUILD_DIR)/t1/t1_cold.o: $(RUNNER)/snes/interp_bridge.c $(RUNNER)/snes/t1_bind.inc $(BUILD_DIR)/t1/t1_cold.c | $(BUILD_DIR)/snesrecomp_interp.elf
+	@echo "    [CC] $< (the Tier 1 code left out of RAM)"
+	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) $(RUNTIME_RENAMES) -DT1_COLD_UNIT=1 -fno-jump-tables -fno-ipa-ra -fno-ipa-cp -fno-ipa-sra -fno-partial-inlining -o $@ $<
+$(BUILD_DIR)/filesystem/t1c.pack: $(BUILD_DIR)/snesrecomp_interp.elf $(BUILD_DIR)/t1/t1_cold.o ../tools/n64/pack_t1_cold.py
+	@mkdir -p $(dir $@)
+	python3 ../tools/n64/pack_t1_cold.py $(BUILD_DIR)/snesrecomp_interp.elf $(BUILD_DIR)/t1/t1_cold.o $@
+$(BUILD_DIR)/snesrecomp_interp.dfs: $(BUILD_DIR)/filesystem/t1c.pack
+endif
+endif
+
 SPCHLE ?=
 ifneq ($(SPCHLE),)
 SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
