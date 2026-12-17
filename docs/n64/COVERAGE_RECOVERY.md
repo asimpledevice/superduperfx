@@ -189,3 +189,37 @@ loops turn up deeper into gameplay. Re-run the census on longer play first.
 - Stricter static tracing (non-returning dispatch calls, tighter table
   filter), re-scored against SMWDisX.
 - No ground truth for Joe & Mac 2 or Pitfall.
+
+## Solving branches: the concolic frontier (2026-12-17, a trial)
+
+Owner direction 2026-12-17: solve a frontier branch's condition instead of
+pattern-matching it or forcing it. `COV_CONC=1` adds a job per frontier
+branch (`tools/n64/coverage/conc.inc`): a traced run from the branch's
+snapshot evaluates each instruction's lifted IR (lift816, the semantics
+Tier 1 is checked against) over (value, expression) pairs, with WRAM bytes
+read before the run writes them as inputs; at the branch its condition is
+solved for the way not yet seen by trying every value of up to three
+input bytes, and the run starts again from the snapshot with them.
+Expressions past 512 nodes are taken at their value; the arena is
+compacted when three quarters full (before that, most traces ran out of
+room). Z3 is in `third_party/z3` for conditions wider than three bytes;
+not used yet.
+
+600 s per game, 4 workers, one game at a time, without and with:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| instructions found | 29,512 -> 28,215 | 34,410 -> 32,858 | 10,634 -> 10,642 |
+| of them clean | 16,603 -> 16,521 | 12,107 -> 14,340 | 8,766 -> 8,779 |
+| ran starts passing the code check | 90.1% -> 91.1% | 85.1% -> 86.7% | 88.5% -> 88.6% |
+| found by the concolic jobs | 896 | 926 | 193 |
+| concolic jobs / conditions from RAM / solved / branch flipped | 486 / 348 / 229 / 160 | 640 / 327 / 238 / 170 | 304 / 113 / 82 / 73 |
+| conditions not from RAM / wider than 3 bytes / tracing lost | 134 / 74 / 0 | 112 / 52 / 191 | 167 / 28 / 11 |
+
+Added beside the other methods it is no gain in total at this budget (its
+jobs take budget, and mostly open branches the RAM-solve and forced jobs
+open too); a solution flips the branch by the game's own logic 70-89% of
+the time, accuracy is a little higher, and JM2's clean coverage grew (the
+traced run replays from snapshots). Next: concolic first and the other
+methods only where it cannot solve; joypad reads as inputs; JM2's lost
+traces (all a read the IR does not make).
