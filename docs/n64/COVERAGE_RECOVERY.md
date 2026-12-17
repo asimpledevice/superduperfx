@@ -248,3 +248,25 @@ The concolic jobs now find the most of the three frontier methods; the
 total is level (traced runs cost more, so fewer jobs run). Conditions
 wider than three bytes are now a quarter of the symbolic ones (each
 frame's pad bytes are inputs of their own): Z3's case.
+
+### Third cut: Z3 and cached lifting (2026-12-17)
+
+Z3 (`Z3_LIB`, `COV_Z3`) for conditions over 4 to 32 input bytes, and each
+ROM instruction's lifted form cached by (pc24, M, X), the parent filling
+the cache before the workers fork. 600 s per game, against the same
+baseline:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| instructions found | 29,512 -> 30,795 (+4.3%) | 34,410 -> 34,887 (+1.4%) | 10,634 -> 10,633 |
+| code bytes | 62,821 -> 65,564 (+4.4%) | 73,987 -> 77,107 (+4.2%) | 23,120 -> 23,111 |
+| of the instructions clean | 16,603 -> 16,611 | 12,107 -> 13,414 (+10.8%) | 8,766 -> 8,782 |
+| ran starts passing the code check | 90.1% -> 91.0% | 85.1% -> 87.2% | 88.5% -> 88.5% |
+| found by the concolic jobs | 6,429 | 4,767 | 730 |
+| jobs / symbolic / solved / flipped | 771 / 586 / 475 / 312 | 869 / 643 / 521 / 343 | 312 / 118 / 116 / 103 |
+| not from RAM or pad | 179 | 198 | 183 |
+
+The first net gain at equal budget, with accuracy up as well. Pitfall is
+level: most of its frontier conditions (183 of 312) are not from RAM or
+the pad (hardware registers: the next input to model), and its covered
+code is 1.1% of a ROM that is mostly data.
