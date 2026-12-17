@@ -23,13 +23,16 @@ static bool g_conc_quiet;   /* (DMA: its accesses are not the instruction's) */
 /* kConcMaxIn: bytes tried by every value; kConcMaxInZ3: with Z3 (COV_Z3) */
 /* X_HW: a hardware register's value as read (k the value, hw the register):
  * a constant to the solver, but its register is carried up (Ex.hw) */
-enum { X_IN = LO_COUNT, X_K, X_HW, kExMax = 1 << 20, kConcMaxIn = 3, kConcMaxInZ3 = 32, kConcMaxNodes = 1 << 14, kConcMaxSize = 512 };
+/* X_ROM: a ROM byte read at an address that depends on the inputs (a: the
+ * address's expression, k: the address it had): ROM does not change, so its
+ * value is the ROM byte at the address's value */
+enum { X_IN = LO_COUNT, X_K, X_HW, X_ROM, kExMax = 1 << 20, kConcMaxIn = 3, kConcMaxInZ3 = 32, kConcMaxNodes = 1 << 14, kConcMaxSize = 256 };   /* (kConcMaxSize: an expression's depth) */
 /* (hw: where a value the solver takes as constant came from: a hardware
  * register $2100-$5FFF, kTagDma a DMA write, kTagWmdata a write through
  * $2180, kTagOp + opcode a register after an instruction the lifter does
  * not take; 0 none) */
 enum { kTagDma = 0x6000, kTagWmdata = 0x6001, kTagCap = 0x6002, kTagAddr = 0x6003, kTagOp = 0x7000 };
-typedef struct { uint8_t op; uint16_t size, hw; uint32_t a, b, c, k; } Ex;   /* (a LiftOp's fields; X_IN: k = the WRAM byte, X_K: k = the value) */
+typedef struct { uint8_t op; uint16_t size /* (its depth) */, hw; uint32_t a, b, c, k; } Ex;   /* (a LiftOp's fields; X_IN: k = the WRAM byte, X_K: k = the value) */
 static Ex *g_ex; static uint32_t g_exn;
 static uint32_t *g_shw;        /* WRAM's shadow: an expression, 0 concrete */
 static uint8_t *g_shwr;        /* the run wrote the byte: its shadow says what it is; else it is the snapshot's (an input) */
@@ -72,7 +75,7 @@ static void conc_start(void) {
   g_caccn = 0; g_caccov = false;
   g_conc = true;
 }
-/* An expression grown past kConcMaxSize is taken at its value, g_exval,
+/* An expression grown deeper than kConcMaxSize is taken at its value, g_exval,
  * which the caller sets (tagged kTagCap): the solver's answers are checked
  * by the run that follows anyway. */
 static uint32_t g_exval;
@@ -82,10 +85,15 @@ static uint32_t ex_new(uint8_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t 
   uint16_t hw = 0;
   if (op != X_IN && op != X_K && op != X_HW) {
     hw = g_ex[a].hw ? g_ex[a].hw : g_ex[b].hw ? g_ex[b].hw : g_ex[c].hw;
-    sz += g_ex[a].size;
-    if (op != LO_SHL && op != LO_SHR && op != LO_EQ0 && op != LO_NE0) sz += g_ex[b].size;
-    if (op == LO_SEL) sz += g_ex[c].size;
+    /* (depth, not size: shared parts would count again at each use, and
+     * a word made of two bytes that share their history doubles) */
+    uint32_t d = g_ex[a].size;
+    if (op != LO_SHL && op != LO_SHR && op != LO_EQ0 && op != LO_NE0 && op != X_ROM && g_ex[b].size > d) d = g_ex[b].size;
+    if (op == LO_SEL && g_ex[c].size > d) d = g_ex[c].size;
+    sz += d;
     if (sz > kConcMaxSize) {
+      if (getenv("CONC_DBG")) { static int nd; if (nd++ < 40) { const Ex *A_ = &g_ex[a], *B_ = &g_ex[b];
+        fprintf(stderr, "[cap] op %u (a op %u size %u, b op %u size %u k %x)\n", op, A_->op, A_->size, B_->op, B_->size, B_->k); } }
       if (g_exn >= kExMax) return 0;
       Ex *t = &g_ex[g_exn]; t->op = X_HW; t->size = 1; t->hw = kTagCap; t->a = t->b = t->c = 0; t->k = g_exval;
       return g_exn++;
@@ -93,6 +101,34 @@ static uint32_t ex_new(uint8_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t 
   }
   Ex *e = &g_ex[g_exn]; e->op = op; e->size = (uint16_t)sz; e->hw = hw; e->a = a; e->b = b; e->c = c; e->k = k;
   return g_exn++;
+}
+/* ex_new with exact simplifications, so that a counter or a loop variable
+ * does not grow a node or two each time round: x + 0 = x; (x + a) + b =
+ * x + (a + b); x - k = x + -k; (x & a) & b = x & (a & b); and for low-bit
+ * masks m, m2 with m2 covering m, ((y & m2) + z) & m = (y + z) & m (sums
+ * modulo a power of two do not need the inner mask). */
+static inline bool ex_isk(uint32_t n) { return g_ex[n].op == X_K; }
+static inline bool ex_lowmask(uint32_t m) { return m && !(m & (m + 1)); }
+static uint32_t ex_mk(uint8_t op, uint32_t a, uint32_t b) {
+  if (!a && !b) return 0;
+  if (op == LO_SUB && ex_isk(b)) { g_exval = g_exval; return ex_mk(LO_ADD, a, ex_new(X_K, 0, 0, 0, 0u - g_ex[b].k)); }
+  if ((op == LO_ADD || op == LO_AND || op == LO_OR || op == LO_XOR) && ex_isk(a) && !ex_isk(b)) { const uint32_t t = a; a = b; b = t; }
+  if (op == LO_ADD && ex_isk(b)) {
+    if (g_ex[b].k == 0) return a;
+    if (g_ex[a].op == LO_ADD && ex_isk(g_ex[a].b)) return ex_mk(LO_ADD, g_ex[a].a, ex_new(X_K, 0, 0, 0, g_ex[a].b ? g_ex[g_ex[a].b].k + g_ex[b].k : g_ex[b].k));
+  }
+  if (op == LO_AND && ex_isk(b)) {
+    const uint32_t m = g_ex[b].k;
+    if (m == 0xFFFFFFFFu) return a;
+    if (g_ex[a].op == LO_AND && ex_isk(g_ex[a].b)) return ex_mk(LO_AND, g_ex[a].a, ex_new(X_K, 0, 0, 0, m & g_ex[g_ex[a].b].k));
+    if (ex_lowmask(m) && (g_ex[a].op == LO_ADD || g_ex[a].op == LO_SUB)) {
+      uint32_t p = g_ex[a].a, q = g_ex[a].b; bool changed = false;
+      if (g_ex[p].op == LO_AND && ex_isk(g_ex[p].b) && ex_lowmask(g_ex[g_ex[p].b].k) && (g_ex[g_ex[p].b].k & m) == m) { p = g_ex[p].a; changed = true; }
+      if (g_ex[q].op == LO_AND && ex_isk(g_ex[q].b) && ex_lowmask(g_ex[g_ex[q].b].k) && (g_ex[g_ex[q].b].k & m) == m) { q = g_ex[q].a; changed = true; }
+      if (changed) return ex_new(LO_AND, ex_mk(g_ex[a].op, p, q), b, 0, 0);
+    }
+  }
+  return ex_new(op, a, b, 0, 0);
 }
 /* Compaction: only nodes a register or a WRAM byte still refers to are kept,
  * in their order (children come first), the references renumbered. Between
@@ -112,7 +148,7 @@ static void conc_compact(void) {
     const Ex *e = &g_ex[n];
     if (e->op == X_IN || e->op == X_K || e->op == X_HW) continue;
     stack[sp++] = e->a;
-    if (e->op != LO_SHL && e->op != LO_SHR && e->op != LO_EQ0 && e->op != LO_NE0) stack[sp++] = e->b;
+    if (e->op != LO_SHL && e->op != LO_SHR && e->op != LO_EQ0 && e->op != LO_NE0 && e->op != X_ROM) stack[sp++] = e->b;
     if (e->op == LO_SEL) stack[sp++] = e->c;
   }
   uint32_t m = 1; nw[0] = 0;
@@ -223,7 +259,7 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
   const LiftSnap *last = NULL;
 #define K_(x) ex_new(X_K, 0, 0, 0, (x))
 #define EX2(op_, i_) do { const uint32_t ea_ = e[o->a], eb_ = e[o->b]; g_exval = x; \
-    e[i_] = (ea_ || eb_) ? ex_new((op_), ea_ ? ea_ : K_(v[o->a]), eb_ ? eb_ : K_(v[o->b]), 0, 0) : 0; } while (0)
+    e[i_] = (ea_ || eb_) ? ex_mk((op_), ea_ ? ea_ : K_(v[o->a]), eb_ ? eb_ : K_(v[o->b])) : 0; } while (0)
   for (uint32_t i = 0; i < NOPS; i++) {
     const LiftOp *o = &OPS[i];
     uint32_t x = 0, xe = 0;
@@ -268,7 +304,8 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
           if (g_shwr[w]) xe = g_shw[w];
           else { if (!g_shw[w]) g_shw[w] = ex_new(X_IN, 0, 0, 0, (uint32_t)w); xe = g_shw[w]; }
         }
-        if (!xe && e[o->a]) xe = ex_tag(x, kTagAddr);   /* (a constant read from an address that depends on the inputs) */
+        if (e[o->a] && rom_off(a) >= 0) { g_exval = x; xe = ex_new(X_ROM, e[o->a], 0, 0, a); }   /* (ROM at an address from the inputs) */
+        else if (!xe && e[o->a]) xe = ex_tag(x, kTagAddr);   /* (a constant read from an address that depends on the inputs) */
         break;
       }
       case LO_ST8: break;   /* (below, after the loads: the log's writes are matched in their order) */
@@ -291,7 +328,7 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
     if (wi >= nacc || g_cacc[wi].a != a || g_cacc[wi].v != (uint8_t)v[o->b]) { CONC_LOSE(2); return; }
     wi++;
     const int32_t w = conc_wram(a);
-    if (w >= 0) { g_shwr[w] = 1; g_exval = v[o->b] & 0xFF; g_shw[w] = e[o->b] ? ex_new(LO_AND, e[o->b], K_(0xFF), 0, 0) : 0; }
+    if (w >= 0) { g_shwr[w] = 1; g_exval = v[o->b] & 0xFF; g_shw[w] = e[o->b] ? ex_mk(LO_AND, e[o->b], K_(0xFF)) : 0; }
     if (!g_conc) return;
   }
   if (last) {
@@ -299,7 +336,7 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
       const uint32_t s = last->r[k], m = k <= LR_D ? 0xFFFF : k == LR_DB ? 0xFF : 1;
       if (OPS[s].op == LO_IN && OPS[s].k == (uint32_t)k) continue;   /* (unchanged: its expression stays) */
       g_exval = v[s] & m;
-      g_shr[k] = e[s] ? ex_new(LO_AND, e[s], K_(m), 0, 0) : 0;
+      g_shr[k] = e[s] ? ex_mk(LO_AND, e[s], K_(m)) : 0;
     }
   }
 #undef K_
@@ -331,7 +368,7 @@ static bool conc_collect(uint32_t x, uint32_t *adr, int *nin, int maxin) {
     }
     if (e->op == X_K || e->op == X_HW) { if (e->op == X_HW && !g_reach_hw) g_reach_hw = e->hw; continue; }
     if (sp + 3 >= kConcMaxNodes) return false;
-    stack[sp++] = e->a; if (e->op != LO_SHL && e->op != LO_SHR && e->op != LO_EQ0 && e->op != LO_NE0) stack[sp++] = e->b;
+    stack[sp++] = e->a; if (e->op != LO_SHL && e->op != LO_SHR && e->op != LO_EQ0 && e->op != LO_NE0 && e->op != X_ROM) stack[sp++] = e->b;
     if (e->op == LO_SEL) stack[sp++] = e->c;
   }
   /* (in index order: children first) */
@@ -346,6 +383,7 @@ static uint32_t conc_eval(uint32_t x, const uint32_t *adr, const uint8_t *val, i
     switch (e->op) {
       case X_IN: { y = e->k < 0x20000 ? wram[e->k] : g_joyval[(e->k - 0x20000u) & (kJoyKeys - 1)]; for (int k = 0; k < nin; k++) if (adr[k] == e->k) y = val[k]; break; }
       case X_K: case X_HW: y = e->k; break;
+      case X_ROM: { const uint32_t ad = r[e->a] & 0xFFFFFF; y = rom_off(ad) >= 0 ? peek(ad) : 0; break; }
       case LO_ADD: y = r[e->a] + r[e->b]; break;
       case LO_SUB: y = r[e->a] - r[e->b]; break;
       case LO_AND: y = r[e->a] & r[e->b]; break;
@@ -370,6 +408,7 @@ static uint32_t conc_eval(uint32_t x, const uint32_t *adr, const uint8_t *val, i
 enum { kZ3Ms = 200 };
 static Z3_context g_z3;
 static uint64_t g_z3_calls, g_z3_sat;
+static Z3_ast g_z3_extra[64]; static int g_z3_nextra;   /* (the ROM windows' address bounds) */
 static int conc_z3(uint32_t x, uint32_t want, const uint32_t *adr, int nin, uint8_t *val) {
   if (!g_z3) {
     Z3_config cfg = Z3_mk_config();
@@ -380,6 +419,7 @@ static int conc_z3(uint32_t x, uint32_t want, const uint32_t *adr, int nin, uint
   Z3_context c = g_z3;
   g_z3_calls++;
   Z3_sort s32 = Z3_mk_bv_sort(c, 32), s8 = Z3_mk_bv_sort(c, 8);
+  g_z3_nextra = 0;
   static Z3_ast t[kExMax];   /* (only the reached nodes' slots are used) */
   Z3_ast var[kConcMaxInZ3];
   for (int k = 0; k < nin; k++) {
@@ -393,6 +433,17 @@ static int conc_z3(uint32_t x, uint32_t want, const uint32_t *adr, int nin, uint
     switch (e->op) {
       case X_IN: { int k; for (k = 0; k < nin; k++) if (adr[k] == e->k) break; y = Z3_mk_zero_ext(c, 24, var[k]); break; }
       case X_K: case X_HW: y = Z3_mk_unsigned_int(c, e->k, s32); break;
+      case X_ROM: {   /* (the ROM around the address it had: the address kept inside that window) */
+        Z3_sort s24 = Z3_mk_bv_sort(c, 24);
+        Z3_ast arr = Z3_mk_const_array(c, s24, Z3_mk_unsigned_int(c, 0, s8));
+        const uint32_t lo = e->k > 255 ? e->k - 255 : 0, hi = e->k + 255;
+        for (uint32_t ad = lo; ad <= hi; ad++)
+          if (rom_off(ad) >= 0) arr = Z3_mk_store(c, arr, Z3_mk_unsigned_int(c, ad, s24), Z3_mk_unsigned_int(c, peek(ad), s8));
+        const Z3_ast ad24 = Z3_mk_extract(c, 23, 0, t[e->a]);
+        g_z3_extra[g_z3_nextra++ % 64] = Z3_mk_and(c, 2, (Z3_ast[]){ Z3_mk_bvuge(c, ad24, Z3_mk_unsigned_int(c, lo, s24)), Z3_mk_bvule(c, ad24, Z3_mk_unsigned_int(c, hi, s24)) });
+        y = Z3_mk_zero_ext(c, 24, Z3_mk_select(c, arr, ad24));
+        break;
+      }
       case LO_ADD: y = Z3_mk_bvadd(c, t[e->a], t[e->b]); break;
       case LO_SUB: y = Z3_mk_bvsub(c, t[e->a], t[e->b]); break;
       case LO_AND: y = Z3_mk_bvand(c, t[e->a], t[e->b]); break;
@@ -413,6 +464,7 @@ static int conc_z3(uint32_t x, uint32_t want, const uint32_t *adr, int nin, uint
   Z3_solver_set_params(c, sv, pr);
   const Z3_ast is0 = Z3_mk_eq(c, t[x], zero);
   Z3_solver_assert(c, sv, want ? Z3_mk_not(c, is0) : is0);
+  for (int k = 0; k < g_z3_nextra && k < 64; k++) Z3_solver_assert(c, sv, g_z3_extra[k]);
   int r = -1;
   if (Z3_solver_check(c, sv) == Z3_L_TRUE) {
     Z3_model m = Z3_solver_get_model(c, sv); Z3_model_inc_ref(c, m);
