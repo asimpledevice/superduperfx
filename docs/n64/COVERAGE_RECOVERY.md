@@ -270,3 +270,29 @@ The first net gain at equal budget, with accuracy up as well. Pitfall is
 level: most of its frontier conditions (183 of 312) are not from RAM or
 the pad (hardware registers: the next input to model), and its covered
 code is 1.1% of a ROM that is mostly data.
+
+### What holds Pitfall back: nothing; its program is one bank (2026-12-17)
+
+Pitfall reaches 10,633 instructions by 228 s of a 600 s run and the last
+372 s add none, in every variant of the frontier. Its 65816 program is the
+first 32 KB bank: all 10,619 instruction starts are in `$80` (the bank's
+fast-ROM mirror; 5 in `$00`), its 7 long jumps and calls go to `$80`, it
+has no `JML [a]`, its `JMP (a,X)`/`JSR (a,X)` stay in the bank, its two
+`RTL`s return from those calls, and nothing runs from RAM. That bank is
+classified to the byte: 23,111 bytes ran, 501 reachable statically and not
+run (244 instructions), 9,156 read as data, none unknown. The rest of the
+2 MB is data (39% read, 56% never read: later levels' assets the runs did
+not load); the 36 KB of unknown bytes the superset scoring flags as likely
+code are in banks no code reaches, so false positives.
+
+The three games, the latest 600 s records (with Z3 and cached lifting):
+
+| | SMW (512 KB) | JM2 (1 MB) | Pitfall (2 MB) |
+|---|---|---|---|
+| code that ran | 65,564 (12.5%) | 77,107 (7.4%) | 23,111 (1.1%) |
+| reachable statically, not run | 51,810 (28,570 instructions) | 13,984 (6,870) | 501 (244) |
+| unknown bytes flagged as likely code | 26,756 | 11,016 | 35,982 (false: see above) |
+| banks with code / fully classified | 11 / 0 | 8 / 1 | 1 / 1 |
+
+Where more code is to be had: SMW above all (statically reachable code
+not run is 79% of what ran), then JM2.
