@@ -1113,3 +1113,17 @@ Whole frame without the code cache: SMW 48.84 -> 42.44 ms (-13.1%), JM2
 slower on SMW and Pitfall here as on the draft (units come and go every
 frame). Whether Tier 1 becomes `main`'s default, and with or without the
 cache, is an owner decision (TODO.md, section 2).
+
+### The coverage record made by the build (2026-12-17)
+
+Owner direction 2026-12-17: when no record is given (`T1COV`), the build
+makes it. For a cartridge Tier 1 takes (plain LoROM without a coprocessor:
+`n64/tools/t1_romid.py`, the check t1gen makes), `make` builds the
+coverage explorer from the runner's cores into the build directory, runs
+it once for `T1COVSECS` seconds (default 900) and keeps the record in
+`T1COVCACHE` (default `~/.cache/superduperfx/coverage`) under the first 16
+digits of the ROM's SHA-1: outside the repository, since it is made from
+the ROM, and outside the build directory, so `make clean` keeps it. A
+record already there is used. Other cartridges get no record, and
+`TIER1` is then 0. Checked on SMW with 30 s (16,110 keys; the 900 s
+record has 30,300).

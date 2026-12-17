@@ -143,8 +143,26 @@ endif
 # With Tier 1 (TIER1=1, below) it is 1 by default: SMW's ROM does not fit
 # whole beside Tier 1's code (owner decision 2026-12-17, Tier 1 the
 # default on main).
-# TIER1's default: 1 when the coverage record it is made from is given
-# (T1COV=<dir>), else 0 (owner decision 2026-12-17).
+# TIER1's default: 1 when there is a coverage record to make it from
+# (owner decision 2026-12-17), else 0. T1COV=<dir> gives one; without it,
+# for a cartridge Tier 1 takes (plain LoROM: tools/t1_romid.py), the build
+# makes the record itself with the coverage explorer (tools/n64/coverage,
+# docs/n64/COVERAGE_RECOVERY.md) the first time, T1COVSECS seconds of it,
+# and keeps it in T1COVCACHE under the ROM's hash, outside the repository
+# (it is made from the ROM). Owner direction 2026-12-17.
+T1COVSECS ?= 900
+T1COVCACHE ?= $(HOME)/.cache/superduperfx/coverage
+T1COV ?=
+T1COV_AUTO :=
+ifeq ($(T1COV),)
+ifneq ($(ROM),)
+T1ROMID := $(shell python3 tools/t1_romid.py "$(ROM)" 2>/dev/null)
+ifneq ($(T1ROMID),)
+T1COV := $(T1COVCACHE)/$(T1ROMID)
+T1COV_AUTO := 1
+endif
+endif
+endif
 TIER1 ?= $(if $(T1COV),1,0)
 ifeq ($(TIER1),1)
 ROMPAGING ?= 1
@@ -220,7 +238,6 @@ endif
 # The C is written into the build directory only: it is the game's code.
 # 0 is the reference.
 ifeq ($(TIER1),1)
-T1COV ?=
 T1OPT ?= 0xff
 # T1KEEP: the hottest functions written, in thousandths of the coverage runs'
 # region entries (t1gen KEEP; 1000: all). The rest is the JIT's: all of SMW's
@@ -250,6 +267,22 @@ $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
 		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
 $(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
+ifeq ($(T1COV_AUTO),1)
+# (the coverage explorer, built here from the runner's cores, and its record
+# made into a temporary directory first, so that an interrupted run leaves
+# none)
+COVSRC = ../tools/n64/coverage
+COVCF = -O2 -Wall -Wno-unused-function -Wno-misleading-indentation -I$(RUNNER)/snes -I$(RUNNER)
+$(BUILD_DIR)/cov/cov: $(COVSRC)/cov.c $(COVSRC)/tables.h $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(COVCF) -w -o $@ $(COVSRC)/cov.c $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c \
+		$(RUNNER)/snes/dsp_shadow.c $(RUNNER)/snes/audio_shadow.c $(RUNNER)/audio_trace.c -lm
+$(T1COV)/cov.bin: | $(BUILD_DIR)/cov/cov
+	@echo "    [COV] the coverage explorer on $(notdir $(ROM)), $(T1COVSECS) s (once; kept in $(T1COV))"
+	@rm -rf $(T1COV).tmp && mkdir -p $(T1COV).tmp
+	$(BUILD_DIR)/cov/cov "$(ROM)" $(T1COV).tmp $(T1COVSECS) > $(T1COV).tmp/stdout.txt 2>&1
+	@rm -rf $(T1COV) && mv $(T1COV).tmp $(T1COV)
+endif
 $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/snes/t1_bind.inc
 # T1COLD=1 (default; owner direction 2026-12-14): the covered code T1KEEP
 # leaves out of RAM is optimized and compiled all the same, into
