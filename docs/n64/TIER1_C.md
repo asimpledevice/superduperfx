@@ -1017,3 +1017,53 @@ time), and the big loop takes RTI and RTS there (`[lean-break-op]` 40, 60).
   pinned code.
 
 Generated C from game code stays out of the repository.
+
+## Tier 1 on main: keeping the clock (design, 2026-12-17)
+
+Owner direction 2026-12-16 ([BACKPORT.md](BACKPORT.md)): Tier 1 on `main`,
+which keeps the SNES's clock. Brought over as it is on the draft (no
+clock); `t1_bind.inc` refuses to build without the draft until this is
+done.
+
+**What `main` charges** (the lean loop's interpreter step,
+`interp_bridge.c`; translated code gives the same): an instruction costs
+the speed of each of its bus accesses (`bridge_region_speed`: fetched
+bytes, data, pointers, stack) plus 6 for each cycle the opcode's count
+has beyond its accesses; the master clock moves by that after the
+instruction, and the event is looked at after every instruction
+(`g_master_cycles >= s_lean_event`). C bus functions see the clock as it
+was at the instruction's start; translated code brings the clock up to
+date (`jit_syncout_body`) before each C bus function, zeroes
+`s_interp_bus_master`, and after the call adds what the function put there
+and takes the time left again (DMA moves the clock, a register write can
+move the event).
+
+With the cycle count at least the access count (true of every opcode's
+count), an instruction's clocks are
+
+    6 x cycles + the sum over its accesses of (speed - 6).
+
+Tier 1's lifter already has the cycle count, equal to `interp816`'s
+(c_test). So the timed C needs only each access's surcharge over 6:
+
+- fetched bytes: the code's own addresses, known when the C is made; the
+  speed of ROM in banks $80-$FF depends on MEMSEL at run time, so the
+  surcharge is read from one variable;
+- WRAM accesses the lifter proved: 2 each;
+- ROM accesses the lifter proved: as fetched bytes;
+- general accesses: what the C bus function put on `s_interp_bus_master`.
+
+**The binding.** Time left before the event (`left`, as the JIT's JR) is
+taken at entry. Each instruction subtracts its clocks at its end and
+leaves if none is left (how 4, the instruction's end), which is where the
+interpreter would take the event: no block bounds are needed, at a
+subtract and a branch an instruction. Before a general access the clock is
+written out as the JIT's `jit_syncout_body` does, and taken again after.
+Leaving writes it out. In the draft (`notime`) none of this is emitted.
+
+**Checks.** p_test's reference gains the master clock (the host's region
+speeds, MEMSEL both ways) and compares it at every exit and before every
+general access; plants for a missing surcharge, a stale clock at a general
+access and a missing per-instruction test. On the N64: the JIT's torture
+ROM through Tier 1 (its coverage made by the explorer), then state hashes
+on the three games against `main` without Tier 1, then speed.
