@@ -128,6 +128,7 @@ typedef struct {
   uint64_t newi[M_N], jobs[M_N], fired[M_N], frames;
   uint64_t conc[16];  /* (conc.inc's statistics, CS_*) */
   uint64_t closs[4];  /* (why tracing was lost) */
+  uint32_t hwreg[0x6000];   /* (conditions from tagged constants only, by tag - $2000: registers, DMA, $2180, unlifted opcodes) */
   Job job[JOB_MAX];
   uint64_t site_key[SITE_CAP]; SiteRec site[SITE_CAP];
 } Shared;
@@ -449,7 +450,7 @@ static void bus_write(void *m, uint32_t a, uint8_t v) {
   (void)m; a &= 0xFFFFFF;
   const uint32_t b = a >> 16, o = a & 0xFFFF;
   S.mdr = v;
-  if (g_conc) { conc_log(a, v, 1); const int32_t w = conc_wram(a); if (w >= 0) conc_wram_written((uint32_t)w); }
+  if (g_conc) { conc_log(a, v, 1); const int32_t w = conc_wram(a); if (w >= 0) conc_wram_written((uint32_t)w, v, g_conc_quiet ? kTagDma : 0); }
   if ((b & 0x7F) < 0x40) {
     if (o < 0x2000) S.wram[o] = v;
     else if (o < 0x6000) io_write(o, v);
@@ -541,7 +542,7 @@ static void io_write(uint16_t o, uint8_t v) {
     case 0x211C: S.m7b = (int8_t)v; S.m7latch = v; return;
     case 0x2121: S.cgaddr = v; S.cglow = true; return;
     case 0x2122: S.cgram[(S.cgaddr * 2 + !S.cglow) & 511] = v; if (!S.cglow) S.cgaddr++; S.cglow = !S.cglow; return;
-    case 0x2180: conc_wram_written(S.wmadd); S.wram[S.wmadd] = v; S.wmadd = (S.wmadd + 1) & 0x1FFFF; return;
+    case 0x2180: conc_wram_written(S.wmadd, v, kTagWmdata); S.wram[S.wmadd] = v; S.wmadd = (S.wmadd + 1) & 0x1FFFF; return;
     case 0x2181: S.wmadd = (S.wmadd & 0x1FF00) | v; return;
     case 0x2182: S.wmadd = (S.wmadd & 0x100FF) | (v << 8); return;
     case 0x2183: S.wmadd = (S.wmadd & 0x0FFFF) | ((v & 1) << 16); return;
@@ -816,6 +817,7 @@ static void run_job(const Job *j) {
           else if (g_conc) stat = CS_CONCRETE;
           g_conc = false;
           for (int k = 0; k < 4; k++) if (g_closs[k]) { __atomic_fetch_add(&SH->closs[k], g_closs[k], __ATOMIC_RELAXED); g_closs[k] = 0; }
+          if (n < 0 && stat == CS_HWONLY) __atomic_fetch_add(&SH->hwreg[(g_reach_hw - 0x2000u) % 0x6000u], 1, __ATOMIC_RELAXED);
           if (n < 0) { __atomic_fetch_add(&SH->conc[stat], 1, __ATOMIC_RELAXED); CRES[pc24] = 2; break; }
           __atomic_fetch_add(&SH->conc[CS_SOLVED], 1, __ATOMIC_RELAXED);
           st_load(&POOL[j->snap]);
@@ -1326,7 +1328,7 @@ int main(int argc, char **argv) {
   g_rommask = 1; while (g_rommask < g_romsize) g_rommask <<= 1; g_rommask--;
   const uint8_t srs = g_rom[0x7FD8]; g_sramsize = srs ? (1024u << srs) : 0; if (g_sramsize > 0x8000) g_sramsize = 0x8000;
   const double budget = atof(argv[3]);
-  g_conc_on = getenv("COV_CONC") ? atoi(getenv("COV_CONC")) : 0;
+  g_conc_on = getenv("COV_CONC") ? atoi(getenv("COV_CONC")) : 1;   /* (the concolic frontier is the default: owner decision 2026-12-17; 0 the reference) */
   char path[512]; snprintf(path, sizeof path, "%s/summary.txt", argv[2]);
   FILE *out = fopen(path, "w"); if (!out) { perror("out"); return 1; }
 
@@ -1426,6 +1428,14 @@ int main(int argc, char **argv) {
     fprintf(out, "  concolic:");
     for (int k = 0; k < CS_N; k++) fprintf(out, "%s %s %llu", k ? "," : "", kConcStat[k], (unsigned long long)SH->conc[k]);
     fprintf(out, "\n");
+    { fprintf(out, "  concolic: conditions from tagged constants only, by where they came from:");
+      static uint32_t h[0x6000]; memcpy(h, SH->hwreg, sizeof h);
+      for (int t = 0; t < 16; t++) { int b = 0; for (int r = 1; r < 0x6000; r++) if (h[r] > h[b]) b = r; if (!h[b]) break;
+        const unsigned g = 0x2000u + (unsigned)b;
+        if (g == kTagDma) fprintf(out, " DMA %u", h[b]); else if (g == kTagWmdata) fprintf(out, " $2180 %u", h[b]); else if (g == kTagCap) fprintf(out, " size-cap %u", h[b]); else if (g == kTagAddr) fprintf(out, " read-at-symbolic-address %u", h[b]);
+        else if (g >= kTagOp && g < kTagOp + 0x100) fprintf(out, " after-op-%02X %u", g - kTagOp, h[b]); else fprintf(out, " $%04X %u", g, h[b]);
+        h[b] = 0; }
+      fprintf(out, "\n"); }
     fprintf(out, "  concolic tracing lost: out of room %llu, a read the IR does not make %llu, a write %llu, a guard %llu\n",
             (unsigned long long)SH->closs[0], (unsigned long long)SH->closs[1], (unsigned long long)SH->closs[2], (unsigned long long)SH->closs[3]);
   }

@@ -273,10 +273,31 @@ ifeq ($(T1COV_AUTO),1)
 # none)
 COVSRC = ../tools/n64/coverage
 COVCF = -O2 -Wall -Wno-unused-function -Wno-misleading-indentation -I$(RUNNER)/snes -I$(RUNNER)
-$(BUILD_DIR)/cov/cov: $(COVSRC)/cov.c $(COVSRC)/conc.inc $(COVSRC)/tables.h $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c
+# The explorer's concolic frontier (its default; owner decision 2026-12-17)
+# solves conditions wider than three bytes with Z3 (third_party/z3, its
+# SUPERDUPERFX.md): built once, about 18 minutes on four cores, into
+# Z3CACHE outside the build directory, so make clean keeps it. Without
+# cmake the explorer is built without Z3 (those conditions go unsolved).
+Z3CACHE ?= $(HOME)/.cache/superduperfx/z3-4.16.0
+Z3_CMAKE := $(shell command -v cmake 2>/dev/null)
+ifneq ($(Z3_CMAKE),)
+COVZ3LIB = $(Z3CACHE)/libz3.a
+COVZ3F = -DCOV_Z3 -I../third_party/z3/src/api
+COVZ3L = $(COVZ3LIB) -lstdc++ -lpthread
+$(COVZ3LIB):
+	@echo "    [Z3] building third_party/z3 once into $(Z3CACHE) (about 18 minutes)"
+	@mkdir -p $(Z3CACHE)
+	cmake -S ../third_party/z3 -B $(Z3CACHE)/build $(if $(shell command -v ninja 2>/dev/null),-G Ninja) -DCMAKE_BUILD_TYPE=Release \
+		-DZ3_BUILD_LIBZ3_SHARED=OFF -DZ3_BUILD_EXECUTABLE=OFF -DZ3_BUILD_TEST_EXECUTABLES=OFF -DZ3_ENABLE_EXAMPLE_TARGETS=OFF > $(Z3CACHE)/configure.log
+	cmake --build $(Z3CACHE)/build --target libz3 -j $(shell nproc) > $(Z3CACHE)/build.log
+	cp $(Z3CACHE)/build/libz3.a $@
+else
+$(warning cmake not found: the coverage explorer is built without Z3)
+endif
+$(BUILD_DIR)/cov/cov: $(COVSRC)/cov.c $(COVSRC)/conc.inc $(COVSRC)/tables.h $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c $(COVZ3LIB)
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(COVCF) -w -o $@ $(COVSRC)/cov.c $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c \
-		$(RUNNER)/snes/dsp_shadow.c $(RUNNER)/snes/audio_shadow.c $(RUNNER)/audio_trace.c -lm
+	$(HOSTCC) $(COVCF) $(COVZ3F) -w -o $@ $(COVSRC)/cov.c $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c \
+		$(RUNNER)/snes/dsp_shadow.c $(RUNNER)/snes/audio_shadow.c $(RUNNER)/audio_trace.c -lm $(COVZ3L)
 $(T1COV)/cov.bin: | $(BUILD_DIR)/cov/cov
 	@echo "    [COV] the coverage explorer on $(notdir $(ROM)), $(T1COVSECS) s (once; kept in $(T1COV))"
 	@rm -rf $(T1COV).tmp && mkdir -p $(T1COV).tmp
