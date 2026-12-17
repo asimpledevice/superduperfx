@@ -273,9 +273,9 @@ ifeq ($(T1COV_AUTO),1)
 # none)
 COVSRC = ../tools/n64/coverage
 COVCF = -O2 -Wall -Wno-unused-function -Wno-misleading-indentation -I$(RUNNER)/snes -I$(RUNNER)
-$(BUILD_DIR)/cov/cov: $(COVSRC)/cov.c $(COVSRC)/tables.h $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c
+$(BUILD_DIR)/cov/cov: $(COVSRC)/cov.c $(COVSRC)/conc.inc $(COVSRC)/tables.h $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(COVCF) -w -o $@ $(COVSRC)/cov.c $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c \
+	$(HOSTCC) $(COVCF) -w -o $@ $(COVSRC)/cov.c $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c \
 		$(RUNNER)/snes/dsp_shadow.c $(RUNNER)/snes/audio_shadow.c $(RUNNER)/audio_trace.c -lm
 $(T1COV)/cov.bin: | $(BUILD_DIR)/cov/cov
 	@echo "    [COV] the coverage explorer on $(notdir $(ROM)), $(T1COVSECS) s (once; kept in $(T1COV))"
