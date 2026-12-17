@@ -130,6 +130,48 @@ static inline void conc_log(uint32_t a, uint8_t v, uint8_t w) {
 }
 static uint8_t conc_fetch(void *ctx, uint32_t a) { (void)ctx; return peek(a); }
 
+/* The lifted form of an instruction, by (pc24, M, X): lifted once and kept
+ * (ROM code only: code in RAM may change), so a traced run does not lift
+ * each instruction again each time it runs. ops, snaps: its operations and
+ * snapshots in the pools; len its length; ok 0 when the lifter does not take
+ * it. COV_LIFTCACHE=0 turns it off (a check). */
+enum { kLcSlots = 1 << 17, kLcOps = 1 << 21, kLcSnaps = 1 << 18 };
+typedef struct { uint32_t key, ops, snaps; uint16_t nops; uint8_t len, ok; } LcEnt;
+static LcEnt *g_lc; static LiftOp *g_lcop; static LiftSnap *g_lcsn; static uint32_t g_lcopn, g_lcsnn;
+static int g_lc_on = -1;
+static bool conc_lift(uint32_t pc24, bool mf, bool xf, const LiftOp **ops, uint32_t *nops, const LiftSnap **snaps, uint32_t *len) {
+  if (g_lc_on < 0) g_lc_on = !getenv("COV_LIFTCACHE") || atoi(getenv("COV_LIFTCACHE"));
+  const bool rom = g_lc_on && rom_off(pc24) >= 0;
+  const uint32_t key = (pc24 & 0xFFFFFFu) | (uint32_t)mf << 24 | (uint32_t)xf << 25 | 1u << 26;
+  uint32_t h = 0;
+  if (rom) {
+    if (!g_lc) { g_lc = calloc(kLcSlots, sizeof *g_lc); g_lcop = malloc(sizeof(LiftOp) * kLcOps); g_lcsn = malloc(sizeof(LiftSnap) * kLcSnaps); }
+    h = (key * 2654435761u) >> 15;
+    for (;; h = (h + 1) & (kLcSlots - 1)) {
+      const LcEnt *c = &g_lc[h];
+      if (!c->key) break;
+      if (c->key == key) {
+        if (!c->ok) return false;
+        *ops = g_lcop + c->ops; *nops = c->nops; *snaps = g_lcsn + c->snaps; *len = c->len;
+        return true;
+      }
+    }
+  }
+  LiftRegion *R = g_creg;
+  const bool ok = lift816_region_at(R, pc24, mf, xf, conc_fetch, NULL, 1, kLiftCtl) && !R->overflow;
+  if (rom && g_lcopn + R->n <= kLcOps && g_lcsnn + R->nsnap <= kLcSnaps) {
+    LcEnt *c = &g_lc[h];
+    c->key = key; c->ok = ok;
+    if (ok) {
+      c->ops = g_lcopn; c->nops = (uint16_t)R->n; c->snaps = g_lcsnn; c->len = (uint8_t)((R->insn_pc[0] >> 24) & 0xfu);
+      memcpy(g_lcop + g_lcopn, R->op, sizeof(LiftOp) * R->n); g_lcopn += R->n;
+      memcpy(g_lcsn + g_lcsnn, R->snap, sizeof(LiftSnap) * R->nsnap); g_lcsnn += R->nsnap;
+    }
+  }
+  if (!ok) return false;
+  *ops = R->op; *nops = R->n; *snaps = R->snap; *len = (R->insn_pc[0] >> 24) & 0xfu;
+  return true;
+}
 /* An instruction interp816 has just run, from the registers in *pre: its
  * expressions. *cond: the expression of an EXITIF's condition (a branch's
  * "taken"), and *condv its value; 0 if none. */
@@ -137,16 +179,16 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
   *cond = 0; *condv = 0;
   if (!g_conc) return;
   if (g_exn > kExMax / 4 * 3) conc_compact();
-  LiftRegion *R = g_creg;
   const int nacc = g_caccn; const bool ov = g_caccov;
   g_caccn = 0; g_caccov = false;
-  if (pre->e || ov || !lift816_region_at(R, pc24, pre->mf, pre->xf, conc_fetch, NULL, 1, kLiftCtl) || R->overflow) {
+  const LiftOp *OPS; const LiftSnap *SNAPS; uint32_t NOPS, LEN;
+  if (pre->e || ov || !conc_lift(pc24, pre->mf, pre->xf, &OPS, &NOPS, &SNAPS, &LEN)) {
     memset(g_shr, 0, sizeof g_shr);   /* (not lifted: the registers are concrete; its WRAM writes were made so by the hook) */
     return;
   }
   /* the instruction's fetches: its first reads, its length's bytes from pc in order */
   int ai = 0;
-  { const uint32_t len = (R->insn_pc[0] >> 24) & 0xfu;
+  { const uint32_t len = LEN;
     for (uint32_t b = 0; b < len; b++) {
       const uint32_t fa = (pc24 & 0xFF0000u) | ((pc24 + b) & 0xFFFFu);
       if (ai < nacc && !g_cacc[ai].w && g_cacc[ai].a == fa) ai++;
@@ -160,8 +202,8 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
 #define K_(x) ex_new(X_K, 0, 0, 0, (x))
 #define EX2(op_, i_) do { const uint32_t ea_ = e[o->a], eb_ = e[o->b]; \
     e[i_] = (ea_ || eb_) ? ex_new((op_), ea_ ? ea_ : K_(v[o->a]), eb_ ? eb_ : K_(v[o->b]), 0, 0) : 0; } while (0)
-  for (uint32_t i = 0; i < R->n; i++) {
-    const LiftOp *o = &R->op[i];
+  for (uint32_t i = 0; i < NOPS; i++) {
+    const LiftOp *o = &OPS[i];
     uint32_t x = 0, xe = 0;
     switch (o->op) {
       case LO_NOP: case LO_CYC: break;
@@ -205,8 +247,8 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
       }
       case LO_ST8: break;   /* (below, after the loads: the log's writes are matched in their order) */
       case LO_GUARD: if (!v[o->a]) { CONC_LOSE(3); return; } break;
-      case LO_EXITIF: if (v[o->a]) last = &R->snap[o->c]; *cond = e[o->a]; *condv = v[o->a]; break;
-      case LO_SYNC: case LO_END: case LO_JUMP: last = &R->snap[o->c]; break;
+      case LO_EXITIF: if (v[o->a]) last = &SNAPS[o->c]; *cond = e[o->a]; *condv = v[o->a]; break;
+      case LO_SYNC: case LO_END: case LO_JUMP: last = &SNAPS[o->c]; break;
     }
     if (o->op != LO_ADD && o->op != LO_SUB && o->op != LO_AND && o->op != LO_OR && o->op != LO_XOR && o->op != LO_GEU) e[i] = xe;
     v[i] = x;
@@ -215,8 +257,8 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
   }
   /* the writes, in order, against the log's */
   int wi = afetch;
-  for (uint32_t i = 0; i < R->n; i++) {
-    const LiftOp *o = &R->op[i];
+  for (uint32_t i = 0; i < NOPS; i++) {
+    const LiftOp *o = &OPS[i];
     if (o->op != LO_ST8) continue;
     while (wi < nacc && !g_cacc[wi].w) wi++;
     const uint32_t a = v[o->a] & 0xFFFFFF;
@@ -229,7 +271,7 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
   if (last) {
     for (int k = 0; k < LR_COUNT; k++) {
       const uint32_t s = last->r[k], m = k <= LR_D ? 0xFFFF : k == LR_DB ? 0xFF : 1;
-      if (R->op[s].op == LO_IN && R->op[s].k == (uint32_t)k) continue;   /* (unchanged: its expression stays) */
+      if (OPS[s].op == LO_IN && OPS[s].k == (uint32_t)k) continue;   /* (unchanged: its expression stays) */
       g_shr[k] = e[s] ? ex_new(LO_AND, e[s], K_(m), 0, 0) : 0;
     }
   }

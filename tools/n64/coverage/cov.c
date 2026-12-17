@@ -847,7 +847,23 @@ static void run_job(const Job *j) {
   __atomic_fetch_add(&SH->frames, S.frame - f0, __ATOMIC_RELAXED);
   __atomic_fetch_add(&SH->jobs[j->method], 1, __ATOMIC_RELAXED);
 }
+/* (COV_CONC) the parent lifts every ROM instruction the runs have met, at
+ * each native width it ran with, into conc.inc's cache before the workers
+ * fork: they inherit it, and keep what they add only for their batch */
+static int g_conc_on;   /* (COV_CONC; defined with the frontier jobs below) */
+static void conc_prefill(void) {
+  static uint8_t *done;
+  if (!done) done = calloc(1u << 24, 1);
+  const LiftOp *o; const LiftSnap *sn; uint32_t n, l;
+  for (uint32_t pc = 0; pc < (1u << 24); pc++) {
+    const uint8_t m = COV[pc] & 0x0F & ~done[pc];
+    if (!m || rom_off(pc) < 0) continue;
+    done[pc] |= m;
+    for (int st = 0; st < 4; st++) if (m >> st & 1) conc_lift(pc, (st & 2) != 0, (st & 1) != 0, &o, &n, &sn, &l);
+  }
+}
 static void run_batch(void) {
+  if (g_conc_on) { conc_init(); conc_prefill(); }
   SH->job_next = 0;
   fflush(stdout);
   for (int w = 0; w < NW; w++) {
