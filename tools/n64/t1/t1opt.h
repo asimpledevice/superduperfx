@@ -78,4 +78,8 @@ void t1o_region(LiftRegion *r, uint32_t opt, const T1Facts *facts, const T1Map *
  * regions (t1prog) */
 extern int g_t1o_plant;
 
+/* main's clock (t1c.h, g_t1c_master): every access is kept, for its
+ * price (no ROM folding, no load reused, no store forwarded) */
+extern int g_t1o_timed;
+
 #endif

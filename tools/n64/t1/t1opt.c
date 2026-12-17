@@ -114,6 +114,7 @@ static bool same_op(const LiftOp *a, const LiftOp *b) {
   return true;
 }
 
+int g_t1o_timed;   /* (t1opt.h) */
 void t1o_region(LiftRegion *r, uint32_t opt, const T1Facts *facts, const T1Map *map, T1OptStats *st) {
   static uint16_t repl[kLiftMaxOps];
   static Rng rg[kLiftMaxOps];
@@ -232,8 +233,8 @@ void t1o_region(LiftRegion *r, uint32_t opt, const T1Facts *facts, const T1Map *
         }
         o->f = (uint8_t)((o->f & ~(kLiftOpWram | T1F_ROM | T1F_IO)) | (uint8_t)cls);
         if (cls == kLiftOpWram) st->wram++; else if (cls == T1F_ROM) st->rom++; else st->other++;
-        if (ld && cls == T1F_ROM && ak) { fold = true; fv = map->rom(map->ctx, av & 0xffffff); st->rom_folded++; break; }
-        if (!gvn) break;
+        if (ld && cls == T1F_ROM && ak && !g_t1o_timed) { fold = true; fv = map->rom(map->ctx, av & 0xffffff); st->rom_folded++; break; }
+        if (!gvn || g_t1o_timed) break;   /* (timed: every access stays, for its price) */
         if (cls == T1F_IO || (!ld && cls != kLiftOpWram)) { ncell = 0; break; }
         Bo key; addr_key(&w, o->a, &key);
         const Rng ph = cls == kLiftOpWram && !map->flat ? phys(A.lo, A.hi) : A;

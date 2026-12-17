@@ -87,7 +87,7 @@ typedef struct {
   uint32_t nsnap;
   uint32_t ninsn;          /* instructions lifted */
   uint32_t pc0;            /* the region's first instruction (24 bits) */
-  uint32_t insn_pc[kLiftMaxInsns];
+  uint32_t insn_pc[kLiftMaxInsns];   /* each instruction's pc24, and its length in bits 24-27 */
   /* lifting state */
   uint16_t cur[LR_COUNT];
   uint8_t pb;

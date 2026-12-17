@@ -618,7 +618,7 @@ uint32_t lift816_region_at(LiftRegion *r, uint32_t pc24, bool mf, bool xf,
     bool ends;
     const uint32_t pc = r->pc;
     if (!lift_one(r, fetch, ctx, &ends)) break;
-    r->insn_pc[r->ninsn++] = (uint32_t)r->pb << 16 | pc;
+    r->insn_pc[r->ninsn++] = (uint32_t)r->pb << 16 | pc | ((r->pc - pc) & 0xfu) << 24;   /* (its length in bits 24-27) */
     if (ends) break;
   }
   uint16_t s = snap(r);

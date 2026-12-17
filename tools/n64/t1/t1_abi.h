@@ -110,6 +110,12 @@ static inline uint32_t t1_host_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
 #define T1_WRAM_OK(a) (((a) < 0x1000000u && !((a) & 0x400000u) && ((a) & 0xffffu) < 0x2000u) || ((a) >= 0x7E0000u && (a) < 0x800000u))
 #define T1_RDW(a) (T1_WRAM_OK(a) ? 0 : (t1_host_wram_bad(a), 0), t1_host_rd((a) & 0xffffffu))
 #define T1_RDR(adr) t1_host_rdr(adr)
+/* main's clock (g_t1c_master): the time before the event, the C's to
+ * lower; an access's surcharge over 6 master clocks (the host's model of
+ * the region speeds) */
+extern int32_t t1_left;
+uint32_t t1_host_sur(uint32_t adr24);
+#define T1_SUR(a) t1_host_sur(a)
 #define T1_DUE() t1_host_due()
 #define T1_WRW(a, v) do { if (!T1_WRAM_OK(a)) t1_host_wram_bad(a); t1_host_wr((a) & 0xffffffu, v); } while (0)
 #define T1_CALL(s, lng, ret, tgt) t1_host_call(s, lng, ret, tgt)

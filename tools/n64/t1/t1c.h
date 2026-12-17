@@ -73,5 +73,15 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
 extern int g_t1c_plant;
 /* 1: no cycle counts (the HLE draft, where the 65816's work costs no clock) */
 extern int g_t1c_notime;
+/* main's clock (docs/n64/TIER1_C.md, "Tier 1 on main"): each instruction
+ * costs 6 x its cycles plus each access's surcharge over 6 (T1_SUR), fetched
+ * bytes included, in master clocks; t1_left (the time before the event,
+ * the binding's) falls by that at the instruction's end, and the C leaves
+ * there (how 4) when it reaches 0. Not with g_t1c_notime. */
+extern int g_t1c_master;
+/* (plants for it: 111 no event test where a finished instruction leaves
+ * the region, 112 no fetch surcharge, 113 no data access surcharge, 114 no
+ * test at an instruction's end, 115 the clock moved before a general
+ * access) */
 
 #endif
