@@ -20,7 +20,8 @@
 static uint8_t peek(uint32_t a);
 static bool g_conc_quiet;   /* (DMA: its accesses are not the instruction's) */
 
-enum { X_IN = LO_COUNT, X_K, kExMax = 1 << 20, kConcMaxIn = 3, kConcMaxNodes = 1 << 14, kConcMaxSize = 512 };
+/* kConcMaxIn: bytes tried by every value; kConcMaxInZ3: with Z3 (COV_Z3) */
+enum { X_IN = LO_COUNT, X_K, kExMax = 1 << 20, kConcMaxIn = 3, kConcMaxInZ3 = 32, kConcMaxNodes = 1 << 14, kConcMaxSize = 512 };
 typedef struct { uint8_t op; uint16_t size; uint32_t a, b, c, k; } Ex;   /* (a LiftOp's fields; X_IN: k = the WRAM byte, X_K: k = the value) */
 static Ex *g_ex; static uint32_t g_exn;
 static uint32_t *g_shw;        /* WRAM's shadow: an expression, 0 concrete */
@@ -33,7 +34,7 @@ static uint32_t g_shr[LR_COUNT];
 enum { kJoyKeys = 2048 };
 static uint32_t g_joyin[kJoyKeys]; static uint8_t g_joyval[kJoyKeys];
 static uint32_t g_conc_f0;
-static struct { uint32_t key; uint8_t v; } g_joyov[kConcMaxIn + 1]; static int g_joyovn;
+static struct { uint32_t key; uint8_t v; } g_joyov[kConcMaxInZ3 + 1]; static int g_joyovn;
 static bool g_conc;            /* tracing */
 typedef struct { uint32_t a; uint8_t v, w; } CAcc;
 static CAcc g_cacc[64]; static int g_caccn; static bool g_caccov;
@@ -240,7 +241,7 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
  * other input at its snapshot value (wram). Nodes come before the nodes that
  * use them, so the reachable ones are evaluated in order. */
 static uint32_t g_reach[kConcMaxNodes]; static uint32_t g_nreach;
-static bool conc_collect(uint32_t x, uint32_t *adr, int *nin) {
+static bool conc_collect(uint32_t x, uint32_t *adr, int *nin, int maxin) {
   /* (an iterative walk, marking with a generation in the node's spare op bits is not possible: a small visited set) */
   static uint32_t stack[kConcMaxNodes]; uint32_t sp = 0;
   static uint32_t seen_gen[kExMax / 32 + 1]; memset(seen_gen, 0, sizeof seen_gen);
@@ -255,7 +256,7 @@ static bool conc_collect(uint32_t x, uint32_t *adr, int *nin) {
     const Ex *e = &g_ex[n];
     if (e->op == X_IN) {
       int k; for (k = 0; k < *nin; k++) if (adr[k] == e->k) break;
-      if (k == *nin) { if (*nin >= kConcMaxIn) { *nin = kConcMaxIn + 1; return false; } adr[(*nin)++] = e->k; }
+      if (k == *nin) { if (*nin >= maxin) { *nin = maxin + 1; return false; } adr[(*nin)++] = e->k; }
       continue;
     }
     if (e->op == X_K) continue;
@@ -291,12 +292,93 @@ static uint32_t conc_eval(uint32_t x, const uint32_t *adr, const uint8_t *val, i
   }
   return r[x];
 }
-/* inputs that make condition x equal want (true), by trying every value of
- * up to kConcMaxIn bytes; the snapshot's WRAM is the base */
+#ifdef COV_Z3
+#include "z3.h"
+/* Z3 (third_party/z3, built with COV_Z3 and its static library): the
+ * condition as 32-bit bit-vectors over 8-bit input variables, in the
+ * reached nodes' order; a query has kZ3Ms milliseconds. */
+enum { kZ3Ms = 200 };
+static Z3_context g_z3;
+static uint64_t g_z3_calls, g_z3_sat;
+static int conc_z3(uint32_t x, uint32_t want, const uint32_t *adr, int nin, uint8_t *val) {
+  if (!g_z3) {
+    Z3_config cfg = Z3_mk_config();
+    Z3_set_param_value(cfg, "model", "true");
+    g_z3 = Z3_mk_context(cfg);
+    Z3_del_config(cfg);
+  }
+  Z3_context c = g_z3;
+  g_z3_calls++;
+  Z3_sort s32 = Z3_mk_bv_sort(c, 32), s8 = Z3_mk_bv_sort(c, 8);
+  static Z3_ast t[kExMax];   /* (only the reached nodes' slots are used) */
+  Z3_ast var[kConcMaxInZ3];
+  for (int k = 0; k < nin; k++) {
+    char nm[24]; snprintf(nm, sizeof nm, "i%u", adr[k]);
+    var[k] = Z3_mk_const(c, Z3_mk_string_symbol(c, nm), s8);
+  }
+  const Z3_ast zero = Z3_mk_unsigned_int(c, 0, s32), one = Z3_mk_unsigned_int(c, 1, s32);
+  for (uint32_t i = 0; i < g_nreach; i++) {
+    const uint32_t n = g_reach[i]; const Ex *e = &g_ex[n];
+    Z3_ast y = zero;
+    switch (e->op) {
+      case X_IN: { int k; for (k = 0; k < nin; k++) if (adr[k] == e->k) break; y = Z3_mk_zero_ext(c, 24, var[k]); break; }
+      case X_K: y = Z3_mk_unsigned_int(c, e->k, s32); break;
+      case LO_ADD: y = Z3_mk_bvadd(c, t[e->a], t[e->b]); break;
+      case LO_SUB: y = Z3_mk_bvsub(c, t[e->a], t[e->b]); break;
+      case LO_AND: y = Z3_mk_bvand(c, t[e->a], t[e->b]); break;
+      case LO_OR: y = Z3_mk_bvor(c, t[e->a], t[e->b]); break;
+      case LO_XOR: y = Z3_mk_bvxor(c, t[e->a], t[e->b]); break;
+      case LO_GEU: y = Z3_mk_ite(c, Z3_mk_bvuge(c, t[e->a], t[e->b]), one, zero); break;
+      case LO_SHL: y = e->k >= 32 ? zero : Z3_mk_bvshl(c, t[e->a], Z3_mk_unsigned_int(c, e->k, s32)); break;
+      case LO_SHR: y = e->k >= 32 ? zero : Z3_mk_bvlshr(c, t[e->a], Z3_mk_unsigned_int(c, e->k, s32)); break;
+      case LO_EQ0: y = Z3_mk_ite(c, Z3_mk_eq(c, t[e->a], zero), one, zero); break;
+      case LO_NE0: y = Z3_mk_ite(c, Z3_mk_eq(c, t[e->a], zero), zero, one); break;
+      case LO_SEL: y = Z3_mk_ite(c, Z3_mk_eq(c, t[e->c], zero), t[e->b], t[e->a]); break;
+    }
+    t[n] = y;
+  }
+  Z3_solver sv = Z3_mk_solver(c); Z3_solver_inc_ref(c, sv);
+  Z3_params pr = Z3_mk_params(c); Z3_params_inc_ref(c, pr);
+  Z3_params_set_uint(c, pr, Z3_mk_string_symbol(c, "timeout"), kZ3Ms);
+  Z3_solver_set_params(c, sv, pr);
+  const Z3_ast is0 = Z3_mk_eq(c, t[x], zero);
+  Z3_solver_assert(c, sv, want ? Z3_mk_not(c, is0) : is0);
+  int r = -1;
+  if (Z3_solver_check(c, sv) == Z3_L_TRUE) {
+    Z3_model m = Z3_solver_get_model(c, sv); Z3_model_inc_ref(c, m);
+    r = nin;
+    for (int k = 0; k < nin; k++) {
+      Z3_ast out; unsigned u = 0;
+      if (!Z3_model_eval(c, m, var[k], true, &out) || !Z3_get_numeral_uint(c, out, &u)) { r = -1; break; }
+      val[k] = (uint8_t)u;
+    }
+    Z3_model_dec_ref(c, m);
+    if (r >= 0) g_z3_sat++;
+  }
+  Z3_params_dec_ref(c, pr);
+  Z3_solver_dec_ref(c, sv);
+  return r;
+}
+#endif
+/* inputs that make condition x equal want (true): up to kConcMaxIn bytes by
+ * trying every value; with Z3, more (up to kConcMaxInZ3). Only inputs the
+ * condition reads are set; the rest keep the snapshot's values. */
 static int conc_solve(uint32_t x, uint32_t want, const uint8_t *wram, uint32_t *adr, uint8_t *val, int *st) {
   int nin;
-  if (!conc_collect(x, adr, &nin)) { *st = CS_WIDE; return -1; }
+#ifdef COV_Z3
+  const int maxin = kConcMaxInZ3;
+#else
+  const int maxin = kConcMaxIn;
+#endif
+  if (!conc_collect(x, adr, &nin, maxin)) { *st = CS_WIDE; return -1; }
   if (!nin) { *st = CS_UNSAT; return -1; }
+#ifdef COV_Z3
+  if (nin > kConcMaxIn) {
+    const int r = conc_z3(x, want, adr, nin, val);
+    if (r < 0) *st = CS_UNSAT;
+    return r;
+  }
+#endif
   const uint32_t total = 1u << (8 * nin);
   for (uint32_t t = 0; t < total; t++) {
     for (int k = 0; k < nin; k++) val[k] = (uint8_t)(t >> (8 * k));

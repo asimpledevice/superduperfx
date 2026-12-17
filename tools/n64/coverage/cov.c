@@ -811,7 +811,7 @@ static void run_job(const Job *j) {
         __atomic_fetch_add(&SH->conc[CS_REACHED], 1, __ATOMIC_RELAXED);
         if (taken == (j->a1 != 0)) { cphase = 2; g_conc = false; CRES[pc24] = 1; }   /* (it went the new way of itself) */
         else {
-          int stat = CS_LOST, n = -1; uint32_t adr[kConcMaxIn + 1]; uint8_t val[kConcMaxIn + 1];
+          int stat = CS_LOST, n = -1; uint32_t adr[kConcMaxInZ3 + 1]; uint8_t val[kConcMaxInZ3 + 1];
           if (g_conc && cond) { __atomic_fetch_add(&SH->conc[CS_SYMBOLIC], 1, __ATOMIC_RELAXED); n = conc_solve(cond, j->a1, POOL[j->snap].sys.wram, adr, val, &stat); }
           else if (g_conc) stat = CS_CONCRETE;
           g_conc = false;
