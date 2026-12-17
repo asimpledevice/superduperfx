@@ -117,7 +117,7 @@ through with the date and the answer once decided.
   into `ANALYZER_GAPS_INVENTORY.md`; `LLE_SCHEDULER.md` split into
   `FRAME_MODEL_HOSTS.md` and `MULTI_TIER.md`, its campaigns dropped; the
   three coprocessor-selection notes into one.
-- The coverage explorer's frontier order (`COV_ORDER`, 2026-12-17). The
+- ~~The coverage explorer's frontier order (`COV_ORDER`, 2026-12-17). The
   default is 1: untried branch sides are tried biggest-first, by how much
   never-run code stands behind them (stopping at bytes normal runs read as
   data); 0 is address order. 600 s each, concolic on: SMW 29,230 to 41,176
@@ -125,7 +125,7 @@ through with the date and the answer once decided.
   to 10,636 (its program is already fully found). Of SMW's 12,821 new
   instruction starts, 10,439 lie on bytes the address-order run's static
   pass already called code and 3 on bytes it saw read as data. Keep 1 as
-  the default?
+  the default?~~ 2026-12-17: yes, by owner decision.
 - The project rules, reviewed 2026-12-13 (`AGENTS.md`, `MEASURING.md`):
   - The truth build's flags. Since the defaults changed, `make` alone is
     not the reference; write the `=0` set down once (or add one make
