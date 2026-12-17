@@ -1095,3 +1095,21 @@ on the three games against `main` without Tier 1, then speed.
   71 (to 2100). JM2 at `T1KEEP=990` has 484 KB left at start and stops
   without a word, and SMW with the code cache did too: `T1KEEP` is 950 on
   `main`.
+
+### Speed on main (2026-12-17)
+
+ares, console timing, `ROMPAGING=1`, `T1KEEP=950`, medians of 60-frame
+windows over the frames all three builds reached, against `main` with the
+backport's groups 1 and 2 at their defaults and no Tier 1:
+
+| | frames | run, no Tier 1 | Tier 1, no code cache | Tier 1, `T1CACHE=256` |
+|---|---|---|---|---|
+| SMW | 540-2820 | 39.43 ms | 32.99 (-16.3%) | 42.77 (+8.5%) |
+| JM2 | 540-2580 | 17.88 ms | 17.01 (-4.9%) | 16.95 (-5.2%) |
+| Pitfall | 540-1500 | 23.42 ms | 22.99 (-1.8%) | 25.30 (+8.0%) |
+
+Whole frame without the code cache: SMW 48.84 -> 42.44 ms (-13.1%), JM2
+31.21 -> 30.34 (-2.8%), Pitfall 31.43 -> 30.67 (-2.4%). The code cache is
+slower on SMW and Pitfall here as on the draft (units come and go every
+frame). Whether Tier 1 becomes `main`'s default, and with or without the
+cache, is an owner decision (TODO.md, section 2).

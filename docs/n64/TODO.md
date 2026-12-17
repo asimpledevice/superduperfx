@@ -65,6 +65,12 @@ through with the date and the answer once decided.
   11%), though they were faster on the draft. Keep them and find why, or
   take them out of `main` (keeping the two chip-model fixes and the
   tooling).
+- Tier 1 on `main`, keeping the clock ([TIER1_C.md](TIER1_C.md), "Tier 1
+  on main"): exact on the three games; without the code cache faster (run
+  stage SMW -16.3%, JM2 -4.9%, Pitfall -1.8%), with it slower on SMW and
+  Pitfall (+8.5%, +8.0%). Whether it becomes `main`'s default, with or
+  without the code cache. It needs `ROMPAGING=1` for SMW (the ROM does not
+  fit whole beside it), `main`'s default being 0.
 - The translator's `JITXFER`, `JITMEMO`, `JITCHASH` and `JITCSLOTS=512`
   on `main` ([BACKPORT.md](BACKPORT.md), group 2): exact on the torture
   test and the three games, run stage -1.7%, -0.5%, -5.1%. Whether they
