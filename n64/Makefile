@@ -218,7 +218,13 @@ T1OPT ?= 0xff
 # region entries (t1gen KEEP; 1000: all). The rest is the JIT's: all of SMW's
 # or JM2's covered code does not fit beside the runtime in 8 MB, nor SMW's
 # at 999 (its ROM is loaded whole).
+# (main, without HLEDRAFT=1: 950. Its C keeps the clock and is larger, and
+# at 990 JM2 has 484 KB left at start, too little for its first frames.)
+ifeq ($(HLEDRAFT),1)
 T1KEEP ?= 990
+else
+T1KEEP ?= 950
+endif
 # T1OOL=1 (a trial, 2026-12-14): Tier 1's general reads and writes call one
 # shared copy of the fast path instead of inlining it at each access
 # (SNESRECOMP_T1_OOL, t1_bind.inc). 0 is the reference.

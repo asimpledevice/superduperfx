@@ -1067,3 +1067,31 @@ general access; plants for a missing surcharge, a stale clock at a general
 access and a missing per-instruction test. On the N64: the JIT's torture
 ROM through Tier 1 (its coverage made by the explorer), then state hashes
 on the three games against `main` without Tier 1, then speed.
+
+### Built and checked (2026-12-17)
+
+- **Emitter** (`g_t1c_master`, t1gen with `T1_MASTER=1`, which the
+  Makefile passes without `HLEDRAFT=1`): `t1_mc` sums an instruction's
+  price (6 x its cycles; each data access's `T1_SUR`, 2 for proved WRAM;
+  each fetched byte's, the lifter keeping each instruction's length in
+  `insn_pc` bits 24-27); `t1_left` falls by it at the instruction's end
+  and at a finished instruction's exit, and the C leaves there (how 4)
+  when it is gone. Every access is kept (`g_t1o_timed`: no ROM folding, no
+  load reused, no store forwarded). A backward exit asks the progress rule
+  once, however many ways on it tries (it could ask twice before).
+- **Binding** (`t1_bind.inc`): `t1_left` 64 bits, as JR; taken at
+  `t1_run`'s entry, the clock written out after, and around every C bus
+  function written out and taken again; plain accesses set the open-bus
+  latch. A first cut clamped `t1_left` to 32 bits: when a bus function
+  dropped the event to 0, the clock written out went back, and the sound
+  CPU's catch-up never ended.
+- **p_test `T1_MASTER=1`**: 200 tests a game, all passes, 0 failures on
+  the three games (and without it). Plants 111-115 caught (8, 53, 50, 17,
+  29 of 100 SMW tests).
+- **On the N64** (ares, `ROMPAGING=1`, the state hashes every 30 frames,
+  against the same build without Tier 1): game RAM, sound RAM and S-DSP
+  output equal at every frame compared: SMW 72 frames (to 2130), JM2 24
+  (to 690), Pitfall 61 (to 1800); SMW with the code cache (`T1CACHE=256`)
+  71 (to 2100). JM2 at `T1KEEP=990` has 484 KB left at start and stops
+  without a word, and SMW with the code cache did too: `T1KEEP` is 950 on
+  `main`.
