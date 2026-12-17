@@ -223,3 +223,28 @@ the time, accuracy is a little higher, and JM2's clean coverage grew (the
 traced run replays from snapshots). Next: concolic first and the other
 methods only where it cannot solve; joypad reads as inputs; JM2's lost
 traces (all a read the IR does not make).
+
+### Second cut: concolic first, the pad as input (2026-12-17)
+
+Changes: a branch's first job is the concolic one, the RAM-solve or forced
+job only once it fails; each frame's pad bytes are inputs (the traced run
+keeps the snapshot's input, the run after it replays it with the solved
+frame's reads overridden, random input only after the branch); an
+instruction's fetches are matched by its length, not a window after the
+pc (a jump table right after `JMP (a,X)` lost 191 of JM2's traces).
+
+600 s per game, against the same baseline as above:
+
+| | SMW | JM2 | Pitfall |
+|---|---|---|---|
+| instructions found | 29,512 -> 28,928 (-2.0%) | 34,410 -> 34,903 (+1.4%) | 10,634 -> 10,651 (+0.2%) |
+| of them clean | 16,603 -> 16,609 | 12,107 -> 13,801 (+14%) | 8,766 -> 8,773 |
+| ran starts passing the code check | 90.1% -> 90.9% | 85.1% -> 86.8% | 88.5% -> 88.5% |
+| found by concolic / RAM solve / forced | 3,876 / 2,867 / 1,038 | 5,011 / 1,360 / 1,078 | 606 / 281 / 503 |
+| jobs / reached / symbolic / solved / flipped | 656 / 646 / 483 / 282 / 206 | 815 / 798 / 579 / 352 / 277 | 321 / 307 / 129 / 89 / 82 |
+| wider than 3 bytes / not from RAM or pad | 140 / 161 | 134 / 205 | 34 / 178 |
+
+The concolic jobs now find the most of the three frontier methods; the
+total is level (traced runs cost more, so fewer jobs run). Conditions
+wider than three bytes are now a quarter of the symbolic ones (each
+frame's pad bytes are inputs of their own): Z3's case.
