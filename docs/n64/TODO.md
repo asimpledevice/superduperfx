@@ -59,6 +59,16 @@ first step for most of these.
 Waiting on the owner (listed 2026-12-13). Add new ones here; strike one
 through with the date and the answer once decided.
 
+- The S-DSP front end's optimisations brought from `hle-draft`
+  ([BACKPORT.md](BACKPORT.md), group 1) are slower on `main` (run stage
+  SMW +1.2%, JM2 +1.6%, Pitfall +5.0%; with `FEPARK=1 FEDEFER=1` 6 to
+  11%), though they were faster on the draft. Keep them and find why, or
+  take them out of `main` (keeping the two chip-model fixes and the
+  tooling).
+- The translator's `JITXFER`, `JITMEMO`, `JITCHASH` and `JITCSLOTS=512`
+  on `main` ([BACKPORT.md](BACKPORT.md), group 2): exact on the torture
+  test and the three games, run stage -1.7%, -0.5%, -5.1%. Whether they
+  become `main`'s defaults.
 
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
