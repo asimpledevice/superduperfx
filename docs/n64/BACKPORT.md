@@ -78,3 +78,11 @@ unchanged):
 
 Their default on `main` is an owner decision (section 2 of
 [TODO.md](TODO.md)).
+
+## Owner decisions (2026-12-17)
+
+- Tier 1 on `main` is the default, without the code cache ([TIER1_C.md](TIER1_C.md),
+  "Tier 1 on main"; `ROMPAGING=1` with it).
+- Group 1's front-end optimisations stay, although slower on `main`; why
+  is to be looked into.
+- Group 2's four switches are on by default.

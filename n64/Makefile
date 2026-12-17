@@ -140,6 +140,15 @@ endif
 # paged in from the N64 cartridge on demand (n64_platform_rom_window), so no
 # copy of the ROM stays in RAM; ROMPAGE_SLOTS 8 KB slots (default 24 = 192 KB).
 # Off by default until checked on hardware; 0 loads the whole ROM into RAM.
+# With Tier 1 (TIER1=1, below) it is 1 by default: SMW's ROM does not fit
+# whole beside Tier 1's code (owner decision 2026-12-17, Tier 1 the
+# default on main).
+# TIER1's default: 1 when the coverage record it is made from is given
+# (T1COV=<dir>), else 0 (owner decision 2026-12-17).
+TIER1 ?= $(if $(T1COV),1,0)
+ifeq ($(TIER1),1)
+ROMPAGING ?= 1
+endif
 ROMPAGING ?= 0
 ROMPAGE_SLOTS ?= 24
 ifeq ($(ROMPAGING),1)
@@ -210,7 +219,6 @@ endif
 # with the coverage runs' cov.bin, and facts.bin and sites.txt if made.
 # The C is written into the build directory only: it is the game's code.
 # 0 is the reference.
-TIER1 ?= 0
 ifeq ($(TIER1),1)
 T1COV ?=
 T1OPT ?= 0xff
@@ -257,12 +265,19 @@ $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/sn
 # by owner decision 2026-12-14, although it measured slower on SMW and
 # Pitfall (units come and go every frame): it is how the left-out code is
 # to run, and it grows when RAM allows. With 0 the pack is not read and the
-# program runs as with T1COLD=0, which skips the compile.
+# program runs as with T1COLD=0, which skips the compile. On main (without
+# HLEDRAFT=1) both are 0 by default: the cache measured slower on SMW and
+# Pitfall there too (owner decision 2026-12-17, docs/n64/TIER1_C.md).
 # T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
 # JIT meanwhile.
+ifeq ($(HLEDRAFT),1)
 T1COLD ?= 1
-T1UNIT ?= 1
 T1CACHE ?= 256
+else
+T1COLD ?= 0
+T1CACHE ?= 0
+endif
+T1UNIT ?= 1
 T1CWAIT ?= 0
 N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
 ifeq ($(T1COLD),1)
@@ -483,11 +498,8 @@ N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
 # default in the HLE draft (2026-12-10, the owner's rule of 2026-12-03: exact on
 # the torture ROM and the three games; run time SMW -132, JM2 -329, Pitfall
 # -893 us a frame); other builds not timed, so 0 there.
-ifeq ($(HLEDRAFT),1)
+# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 0 is the reference)
 JITXFER ?= 1
-else
-JITXFER ?= 0
-endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_XFER=$(JITXFER)
 # JITXSH=1 (HLE draft, with JITXFER=1): calls and returns jump to shared
 # routines with their constants in the block, not forty words inline
@@ -542,11 +554,8 @@ N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
 # bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
 # by default in the draft (2026-12-10: equal on the three games, torture seed 3;
 # run time SMW -149, JM2 0, Pitfall -65 us a frame); other builds not timed.
-ifeq ($(HLEDRAFT),1)
+# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 0 is the reference)
 JITCHASH ?= 1
-else
-JITCHASH ?= 0
-endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_HASH=$(JITCHASH)
 # JITCSLOTS: the chain table's slots (SNESRECOMP_JIT_CHAIN_SLOTS, jit816.inc;
 # 16 bytes each). 256 is the reference. 512 in the draft (2026-12-11: SMW's
@@ -555,11 +564,8 @@ N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_HASH=$(JITCHASH)
 # Game state equal on the three games; SMW runs 86 fewer instructions a frame
 # from frame 156 (a wait loop seen a few laps sooner, which costs no clock in
 # the draft).
-ifeq ($(HLEDRAFT),1)
+# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 256 is the reference)
 JITCSLOTS ?= 512
-else
-JITCSLOTS ?= 256
-endif
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_SLOTS=$(JITCSLOTS)
 # JITMEMO=1: the translated code's event time is worked out again only when
 # what it comes from has changed (SNESRECOMP_JIT_EVENT_MEMO, interp_bridge.c).
@@ -567,11 +573,8 @@ N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_SLOTS=$(JITCSLOTS)
 # build, -DSNESRECOMP_JIT_EVENT_MEMO_CHECK, found 0 differences in 1.9 million
 # answers over the three games and the torture ROM; run time on top of JITXFER
 # SMW -319, JM2 -69, Pitfall -397 us a frame); other builds not timed, so 0 there.
-ifeq ($(HLEDRAFT),1)
+# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 0 is the reference)
 JITMEMO ?= 1
-else
-JITMEMO ?= 0
-endif
 N64_CFLAGS += -DSNESRECOMP_JIT_EVENT_MEMO=$(JITMEMO)
 # JITIOKEEP=1: a register access from a translated block that cannot move
 # an event keeps the slice going (SNESRECOMP_JIT_IO_KEEP_EVENT, jit816.inc;
