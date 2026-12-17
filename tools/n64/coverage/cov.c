@@ -116,8 +116,8 @@ static void st_load(const State *st) {
 typedef struct {
   uint32_t site, target; int32_t tab; uint8_t op, stride, used; uint16_t x;
 } SiteRec;
-enum { M_PLAIN, M_FUZZ, M_DISPATCH, M_FSOLVE, M_FFORCE, M_FCONC, M_N };
-static const char *kMethod[M_N] = { "plain run", "input fuzzing", "dispatch tables", "frontier: RAM solve", "frontier: forced branch", "frontier: concolic" };
+enum { M_PLAIN, M_FUZZ, M_DISPATCH, M_FSOLVE, M_FFORCE, M_FCONC, M_DCONC, M_N };
+static const char *kMethod[M_N] = { "plain run", "input fuzzing", "dispatch tables", "frontier: RAM solve", "frontier: forced branch", "frontier: concolic", "dispatch: concolic" };
 enum { A_NONE, A_SETOPND, A_SETPC, A_SETX, A_SETPTR, A_SETSTK };
 typedef struct {
   int snap; uint64_t seed; int frames, maxwait; uint32_t trig_pc;
@@ -127,6 +127,7 @@ typedef struct {
   int pool_n, job_next, job_n; double deadline; uint64_t derails[M_N], rolled[M_N];
   uint64_t newi[M_N], jobs[M_N], fired[M_N], frames;
   uint64_t conc[16];  /* (conc.inc's statistics, CS_*) */
+  uint64_t dconc[16]; /* (the same for the jump tables' concolic jobs, M_DCONC) */
   uint64_t closs[4];  /* (why tracing was lost) */
   uint32_t hwreg[0x6000];   /* (conditions from tagged constants only, by tag - $2000: registers, DMA, $2180, unlifted opcodes) */
   Job job[JOB_MAX];
@@ -135,7 +136,8 @@ typedef struct {
 static Shared *SH;
 static State *POOL;
 static uint8_t *COV, *CLEAN, *ENT, *BR, *ROMDATA, *TRIED;
-static uint8_t *CRES;   /* (COV_CONC) a frontier branch's concolic job: 1 opened it, 2 failed */ static uint32_t *ORIGIN;
+static uint8_t *CRES;   /* (COV_CONC) a frontier branch's concolic job: 1 opened it, 2 failed */
+static uint8_t *CRESD;  /* (COV_CONC) a jump table target's concolic job, by target: 1 reached it, 2 failed */ static uint32_t *ORIGIN;
 /* Observed state per instruction (the recomper's guarded facts, saved as
  * facts.bin): D and DB as first seen and whether they varied, whether D
  * (decimal) was ever set, the stack pointer's range, and a run count.
@@ -744,8 +746,11 @@ static void run_job(const Job *j) {
    * 1 runs again from the snapshot with the solved bytes, and notes whether
    * the branch went that way */
   int cphase = -1;
-  if (j->method == M_FCONC) { cphase = 0; armed = false; conc_start(); g_conc_f0 = S.frame;
-    __atomic_fetch_add(&SH->conc[CS_JOBS], 1, __ATOMIC_RELAXED); }
+  uint64_t *const cst = j->method == M_DCONC ? SH->dconc : SH->conc;
+  uint8_t *const cres = j->method == M_DCONC ? CRESD : CRES;
+  const uint32_t ckey = j->method == M_DCONC ? j->a1 & 0xFFFFFF : j->trig_pc;
+  if (j->method == M_FCONC || j->method == M_DCONC) { cphase = 0; armed = false; conc_start(); g_conc_f0 = S.frame;
+    __atomic_fetch_add(&cst[CS_JOBS], 1, __ATOMIC_RELAXED); }
   uint32_t f0 = S.frame, fend = f0 + j->frames;
   uint32_t lastf = S.frame;
   while (S.frame < fend) {
@@ -802,24 +807,31 @@ static void run_job(const Job *j) {
     if (cphase >= 0 && pc24 == j->trig_pc) {
       uint32_t cond = 0, condv = 0;
       if (cphase == 0) conc_step(&pre, pc24, &cond, &condv);
-      const bool taken = (((uint32_t)C->k << 16) | C->pc) != adv(pc24, 2);
+      const uint32_t landed = ((uint32_t)C->k << 16) | C->pc;
+      /* (a branch: the way a1 says, 1 taken; a jump table's jump: to a1) */
+      const bool hit = j->method == M_DCONC ? landed == (j->a1 & 0xFFFFFF) : (landed != adv(pc24, 2)) == (j->a1 != 0);
+      uint32_t want = j->a1;
+      if (j->method == M_DCONC && cphase == 0) {   /* (the condition: the target is a1) */
+        cond = g_cj_e ? ex_new(LO_EQ0, ex_mk(LO_AND, ex_mk(LO_XOR, g_cj_e, ex_new(X_K, 0, 0, 0, j->a1 & 0xFFFFFF)), ex_new(X_K, 0, 0, 0, 0xFFFFFF)), 0, 0, 0) : 0;
+        condv = g_cj_v == (j->a1 & 0xFFFFFF); want = 1;
+      }
       if (cphase == 1) {   /* (the run with the solved bytes) */
-        if (taken == (j->a1 != 0)) { __atomic_fetch_add(&SH->conc[CS_FLIPPED], 1, __ATOMIC_RELAXED); CRES[pc24] = 1; }
-        else CRES[pc24] = 2;
+        if (hit) { __atomic_fetch_add(&cst[CS_FLIPPED], 1, __ATOMIC_RELAXED); cres[ckey] = 1; }
+        else cres[ckey] = 2;
         cphase = 2; g_joyovn = 0;
         if (j->mode_after) { S.inputMode = 1; S.rng = j->seed * 0x9E3779B97F4A7C15ull + 7; S.hold = 0; }
       } else if (cphase == 0) {
-        __atomic_fetch_add(&SH->conc[CS_REACHED], 1, __ATOMIC_RELAXED);
-        if (taken == (j->a1 != 0)) { cphase = 2; g_conc = false; CRES[pc24] = 1; }   /* (it went the new way of itself) */
+        __atomic_fetch_add(&cst[CS_REACHED], 1, __ATOMIC_RELAXED);
+        if (hit) { cphase = 2; g_conc = false; cres[ckey] = 1; }   /* (it went the new way of itself) */
         else {
           int stat = CS_LOST, n = -1; uint32_t adr[kConcMaxInZ3 + 1]; uint8_t val[kConcMaxInZ3 + 1];
-          if (g_conc && cond) { __atomic_fetch_add(&SH->conc[CS_SYMBOLIC], 1, __ATOMIC_RELAXED); n = conc_solve(cond, j->a1, POOL[j->snap].sys.wram, adr, val, &stat); }
+          if (g_conc && cond) { __atomic_fetch_add(&cst[CS_SYMBOLIC], 1, __ATOMIC_RELAXED); n = conc_solve(cond, want, POOL[j->snap].sys.wram, adr, val, &stat); }
           else if (g_conc) stat = CS_CONCRETE;
           g_conc = false;
           for (int k = 0; k < 4; k++) if (g_closs[k]) { __atomic_fetch_add(&SH->closs[k], g_closs[k], __ATOMIC_RELAXED); g_closs[k] = 0; }
           if (n < 0 && stat == CS_HWONLY) __atomic_fetch_add(&SH->hwreg[(g_reach_hw - 0x2000u) % 0x6000u], 1, __ATOMIC_RELAXED);
-          if (n < 0) { __atomic_fetch_add(&SH->conc[stat], 1, __ATOMIC_RELAXED); CRES[pc24] = 2; break; }
-          __atomic_fetch_add(&SH->conc[CS_SOLVED], 1, __ATOMIC_RELAXED);
+          if (n < 0) { __atomic_fetch_add(&cst[stat], 1, __ATOMIC_RELAXED); cres[ckey] = 2; break; }
+          __atomic_fetch_add(&cst[CS_SOLVED], 1, __ATOMIC_RELAXED);
           st_load(&POOL[j->snap]);
           g_joyovn = 0;
           for (int k = 0; k < n; k++) {
@@ -842,7 +854,7 @@ static void run_job(const Job *j) {
     g_prev_pc = pc24; g_prev_op = op; g_prev_len = ilen(op, st); g_prev_valid = true;
     advance((uint32_t)c * 7);
   }
-  if (j->method == M_FCONC && cphase <= 1) CRES[j->trig_pc] = 2;   /* (not reached, or the run with the solved bytes ended first) */
+  if ((j->method == M_FCONC || j->method == M_DCONC) && cphase <= 1) cres[ckey] = 2;   /* (not reached, or the run with the solved bytes ended first) */
   g_conc = false; g_joyovn = 0;
   if (j->method == M_PLAIN && !g_derailed) spc_image(IMG_PLAIN_END, P->pc);   /* the sound RAM a plain run ends with */
   if (getenv("COV_DEBUG")) fprintf(stderr, "job m%d snap %d frames %u in %.2fs new %llu\n", j->method, j->snap, S.frame - f0, now_() - tj, (unsigned long long)g_job_new);
@@ -853,6 +865,7 @@ static void run_job(const Job *j) {
  * each native width it ran with, into conc.inc's cache before the workers
  * fork: they inherit it, and keep what they add only for their batch */
 static int g_conc_on;   /* (COV_CONC; defined with the frontier jobs below) */
+static int g_dconc_made;   /* (jump tables' concolic jobs made) */
 static void conc_prefill(void) {
   static uint8_t *done;
   if (!done) done = calloc(1u << 24, 1);
@@ -922,7 +935,7 @@ static int make_dispatch_jobs(int cap) {
   for (int h = 0; h < SITE_CAP && made < cap; h++) {
     if (!SH->site_key[h]) continue;
     SiteRec *s = &SH->site[h];
-    if (s->used != 1) continue;
+    if (s->used != 1 && !(g_conc_on && s->used == 2)) continue;   /* (COV_CONC: a site is looked at again, for the targets whose concolic job failed) */
     s->used = 2;
     const uint32_t org = ORIGIN[s->site];
     if (!org) continue;
@@ -942,8 +955,21 @@ static int make_dispatch_jobs(int cap) {
         const uint32_t tgt = (bank << 16) | t;
         if (!plausible_target(tgt)) break;
         if (dir < 0) first = e; else last = e;
-        if (COV[tgt] || DISP_DONE[tgt]) continue;
-        DISP_DONE[tgt] = 1;
+        if (COV[tgt]) continue;
+        if (g_conc_on) {   /* (a target's first job is the concolic one; the forced one only once it has failed) */
+          if (!DISP_DONE[tgt]) {
+            DISP_DONE[tgt] = 2;
+            Job c = { .snap = (int)org - 1, .seed = rnd(), .frames = 480, .maxwait = 200, .trig_pc = s->site,
+                      .method = M_DCONC, .reseed = 0, .mode_after = 1, .a1 = tgt };
+            if (add_job(c) >= 0) { made++; g_dconc_made++; }
+            continue;
+          }
+          if (DISP_DONE[tgt] != 2 || CRESD[tgt] != 2) continue;
+          DISP_DONE[tgt] = 3;
+        } else {
+          if (DISP_DONE[tgt]) continue;
+          DISP_DONE[tgt] = 1;
+        }
         Job j = { .snap = (int)org - 1, .seed = rnd(), .frames = 480, .maxwait = 200, .trig_pc = s->site,
                   .method = M_DISPATCH, .reseed = 0, .mode_after = 1 };
         if (s->op == 0x7C || s->op == 0xFC) { j.action = A_SETX; j.a1 = (uint32_t)((e - s->tab)); }
@@ -999,9 +1025,61 @@ static uint32_t prev_insn(uint32_t pc, int *st_out) {
 }
 static int g_fsolve_made, g_fforce_made, g_fconc_made;
 static int g_conc_on;   /* (COV_CONC=1) */
+static int static_succ(uint32_t pc, int s, uint32_t *succ, int *sst);
+/* How much code not run the static walk reaches from (pc24, state s), up to
+ * lim instructions: a frontier branch's worth (COV_ORDER, the default). */
+static uint32_t static_reach(uint32_t t, int st, uint32_t lim) {
+  static uint8_t *seen; static uint32_t *wl, *touched;
+  if (!seen) { seen = calloc(1u << 24, 1); wl = malloc(sizeof(uint32_t) * 65536); touched = malloc(sizeof(uint32_t) * 65536); }
+  size_t n = 0, nt = 0; uint32_t cnt = 0;
+  wl[n++] = t | (uint32_t)st << 24; seen[t] |= 1 << st; touched[nt++] = t;
+  while (n && cnt < lim) {
+    const uint32_t w = wl[--n], pc = w & 0xFFFFFF; const int s = w >> 24;
+    if (COV[pc] & (1 << s)) continue;
+    cnt++;
+    uint32_t succ[2]; int sst[2]; const int ns = static_succ(pc, s, succ, sst);
+    for (int k = 0; k < ns; k++)
+      if (rom_off(succ[k]) >= 0 && !(seen[succ[k]] & (1 << sst[k])) && n < 65534 && nt < 65534) {
+        seen[succ[k]] |= 1 << sst[k]; wl[n++] = succ[k] | (uint32_t)sst[k] << 24; touched[nt++] = succ[k];
+      }
+  }
+  for (size_t q = 0; q < nt; q++) seen[touched[q]] = 0;
+  return cnt;
+}
+static int cmp_u64(const void *x, const void *y) { const uint64_t a = *(const uint64_t *)x, b = *(const uint64_t *)y; return a < b ? -1 : a > b; }
+static int g_order = -1;   /* (COV_ORDER: 1, the default, frontier branches by what is behind them; 0 by address) */
+static int make_frontier_jobs_at(int cap, const uint32_t *pcs, int npc);
 static int make_frontier_jobs(int cap) {
+  if (g_order < 0) g_order = !getenv("COV_ORDER") || atoi(getenv("COV_ORDER"));
+  /* the candidates, then by what is behind the unseen side (largest first) */
+  static uint32_t *cand, *val; int nc = 0;
+  if (!cand) { cand = malloc(sizeof(uint32_t) * (1u << 20)); val = malloc(sizeof(uint32_t) * (1u << 20)); }
+  for (uint32_t pc = 0; pc < (1u << 24) && nc < (1 << 20); pc++) {
+    const uint8_t b = BR[pc];
+    if (!(b == 1 || b == 2)) continue;
+    if (g_conc_on ? (TRIED[pc] == 2 || (TRIED[pc] == 1 && CRES[pc] != 2)) : TRIED[pc] != 0) continue;
+    if (rom_off(pc) < 0) continue;
+    cand[nc] = pc;
+    if (g_order) {
+      const int st = any_state(COV[pc]);
+      const uint32_t tgt = b == 1 ? adv(pc, 2) : adv(pc, 2 + (int8_t)g_rom[rom_off(adv(pc, 1))]);
+      val[nc] = (st >= 0 && st <= 3) ? static_reach(tgt & 0xFFFFFF, st, 4096) : 0;
+    } else val[nc] = 0;
+    nc++;
+  }
+  if (g_order) {   /* (a sort by value, largest first; address breaks ties) */
+    uint64_t *kv = malloc(sizeof(uint64_t) * (size_t)(nc ? nc : 1));
+    for (int i = 0; i < nc; i++) kv[i] = (uint64_t)(0xFFFFFFFFu - val[i]) << 32 | cand[i];
+    qsort(kv, (size_t)nc, sizeof *kv, cmp_u64);
+    for (int i = 0; i < nc; i++) cand[i] = (uint32_t)kv[i];
+    free(kv);
+  }
+  return make_frontier_jobs_at(cap, cand, nc);
+}
+static int make_frontier_jobs_at(int cap, const uint32_t *pcs, int npc) {
   int made = 0;
-  for (uint32_t pc = 0; pc < (1u << 24) && made < cap; pc++) {
+  for (int ci = 0; ci < npc && made < cap; ci++) {
+    const uint32_t pc = pcs[ci];
     const uint8_t b = BR[pc];
     if (!(b == 1 || b == 2)) continue;
     /* (COV_CONC: a branch's first job is the concolic one; the others only
@@ -1115,6 +1193,30 @@ static Census census_of(const uint8_t *M) {
 static Census census(void) { Census cl = census_of(CLEAN); (void)cl; return census_of(COV); }
 
 /* static tracing from everything that ran */
+/* An instruction's static successors at width state s: up to 2, each with
+ * its state (a call keeps the widths at its target). */
+static int static_succ(uint32_t pc, int s, uint32_t *succ, int *sst) {
+  const int32_t off = rom_off(pc);
+  if (off < 0) return 0;
+  const uint8_t op = g_rom[off];
+  const int l = ilen(op, s);
+  const char *m = kMn[op];
+  int ns = 0; int s2 = s;
+  if (!strcmp(m, "REP")) s2 = s & ~((g_rom[rom_off(adv(pc, 1))] >> 4) & 3);
+  else if (!strcmp(m, "SEP")) s2 = s | ((g_rom[rom_off(adv(pc, 1))] >> 4) & 3);
+  if (!strcmp(m, "RTS") || !strcmp(m, "RTL") || !strcmp(m, "RTI") || !strcmp(m, "BRK") || !strcmp(m, "COP") ||
+      !strcmp(m, "STP") || !strcmp(m, "PLP") || !strcmp(m, "XCE") || op == 0x6C || op == 0x7C || op == 0xDC || op == 0xFC) ns = 0;
+  else if (!strcmp(m, "JMP") && op == 0x4C) { succ[ns++] = (pc & 0xFF0000) | (g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8); }
+  else if (op == 0x5C) { succ[ns++] = g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8 | (uint32_t)g_rom[rom_off(adv(pc,3))] << 16; }
+  else if (op == 0x80) { succ[ns++] = adv(pc, 2 + (int8_t)g_rom[rom_off(adv(pc,1))]); }
+  else if (op == 0x82) { succ[ns++] = adv(pc, 3 + (int16_t)(g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8)); }
+  else if (is_cbr(op)) { succ[ns++] = adv(pc, 2 + (int8_t)g_rom[rom_off(adv(pc,1))]); succ[ns++] = adv(pc, 2); }
+  else if (op == 0x20) { succ[ns++] = (pc & 0xFF0000) | (g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8); succ[ns++] = adv(pc, l); }
+  else if (op == 0x22) { succ[ns++] = g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8 | (uint32_t)g_rom[rom_off(adv(pc,3))] << 16; succ[ns++] = adv(pc, l); }
+  else succ[ns++] = adv(pc, l);
+  for (int k = 0; k < ns; k++) { succ[k] &= 0xFFFFFF; sst[k] = (k == 0 && (op == 0x20 || op == 0x22)) ? s : s2; }
+  return ns;
+}
 static uint8_t *STAT;   /* per address: states reached statically */
 static uint64_t static_trace(uint64_t *bytes_out) {
   uint32_t *wl = malloc(sizeof(uint32_t) * (1u << 24)); size_t n = 0;
@@ -1142,28 +1244,11 @@ static uint64_t static_trace(uint64_t *bytes_out) {
   }
   while (n) {
     const uint32_t w = wl[--n], pc = w & 0xFFFFFF; int s = w >> 24;
-    const int32_t off = rom_off(pc);
-    if (off < 0) continue;
-    const uint8_t op = g_rom[off];
-    const int l = ilen(op, s);
-    const char *m = kMn[op];
-    uint32_t succ[2]; int ns = 0; int s2 = s;
-    if (!strcmp(m, "REP")) s2 = s & ~((g_rom[rom_off(adv(pc, 1))] >> 4) & 3);
-    else if (!strcmp(m, "SEP")) s2 = s | ((g_rom[rom_off(adv(pc, 1))] >> 4) & 3);
-    if (!strcmp(m, "RTS") || !strcmp(m, "RTL") || !strcmp(m, "RTI") || !strcmp(m, "BRK") || !strcmp(m, "COP") ||
-        !strcmp(m, "STP") || !strcmp(m, "PLP") || !strcmp(m, "XCE") || op == 0x6C || op == 0x7C || op == 0xDC || op == 0xFC) ns = 0;
-    else if (!strcmp(m, "JMP") && op == 0x4C) { succ[ns++] = (pc & 0xFF0000) | (g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8); }
-    else if (op == 0x5C) { succ[ns++] = g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8 | (uint32_t)g_rom[rom_off(adv(pc,3))] << 16; }
-    else if (op == 0x80) { succ[ns++] = adv(pc, 2 + (int8_t)g_rom[rom_off(adv(pc,1))]); }
-    else if (op == 0x82) { succ[ns++] = adv(pc, 3 + (int16_t)(g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8)); }
-    else if (is_cbr(op)) { succ[ns++] = adv(pc, 2 + (int8_t)g_rom[rom_off(adv(pc,1))]); succ[ns++] = adv(pc, 2); }
-    else if (op == 0x20) { succ[ns++] = (pc & 0xFF0000) | (g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8); succ[ns++] = adv(pc, l); }
-    else if (op == 0x22) { succ[ns++] = g_rom[rom_off(adv(pc,1))] | g_rom[rom_off(adv(pc,2))] << 8 | (uint32_t)g_rom[rom_off(adv(pc,3))] << 16; succ[ns++] = adv(pc, l); }
-    else succ[ns++] = adv(pc, l);
+    uint32_t succ[2]; int sst[2];
+    const int ns = static_succ(pc, s, succ, sst);
     for (int k = 0; k < ns; k++) {
-      const uint32_t t = succ[k] & 0xFFFFFF;
+      const uint32_t t = succ[k]; const int st = sst[k];
       if (rom_off(t) < 0) continue;
-      const int st = (k == 0 && (op == 0x20 || op == 0x22)) ? s : s2;   /* (a call keeps the widths at its target) */
       if (!(STAT[t] & (1 << st))) { STAT[t] |= 1 << st; wl[n++] = t | (uint32_t)st << 24; }
     }
   }
@@ -1184,6 +1269,73 @@ static uint64_t static_trace(uint64_t *bytes_out) {
   *bytes_out = bytes;
   return extra;
 }
+/* Where the code reached statically and not run comes from: each such
+ * instruction is credited to the first root that reaches it, the roots taken
+ * in order of what they reach alone. Roots: the unseen side of a branch seen
+ * going one way only (BR 1 or 2), and a dispatch table's entry not run. The
+ * biggest roots are listed, to aim the frontier at them. */
+static void static_roots_report(FILE *out) {
+  typedef struct { uint32_t pc, tgt; int st; uint8_t kind; uint32_t reach; } Root;
+  enum { kRoots = 1 << 16 };
+  Root *rt = malloc(sizeof(Root) * kRoots); int nr = 0;
+  for (uint32_t pc = 0; pc < (1u << 24) && nr < kRoots; pc++) {
+    const uint8_t b = BR[pc];
+    if (!(b == 1 || b == 2) || rom_off(pc) < 0) continue;
+    const int st = any_state(COV[pc]); if (st < 0 || st > 3) continue;
+    const uint32_t tgt = b == 1 ? adv(pc, 2) : adv(pc, 2 + (int8_t)g_rom[rom_off(adv(pc, 1))]);
+    if (COV[tgt] & (1 << st)) continue;
+    rt[nr++] = (Root){ pc, tgt & 0xFFFFFF, st, 0, 0 };
+  }
+  for (int h = 0; h < SITE_CAP && nr < kRoots; h++) {
+    if (!SH->site_key[h]) continue;
+    SiteRec *sr = &SH->site[h];
+    const int st = any_state(COV[sr->target]); if (st < 0 || st > 3) continue;
+    for (int k = 0; k < 256 && nr < kRoots; k++) {
+      const int32_t e = sr->tab + k * sr->stride;
+      if (e < 0 || (uint32_t)e + sr->stride > g_romsize) break;
+      uint32_t t = g_rom[e] | g_rom[e + 1] << 8;
+      if (sr->op == 0x60 || sr->op == 0x6B) t = (t + 1) & 0xFFFF;
+      const uint32_t bank = sr->stride == 3 ? g_rom[e + 2] : (sr->target >> 16);
+      const uint32_t tgt = (bank << 16) | t;
+      if (!valid_code_ptr(tgt)) break;
+      if (COV[tgt] & (1 << st)) continue;
+      rt[nr++] = (Root){ sr->site, tgt, st, 1, 0 };
+    }
+  }
+  uint8_t *seen = calloc(1u << 24, 1); uint32_t *wl = malloc(sizeof(uint32_t) * (1u << 22));
+  /* what each root reaches alone (instructions not run) */
+  uint32_t *touched = malloc(sizeof(uint32_t) * (1u << 22));
+  for (int r = 0; r < nr; r++) {
+    size_t n = 0, nt = 0; uint32_t cnt = 0;
+    wl[n++] = rt[r].tgt | (uint32_t)rt[r].st << 24; seen[rt[r].tgt] |= 1 << rt[r].st; touched[nt++] = rt[r].tgt;
+    while (n && n < (1u << 22) - 4) {
+      const uint32_t w = wl[--n], pc = w & 0xFFFFFF; const int s = w >> 24;
+      if (COV[pc] & (1 << s)) continue;   /* (into code that ran: it is the runs') */
+      cnt++;
+      uint32_t succ[2]; int sst[2]; const int ns = static_succ(pc, s, succ, sst);
+      for (int k = 0; k < ns; k++) if (rom_off(succ[k]) >= 0 && !(seen[succ[k]] & (1 << sst[k]))) { seen[succ[k]] |= 1 << sst[k]; wl[n++] = succ[k] | (uint32_t)sst[k] << 24; if (nt < (1u << 22)) touched[nt++] = succ[k]; }
+    }
+    for (size_t q = 0; q < nt; q++) seen[touched[q]] = 0;
+    rt[r].reach = cnt;
+  }
+  uint64_t tot[2] = {0, 0}, nk[2] = {0, 0};
+  for (int r = 0; r < nr; r++) { tot[rt[r].kind] += rt[r].reach; nk[rt[r].kind] += rt[r].reach > 0; }
+  fprintf(out, "\nRoots of the code reached statically and not run (instructions each reaches alone, overlaps counted in each):\n");
+  int nb = 0; for (int r = 0; r < nr; r++) nb += !rt[r].kind;
+  fprintf(out, "  one-sided branches: %d roots, %llu with code behind them, %llu instructions\n", nb, (unsigned long long)nk[0], (unsigned long long)tot[0]);
+  fprintf(out, "  dispatch entries not run: %llu with code behind them, %llu instructions\n", (unsigned long long)nk[1], (unsigned long long)tot[1]);
+  fprintf(out, "  biggest:\n");
+  for (int t = 0; t < 25; t++) {
+    int b = -1; for (int r = 0; r < nr; r++) if (rt[r].reach && (b < 0 || rt[r].reach > rt[b].reach)) b = r;
+    if (b < 0) break;
+    const char *why = rt[b].kind ? "dispatch entry" : (BR[rt[b].pc] == 1 ? "branch, fall-through unseen" : "branch, taken side unseen");
+    fprintf(out, "    %06x -> %06x  %-28s %6u instructions; concolic: %s\n", rt[b].pc, rt[b].tgt, why, rt[b].reach,
+            !CRES ? "-" : CRES[rt[b].pc] == 2 ? "failed" : CRES[rt[b].pc] == 1 ? "opened (since run past)" : "not tried");
+    rt[b].reach = 0;
+  }
+  free(seen); free(wl); free(rt); free(touched);
+}
+
 
 /* superset scoring */
 static double g_lr[256];
@@ -1334,7 +1486,7 @@ int main(int argc, char **argv) {
 
   SH = shmap(sizeof(Shared));
   POOL = shmap(sizeof(State) * (size_t)POOL_MAX);
-  COV = shmap(1u << 24); CLEAN = shmap(1u << 24); ENT = shmap(1u << 24); BR = shmap(1u << 24); TRIED = calloc(1u << 24, 1); CRES = shmap(1u << 24);
+  COV = shmap(1u << 24); CLEAN = shmap(1u << 24); ENT = shmap(1u << 24); BR = shmap(1u << 24); TRIED = calloc(1u << 24, 1); CRES = shmap(1u << 24); CRESD = shmap(1u << 24);
   ORIGIN = shmap(sizeof(uint32_t) << 24); ROMDATA = shmap(g_romsize);
   FD = shmap(2u << 24); FSMIN = shmap(2u << 24); FSMAX = shmap(2u << 24); FDB = shmap(1u << 24); FF = shmap(1u << 24);
   HIT = shmap(4u << 24);
@@ -1436,6 +1588,9 @@ int main(int argc, char **argv) {
         else if (g >= kTagOp && g < kTagOp + 0x100) fprintf(out, " after-op-%02X %u", g - kTagOp, h[b]); else fprintf(out, " $%04X %u", g, h[b]);
         h[b] = 0; }
       fprintf(out, "\n"); }
+    fprintf(out, "  dispatch concolic (jobs made %d):", g_dconc_made);
+    for (int k = 0; k < CS_N; k++) fprintf(out, "%s %s %llu", k ? "," : "", kConcStat[k], (unsigned long long)SH->dconc[k]);
+    fprintf(out, "\n");
     fprintf(out, "  concolic tracing lost: out of room %llu, a read the IR does not make %llu, a write %llu, a guard %llu\n",
             (unsigned long long)SH->closs[0], (unsigned long long)SH->closs[1], (unsigned long long)SH->closs[2], (unsigned long long)SH->closs[3]);
   }
@@ -1445,6 +1600,7 @@ int main(int argc, char **argv) {
   /* accounting */
   Census c = census();
   uint64_t sbytes = 0; const uint64_t sextra = static_trace(&sbytes);
+  if (getenv("COV_ROOTS")) static_roots_report(out);
   uint64_t data = 0, pad = 0, unknown = 0;
   uint8_t *cls = calloc(g_romsize, 1);   /* 1 code ran, 2 static code, 3 data, 4 padding */
   for (uint32_t i = 0; i < g_romsize; i++) if (CODEB[i]) cls[i] = 1;

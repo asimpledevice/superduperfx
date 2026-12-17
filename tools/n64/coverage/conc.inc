@@ -47,6 +47,7 @@ static Ex *g_ex; static uint32_t g_exn;
 static uint32_t *g_shw;        /* WRAM's shadow: an expression, 0 concrete */
 static uint8_t *g_shwr;        /* the run wrote the byte: its shadow says what it is; else it is the snapshot's (an input) */
 static uint32_t g_shr[LR_COUNT];
+static uint32_t g_cj_e, g_cj_v;   /* (the last instruction's LO_JUMP: its target's expression and value) */
 /* The pad: each frame's two bytes ($4218, $4219) are inputs, k 0x20000 +
  * (frame from the run's start, 10 bits) << 1 | byte, their values as the
  * traced run read them; a solution overrides that frame's reads in the run
@@ -256,7 +257,7 @@ static bool conc_lift(uint32_t pc24, bool mf, bool xf, const LiftOp **ops, uint3
  * expressions. *cond: the expression of an EXITIF's condition (a branch's
  * "taken"), and *condv its value; 0 if none. */
 static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint32_t *condv) {
-  *cond = 0; *condv = 0;
+  *cond = 0; *condv = 0; g_cj_e = 0; g_cj_v = 0;
   if (!g_conc) return;
   if (g_exn > kExMax / 4 * 3) conc_compact();
   const int nacc = g_caccn; const bool ov = g_caccov;
@@ -351,7 +352,8 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
       case LO_ST8: break;   /* (below, after the loads: the log's writes are matched in their order) */
       case LO_GUARD: if (!v[o->a]) { CONC_LOSE(3); return; } break;
       case LO_EXITIF: if (v[o->a]) last = &SNAPS[o->c]; *cond = e[o->a]; *condv = v[o->a]; break;
-      case LO_SYNC: case LO_END: case LO_JUMP: last = &SNAPS[o->c]; break;
+      case LO_JUMP: g_cj_e = e[o->a]; g_cj_v = v[o->a] & 0xFFFFFF; last = &SNAPS[o->c]; break;
+      case LO_SYNC: case LO_END: last = &SNAPS[o->c]; break;
     }
     if (o->op != LO_ADD && o->op != LO_SUB && o->op != LO_AND && o->op != LO_OR && o->op != LO_XOR && o->op != LO_GEU) e[i] = xe;
     v[i] = x;
