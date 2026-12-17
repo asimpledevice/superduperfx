@@ -26,6 +26,14 @@ static Ex *g_ex; static uint32_t g_exn;
 static uint32_t *g_shw;        /* WRAM's shadow: an expression, 0 concrete */
 static uint8_t *g_shwr;        /* the run wrote the byte: its shadow says what it is; else it is the snapshot's (an input) */
 static uint32_t g_shr[LR_COUNT];
+/* The pad: each frame's two bytes ($4218, $4219) are inputs, k 0x20000 +
+ * (frame from the run's start, 10 bits) << 1 | byte, their values as the
+ * traced run read them; a solution overrides that frame's reads in the run
+ * that follows (g_joyov, cov.c's io_read). */
+enum { kJoyKeys = 2048 };
+static uint32_t g_joyin[kJoyKeys]; static uint8_t g_joyval[kJoyKeys];
+static uint32_t g_conc_f0;
+static struct { uint32_t key; uint8_t v; } g_joyov[kConcMaxIn + 1]; static int g_joyovn;
 static bool g_conc;            /* tracing */
 typedef struct { uint32_t a; uint8_t v, w; } CAcc;
 static CAcc g_cacc[64]; static int g_caccn; static bool g_caccov;
@@ -52,6 +60,7 @@ static void conc_start(void) {
   memset(g_shw, 0, 0x20000 * sizeof *g_shw);
   memset(g_shwr, 0, 0x20000);
   memset(g_shr, 0, sizeof g_shr);
+  memset(g_joyin, 0, sizeof g_joyin);
   g_caccn = 0; g_caccov = false;
   g_conc = true;
 }
@@ -79,6 +88,7 @@ static void conc_compact(void) {
   uint32_t sp = 0;
   for (uint32_t i = 0; i < 0x20000; i++) if (g_shw[i]) stack[sp++] = g_shw[i];
   for (int k = 0; k < LR_COUNT; k++) if (g_shr[k]) stack[sp++] = g_shr[k];
+  for (int k = 0; k < kJoyKeys; k++) if (g_joyin[k]) stack[sp++] = g_joyin[k];
   while (sp) {
     const uint32_t n = stack[--sp];
     if (!n || mark[n]) continue;
@@ -98,6 +108,7 @@ static void conc_compact(void) {
   }
   for (uint32_t i = 0; i < 0x20000; i++) g_shw[i] = nw[g_shw[i]];
   for (int k = 0; k < LR_COUNT; k++) g_shr[k] = nw[g_shr[k]];
+  for (int k = 0; k < kJoyKeys; k++) g_joyin[k] = nw[g_joyin[k]];
   g_exn = m;
 }
 /* WRAM's index for a bus address, or -1 */
@@ -132,10 +143,18 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
     memset(g_shr, 0, sizeof g_shr);   /* (not lifted: the registers are concrete; its WRAM writes were made so by the hook) */
     return;
   }
+  /* the instruction's fetches: its first reads, its length's bytes from pc in order */
+  int ai = 0;
+  { const uint32_t len = (R->insn_pc[0] >> 24) & 0xfu;
+    for (uint32_t b = 0; b < len; b++) {
+      const uint32_t fa = (pc24 & 0xFF0000u) | ((pc24 + b) & 0xFFFFu);
+      if (ai < nacc && !g_cacc[ai].w && g_cacc[ai].a == fa) ai++;
+      else { CONC_LOSE(1); return; }
+    } }
+  const int afetch = ai;
   static uint32_t v[kLiftMaxOps], e[kLiftMaxOps];
   const uint32_t in[LR_COUNT] = { pre->a, pre->x, pre->y, pre->sp, pre->dp, pre->db,
     pre->n, pre->v, pre->mf, pre->xf, pre->d, pre->i, pre->z, pre->c };
-  int ai = 0;
   const LiftSnap *last = NULL;
 #define K_(x) ex_new(X_K, 0, 0, 0, (x))
 #define EX2(op_, i_) do { const uint32_t ea_ = e[o->a], eb_ = e[o->b]; \
@@ -166,10 +185,18 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
       case LO_LD8: {
         const uint32_t a = v[o->a] & 0xFFFFFF;   /* (a symbolic address is taken at its value) */
         while (ai < nacc && g_cacc[ai].w) ai++;   /* (the instruction's writes come in their own order) */
-        if (ai >= nacc || g_cacc[ai].a != a) { CONC_LOSE(1); return; }
+        if (ai >= nacc || g_cacc[ai].a != a) {
+          if (getenv("CONC_DBG")) { static int n; if (n++ < 12) { fprintf(stderr, "[conc] read mismatch at %06x op %02x m%d x%d: IR %06x, log", pc24, peek(pc24), pre->mf, pre->xf, a);
+            for (int q = 0; q < nacc; q++) fprintf(stderr, " %c%06x", g_cacc[q].w ? 'W' : 'R', g_cacc[q].a); fprintf(stderr, "\n"); } }
+          CONC_LOSE(1); return; }
         x = g_cacc[ai++].v;
         const int32_t w = conc_wram(a);
-        if (w >= 0) {
+        const uint32_t ab = (a >> 16) & 0x7F, ao = a & 0xFFFF;
+        if (ab < 0x40 && (ao == 0x4218 || ao == 0x4219) && S.frame - g_conc_f0 < 1024u) {   /* a frame's pad byte: an input */
+          const uint32_t key = ((S.frame - g_conc_f0) & 0x3FFu) << 1 | (ao & 1u);
+          if (!g_joyin[key]) { g_joyin[key] = ex_new(X_IN, 0, 0, 0, 0x20000u + key); g_joyval[key] = (uint8_t)x; }
+          xe = g_joyin[key];
+        } else if (w >= 0) {
           if (g_shwr[w]) xe = g_shw[w];
           else { if (!g_shw[w]) g_shw[w] = ex_new(X_IN, 0, 0, 0, (uint32_t)w); xe = g_shw[w]; }
         }
@@ -186,7 +213,7 @@ static void conc_step(const Interp816 *pre, uint32_t pc24, uint32_t *cond, uint3
     if ((o->op == LO_EXITIF && v[o->a]) || o->op == LO_END || o->op == LO_JUMP) break;
   }
   /* the writes, in order, against the log's */
-  int wi = 0;
+  int wi = afetch;
   for (uint32_t i = 0; i < R->n; i++) {
     const LiftOp *o = &R->op[i];
     if (o->op != LO_ST8) continue;
@@ -246,7 +273,7 @@ static uint32_t conc_eval(uint32_t x, const uint32_t *adr, const uint8_t *val, i
     const uint32_t n = g_reach[i]; const Ex *e = &g_ex[n];
     uint32_t y = 0;
     switch (e->op) {
-      case X_IN: { y = wram[e->k]; for (int k = 0; k < nin; k++) if (adr[k] == e->k) y = val[k]; break; }
+      case X_IN: { y = e->k < 0x20000 ? wram[e->k] : g_joyval[(e->k - 0x20000u) & (kJoyKeys - 1)]; for (int k = 0; k < nin; k++) if (adr[k] == e->k) y = val[k]; break; }
       case X_K: y = e->k; break;
       case LO_ADD: y = r[e->a] + r[e->b]; break;
       case LO_SUB: y = r[e->a] - r[e->b]; break;

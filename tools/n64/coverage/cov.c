@@ -133,7 +133,8 @@ typedef struct {
 } Shared;
 static Shared *SH;
 static State *POOL;
-static uint8_t *COV, *CLEAN, *ENT, *BR, *ROMDATA, *TRIED; static uint32_t *ORIGIN;
+static uint8_t *COV, *CLEAN, *ENT, *BR, *ROMDATA, *TRIED;
+static uint8_t *CRES;   /* (COV_CONC) a frontier branch's concolic job: 1 opened it, 2 failed */ static uint32_t *ORIGIN;
 /* Observed state per instruction (the recomper's guarded facts, saved as
  * facts.bin): D and DB as first seen and whether they varied, whether D
  * (decimal) was ever set, the stack pointer's range, and a run count.
@@ -441,7 +442,7 @@ static uint8_t bus_read(void *m, uint32_t a) {
   else if (is_sram(a)) v = S.sram[(((b & 0xF) << 15) | o) & (g_sramsize - 1)];
   else v = rom_read(a);
   S.mdr = v;
-  if (g_conc && !(a >= g_fetch_lo && a < g_fetch_hi)) conc_log(a, v, 0);
+  if (g_conc) conc_log(a, v, 0);   /* (the instruction's own fetches too: conc_step skips them by its length) */
   return v;
 }
 static void bus_write(void *m, uint32_t a, uint8_t v) {
@@ -510,7 +511,11 @@ static uint8_t io_read(uint16_t o) {
     case 0x4213: return 0xFF;
     case 0x4214: return S.rddiv & 0xFF; case 0x4215: return S.rddiv >> 8;
     case 0x4216: return S.rdmpy & 0xFF; case 0x4217: return S.rdmpy >> 8;
-    case 0x4218: g_r4218++; return S.joyAuto & 0xFF; case 0x4219: return S.joyAuto >> 8;
+    case 0x4218: case 0x4219: {
+      if (o == 0x4218) g_r4218++;
+      uint8_t v = o == 0x4218 ? S.joyAuto & 0xFF : S.joyAuto >> 8;
+      for (int k = 0; k < g_joyovn; k++) if (g_joyov[k].key == (((S.frame - g_conc_f0) & 0x3FFu) << 1 | (o & 1u))) v = g_joyov[k].v;   /* (the concolic frontier's solution) */
+      return v; }
     case 0x421A: case 0x421B: case 0x421C: case 0x421D: case 0x421E: case 0x421F: return 0;
   }
   if (o >= 0x2140 && o < 0x2180) { apu_catchup(); return A->outPorts[o & 3]; }
@@ -738,7 +743,8 @@ static void run_job(const Job *j) {
    * 1 runs again from the snapshot with the solved bytes, and notes whether
    * the branch went that way */
   int cphase = -1;
-  if (j->method == M_FCONC) { cphase = 0; armed = false; conc_start(); __atomic_fetch_add(&SH->conc[CS_JOBS], 1, __ATOMIC_RELAXED); }
+  if (j->method == M_FCONC) { cphase = 0; armed = false; conc_start(); g_conc_f0 = S.frame;
+    __atomic_fetch_add(&SH->conc[CS_JOBS], 1, __ATOMIC_RELAXED); }
   uint32_t f0 = S.frame, fend = f0 + j->frames;
   uint32_t lastf = S.frame;
   while (S.frame < fend) {
@@ -797,23 +803,29 @@ static void run_job(const Job *j) {
       if (cphase == 0) conc_step(&pre, pc24, &cond, &condv);
       const bool taken = (((uint32_t)C->k << 16) | C->pc) != adv(pc24, 2);
       if (cphase == 1) {   /* (the run with the solved bytes) */
-        if (taken == (j->a1 != 0)) __atomic_fetch_add(&SH->conc[CS_FLIPPED], 1, __ATOMIC_RELAXED);
-        cphase = 2;
+        if (taken == (j->a1 != 0)) { __atomic_fetch_add(&SH->conc[CS_FLIPPED], 1, __ATOMIC_RELAXED); CRES[pc24] = 1; }
+        else CRES[pc24] = 2;
+        cphase = 2; g_joyovn = 0;
+        if (j->mode_after) { S.inputMode = 1; S.rng = j->seed * 0x9E3779B97F4A7C15ull + 7; S.hold = 0; }
       } else if (cphase == 0) {
         __atomic_fetch_add(&SH->conc[CS_REACHED], 1, __ATOMIC_RELAXED);
-        if (taken == (j->a1 != 0)) { cphase = 2; g_conc = false; }   /* (it went the new way of itself) */
+        if (taken == (j->a1 != 0)) { cphase = 2; g_conc = false; CRES[pc24] = 1; }   /* (it went the new way of itself) */
         else {
           int stat = CS_LOST, n = -1; uint32_t adr[kConcMaxIn + 1]; uint8_t val[kConcMaxIn + 1];
           if (g_conc && cond) { __atomic_fetch_add(&SH->conc[CS_SYMBOLIC], 1, __ATOMIC_RELAXED); n = conc_solve(cond, j->a1, POOL[j->snap].sys.wram, adr, val, &stat); }
           else if (g_conc) stat = CS_CONCRETE;
           g_conc = false;
           for (int k = 0; k < 4; k++) if (g_closs[k]) { __atomic_fetch_add(&SH->closs[k], g_closs[k], __ATOMIC_RELAXED); g_closs[k] = 0; }
-          if (n < 0) { __atomic_fetch_add(&SH->conc[stat], 1, __ATOMIC_RELAXED); break; }
+          if (n < 0) { __atomic_fetch_add(&SH->conc[stat], 1, __ATOMIC_RELAXED); CRES[pc24] = 2; break; }
           __atomic_fetch_add(&SH->conc[CS_SOLVED], 1, __ATOMIC_RELAXED);
           st_load(&POOL[j->snap]);
-          for (int k = 0; k < n; k++) S.wram[adr[k]] = val[k];
-          S.tainted = true; g_fired = true; cphase = 1;
-          if (j->mode_after) { S.inputMode = 1; S.rng = j->seed * 0x9E3779B97F4A7C15ull + 7; S.hold = 0; }
+          g_joyovn = 0;
+          for (int k = 0; k < n; k++) {
+            if (adr[k] < 0x20000) S.wram[adr[k]] = val[k];
+            else { g_joyov[g_joyovn].key = adr[k] - 0x20000u; g_joyov[g_joyovn].v = val[k]; g_joyovn++; }   /* (a frame's pad byte, at its reads) */
+          }
+          g_conc_f0 = S.frame;
+          S.tainted = true; g_fired = true; cphase = 1;   /* (the same input as the traced run until the branch: random after it) */
           __atomic_fetch_add(&SH->fired[j->method], 1, __ATOMIC_RELAXED);
           f0 = S.frame; fend = f0 + j->frames; lastf = S.frame;
           g_win_snap = j->snap; g_win_frame = S.frame; win_start();
@@ -828,6 +840,8 @@ static void run_job(const Job *j) {
     g_prev_pc = pc24; g_prev_op = op; g_prev_len = ilen(op, st); g_prev_valid = true;
     advance((uint32_t)c * 7);
   }
+  if (j->method == M_FCONC && cphase <= 1) CRES[j->trig_pc] = 2;   /* (not reached, or the run with the solved bytes ended first) */
+  g_conc = false; g_joyovn = 0;
   if (j->method == M_PLAIN && !g_derailed) spc_image(IMG_PLAIN_END, P->pc);   /* the sound RAM a plain run ends with */
   if (getenv("COV_DEBUG")) fprintf(stderr, "job m%d snap %d frames %u in %.2fs new %llu\n", j->method, j->snap, S.frame - f0, now_() - tj, (unsigned long long)g_job_new);
   __atomic_fetch_add(&SH->frames, S.frame - f0, __ATOMIC_RELAXED);
@@ -971,14 +985,24 @@ static int make_frontier_jobs(int cap) {
   int made = 0;
   for (uint32_t pc = 0; pc < (1u << 24) && made < cap; pc++) {
     const uint8_t b = BR[pc];
-    if (!(b == 1 || b == 2) || TRIED[pc]) continue;
+    if (!(b == 1 || b == 2)) continue;
+    /* (COV_CONC: a branch's first job is the concolic one; the others only
+     * once it has failed, CRES 2. TRIED 1: tried by it, 2: by them too.) */
+    if (g_conc_on ? (TRIED[pc] == 2 || (TRIED[pc] == 1 && CRES[pc] != 2)) : TRIED[pc] != 0) continue;
     if (rom_off(pc) < 0) continue;
-    TRIED[pc] = 1;
+    const bool conc_first = g_conc_on && !TRIED[pc];
+    TRIED[pc] = TRIED[pc] ? 2 : 1;
     const uint32_t org = ORIGIN[pc];
     if (!org) continue;
     const uint8_t op = peek(pc);
     char flag; int tv; br_flag(op, &flag, &tv);
     const bool want_taken = (b == 2);          /* only "not taken" seen */
+    if (conc_first) {
+      Job c = { .snap = (int)org - 1, .seed = rnd(), .frames = 480, .maxwait = 200, .trig_pc = pc,
+                .method = M_FCONC, .reseed = 0, .mode_after = 1, .a1 = want_taken ? 1u : 0u };
+      if (add_job(c) >= 0) { made++; g_fconc_made++; }
+      continue;
+    }
     const int want = want_taken ? tv : !tv;    /* flag value we need */
     Job j = { .snap = (int)org - 1, .seed = rnd(), .frames = 480, .maxwait = 200,
               .method = M_FSOLVE, .reseed = 0, .mode_after = 1 };
@@ -1044,11 +1068,6 @@ static int make_frontier_jobs(int cap) {
       j.trig_pc = pc; j.action = A_SETPC; j.a1 = tgt; j.method = M_FFORCE;
     }
     if (add_job(j) >= 0) { made++; if (solved) g_fsolve_made++; else g_fforce_made++; }
-    if (g_conc_on) {   /* (COV_CONC=1: a concolic job for the branch too) */
-      Job c = { .snap = (int)org - 1, .seed = rnd(), .frames = 480, .maxwait = 200, .trig_pc = pc,
-                .method = M_FCONC, .reseed = 0, .mode_after = 1, .a1 = want_taken ? 1u : 0u };
-      if (add_job(c) >= 0) { made++; g_fconc_made++; }
-    }
   }
   return made;
 }
@@ -1297,7 +1316,7 @@ int main(int argc, char **argv) {
 
   SH = shmap(sizeof(Shared));
   POOL = shmap(sizeof(State) * (size_t)POOL_MAX);
-  COV = shmap(1u << 24); CLEAN = shmap(1u << 24); ENT = shmap(1u << 24); BR = shmap(1u << 24); TRIED = calloc(1u << 24, 1);
+  COV = shmap(1u << 24); CLEAN = shmap(1u << 24); ENT = shmap(1u << 24); BR = shmap(1u << 24); TRIED = calloc(1u << 24, 1); CRES = shmap(1u << 24);
   ORIGIN = shmap(sizeof(uint32_t) << 24); ROMDATA = shmap(g_romsize);
   FD = shmap(2u << 24); FSMIN = shmap(2u << 24); FSMAX = shmap(2u << 24); FDB = shmap(1u << 24); FF = shmap(1u << 24);
   HIT = shmap(4u << 24);
