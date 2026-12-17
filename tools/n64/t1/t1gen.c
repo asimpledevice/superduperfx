@@ -5,7 +5,8 @@
  * From the ROM and the coverage runs' files (cov.bin, facts.bin, sites.txt;
  * FACTS and SITES may be "-" for none) it builds the whole program
  * (t1prog) and writes it as C, without cycle counts (the HLE draft's: the
- * 65816's work costs no clock). OPT is the passes (t1opt.h; default all).
+ * 65816's work costs no clock), or with T1_MASTER=1 in the environment
+ * keeping main's clock (t1c.h, g_t1c_master). OPT is the passes (t1opt.h; default all).
  * KEEP, in thousandths: write only the hottest functions that take that
  * share of the coverage runs' region entries (t1p_keep; 1000: every function
  * entered; default: every function). Code left out goes to the JIT; with COLD.c it
@@ -23,7 +24,12 @@
 int main(int argc, char **argv) {
   if (argc < 6) { fprintf(stderr, "usage: t1gen ROM COV FACTS SITES OUT.c [OPT [KEEP [COLD.c [UNIT]]]]\n"); return 2; }
   const uint32_t opt = argc > 6 ? (uint32_t)strtoul(argv[6], 0, 0) : OPT_ALL;
-  g_t1c_notime = 1;
+  /* T1_MASTER=1 (main, which keeps the SNES's clock): C with main's clock
+   * (t1c.h, g_t1c_master), every access kept for its price; else without
+   * cycle counts (the HLE draft's) */
+  g_t1c_master = getenv("T1_MASTER") && atoi(getenv("T1_MASTER"));
+  g_t1c_notime = !g_t1c_master;
+  g_t1o_timed = g_t1c_master;
   T1Src src;
   t1src_open(argv[1], argv[2], strcmp(argv[3], "-") ? argv[3] : NULL, strcmp(argv[4], "-") ? argv[4] : NULL, opt, &src);
   FILE *f = fopen(argv[5], "w");

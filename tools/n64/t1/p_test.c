@@ -95,10 +95,10 @@ static uint32_t hspeed(uint32_t a) {
   return (b >= 0x80 && g_memsel) ? 6 : 8;
 }
 uint32_t t1_host_sur(uint32_t a) { return hspeed(a) - 6u; }
-int32_t t1_left;
+int64_t t1_left;
 static uint64_t g_bm, g_bn;      /* this instruction's: the speeds, the accesses */
 static uint64_t g_clk;           /* the master clock at the instruction's start (the side running) */
-static int32_t g_left0;          /* t1_left when the C call began */
+static int64_t g_left0;          /* t1_left when the C call began */
 static uint64_t step_master(int cyc) { const uint64_t in = (uint64_t)cyc > g_bn ? (uint64_t)cyc - g_bn : 0; return g_bm + 6u * in; }
 /* the event (the N64 contract): made due by a general access while C runs */
 static int g_in_c, g_due; static uint32_t g_due_at;

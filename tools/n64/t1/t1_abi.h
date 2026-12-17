@@ -113,7 +113,7 @@ static inline uint32_t t1_host_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
 /* main's clock (g_t1c_master): the time before the event, the C's to
  * lower; an access's surcharge over 6 master clocks (the host's model of
  * the region speeds) */
-extern int32_t t1_left;
+extern int64_t t1_left;
 uint32_t t1_host_sur(uint32_t adr24);
 #define T1_SUR(a) t1_host_sur(a)
 #define T1_DUE() t1_host_due()

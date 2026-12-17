@@ -233,7 +233,7 @@ $(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RU
 		$(T1SRC)/t1opt.c $(RUNNER)/snes/lift816.c $(RUNNER)/snes/interp816.c
 $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
-	$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
+	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
 		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
 $(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
 $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/snes/t1_bind.inc
@@ -731,7 +731,8 @@ $(BUILD_DIR)/snesrecomp_interp.elf: $(OBJS)
 # variables pinned at fixed cache positions, from profile/dcache_order.py).
 # ICACHE_ORDER= (empty) links in the default order.
 ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
-$(BUILD_DIR)/cache_order.ld: icache_order.ld data_order.ld
+CACHE_ORDER_PARTS = icache_order.ld $(if $(filter 1,$(TIER1)),tier1_order.ld) data_order.ld
+$(BUILD_DIR)/cache_order.ld: $(CACHE_ORDER_PARTS)
 	@mkdir -p $(dir $@)
 	cat $^ > $@
 ifneq ($(ICACHE_ORDER),)

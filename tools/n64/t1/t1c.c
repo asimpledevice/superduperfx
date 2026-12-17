@@ -425,7 +425,7 @@ static void put_fetch(FILE *f, const LiftRegion *r, uint32_t insn) {
  * address's */
 static void put_sur(FILE *f, const LiftRegion *r, const LiftOp *o) {
   if (!g_t1c_master || g_t1c_plant == 113) return;
-  if (g_t1c_plant == 115 && !(o->f & kLiftOpWram)) fprintf(f, "  t1_left -= (int32_t)t1_mc; t1_mc = 0;\n");   /* (a deliberate error: the clock moved before a general access) */
+  if (g_t1c_plant == 115 && !(o->f & kLiftOpWram)) fprintf(f, "  t1_left -= (int64_t)t1_mc; t1_mc = 0;\n");   /* (a deliberate error: the clock moved before a general access) */
   if (o->f & kLiftOpWram) fprintf(f, "  t1_mc += 2u;\n");
   else if (reg_adr(r, o->a)) fprintf(f, "  t1_mc += T1_SUR(0x%06xu);\n", (unsigned)(r->op[o->a].k & 0xffffffu));
   else fprintf(f, "  t1_mc += T1_SUR(v%u & 0xffffffu);\n", o->a);
@@ -444,7 +444,7 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
   } else last_after(lastx, sizeof lastx, reg[ri], xo->op == LO_END ? lastsync : NULL, insns);
   fprintf(f, "{");
   fprintf(f, " int t1_bk = -1; (void)t1_bk;");   /* (the progress rule's answer, asked once: put_back) */
-  if (g_t1c_master && xo->op != LO_END) { fprintf(f, " t1_left -= (int32_t)t1_mc;"); due = g_t1c_plant != 111; }   /* (its instruction has finished) */
+  if (g_t1c_master && xo->op != LO_END) { fprintf(f, " t1_left -= (int64_t)t1_mc;"); due = g_t1c_plant != 111; }   /* (its instruction has finished) */
   const int sn = s_live ? sure_next(reg, ri, xo, key, n) : -1;
   uint32_t m = put_snap(f, reg[ri], ri, &key[ri], s, sn < 0 ? 0 : kIpaRegs & ~s_live[sn]);
   char pcx[24];
@@ -720,7 +720,7 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
           }
           /* An instruction that made a general access ends: if the event
            * fell due in it, leave here (how 4), as translated code does. */
-          if (g_t1c_master) fprintf(f, "  t1_left -= (int32_t)t1_mc; t1_mc = 0;\n");
+          if (g_t1c_master) fprintf(f, "  t1_left -= (int64_t)t1_mc; t1_mc = 0;\n");
           if ((gen || (g_t1c_master && g_t1c_plant != 114)) && g_t1c_plant != 91) {
             char lx[96]; last_after(lx, sizeof lx, r, o, syncs);
             fprintf(f, "  if (%s%s%s) {", ex0, DUE_X, ex1);

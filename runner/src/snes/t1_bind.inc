@@ -9,16 +9,17 @@
  * (the contract: docs/n64/TIER1_C.md, "The N64 contract"):
  * - the registers stay in their FPU homes: T1_IN reads one, T1_OUT writes
  *   one at an exit (N and Z in the lazy nz form, M/X/D/I in P_mxid);
- * - no clock: the 65816's work costs none in the HLE draft;
+ * - in the HLE draft no clock (the 65816's work costs none); else main's
+ *   clock (t1c.h, g_t1c_master): t1_left is the JIT's JR, the clock is
+ *   written out before a C bus function and the time taken again after,
+ *   and the open-bus latch follows plain RAM and ROM accesses as
+ *   translated code keeps it (JIT_LATCH);
  * - WRAM the lifter proved is g_ram itself; other reads go through the
  *   fast page map, then the JIT's bus functions (jit_rd8, jit_wr8);
  * - a hardware register at a constant address calls the register-only bus
  *   function for its class (sound port or not), and keeps or drops the
  *   event times by jit_io_quiet, both chosen when the C is compiled;
  * - the event test, return limit, call records and last pc are the JIT's. */
-#if !SNESRECOMP_HLE_DRAFT
-#error "SNESRECOMP_TIER1 is built for the HLE draft (Tier 1 keeps no clock)"
-#endif
 #if !SNESRECOMP_JIT816 || !SNESRECOMP_JIT_REG_DIRECT
 #error "SNESRECOMP_TIER1 stands in for the JIT: it needs SNESRECOMP_JIT816 and SNESRECOMP_JIT_REG_DIRECT"
 #endif
@@ -38,7 +39,7 @@
 #define T1_KEPT __attribute__((noinline, used))
 typedef struct T1Cpu {
     uint16_t pc;
-    uint32_t insns, cycles;   /* (cycles: not counted in the draft) */
+    uint32_t insns, cycles;   /* (cycles: not counted; main's clock is t1_left) */
     int32_t budget;
     uint32_t depth;           /* native calls in progress */
     uint32_t last;            /* the lean loop's last pc (g_jit816_prev) */
@@ -83,6 +84,38 @@ static inline __attribute__((always_inline)) void t1_set_nz(uint32_t v) { __asm_
 #define T1_OUT_NZRAW(r) t1_set_nz(r)
 #define T1_OUT_P(m, x, d, i) cpu_set_P_mxid(((m) & 1u) << 5 | ((x) & 1u) << 4 | ((d) & 1u) << 3 | ((i) & 1u) << 2)
 
+/* main's clock (not in the HLE draft; docs/n64/TIER1_C.md, "Tier 1 on
+ * main"): t1_left is the time before what translated code counts down to
+ * (its JR), lowered by the C at each instruction's end. Around a C bus
+ * function the clock is written out from it and it is taken again after
+ * (jit_syncout_body, jit_syncin): DMA moves the clock, a register the
+ * event. T1_SUR: an access's speed over 6, as bridge_timing_bus charges
+ * it. T1_LV: the open-bus latch after a plain access (JIT_LATCH). */
+#if !SNESRECOMP_HLE_DRAFT
+#ifdef T1_COLD_UNIT
+extern T1_DATA int64_t t1_left;   /* (its section, so a unit reaches it by its address, not by $gp) */
+#else
+T1_DATA int64_t t1_left;   /* (64 bits, as JR: the event may be dropped to 0, far below the clock) */
+#endif
+#define T1_EVENT (SNESRECOMP_JIT_LAZY_REFRESH ? s_jit_event : s_lean_event)
+static inline __attribute__((always_inline)) void t1_clk_out(void) {
+    const uint64_t now = T1_EVENT - (uint64_t)t1_left;
+    const uint64_t d = now - g_master_cycles;
+    g_master_cycles = now;
+    g_coprocessor_master_cycles = now;
+    s_apu_pending_master += d;
+}
+static inline __attribute__((always_inline)) void t1_clk_in(void) {
+    t1_left = (int64_t)(T1_EVENT - g_master_cycles);
+}
+#define T1_SUR(a) (cpu_region_speed_inline(a) - 6u)
+#define T1_LV(v) (g_open_bus = (uint8_t)(v))
+#else
+static inline __attribute__((always_inline)) void t1_clk_out(void) {}
+static inline __attribute__((always_inline)) void t1_clk_in(void) {}
+#define T1_LV(v) ((void)0)
+#endif
+
 /* memory */
 #define T1_PAGE(a) ((a) >> kCpuFastMapPageShift)
 /* the open-bus latch a slow read finds (l: the instruction's last byte's
@@ -91,21 +124,22 @@ static inline __attribute__((always_inline)) void t1_latch(uint32_t l) {
     g_open_bus = (uint8_t)l;
     g_snes->cart->cpuBusAddress = l >> 8;
 }
-static T1_FN T1_KEPT uint32_t t1_rd_slow(uint32_t a, uint32_t l) { t1_latch(l); return jit_rd8(a); }
+static T1_FN T1_KEPT uint32_t t1_rd_slow(uint32_t a, uint32_t l) { t1_latch(l); t1_clk_out(); const uint32_t v = jit_rd8(a); t1_clk_in(); return v; }
 static inline __attribute__((always_inline)) uint32_t t1_rd(uint32_t a, uint32_t l) {
     const uint8_t *const p = g_cpu_fast_read_page[T1_PAGE(a)];
-    if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
+    if (__builtin_expect(p != NULL, 1)) { const uint32_t v = p[a & 0x1fffu]; T1_LV(v); return v; }
     return t1_rd_slow(a, l);
 }
 static inline __attribute__((always_inline)) uint32_t t1_rdr(uint32_t a) {   /* (a read t1opt classed ROM) */
     const uint8_t *const p = g_cpu_fast_read_page[T1_PAGE(a)];
-    if (__builtin_expect(p != NULL, 1)) return p[a & 0x1fffu];
-    return jit_rd8(a);
+    if (__builtin_expect(p != NULL, 1)) { const uint32_t v = p[a & 0x1fffu]; T1_LV(v); return v; }
+    t1_clk_out(); const uint32_t v = jit_rd8(a); t1_clk_in(); return v;
 }
-static T1_FN T1_KEPT void t1_wr_slow(uint32_t a, uint32_t v) { jit_wr8(a, v); }
+static T1_FN T1_KEPT void t1_wr_slow(uint32_t a, uint32_t v) { t1_clk_out(); jit_wr8(a, v); t1_clk_in(); }
 static inline __attribute__((always_inline)) void t1_wr(uint32_t a, uint32_t v) {
     if ((uint32_t)(g_cpu_fast_page_kind[T1_PAGE(a)] - kCpuFastMapWram) < 2u) {   /* WRAM or its low mirror (stores are plain: t1_run) */
         ((uint8_t *)g_cpu_fast_read_page[T1_PAGE(a)])[a & 0x1fffu] = (uint8_t)v;
+        T1_LV(v);
         g_interp_bridge_write_epoch++;
         return;
     }
@@ -128,19 +162,24 @@ static T1_FN T1_KEPT void t1_wr_o(uint32_t a, uint32_t v) { t1_wr(a, v); }
 #define T1_RDR(a) t1_rdr(a)
 #define T1_WR(a, v) t1_wr(a, v)
 #endif
+#if SNESRECOMP_HLE_DRAFT
 #define T1_RDW(a) ((uint32_t)T1_WRAM(a))
+#else
+static inline __attribute__((always_inline)) uint32_t t1_rdw(uint32_t a) { const uint32_t v = T1_WRAM(a); T1_LV(v); return v; }
+#define T1_RDW(a) t1_rdw(a)
+#endif
 /* the halves of a word access (kLiftOpWord): one access where the bus takes
  * the pair as one (bridge_hw_word: the hardware registers), as interp816's
  * readWord and writeWord and translated code make it; else two bytes, low
  * first. (With constant addresses the choice is made when the C is compiled.) */
-static T1_FN T1_KEPT uint32_t t1_rd16_hw(uint32_t lo, uint32_t hi, uint32_t l) { t1_latch(l); return jit_rd16(lo, hi); }
+static T1_FN T1_KEPT uint32_t t1_rd16_hw(uint32_t lo, uint32_t hi, uint32_t l) { t1_latch(l); t1_clk_out(); const uint32_t v = jit_rd16(lo, hi); t1_clk_in(); return v; }
 static inline __attribute__((always_inline)) uint32_t t1_rd16(uint32_t lo, uint32_t hi, uint32_t l) {
     if (bridge_hw_word(lo, hi)) return t1_rd16_hw(lo, hi, l);
     const uint32_t b = t1_rd(lo, l);
     return b | t1_rd(hi, l) << 8;
 }
 static inline __attribute__((always_inline)) void t1_wr16(uint32_t lo, uint32_t hi, uint32_t v) {
-    if (bridge_hw_word(lo, hi)) { jit_wr16(lo, hi, v); return; }
+    if (bridge_hw_word(lo, hi)) { t1_clk_out(); jit_wr16(lo, hi, v); t1_clk_in(); return; }
     t1_wr(lo, v & 0xffu);
     t1_wr(hi, (v >> 8) & 0xffu);
 }
@@ -153,7 +192,7 @@ static T1_FN T1_KEPT void t1_wr16_o(uint32_t lo, uint32_t hi, uint32_t v) { t1_w
 #define T1_RD16(lo, hi, l) t1_rd16(lo, hi, l)
 #define T1_WR16(lo, hi, v) t1_wr16(lo, hi, v)
 #endif
-#define T1_WRW(a, v) do { T1_WRAM(a) = (uint8_t)(v); g_interp_bridge_write_epoch++; } while (0)
+#define T1_WRW(a, v) do { T1_WRAM(a) = (uint8_t)(v); T1_LV(v); g_interp_bridge_write_epoch++; } while (0)
 
 /* A hardware register at a constant address: bridge_reg_read/write's work
  * for its class, inside jit_rd8/jit_wr8's event bookkeeping. One function
@@ -161,17 +200,21 @@ static T1_FN T1_KEPT void t1_wr16_o(uint32_t lo, uint32_t hi, uint32_t v) { t1_w
 #define T1_REG_RD(name_, known_, quiet_) \
     static T1_FN T1_KEPT uint32_t name_(uint32_t a, uint32_t l) { \
         t1_latch(l); \
+        t1_clk_out(); \
         JIT_IO_BEGIN(); \
         bridge_timing_bus(a); \
         const uint32_t v = bridge_bus_read_slow_body(s_jit_cpu, a, known_); \
         JIT_IO_END(quiet_); \
+        t1_clk_in(); \
         return v; \
     }
 #define T1_REG_WR(name_, known_, quiet_) \
     static T1_FN T1_KEPT void name_(uint32_t a, uint32_t v) { \
+        t1_clk_out(); \
         JIT_IO_BEGIN(); \
         bridge_bus_write_body(s_jit_cpu, a, (uint8_t)v, known_); \
         JIT_IO_END(quiet_); \
+        t1_clk_in(); \
     }
 T1_REG_RD(t1_rr, 1, 0) T1_REG_RD(t1_rr_q, 1, 1) T1_REG_RD(t1_rr_p, 2, 0) T1_REG_RD(t1_rr_pq, 2, 1)
 T1_REG_WR(t1_rw, 1, 0) T1_REG_WR(t1_rw_q, 1, 1) T1_REG_WR(t1_rw_p, 2, 0) T1_REG_WR(t1_rw_pq, 2, 1)
@@ -420,6 +463,7 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     C.pc = (uint16_t)pc24; C.insns = 0; C.cycles = 0; C.depth = 0; C.last = pc24;
     C.budget = room / 128 - 2 < 512 ? (int32_t)(room / 128 - 2) : 512;   /* (transfers; a region runs 128 instructions at most) */
     s_t1_running = true;
+    t1_clk_in();   /* (main's clock: the time before the event) */
 #ifdef N64_T1_REPORT
     { const int how = fn(&C, entry);
       if ((unsigned)how < 5u) g_t1_stats[4 + how]++;
@@ -427,6 +471,7 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
 #else
     (void)fn(&C, entry);
 #endif
+    t1_clk_out();   /* (main's clock: the instructions' time) */
     s_t1_running = false;
     if (!C.insns) return 0;
     in->pc = C.pc;
