@@ -1172,6 +1172,25 @@ equal at every frame compared, SMW 248 frames (to 7410), JM2 250 (to
 7470), Pitfall 192 (to 5730); Pitfall with `T1COLD=1 T1CACHE=256 T1FAR=1`
 as well, 192 (to 5730).
 
+**Room for the cache** (2026-12-18): the two stacks 256 -> 64 KB each
+(`STACKKB`; at most 9 KB deep measured) and the three differential traces
+removed (72 KB): RAM left at start SMW 836 -> 1,220 KB, JM2 660 -> 1,044,
+Pitfall 1,140 -> 1,588. The run stage without the cache, before -> after,
+frames 480 to about 7,500: SMW 28.25 -> 28.25 ms, JM2 17.48 -> 17.50,
+Pitfall 22.57 -> 22.80 (+1.0%); the whole frame +0.7%, +0.9%, +1.3% (the
+data moved; not looked into). With `T1OOL=1 T1KEEP=990` and the smaller
+stacks, the cache (`T1COLD=1 T1CACHE=256 T1FAR=1`) now starts on all three
+games (at frame 300 SMW has 324 KB left, JM2 120). Against the same build
+without it, frames 480 to about 7,200:
+
+| Run stage (ms) | no cache | 256 KB cache, far calls |
+|---|---|---|
+| SMW | 28.22 | 27.33 (-3.2%; whole frame -1.5%) |
+| JM2 | 17.43 | 17.67 (+1.4%; whole frame -0.8%) |
+| Pitfall | 22.80 | 21.17 (-7.1%; whole frame -5.9%) |
+
+SMW's and JM2's cache builds are not yet checked for state.
+
 ### The coverage record made by the build (2026-12-17)
 
 Owner direction 2026-12-17: when no record is given (`T1COV`), the build
