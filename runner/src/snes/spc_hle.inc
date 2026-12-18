@@ -203,9 +203,21 @@ uint64_t g_spc_hle_ticks[2];
 /* SPC time up to the instruction the driver's code is at (not past the
  * catch-up's end), with the CPU's port writes that land on the way. */
 uint32_t g_spc_hle_stop = UINT32_MAX;
-/* (g_spc_hle_stop for the pass's start and the catch-up's end) */
+/* (g_spc_hle_stop for the pass's start, the catch-up's end and the next
+ * sample edge: a store at a cycle past an edge not yet made waits for it,
+ * since the S-DSP's front end reads sound RAM there, as on the SPC700 an
+ * instruction runs after the edges before its cycle. Planted error 22: the
+ * edges not looked at.) */
 static void spc_hle_set_stop(void) {
-  const uint64_t d = s_hle.run_end > s_hle.base ? s_hle.run_end - s_hle.base : 0;
+  uint64_t end = s_hle.run_end;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22)
+  if (g_spc_hle_apu) {
+    const uint64_t c = g_spc_hle_apu->cycles;
+    const uint64_t edge = (c + 31u) & ~(uint64_t)31u;   /* (an edge at c itself is not made yet) */
+    if (edge + 1u < end) end = edge + 1u;
+  }
+#endif
+  const uint64_t d = end > s_hle.base ? end - s_hle.base : 0;
   g_spc_hle_stop = d < UINT32_MAX ? (uint32_t)d : UINT32_MAX;
 }
 static void spc_hle_sync(void) {
@@ -229,9 +241,9 @@ static void spc_hle_sync(void) {
      * SPC700's run loop has it: one that starts at the end runs in the next,
      * so the CPU does not see its port write until then.) */
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 21   /* (the boundary as it was: an I/O at the end's cycle made now) */
-    if (to <= s_hle.run_end) return;
+    if (to <= s_hle.run_end) { spc_hle_set_stop(); return; }
 #else
-    if (to < s_hle.run_end) return;
+    if (to < s_hle.run_end) { spc_hle_set_stop(); return; }
 #endif
     /* The catch-up ends at or before the instruction: the pass stops here
      * and goes on in a later one (spc_hle_run). */
