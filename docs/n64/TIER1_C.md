@@ -1166,6 +1166,12 @@ SMW's whole frame 43.42 -> 37.10 ms. With the draft's arrangement on top
 start (788 KB left, and the JIT takes about 540 KB in the first frames);
 JM2's cache did not get its memory and stayed off (17.46 ms).
 
+State (`N64_STATE_HASH_PERIOD=30`, game RAM, sound RAM and S-DSP output,
+against the same build with `TIER1=0 ROMPAGING=1`): `T1OOL=1 T1KEEP=990`
+equal at every frame compared, SMW 248 frames (to 7410), JM2 250 (to
+7470), Pitfall 192 (to 5730); Pitfall with `T1COLD=1 T1CACHE=256 T1FAR=1`
+as well, 192 (to 5730).
+
 ### The coverage record made by the build (2026-12-17)
 
 Owner direction 2026-12-17: when no record is given (`T1COV`), the build
