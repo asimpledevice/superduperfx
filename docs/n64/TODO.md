@@ -332,4 +332,12 @@ build options or generated code; check before removing.
 | `msu1.h`, the stubs in `n64/src/n64_stubs.c` | MSU-1 interface, stubbed off | calls kept |
 | `SNESRECOMP_DSP_MIX_IMPL=NATIVE` | alternative mixer, never selected by `n64/Makefile` | not built |
 | `tools/sdk_*.py`, `regen_project.*`, `--json-progress` | the desktop launcher's generate contract | host tools |
+| `recomp_dspout_capture` and its begin hook in `common_rtl.c` | the S-DSP output stream to a file named by an environment variable (bsnes co-simulation) | called every frame; never on, the N64 has no environment |
+| `debug_server_record_frame`, `ppudma_frame_snapshot`, `g_framedump_callback` (`common_rtl.c`, end of frame) | desktop debug server, PPU/DMA snapshot, frame dumps | called every frame; what each keeps in RAM not checked |
+
+Removed 2026-12-18 (owner direction): the three differential traces of
+work RAM, sound RAM and the S-DSP registers (`recomp_*_trace_tick` in
+`common_rtl.c`), 72 KB of RAM; nothing set their environment variables.
+Owner direction 2026-12-18: the rest of this list is cleaned up later,
+each removal checked on the three games against the reference.
 
