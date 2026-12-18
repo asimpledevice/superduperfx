@@ -212,9 +212,22 @@ static void spc_hle_set_stop(void) {
   uint64_t end = s_hle.run_end;
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22)
   if (g_spc_hle_apu) {
-    const uint64_t c = g_spc_hle_apu->cycles;
+    const Apu *apu = g_spc_hle_apu;
+    const uint64_t c = apu->cycles;
     const uint64_t edge = (c + 31u) & ~(uint64_t)31u;   /* (an edge at c itself is not made yet) */
-    if (edge + 1u < end) end = edge + 1u;
+    uint64_t at = edge + 1u;
+#if SNESRECOMP_DSP_FRONTEND
+    /* (Only where the front end has an event due does a store bring it up
+     * to date (APU_FE_DUE): the edge at which dspEdges gets past fe.next by
+     * the lag. Run late (feLag) it goes by watched lines: every edge then.) */
+    if (apu->feValid && !apu->feLag) {
+      const uint32_t cur = apu->dspEdges;
+      uint32_t due = apu->fe.next + (uint32_t)SNESRECOMP_FE_LAG + 1u;
+      if ((int32_t)(due - cur) < 1) due = cur + 1u;
+      at = edge + 32u * (uint64_t)(due - cur - 1u) + 1u;
+    }
+#endif
+    if (at < end) end = at;
   }
 #endif
   const uint64_t d = end > s_hle.base ? end - s_hle.base : 0;
