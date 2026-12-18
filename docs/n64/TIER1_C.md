@@ -1110,9 +1110,61 @@ backport's groups 1 and 2 at their defaults and no Tier 1:
 
 Whole frame without the code cache: SMW 48.84 -> 42.44 ms (-13.1%), JM2
 31.21 -> 30.34 (-2.8%), Pitfall 31.43 -> 30.67 (-2.4%). The code cache is
-slower on SMW and Pitfall here as on the draft (units come and go every
-frame). Whether Tier 1 becomes `main`'s default, and with or without the
+slower on SMW and Pitfall here (units come and go every frame). On the
+draft, with a function a unit, it measured SMW -2.2% and Pitfall +4.0%
+(commit 52daa30): see "Why the code cache is slower on main" below. Whether Tier 1 becomes `main`'s default, and with or without the
 cache, is an owner decision (TODO.md, section 2).
+
+### Why the code cache is slower on main (2026-12-18)
+
+ares, console timing, the cov3 records, `ROMPAGING=1`, medians of 60-frame
+windows from frame 480 over the frames both runs reached; `N64_T1_REPORT`
+builds for the counts (a function a load unit, `T1UNIT=1`).
+
+What main asks of the cache. `T1KEEP=950` keeps 31 of SMW's 1,041
+functions (the draft at 990: 145) and 27 of Pitfall's 431; the rest,
+packed, is 4.4 MB of VR4300 code for SMW (the draft's left-out code: 1.8
+MB, without the clock's work and at 990).
+
+Two costs, from the counts (SMW, 256 KB, a 60-frame window):
+- Churn: about 1,000 units loaded and as many dropped, and 6,000 to 16,000
+  keys asked while their unit was away (run by the JIT meanwhile).
+- Leaving: a unit cannot reach a function in another unit, nor kept code a
+  left-out one; each such transfer leaves to the lean loop. About 11,000
+  Tier 1 runs, half of them of 1 to 4 instructions.
+
+A larger cache, run stage (ms):
+
+| | no cache | 256 KB | 512 KB | 1 MB |
+|---|---|---|---|---|
+| SMW | 33.91 | 43.20 | 38.47 | stops at start |
+| Pitfall | 22.89 | 25.16 | 22.77 | 22.68 |
+
+**Far calls** (`T1FAR=1`, a trial, off): a call or jump to a function not
+written beside the caller looks it up (`t1_far`: the memo, the kept table,
+the cache) and calls it if it is in RAM; if not, the transfer leaves as
+before. It never starts a load: a load drops the units it overwrites, and
+one may be running further up. At 256 KB: SMW 43.20 -> 41.02 ms, Pitfall
+25.16 -> 24.14; SMW's runs a window about 14,000 -> 7,000, those of 1 to 4
+instructions 7,000 -> 2,000-2,700; about 40% of far calls find their unit
+away. Not yet checked for state.
+
+**Keeping more in RAM** (`T1OOL=1`, general accesses through one shared
+copy of the fast path, which makes the code smaller): with it,
+`T1KEEP=990` starts on all three games (RAM left at start: SMW 836 KB,
+JM2 660, Pitfall 1,140; JM2 without `T1OOL` had 484 and stopped). No
+cache:
+
+| Run stage (ms) | `T1KEEP=950` (default) | `T1OOL=1` at 950 | `T1OOL=1 T1KEEP=990` |
+|---|---|---|---|
+| SMW | 33.94 | 35.13 | 27.62 (-18.6%) |
+| JM2 | 17.49 | 17.76 | 17.26 (-1.3%) |
+| Pitfall | 22.89 | 22.62 | 21.62 (-5.5%) |
+
+SMW's whole frame 43.42 -> 37.10 ms. With the draft's arrangement on top
+(`T1COLD=1 T1CACHE=256 T1FAR=1`): Pitfall 20.96 ms (-8.4%); SMW stops at
+start (788 KB left, and the JIT takes about 540 KB in the first frames);
+JM2's cache did not get its memory and stayed off (17.46 ms).
 
 ### The coverage record made by the build (2026-12-17)
 
