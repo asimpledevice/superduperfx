@@ -1256,6 +1256,27 @@ static int host_main(void) {
                          (unsigned long)frame, (unsigned long)h, (unsigned long)ha,
                          (unsigned long)s_out_hash, (unsigned long)s_out_pos);
         n64_platform_log("[level] frame %lu sum %lu nonzero %lu\n", (unsigned long)frame, (unsigned long)s_out_level, (unsigned long)s_out_nonzero);
+#ifdef N64_ARAM_PAGES
+        { /* Localise a sound RAM difference between two builds: a 16-bit hash
+           * of each 256-byte page, and with N64_ARAM_DUMP_PAGE=p that page's
+           * bytes (the SPC's registers and timers in the same line). */
+          static const char hex[] = "0123456789abcdef";
+          char line[256 * 4 + 1];
+          for (int pg = 0; pg < 256; ++pg) {
+            uint32_t ph = 2166136261u;
+            for (int i = 0; i < 256; ++i) ph = (ph ^ g_snes->apu->ram[pg * 256 + i]) * 16777619u;
+            ph ^= ph >> 16;
+            for (int k = 0; k < 4; ++k) line[pg * 4 + k] = hex[(ph >> (12 - 4 * k)) & 15];
+          }
+          line[256 * 4] = 0;
+          n64_platform_log("[apages] %lu %s\n", (unsigned long)frame, line);
+#ifdef N64_ARAM_DUMP_PAGE
+          for (int i = 0; i < 256; ++i) { const uint8_t b = g_snes->apu->ram[N64_ARAM_DUMP_PAGE * 256 + i]; line[i * 2] = hex[b >> 4]; line[i * 2 + 1] = hex[b & 15]; }
+          line[512] = 0;
+          n64_platform_log("[apage] %lu %02x %s\n", (unsigned long)frame, N64_ARAM_DUMP_PAGE, line);
+#endif
+        }
+#endif
         s_out_level = s_out_nonzero = 0;
 #ifdef N64_TORTURE_COUNTS   /* the torture ROM's --io counters: NMIs and IRQs its handlers took, and their hashes */
         n64_platform_log("[torture] frame %lu nmi %u hash %04x irq %u hash %04x\n", (unsigned long)frame,
