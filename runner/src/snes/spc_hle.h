@@ -94,6 +94,9 @@ static inline void spc_hle_wm(uint16_t a, uint8_t v) {
 #define WM(a, v) spc_hle_wm((uint16_t)(a), (uint8_t)(v))
 static inline uint8_t spc_hle_rd(uint16_t a) {
   if ((unsigned)(a - 0xf0u) < 0x10u) return spc_hle_io_read(a);
+  /* (The boot ROM, while $F1 has it mapped: Pitfall reads its last byte
+   * through a pointer of $FFFD.) */
+  if (__builtin_expect(a >= 0xffc0u, 0)) return apu_cpuRead(g_spc_hle_apu, a);
   return apu_spcReadRam(g_spc_hle_apu, a);
 }
 static inline void spc_hle_wr(uint16_t a, uint8_t v) {
@@ -106,7 +109,11 @@ static inline void spc_hle_wr(uint16_t a, uint8_t v) {
 #define RD16w(a) ((uint16_t)(RAM[(uint16_t)(a)] | RAM[(uint16_t)((a) + 1)] << 8))
 #define PUSH(v) (RAM[0x100 | SP--] = (v))
 #define POP() (RAM[0x100 | ++SP])
+#if SNESRECOMP_SND_FRAME
+#define HLE_CYC(n) ((void)0)   /* (sound per frame: no clock inside a pass) */
+#else
 #define HLE_CYC(n) (g_spc_hle_cyc += (n))
+#endif
 #define HLE_YIELD() spc_hle_yield(0)
 #define HLE_HOOK(code) spc_hle_yield(code)
 #define HLE_LOST(pc) spc_hle_lost(pc)
@@ -120,6 +127,12 @@ static inline void spc_hle_wr(uint16_t a, uint8_t v) {
 /* After an instruction that stored where code may be: on from the next
  * instruction on the SPC700 if it changed code. */
 #define HLE_CODECHK(pc) do { if (__builtin_expect(g_spc_hle_dirty, 0)) spc_hle_lost(pc); } while (0)
+/* MUL YA (tools/n64/spc_hle/spcir.c's output calls it; spc2c.py's has it inline). */
+static inline void hle_mul(void) {
+  const uint32_t r = (uint32_t)Y * A;
+  A = (uint8_t)r; Y = (uint8_t)(r >> 8);
+  fZ = fN = Y;
+}
 /* DIV YA,X as runner/src/snes/spc.c has it. */
 static inline void hle_div(void) {
   const uint16_t value = (uint16_t)(A | Y << 8);

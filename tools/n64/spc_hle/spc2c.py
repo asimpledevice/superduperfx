@@ -10,6 +10,12 @@ runner/src/snes/spc_hle.h. The output is derived from a game's ROM and is
 never committed.
 
   spc2c.py ROM.sfc|ARAM.bin DRIVER.json OUT.c
+  spc2c.py --ir=OPT[,SPC_COV.bin] ROM.sfc|ARAM.bin DRIVER.json OUT.c
+
+--ir: the C is written by spcir (spcir.c, built by build.sh here or named
+by SPCIR_TOOL) through Tier 1's IR with the passes in OPT
+(docs/n64/SPC_LIFT_IR.md; SPC_COV.bin: the coverage explorer's record, for
+the layout pass); this file then only reads the description.
 """
 import json, re, sys
 
@@ -35,6 +41,10 @@ class Gen:
         self.yields = {int(k, 16) for k in desc.get('yield', [])}
         self.tables = {int(k, 16): v for k, v in desc.get('tables', {}).items()}
         self.lost = {int(k, 16) for k in desc.get('lost', [])}
+        # "lenient" (a description made by auto.py): what cannot be converted
+        # (an instruction not handled, a jump not described, code below
+        # $0200) is left to the SPC700 where it starts, not an error.
+        self.lenient = bool(desc.get('lenient'))
         self.poll = desc.get('poll')
         self.live = set()        # operand bytes the driver's own code stores into: read from sound RAM as they are
         self.hooks = {int(k, 16): v for k, v in desc.get('hooks', {}).items()}
@@ -79,6 +89,7 @@ class Gen:
     def page(self): return '0x100 | ' if self.p else ''
     def rd_const(self, a):
         if 0xf0 <= a <= 0xff: return f'IOR(0x{a:02x})'
+        if a >= 0xffc0: return f'RD(0x{a:04x})'   # the boot ROM, while it is mapped
         return f'RAM[0x{a:04x}]'
     def wr_const(self, a, v):
         if 0xf0 <= a <= 0xff: return f'IOW(0x{a:02x}, {v});'
@@ -297,19 +308,26 @@ class Gen:
                 if pc in self.hooks and self.hooks[pc].get('replace'):
                     body[k] = (0, self.hooks[pc]['replace'], [], False, None)
                     break
-                if pc in self.lost:
+                if pc in self.lost or (self.lenient and pc < 0x200):
                     body[k] = (0, f'HLE_LOST(0x{k:05x});', [], False, None)
                     break
                 if k != entry and k in self.funcs_wanted:
                     body[k] = (0, f'{fname(k)}(); return;', [], False, None)
                     break
                 self.p = p
-                n, text, succ, falls, call = self.insn(pc)
+                try:
+                    n, text, succ, falls, call = self.insn(pc)
+                    if 'WM(' in text or 'WR(' in text:
+                        if 'goto' in text and 'HLE_CODECHK' not in text: raise SystemExit(f'store and branch at {pc:04x}: no code check for it')
+                    for i in range(1, n):
+                        if pc + i in self.live and pc + i not in self.live_used:
+                            raise SystemExit(f'the driver changes the operand at {pc + i:04x} (instruction {self.b(pc):02x} at {pc:04x}): not handled')
+                except SystemExit:
+                    if not self.lenient: raise
+                    body[k] = (0, f'HLE_LOST(0x{k:05x});', [], False, None)
+                    break
                 for i in range(n): self.code_bytes.add(pc + i)
                 self.starts.add(pc)
-                for i in range(1, n):
-                    if pc + i in self.live and pc + i not in self.live_used:
-                        raise SystemExit(f'the driver changes the operand at {pc + i:04x} (instruction {self.b(pc):02x} at {pc:04x}): not handled')
                 p2 = self.p
                 if p2: text = re.sub(r'\bL_([0-9a-f]{4})\b', r'L_\1p', text)
                 if entry & 0xffff in self.yields:
@@ -461,7 +479,28 @@ def image_from_blob(rom, im):
     mem[at:at + im['size']] = rom[p:p + im['size']]
     return bytes(mem)
 
+def run_ir(g, desc, mem, out, opt):
+    """The description as spcir reads it (one item a line), and spcir."""
+    import os, subprocess
+    L = [f'name {desc["name"]}', f'lenient {1 if g.lenient else 0}', f'timer {g.timer}',
+         f'xfer {g.xfer[0]:x} {g.xfer[1]:x}',
+         f'poll {1 if g.poll else 0} {sum(1 << t for t in (g.poll or {}).get("timers", []))}']
+    L += [f'root {k} {v:x}' for k, v in g.roots.items()]
+    L += [f'yield {a:x}' for a in sorted(g.yields)] + [f'lost {a:x}' for a in sorted(g.lost)]
+    for pc, h in g.hooks.items():
+        if h.get('replace'): L.append(f'hook {pc:x} {h["replace"]}')
+    for pc in g.tables: L.append(f'table {pc:x} ' + ' '.join(f'{t:x}' for t in g.table_targets(pc)))
+    L.append('cycles ' + ' '.join(str(c) for c in CYCLES))
+    open(out + '.desc', 'w').write('\n'.join(L) + '\n')
+    open(out + '.image', 'wb').write(bytes(mem[:0x10000]).ljust(0x10000, b'\0'))
+    tool = os.environ.get('SPCIR_TOOL') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'spcir')
+    subprocess.run([tool, out + '.image', out + '.desc', out] + opt.split(',', 1), check=True)
+
 if __name__ == '__main__':
+    ir = None
+    if sys.argv[1].startswith('--ir'):
+        ir = sys.argv[1].partition('=')[2] or '7'
+        del sys.argv[1]
     desc = json.load(open(sys.argv[2]))
     if sys.argv[1].endswith('.bin'):
         mem = open(sys.argv[1], 'rb').read()
@@ -471,6 +510,9 @@ if __name__ == '__main__':
         mem, entry = image_from_rom(open(sys.argv[1], 'rb').read(), desc['upload'])
         if entry != int(desc['roots']['boot'], 16): raise SystemExit(f'the upload starts the driver at {entry:04x}')
     g = Gen(mem, desc)
+    if ir is not None:
+        run_ir(g, desc, mem, sys.argv[3], ir)
+        sys.exit(0)
     done = g.run()
     nb, nf, nl = emit(g, done, sys.argv[3], desc['name'])
     print(f'{desc["name"]}: {nf} routines from {nb} bytes of code, {nl} operand bytes the driver changes', file=sys.stderr)

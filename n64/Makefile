@@ -361,13 +361,55 @@ endif
 endif
 
 SPCHLE ?=
+# SPCDRV=1: the sound driver as C, made through Tier 1's IR with all its
+# passes (docs/n64/SPC_LIFT_IR.md), from the coverage explorer's record of
+# the driver: SPCCOV=<its output directory> (default: T1COV) holding
+# spc_cov.bin. The description is made from that record
+# (tools/n64/spc_hle/auto.py). The C keeps the SPC700's cycle count: SPC
+# time is brought up to each I/O access, call and exit (spcir), and a pass
+# stops at an I/O access where the catch-up ends (spc_hle.inc). With
+# HLEDRAFT=1 it is the default (owner decision 2026-12-14); on main a trial,
+# 0 by default (2026-12-18: being ported), 0 being the SPC700, the
+# reference. Without the record the SPC700 as before.
+ifeq ($(HLEDRAFT),1)
+SPCDRV ?= 1
+else
+SPCDRV ?= 0
+endif
+SPCCOV ?= $(T1COV)
+ifeq ($(SPCHLE)$(SPCDRV),1)
+ifneq ($(wildcard $(SPCCOV)/spc_cov.bin),)
+SPCHLE_IMAGE := $(shell mkdir -p $(BUILD_DIR) && python3 ../tools/n64/spc_hle/auto.py $(SPCCOV) auto_drv $(BUILD_DIR)/spc_auto.json.new | tail -1 && { cmp -s $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json || cp $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json; rm -f $(BUILD_DIR)/spc_auto.json.new; })
+ifeq ($(SPCHLE_IMAGE),)
+$(error the sound driver's description could not be made from $(SPCCOV) (tools/n64/spc_hle/auto.py); SPCDRV=0 builds without it)
+endif
+SPCHLE := $(BUILD_DIR)/spc_auto.json
+SPCIR ?= 15
+SPCHLE_COV ?= $(SPCCOV)/spc_cov.bin
+endif
+endif
 ifneq ($(SPCHLE),)
 SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
 N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=$(SPCHLE_NAME)
 OBJS += $(BUILD_DIR)/spc_hle_driver.o
-$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) ../tools/n64/spc_hle/spc2c.py
+# SPCHLE_IMAGE=<sound RAM image, .bin>: the C is made from that image (a
+# description made by tools/n64/spc_hle/auto.py), not from the ROM's upload.
+SPCHLE_IMAGE ?=
+# SPCIR=<passes>: the C is written by tools/n64/spc_hle/spcir through Tier
+# 1's IR (docs/n64/SPC_LIFT_IR.md; 0: no passes, 15: all). Empty
+# (spc2c.py's own generator) is the reference, and what an explicit SPCHLE=
+# gets unless SPCIR is given. SPCHLE_COV=<spc_cov.bin>: the
+# coverage explorer's record of the driver, for the layout pass.
+SPCHLE_COV ?=
+comma := ,
+SPCIR ?=
+SPCIR_SRC = ../tools/n64/spc_hle/spcir.c ../tools/n64/spc_hle/liftspc.c ../tools/n64/t1/t1opt.c
+$(BUILD_DIR)/spcir: $(SPCIR_SRC) ../tools/n64/spc_hle/liftspc.h ../tools/n64/t1/t1opt.h $(RUNNER)/snes/lift816.h
 	@mkdir -p $(dir $@)
-	python3 ../tools/n64/spc_hle/spc2c.py $(ROM) $(SPCHLE) $@
+	$(or $(HOSTCC),gcc) -O2 -I$(RUNNER)/snes -I../tools/n64/t1 -o $@ $(SPCIR_SRC)
+$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) $(SPCHLE_IMAGE) ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),$(BUILD_DIR)/spcir)
+	@mkdir -p $(dir $@)
+	$(if $(SPCIR),SPCIR_TOOL=$(BUILD_DIR)/spcir) python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),--ir=$(SPCIR)$(if $(SPCHLE_COV),$(comma)$(SPCHLE_COV))) $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
 $(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
 	$(CC) -c $(CFLAGS) -O2 -o $@ $<
 endif

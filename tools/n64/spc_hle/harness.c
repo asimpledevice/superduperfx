@@ -7,6 +7,17 @@
  * written out except on request (--aram, for study, never committed).
  *
  *   harness ROM TRACE --log OUT [--pc ADDR] [--skip LO-HI] [--aram FILE@CYCLE]
+ *   harness ROM TRACE --ordered N    the trace's times are ignored: a write
+ *                                    goes in at once, except that a write to
+ *                                    a port already written first lets the
+ *                                    SPC700 run until it is polling again
+ *                                    (a port read repeated at the same
+ *                                    place; N cycles at most). With
+ *                                    --frame C the SPC700 is also brought
+ *                                    up to C cycles per frame at each frame
+ *                                    boundary of the trace. A trial of delivering
+ *                                    port writes by order, not by time
+ *                                    (docs/n64/HLE_DRAFT.md).
  *   harness ROM TRACE --hle OUT      (built with -DHLE_DRIVER=name and the
  *                                     generated driver: the C given the
  *                                     emulated driver's inputs, compared)
@@ -51,7 +62,22 @@ static void harness_dsp_write(Dsp *dsp, uint8_t adr, uint8_t val) {
   s_ndsp++;
   dsp_write(dsp, adr, val);
 }
+static uint32_t s_seen[64]; static int s_seen_n;
+static uint64_t s_frame;
+static uint8_t s_unread;   /* --ordered: ports written and not read since */
+static uint64_t s_held[3]; /* writes held; cycles spent holding; holds that ran out */
 static void harness_port_read(uint8_t port, uint8_t val) {
+  /* --ordered: the SPC700 has taken in what was written once it is back at
+   * a port read it has already made since the last write went in: it is
+   * polling again. One read is not enough: the boot ROM reads port 0 three
+   * times before it acts on a block's end. */
+  {
+    const uint32_t key = (uint32_t)s_apu->spc->pc << 2 | (port & 3u);
+    int i;
+    for (i = 0; i < s_seen_n; i++) if (s_seen[i] == key) break;
+    if (i < s_seen_n) s_unread = 0;
+    else if (s_seen_n < 64) s_seen[s_seen_n++] = key;
+  }
   if (s_log) fprintf(s_log, "%c %llx %04x %d %02x\n", skipped() ? 'r' : 'R', (unsigned long long)s_apu->cycles,
                      s_apu->spc->pc, port, val);
 }
@@ -286,12 +312,14 @@ static int run_hle(const char *log) {
 
 int main(int argc, char **argv) {
   if (argc < 3) { fprintf(stderr, "usage: harness ROM TRACE [--log OUT] [--aram FILE@CYCLE] [--pc ADDR]\n"); return 2; }
-  const char *aram_file = NULL, *hle_log = NULL; uint64_t aram_cycle = 0;
+  const char *aram_file = NULL, *hle_log = NULL; uint64_t aram_cycle = 0; long ordered = 0; uint64_t frame_cycles = 0;
   for (int i = 3; i + 1 < argc; i += 2) {
     if (!strcmp(argv[i], "--log")) s_log = fopen(argv[i + 1], "w");
     else if (!strcmp(argv[i], "--pc")) s_watch_pc = (int)strtol(argv[i + 1], NULL, 16);
     else if (!strcmp(argv[i], "--skip")) sscanf(argv[i + 1], "%x-%x", &s_skip_lo, &s_skip_hi);
     else if (!strcmp(argv[i], "--hle")) hle_log = argv[i + 1];
+    else if (!strcmp(argv[i], "--ordered")) ordered = strtol(argv[i + 1], NULL, 0);
+    else if (!strcmp(argv[i], "--frame")) frame_cycles = strtoull(argv[i + 1], NULL, 0);
     else if (!strcmp(argv[i], "--aram")) {
       char *at = strchr(argv[i + 1], '@');
       if (!at) return 2;
@@ -325,7 +353,23 @@ int main(int argc, char **argv) {
     if (aram_file && !dumped && s_apu->cycles >= aram_cycle) {
       FILE *o = fopen(aram_file, "wb"); fwrite(s_apu->ram, 1, 0x10000, o); fclose(o); dumped = true;
     }
-    if (sscanf(line, "PW %llx %x %x", &cyc, &a, &b) == 3) {
+    if (ordered && sscanf(line, "PW %llx %x %x", &cyc, &a, &b) == 3) {
+      /* Running time comes from frames only: at each frame's end the SPC700
+       * is brought up to that frame's share. Within a frame the trace's
+       * times are not used. */
+      if (frame_cycles && cyc / frame_cycles > s_frame) {
+        s_frame = cyc / frame_cycles;
+        while (s_apu->cycles < s_frame * frame_cycles) step();
+      }
+      if (s_unread >> (a & 3) & 1) {
+        const uint64_t from = s_apu->cycles;
+        while ((s_unread >> (a & 3) & 1) && s_apu->cycles - from < (uint64_t)ordered) step();
+        s_held[0]++; s_held[1] += s_apu->cycles - from;
+        if (s_unread >> (a & 3) & 1) s_held[2]++;
+      }
+      apu_writePortNow(s_apu, (uint8_t)a, (uint8_t)b);
+      s_unread |= (uint8_t)(1u << (a & 3)); s_seen_n = 0;
+    } else if (sscanf(line, "PW %llx %x %x", &cyc, &a, &b) == 3) {
       /* (Queued with its recorded target, as the run had it.) */
       while (apu_portQueueDepth(s_apu) >= APU_PORT_QUEUE_LEN) step();
       ApuPortWrite *w = &s_apu->portQueue[s_apu->portQTail & (APU_PORT_QUEUE_LEN - 1)];
@@ -339,6 +383,12 @@ int main(int argc, char **argv) {
     }
   }
   while (s_apu->portQHead != s_apu->portQTail) step();
+  if (ordered) {
+    const uint64_t from = s_apu->cycles;
+    while (s_apu->cycles - from < 200000u) step();   /* (time for an answer to the last write) */
+    fprintf(stderr, "ordered: %llu writes held for a read, %llu SPC cycles in all, %llu not read in time\n",
+            (unsigned long long)s_held[0], (unsigned long long)s_held[1], (unsigned long long)s_held[2]);
+  }
   if (aram_file && !dumped) { FILE *o = fopen(aram_file, "wb"); fwrite(s_apu->ram, 1, 0x10000, o); fclose(o); }
   fprintf(stderr, "ran to cycle %llx: %llu S-DSP writes, %llu port replies\n",
           (unsigned long long)s_apu->cycles, (unsigned long long)s_ndsp, (unsigned long long)s_nout);
