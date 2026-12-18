@@ -1296,6 +1296,25 @@ static int host_main(void) {
     }
 #endif
 #ifdef N64_MEM_REPORT
+#if N64_STACK_COLOR >= 0 && defined(__mips__)
+    /* The stacks' deepest use so far: they start zeroed (.bss), so the
+     * lowest non-zero byte is as deep as any frame has written. (A frame
+     * that wrote only zeros below that is not seen: a lower bound.) */
+    if (frame == 299 || frame % 1800 == 1799) {
+      size_t h = 0;
+      while (h < sizeof s_host_stack && !s_host_stack[h]) h++;
+#if SNESRECOMP_BLUE_THREAD
+      size_t b = 0;
+      while (b < sizeof s_blue_stack && !s_blue_stack[b]) b++;
+      n64_platform_log("[mem] frame %lu: stacks used at most: main %lu KB, blue %lu KB (of %lu KB each)\n", (unsigned long)frame,
+                       (unsigned long)((sizeof s_host_stack - h + 1023) / 1024), (unsigned long)((sizeof s_blue_stack - b + 1023) / 1024),
+                       (unsigned long)(sizeof s_host_stack / 1024));
+#else
+      n64_platform_log("[mem] frame %lu: stack used at most: main %lu KB (of %lu KB)\n", (unsigned long)frame,
+                       (unsigned long)((sizeof s_host_stack - h + 1023) / 1024), (unsigned long)(sizeof s_host_stack / 1024));
+#endif
+    }
+#endif
     if (frame == 299) {   /* RAM in use, once everything lazy is allocated */
       extern char end[];  /* end of the program's data and bss (an array: not gp-relative) */
       const struct mallinfo mi = mallinfo();
