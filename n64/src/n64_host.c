@@ -1260,20 +1260,27 @@ static int host_main(void) {
         { /* Localise a sound RAM difference between two builds: a 16-bit hash
            * of each 256-byte page, and with N64_ARAM_DUMP_PAGE=p that page's
            * bytes (the SPC's registers and timers in the same line). */
+          /* (n64_platform_log takes 255 characters a line: 32 pages, or 64
+           * bytes, to a line) */
           static const char hex[] = "0123456789abcdef";
-          char line[256 * 4 + 1];
-          for (int pg = 0; pg < 256; ++pg) {
-            uint32_t ph = 2166136261u;
-            for (int i = 0; i < 256; ++i) ph = (ph ^ g_snes->apu->ram[pg * 256 + i]) * 16777619u;
-            ph ^= ph >> 16;
-            for (int k = 0; k < 4; ++k) line[pg * 4 + k] = hex[(ph >> (12 - 4 * k)) & 15];
+          char line[32 * 4 + 1];
+          for (int row = 0; row < 8; ++row) {
+            for (int q = 0; q < 32; ++q) {
+              const int pg = row * 32 + q;
+              uint32_t ph = 2166136261u;
+              for (int i = 0; i < 256; ++i) ph = (ph ^ g_snes->apu->ram[pg * 256 + i]) * 16777619u;
+              ph ^= ph >> 16;
+              for (int k = 0; k < 4; ++k) line[q * 4 + k] = hex[(ph >> (12 - 4 * k)) & 15];
+            }
+            line[32 * 4] = 0;
+            n64_platform_log("[apages] %lu %d %s\n", (unsigned long)frame, row, line);
           }
-          line[256 * 4] = 0;
-          n64_platform_log("[apages] %lu %s\n", (unsigned long)frame, line);
 #ifdef N64_ARAM_DUMP_PAGE
-          for (int i = 0; i < 256; ++i) { const uint8_t b = g_snes->apu->ram[N64_ARAM_DUMP_PAGE * 256 + i]; line[i * 2] = hex[b >> 4]; line[i * 2 + 1] = hex[b & 15]; }
-          line[512] = 0;
-          n64_platform_log("[apage] %lu %02x %s\n", (unsigned long)frame, N64_ARAM_DUMP_PAGE, line);
+          for (int row = 0; row < 4; ++row) {
+            for (int i = 0; i < 64; ++i) { const uint8_t b = g_snes->apu->ram[N64_ARAM_DUMP_PAGE * 256 + row * 64 + i]; line[i * 2] = hex[b >> 4]; line[i * 2 + 1] = hex[b & 15]; }
+            line[128] = 0;
+            n64_platform_log("[apage] %lu %02x %d %s\n", (unsigned long)frame, N64_ARAM_DUMP_PAGE, row, line);
+          }
 #endif
         }
 #endif
