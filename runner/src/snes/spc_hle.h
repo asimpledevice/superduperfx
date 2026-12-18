@@ -25,6 +25,19 @@ extern SpcHleRegs g_spc_hle_regs;
 extern Apu *g_spc_hle_apu;
 extern uint32_t g_spc_hle_cyc;   /* the SPC cycles the driver's code has taken since the host cleared it */
 
+/* A plain store at the cycle g_spc_hle_cyc has reached: the SPC700 makes
+ * it in a catch-up only if its instruction starts before the catch-up's
+ * end. g_spc_hle_stop is that end less the pass's start (UINT32_MAX: none);
+ * at or past it the pass stops here (spc_hle_stop_check) and the store is
+ * made in the next catch-up. (Sound per frame and the atomic passes keep no
+ * clock inside a pass: nothing.) */
+extern uint32_t g_spc_hle_stop;
+void spc_hle_stop_check(void);
+#if SNESRECOMP_SND_FRAME || SNESRECOMP_SPC_HLE_ATOMIC
+#define HLE_ST() ((void)0)
+#else
+#define HLE_ST() do { if (__builtin_expect(g_spc_hle_cyc >= g_spc_hle_stop, 0)) spc_hle_stop_check(); } while (0)
+#endif
 uint8_t spc_hle_io_read(unsigned adr);              /* $F0-$FF */
 void spc_hle_io_write(unsigned adr, uint8_t val);
 void spc_hle_yield(int code) __attribute__((noreturn));   /* leaves the driver's code: 0 its main loop's wait, else a hook */
@@ -101,7 +114,7 @@ static inline uint8_t spc_hle_rd(uint16_t a) {
 }
 static inline void spc_hle_wr(uint16_t a, uint8_t v) {
   if ((unsigned)(a - 0xf0u) < 0x10u) spc_hle_io_write(a, v);
-  else spc_hle_wm(a, v);
+  else { HLE_ST(); spc_hle_wm(a, v); }
 }
 #define RD(e) spc_hle_rd((uint16_t)(e))
 #define WR(e, v) spc_hle_wr((uint16_t)(e), (uint8_t)(v))

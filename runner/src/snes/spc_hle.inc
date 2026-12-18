@@ -202,6 +202,12 @@ uint64_t g_spc_hle_ticks[2];
 #endif
 /* SPC time up to the instruction the driver's code is at (not past the
  * catch-up's end), with the CPU's port writes that land on the way. */
+uint32_t g_spc_hle_stop = UINT32_MAX;
+/* (g_spc_hle_stop for the pass's start and the catch-up's end) */
+static void spc_hle_set_stop(void) {
+  const uint64_t d = s_hle.run_end > s_hle.base ? s_hle.run_end - s_hle.base : 0;
+  g_spc_hle_stop = d < UINT32_MAX ? (uint32_t)d : UINT32_MAX;
+}
 static void spc_hle_sync(void) {
   Apu *apu = g_spc_hle_apu;
   if (!s_hle.in_pass) return;
@@ -219,13 +225,22 @@ static void spc_hle_sync(void) {
       spc_hle_advance(apu, (uint32_t)n);
     }
     apu_drainPortQueue(apu);
+    /* (An instruction runs in a catch-up if it starts before its end, as the
+     * SPC700's run loop has it: one that starts at the end runs in the next,
+     * so the CPU does not see its port write until then.) */
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 21   /* (the boundary as it was: an I/O at the end's cycle made now) */
     if (to <= s_hle.run_end) return;
-    /* The catch-up ends before the instruction: the pass stops here and
-     * goes on in a later one (spc_hle_run). */
+#else
+    if (to < s_hle.run_end) return;
+#endif
+    /* The catch-up ends at or before the instruction: the pass stops here
+     * and goes on in a later one (spc_hle_run). */
     s_hle.suspended = true;
     spc_hle_co_leave();
+    spc_hle_set_stop();   /* (a later catch-up's end) */
   }
 }
+void spc_hle_stop_check(void) { spc_hle_sync(); }
 bool spc_hle_active(void) { return s_hle.active; }
 bool spc_hle_fell(void) { return s_hle.fell; }
 #if SNESRECOMP_SND_FRAME
@@ -434,6 +449,7 @@ static void spc_hle_pass_done(Apu *apu) {
 static void spc_hle_pass(Apu *apu, void (*fn)(void), void (*then)(void), uint16_t then_pc, int kind) {
   s_hle.base = s_hle.base_at ? s_hle.base_at : apu->cycles;
   s_hle.base_at = 0;
+  spc_hle_set_stop();
   g_spc_hle_cyc = 0;
   s_hle.in_pass = true;
   s_hle.job_fn = fn; s_hle.job_then = then; s_hle.job_then_pc = then_pc; s_hle.job_kind = (uint8_t)kind;

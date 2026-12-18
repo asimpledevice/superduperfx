@@ -311,6 +311,10 @@ static void emit_region(uint32_t key) {
         break;
       case LO_ST8:
         fprintf(F, "    ");
+        /* (A plain store: the clock up to it, and the pass stops there if
+         * the catch-up has ended, HLE_ST; the SPC700 makes it in the next.
+         * Planted error 14: no HLE_ST.) */
+        if (o->f & (kSpcRaw | kLiftOpWram)) { cycles(pend); pend = 0; if (g_plant != 14) fprintf(F, "HLE_ST(); "); }
         if (o->f & kSpcRaw) { fprintf(F, "RAM[%s] = (uint8_t)%s;\n", V(o->a, x), V(o->b, y)); break; }
         if (!(o->f & kLiftOpWram) && g_plant != 13) { cycles(pend); pend = 0; }
         if (kadr && adr >= 0xf0 && adr <= 0xff) fprintf(F, "IOW(0x%02x, %s);\n", adr, V(o->b, y));
