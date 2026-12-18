@@ -514,12 +514,20 @@ static int host_main(void);
 #ifndef N64_BLUE_STACK_SHIFT
 #define N64_BLUE_STACK_SHIFT 0
 #endif
+/* N64_STACK_KB: each stack's size (n64 STACKKB). Measured 2026-12-18
+ * (N64_MEM_REPORT, the three games to frame 7,200, Tier 1 at 99% with and
+ * without the code cache): the main stack at most 9 KB deep, Blue's 8 KB.
+ * 64 KB each by owner decision 2026-12-18 (was 256), about seven times
+ * that; the top keeps its place in the 8 KB colour (N64_STACK_COLOR). */
+#ifndef N64_STACK_KB
+#define N64_STACK_KB 64
+#endif
 #if N64_STACK_COLOR >= 0 && defined(__mips__)
-static uint8_t s_host_stack[256 * 1024] __attribute__((aligned(8192)));
+static uint8_t s_host_stack[N64_STACK_KB * 1024] __attribute__((aligned(8192)));
 #if SNESRECOMP_BLUE_THREAD
 /* The guest runs on its own stack (blue_thread.h); its frames are the hot
  * ones, so it gets the placement the main stack was tuned for. */
-static uint8_t s_blue_stack[256 * 1024] __attribute__((aligned(8192)));
+static uint8_t s_blue_stack[N64_STACK_KB * 1024] __attribute__((aligned(8192)));
 #endif
 #endif
 int main(void) {

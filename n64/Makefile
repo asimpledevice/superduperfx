@@ -653,6 +653,11 @@ N64_CFLAGS += -DSNESRECOMP_JIT_NZ_REG=$(JITNZ)
 # On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
 JITREG ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_REG_DIRECT=$(JITREG)
+# STACKKB: each of the two stacks (the host's and Blue's) in KB
+# (N64_STACK_KB, src/n64_host.c). 64 by owner decision 2026-12-18 (was 256):
+# measured at most 9 KB deep on the three games.
+STACKKB ?= 64
+N64_CFLAGS += -DN64_STACK_KB=$(STACKKB)
 # JITKB=n: the JIT's code buffer in KB (SNESRECOMP_JIT_CODE_KB; the default
 # is jit816.inc's). A small one makes a test fill it many times.
 ifneq ($(JITKB),)
