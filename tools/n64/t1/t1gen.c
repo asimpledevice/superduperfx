@@ -51,6 +51,9 @@ int main(int argc, char **argv) {
   T1Prog P;
   if (t1p_build(&P, &src)) { fprintf(stderr, "t1gen: build failed\n"); return 2; }
   if (argc > 7) t1p_keep(&P, (uint32_t)strtoul(argv[7], 0, 0));
+  /* T1_FAR=1 (n64 T1FAR): calls and jumps to functions left out of RAM, or
+   * in another load unit, are far calls (T1_FAR) instead of leaving */
+  P.far = argc > 8 && getenv("T1_FAR") && atoi(getenv("T1_FAR"));
   if (t1p_emit(&P, f)) { fprintf(stderr, "t1gen: emit failed\n"); return 2; }
   const long bytes = ftell(f);
   if (fclose(f)) { perror(argv[5]); return 2; }

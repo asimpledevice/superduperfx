@@ -358,15 +358,23 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
   /* OPT_NATIVE_CALL: a call or jump to another function's region is a C call */
   const LiftRegion *r = reg[ri];
   const LiftOp *mo = &r->op[s->r[LR_MF]], *xop = &r->op[s->r[LR_XF]];
-  uint32_t tf, tl;
-  if (s_link && (s_link->opt & OPT_NATIVE_CALL) && pc24 != ~0u && mo->op == LO_CONST && xop->op == LO_CONST &&
-      s_link->where(s_link->ctx, (pc24 & 0xffffff) | ((mo->k & 1) << 25) | ((xop->k & 1) << 24), &tf, &tl)) {
+  uint32_t tf = 0, tl = 0;
+  const bool ok = s_link && (s_link->opt & OPT_NATIVE_CALL) && pc24 != ~0u && mo->op == LO_CONST && xop->op == LO_CONST;
+  const uint32_t kw = (pc24 & 0xffffff) | ((mo->k & 1) << 25) | ((xop->k & 1) << 24);
+  const bool native = ok && s_link->where(s_link->ctx, kw, &tf, &tl);
+  /* (T1FAR) a function not written beside this one (left out of RAM, or in
+   * another load unit): found at run time, and called if it is in RAM;
+   * otherwise the transfer leaves as before */
+  const bool far = ok && !native && s_link->far && s_link->far(s_link->ctx, kw);
+  if (native || far) {
     const bool call = xo->op == LO_JUMP && (xo->f & kLiftOpCall);
-    if (call || tf != s_link->self) {
+    if (far || call || tf != s_link->self) {
       /* (the last instruction is this one if the budget is out, or if the
        * callee fails its entry guard before running anything) */
+      if (far) fprintf(f, " { int t1_fe = 0; T1Fn t1_ff;");
       fprintf(f, " if (cpu->depth < %u", s_link->maxdepth);
       put_back(f, xo, from, pc24);
+      if (far) fprintf(f, " && (t1_ff = T1_FAR(0x%08xu, &t1_fe)) != 0", kw);
       fprintf(f, ") {");
       if (g_t1c_plant != 92) fprintf(f, " cpu->last = %s;", lastx);
       if (s_loc) {   /* (the callee reads and writes the homes, pc and the count) */
@@ -376,7 +384,8 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
         leave(f, lv->mask, lv->pcx, lv->insns);
         fprintf(f, " l_ins = 0;");
       } else fprintf(f, " if (--budget < 0) { cpu->budget = budget; return 3; }");
-      fprintf(f, " cpu->budget = budget; cpu->depth++; int h = t1f_%u(cpu, %u); cpu->depth--; budget = cpu->budget;", tf, tl);
+      if (far) fprintf(f, " cpu->budget = budget; cpu->depth++; int h = t1_ff(cpu, t1_fe); cpu->depth--; budget = cpu->budget;");
+      else fprintf(f, " cpu->budget = budget; cpu->depth++; int h = t1f_%u(cpu, %u); cpu->depth--; budget = cpu->budget;", tf, tl);
       if (call) {
         const uint32_t ret = (uint32_t)r->pb << 16 | (r->op[r->n - 1].k & 0xffff);
         fprintf(f, " if (h > 1) return h;");
@@ -392,6 +401,7 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
           }
         fprintf(f, " } return h; }");
       } else fprintf(f, " return h; }");
+      if (far) fprintf(f, " }");
     }
   }
 }

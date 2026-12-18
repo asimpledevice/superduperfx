@@ -1716,6 +1716,11 @@ static int host_main(void) {
                              (unsigned long)g_t1c_stats[0], (unsigned long)g_t1c_stats[1], (unsigned long)g_t1c_stats[2],
                              (unsigned long)g_t1c_stats[3], (unsigned long)g_t1c_stats[4]);
           memset(g_t1c_stats, 0, sizeof g_t1c_stats); }
+        { extern uint32_t g_t1_far[4];   /* (T1FAR: all zero without it) */
+          if (g_t1_far[0] | g_t1_far[1] | g_t1_far[2] | g_t1_far[3])
+            n64_platform_log("[tier1] far calls: kept %lu, code cache %lu, unit away %lu, no function %lu\n",
+                             (unsigned long)g_t1_far[0], (unsigned long)g_t1_far[1], (unsigned long)g_t1_far[2], (unsigned long)g_t1_far[3]);
+          memset(g_t1_far, 0, sizeof g_t1_far); }
         memset(g_t1_stats, 0, sizeof g_t1_stats); s_t1_steps0 = g_interp_bridge_steps; }
 #endif
 #if defined(N64_JIT_BUFLOG) && SNESRECOMP_JIT816

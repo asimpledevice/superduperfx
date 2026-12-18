@@ -53,6 +53,7 @@ typedef struct {
    * 0 .. nhot-1 take 90% of the entries (hot), cold_from .. none (cold) */
   uint32_t nhot, cold_from;
   uint32_t nemit;                          /* functions written (t1p_keep; all by default) */
+  bool far;                                /* (T1FAR) calls to functions not written beside the caller as far calls */
   uint32_t opt;
   uint32_t (*targets)(void *ctx, uint32_t site_pc24, uint32_t *out, uint32_t max);
   void *ctx;

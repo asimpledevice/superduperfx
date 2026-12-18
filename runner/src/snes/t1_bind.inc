@@ -256,6 +256,15 @@ static inline __attribute__((always_inline)) int t1_backv(uint32_t t, uint32_t a
 #define T1_BACK(t) t1_backv(t, cpu_A(), cpu_X(), cpu_Y())
 #define T1_BACKV(t, a, x, y) t1_backv(t, a, x, y)   /* (OPT_LOCALS: the registers not stored yet) */
 
+/* T1FAR (n64 T1FAR=1, t1gen T1_FAR=1): a call or jump from compiled code to
+ * a function not written beside it (left out of RAM, or in another load
+ * unit) asks for it here: its function and entry if it is in RAM, else NULL
+ * and the transfer leaves as without T1FAR. It never starts a load: a load
+ * drops the units it overwrites, and one of them may be running further up
+ * (t1_run starts loads, with no compiled code running). */
+static T1_FN T1_KEPT T1Fn t1_far(uint32_t kw, int *entry);
+#define T1_FAR(kw, e) t1_far((kw), (e))
+
 #ifdef T1_COLD_UNIT   /* (the left-out code's unit refers to the program's kept functions, and has none of its own) */
 extern const T1Entry t1_table[];
 extern const unsigned t1_ntable;
@@ -412,6 +421,38 @@ static T1_FN __attribute__((noinline)) T1Fn t1c_fn(uint32_t i, int *entry) {
     return (T1Fn)(void *)(s_t1c.at[u] + ((loc & 0x7fffu) << 2));
 }
 #endif
+
+/* (T1FAR) how far calls went: found in the kept table, found in the code
+ * cache, their unit away, no function */
+T1_DATA uint32_t g_t1_far[4];
+static T1_FN T1_KEPT T1Fn t1_far(uint32_t kw, int *entry) {
+    T1Memo *const mo = T1_MEMO(kw);
+    uint32_t lo;
+    if (mo->key == kw) lo = mo->at;
+    else {
+        uint32_t hi = t1_ntable; lo = 0;
+        while (lo < hi) { const uint32_t m = (lo + hi) >> 1; if (t1_table[m].key < kw) lo = m + 1; else hi = m; }
+        if (lo >= t1_ntable || t1_table[lo].key != kw) lo = ~0u;
+#if SNESRECOMP_T1_CACHE
+        if (lo == ~0u && (lo = t1c_find(kw)) != ~0u) lo |= 0x80000000u;
+#endif
+        mo->key = kw; mo->at = lo;
+    }
+    if (lo == ~0u) { g_t1_far[3]++; return NULL; }
+#if SNESRECOMP_T1_CACHE
+    if (lo & 0x80000000u) {
+        const uint32_t loc = s_t1c.keys[lo & 0x7fffffffu].loc, u = loc >> 21;
+        if (s_t1c.loading >= 0) t1c_poll(false);   /* (an arrival drops nothing: what it overwrites was dropped when it began) */
+        if (!s_t1c.at[u]) { g_t1_far[2]++; return NULL; }
+        g_t1_far[1]++;
+        *entry = (int)(loc >> 15 & 63u);
+        return (T1Fn)(void *)(s_t1c.at[u] + ((loc & 0x7fffu) << 2));
+    }
+#endif
+    g_t1_far[0]++;
+    *entry = t1_table[lo].entry;
+    return t1_table[lo].fn;
+}
 
 /* Run the game's Tier 1 from pc24 if it has the key (pc24, M, X); the
  * lean loop's other entry tests are made by the caller. Returns the

@@ -48,6 +48,11 @@ typedef struct {
   const char *attr;
   /* the code bytes, for the open-bus latch a general read finds (NULL: 0) */
   LiftFetch fetch; void *fctx;
+  /* (T1FAR) whether the program has a function for a key word that where
+   * does not give: a call or jump there is written as a far call
+   * (T1_FAR: found at run time, through the table and the code cache);
+   * NULL: none, the transfer leaves */
+  bool (*far)(void *ctx, uint32_t kw);
 } T1Link;
 int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const T1Key *key, uint32_t n, bool entries,
                  const T1Facts *facts, const T1Link *link);

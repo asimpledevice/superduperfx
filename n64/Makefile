@@ -264,7 +264,7 @@ $(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RU
 		$(T1SRC)/t1opt.c $(RUNNER)/snes/lift816.c $(RUNNER)/snes/interp816.c
 $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
-	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
+	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 )$(if $(filter 1,$(T1FAR)),T1_FAR=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
 		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
 $(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
 ifeq ($(T1COV_AUTO),1)
@@ -333,6 +333,11 @@ T1CACHE ?= 0
 endif
 T1UNIT ?= 1
 T1CWAIT ?= 0
+# T1FAR=1 (a trial, 2026-12-18; with T1COLD=1): a call or jump from Tier 1's
+# C to a function left out of RAM, or in another load unit, looks it up
+# (t1_far, t1_bind.inc) and calls it if it is in RAM, where with 0 it leaves
+# to the lean loop. 0 is the reference.
+T1FAR ?= 0
 N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
 ifeq ($(T1COLD),1)
 # (after the program is linked: the unit needs what the build makes first.

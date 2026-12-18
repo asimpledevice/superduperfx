@@ -283,6 +283,9 @@ static bool where_unit(void *ctx, uint32_t kw, uint32_t *fn, uint32_t *label) {
   return true;
 }
 
+static bool far_any(void *ctx, uint32_t kw) { return t1p_find(ctx, kw) >= 0; }
+static bool far_unit(void *ctx, uint32_t kw) { return t1p_find(((const UnitCtx *)ctx)->p, kw) >= 0; }
+
 static uint32_t tg_unit(void *ctx, uint32_t site, uint32_t *out, uint32_t max) { return tg((void *)((const UnitCtx *)ctx)->p, site, out, max); }
 
 /* functions [from, to) and the table of their regions' keys, named tab;
@@ -292,6 +295,7 @@ static int emit_part(const T1Prog *p, FILE *f, uint32_t from, uint32_t to, const
   UnitCtx uc = { p, unit, 0 };
   T1Link link = { p->opt, where, (void *)p, 0, 16, tg, NULL, p->fetch, p->fctx };
   if (unit) { link.where = where_unit; link.ctx = &uc; link.targets = tg_unit; }
+  if (p->far) link.far = unit ? far_unit : far_any;
   const LiftRegion **rs = malloc(p->nreg * sizeof *rs);
   T1Key *ks = malloc(p->nreg * sizeof *ks);
   T1Facts *fs = malloc(p->nreg * sizeof *fs);
