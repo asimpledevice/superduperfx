@@ -9,6 +9,7 @@ typedef struct {
   const SpcLiftSrc *s;
   uint32_t p;              /* the P flag from here on */
   bool chk;                /* the instruction stored where code may be */
+  bool dum;                /* the next store reads its destination first (kSpcDummy) */
   bool bad;                /* the instruction is not taken */
   uint32_t used[4], nused; /* live operand bytes the instruction read from sound RAM */
   /* SP as a value and the pushes and pulls since (mod 256): a pull after
@@ -58,6 +59,7 @@ static uint16_t ld(L *l, uint16_t adr, uint8_t f) {
   return v;
 }
 static void st(L *l, uint16_t adr, uint16_t v, uint8_t f) {
+  if (l->dum) { f |= kSpcDummy; l->dum = false; }
   const uint16_t i = emit(R, LO_ST8, adr, v, 0, 0);
   if (i) R->op[i].f = f;
 }
@@ -275,7 +277,7 @@ static uint32_t insn(L *l, uint32_t pc, Ctl *ctl) {
   int reg, mode; bool store;
   if (mode_mov(o, &store, &reg, &mode)) {
     const Ea e = ea(l, mode, pc + 1, &n);
-    if (store) wrE(l, e, CUR(reg));
+    if (store) { l->dum = true; wrE(l, e, CUR(reg)); }
     else { CUR(reg) = rdE(l, e); setzn(l, CUR(reg)); }
     return 1 + n;
   }
@@ -343,7 +345,7 @@ static uint32_t insn(L *l, uint32_t pc, Ctl *ctl) {
       return 1 + n;
     }
     case 0xfa: stc(l, dp(l, mb(l, pc + 2)), ldc(l, dp(l, mb(l, pc + 1)))); return 3;
-    case 0x8f: stc(l, dp(l, mb(l, pc + 2)), imm(l, pc + 1)); return 3;
+    case 0x8f: { const uint16_t v = imm(l, pc + 1); l->dum = true; stc(l, dp(l, mb(l, pc + 2)), v); return 3; }
     case 0xaf: {
       Ea e = { false, 0, ORK(l, CUR(SR_X), page) };
       wrE(l, e, CUR(SR_A));
@@ -389,7 +391,7 @@ static uint32_t insn(L *l, uint32_t pc, Ctl *ctl) {
     }
     case 0xba: case 0xda: case 0x3a: case 0x1a: case 0x7a: case 0x9a: case 0x5a: {
       const uint32_t la = dp(l, mb(l, pc + 1)), ha = dp(l, mb(l, pc + 1) + 1);
-      if (o == 0xda) { stc(l, la, CUR(SR_A)); stc(l, ha, CUR(SR_Y)); return 2; }
+      if (o == 0xda) { l->dum = true; stc(l, la, CUR(SR_A)); stc(l, ha, CUR(SR_Y)); return 2; }
       const uint16_t vl = ldc(l, la), vh = ldc(l, ha);
       if (o == 0xba) {
         CUR(SR_A) = vl; CUR(SR_Y) = vh;

@@ -118,6 +118,13 @@ static inline void spc_hle_wr(uint16_t a, uint8_t v) {
 }
 #define RD(e) spc_hle_rd((uint16_t)(e))
 #define WR(e, v) spc_hle_wr((uint16_t)(e), (uint8_t)(v))
+/* A store whose instruction reads its destination first (MOV mem,reg and
+ * the like): an I/O register is read, then written. */
+static inline void spc_hle_wrd(uint16_t a, uint8_t v) {
+  if ((unsigned)(a - 0xf0u) < 0x10u) { (void)spc_hle_io_read(a); spc_hle_io_write(a, v); }
+  else { HLE_ST(); spc_hle_wm(a, v); }
+}
+#define WRD(e, v) spc_hle_wrd((uint16_t)(e), (uint8_t)(v))
 #define RD16(lo, hi) ((uint16_t)(RAM[lo] | RAM[hi] << 8))
 #define RD16w(a) ((uint16_t)(RAM[(uint16_t)(a)] | RAM[(uint16_t)((a) + 1)] << 8))
 #define PUSH(v) (RAM[0x100 | SP--] = (v))

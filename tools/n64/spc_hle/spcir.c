@@ -317,8 +317,14 @@ static void emit_region(uint32_t key) {
         if (o->f & (kSpcRaw | kLiftOpWram)) { cycles(pend); pend = 0; if (g_plant != 14) fprintf(F, "HLE_ST(); "); }
         if (o->f & kSpcRaw) { fprintf(F, "RAM[%s] = (uint8_t)%s;\n", V(o->a, x), V(o->b, y)); break; }
         if (!(o->f & kLiftOpWram) && g_plant != 13) { cycles(pend); pend = 0; }
-        if (kadr && adr >= 0xf0 && adr <= 0xff) fprintf(F, "IOW(0x%02x, %s);\n", adr, V(o->b, y));
-        else fprintf(F, "%s(%s, %s);\n", !(o->f & kLiftOpWram) ? "WR" : o->f & kSpcNoCode ? "WMF" : "WM", V(o->a, x), V(o->b, y));
+        /* (kSpcDummy: the SPC700 reads an I/O register before it writes it;
+         * planted error 15: not) */
+        { const bool dum = (o->f & kSpcDummy) && g_plant != 15;
+          if (kadr && adr >= 0xf0 && adr <= 0xff) {
+            if (dum) fprintf(F, "(void)IOR(0x%02x); ", adr);
+            fprintf(F, "IOW(0x%02x, %s);\n", adr, V(o->b, y));
+          }
+          else fprintf(F, "%s(%s, %s);\n", !(o->f & kLiftOpWram) ? (dum ? "WRD" : "WR") : o->f & kSpcNoCode ? "WMF" : "WM", V(o->a, x), V(o->b, y)); }
         break;
       case LO_CYC: pend += r->op[o->a].k; break;
       case LO_SYNC:

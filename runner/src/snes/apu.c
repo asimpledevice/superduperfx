@@ -1621,6 +1621,14 @@ uint8_t apu_cpuRead(Apu* apu, uint16_t adr) {
 #if SNESRECOMP_DSP_STREAM
       {
         const uint8_t r = apu->dspAdr & 0x7f;
+#ifdef N64_ENDX_LOG_FROM   /* (a measurement build's: every ENDX read in SPC cycles FROM..TO, with its value) */
+        if (r == 0x7c && apu->cycles >= N64_ENDX_LOG_FROM && apu->cycles <= N64_ENDX_LOG_TO) {
+          const uint8_t v = apu_streamRegRead(apu, r);
+          extern void n64_platform_log(const char *fmt, ...);
+          n64_platform_log("[endx] %llu %02x\n", (unsigned long long)apu->cycles, v);
+          return v;
+        }
+#endif
         if ((r & 0xf) == 8 || (r & 0xf) == 9 || r == 0x7c) return apu_streamRegRead(apu, r);
         return apu->dspRegs[r];
       }

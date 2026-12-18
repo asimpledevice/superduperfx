@@ -38,7 +38,10 @@ enum { kSpcRegs = 1u << SR_A | 1u << SR_X | 1u << SR_Y | 1u << SR_SP | 1u << SR_
  *           RET's own key; 0 (JMP [!a+X]): a = the word read, k = the
  *           jump's own key, b = its cycles (not yet counted: the snapshot
  *           is the state before it) */
-enum { kSpcRaw = 2, kSpcNoCode = 4, kSpcLost = 2, kSpcMul = 1, kSpcDiv = 2 };
+/* kSpcDummy (ST8): the instruction reads its destination before it writes
+ * it, as the SPC700's MOV mem,reg, MOV dp,#imm and MOVW dp,YA do. Only an
+ * I/O register's read can matter (a timer's counter is cleared by it). */
+enum { kSpcRaw = 2, kSpcNoCode = 4, kSpcLost = 2, kSpcMul = 1, kSpcDiv = 2, kSpcDummy = 0x40 };
 
 typedef struct {
   const uint8_t *mem;      /* sound RAM with the driver in it (64 KB) */
