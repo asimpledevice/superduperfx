@@ -126,14 +126,20 @@ through with the date and the answer once decided.
   instruction starts, 10,439 lie on bytes the address-order run's static
   pass already called code and 3 on bytes it saw read as data. Keep 1 as
   the default?~~ 2026-12-17: yes, by owner decision.
-- Tier 1 on `main` keeping more in RAM (2026-12-18, [TIER1_C.md](TIER1_C.md),
+- ~~Tier 1 on `main` keeping more in RAM (2026-12-18, [TIER1_C.md](TIER1_C.md),
   "Why the code cache is slower on main"): `T1OOL=1 T1KEEP=990` (general
   accesses through one shared copy, 99% of the entries' functions kept,
   as the draft keeps) against today's `T1KEEP=950`. Exact on the three
   games; run stage SMW 33.94 -> 27.62 ms (-18.6%), JM2 17.49 -> 17.26
   (-1.3%), Pitfall 22.89 -> 21.62 (-5.5%); RAM left at start SMW 836 KB,
   JM2 660, Pitfall 1,140. Make it `main`'s default? (The code cache on
-  top does not fit SMW or JM2 yet; Pitfall gains 3% more with it.)
+  top does not fit SMW or JM2 yet; Pitfall gains 3% more with it.)~~ 2026-12-18,
+  decided: `T1OOL=1 T1KEEP=990` with the code cache and far calls
+  (`T1COLD=1 T1CACHE=256 T1FAR=1`) is `main`'s default, the two stacks 64
+  KB each (`STACKKB`) to make room. The cache on top, against the same
+  build without it: SMW -3.2%, JM2 +1.4% (whole frame -0.8%), Pitfall
+  -7.1%; state equal on the three games (SMW 236 frames, JM2 209,
+  Pitfall 192).
 - The project rules, reviewed 2026-12-13 (`AGENTS.md`, `MEASURING.md`):
   - The truth build's flags. Since the defaults changed, `make` alone is
     not the reference; write the `=0` set down once (or add one make

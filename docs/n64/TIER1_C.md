@@ -1189,7 +1189,10 @@ without it, frames 480 to about 7,200:
 | JM2 | 17.43 | 17.67 (+1.4%; whole frame -0.8%) |
 | Pitfall | 22.80 | 21.17 (-7.1%; whole frame -5.9%) |
 
-SMW's and JM2's cache builds are not yet checked for state.
+State with the cache, against the same reference: equal at every frame
+compared, SMW 236 frames (to 7050), JM2 209 (to 6240). Owner decision
+2026-12-18: this is `main`'s default (`T1OOL=1 T1KEEP=990 T1COLD=1
+T1CACHE=256 T1FAR=1`, `STACKKB=64`).
 
 ### The coverage record made by the build (2026-12-17)
 

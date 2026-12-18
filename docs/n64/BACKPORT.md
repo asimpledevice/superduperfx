@@ -86,3 +86,7 @@ Their default on `main` is an owner decision (section 2 of
 - Group 1's front-end optimisations stay, although slower on `main`; why
   is to be looked into.
 - Group 2's four switches are on by default.
+- 2026-12-18: Tier 1 on `main` keeps 99% (`T1KEEP=990`) with `T1OOL=1`, and
+  the code cache with far calls (`T1COLD=1 T1CACHE=256 T1FAR=1`) is on; the
+  two stacks are 64 KB each ([TIER1_C.md](TIER1_C.md), "Why the code cache
+  is slower on main").

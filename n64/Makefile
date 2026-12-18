@@ -243,17 +243,21 @@ T1OPT ?= 0xff
 # region entries (t1gen KEEP; 1000: all). The rest is the JIT's: all of SMW's
 # or JM2's covered code does not fit beside the runtime in 8 MB, nor SMW's
 # at 999 (its ROM is loaded whole).
-# (main, without HLEDRAFT=1: 950. Its C keeps the clock and is larger, and
-# at 990 JM2 has 484 KB left at start, too little for its first frames.)
-ifeq ($(HLEDRAFT),1)
+# (main, without HLEDRAFT=1: 990 with T1OOL=1 and 64 KB stacks, owner
+# decision 2026-12-18; at 990 without them JM2 had 484 KB left at start, too
+# little for its first frames. docs/n64/TIER1_C.md, "Why the code cache is
+# slower on main".)
 T1KEEP ?= 990
-else
-T1KEEP ?= 950
-endif
-# T1OOL=1 (a trial, 2026-12-14): Tier 1's general reads and writes call one
-# shared copy of the fast path instead of inlining it at each access
-# (SNESRECOMP_T1_OOL, t1_bind.inc). 0 is the reference.
+# T1OOL=1: Tier 1's general reads and writes call one shared copy of the
+# fast path instead of inlining it at each access (SNESRECOMP_T1_OOL,
+# t1_bind.inc): smaller code. On main the default (owner decision
+# 2026-12-18), so that 99% fits; on the draft a trial, off. 0 is the
+# reference.
+ifeq ($(HLEDRAFT),1)
 T1OOL ?= 0
+else
+T1OOL ?= 1
+endif
 N64_CFLAGS += -DSNESRECOMP_T1_OOL=$(T1OOL)
 HOSTCC ?= gcc
 T1SRC = ../tools/n64/t1
@@ -320,24 +324,25 @@ $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/sn
 # Pitfall (units come and go every frame): it is how the left-out code is
 # to run, and it grows when RAM allows. With 0 the pack is not read and the
 # program runs as with T1COLD=0, which skips the compile. On main (without
-# HLEDRAFT=1) both are 0 by default: the cache measured slower on SMW and
-# Pitfall there too (owner decision 2026-12-17, docs/n64/TIER1_C.md).
+# HLEDRAFT=1) both were 0 by owner decision 2026-12-17 (the cache measured
+# slower at T1KEEP=950); with T1KEEP=990, T1OOL=1 and far calls they are 1
+# and 256 by owner decision 2026-12-18 (docs/n64/TIER1_C.md).
 # T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
 # JIT meanwhile.
-ifeq ($(HLEDRAFT),1)
 T1COLD ?= 1
 T1CACHE ?= 256
-else
-T1COLD ?= 0
-T1CACHE ?= 0
-endif
 T1UNIT ?= 1
 T1CWAIT ?= 0
 # T1FAR=1 (a trial, 2026-12-18; with T1COLD=1): a call or jump from Tier 1's
 # C to a function left out of RAM, or in another load unit, looks it up
 # (t1_far, t1_bind.inc) and calls it if it is in RAM, where with 0 it leaves
-# to the lean loop. 0 is the reference.
+# to the lean loop. On main the default (owner decision 2026-12-18); on the
+# draft a trial, off. 0 is the reference.
+ifeq ($(HLEDRAFT),1)
 T1FAR ?= 0
+else
+T1FAR ?= 1
+endif
 N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
 ifeq ($(T1COLD),1)
 # (after the program is linked: the unit needs what the build makes first.
