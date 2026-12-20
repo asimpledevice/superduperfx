@@ -217,3 +217,37 @@ measured; decide once item 3 shows what is left.
   (`spc_hle_sync`): a third of Pitfall's sound samples; item 3 removes the
   front end's part of it, the timers and ports are separate work.
 - Song loads on the SPC700 interpreter ([TODO.md](TODO.md), section 4).
+
+## The front end run late on main (2026-12-20)
+
+`FEDEFER=1` alone on `main` (ares, console timing, main's defaults, frames
+from 480; state hashes against the same build with 0):
+
+| Run stage against `FEDEFER=0` | as backported | watch once a batch | and only a directory store makes it again |
+|---|---|---|---|
+| SMW | +7.8% | +3.0% | +2.6% |
+| Joe & Mac 2 | +16.6% | +7.2% | +3.0% |
+| Pitfall | +10.3% | +12.3% | +3.5% (whole frame +15.0%, not looked into) |
+
+State equal on the three games at every frame compared, in each column
+measured (SMW 248 frames, JM2 256, Pitfall 192).
+
+Why it was slow: Pitfall's front end ran 63% less often run late, as
+designed, but the watch (the lines a store must check) was made again after
+every run, about 120 times a frame, each a 512-byte clear and three ranges
+of some 600 bytes a voice (`apu_feWatchRange`, `apu_feStore`: 3.7% of the
+run stage). A watch made at the front end's place covers each voice's reach
+for a whole batch at the highest pitch, so it is now made again only at a
+batch's post, after a register write that changes what the voices read,
+when the late mode has just been allowed, and after a store into a voice's
+directory entry (its start or loop address). A first cut made it again
+after any store into a watched line: Pitfall stores there often, and that
+took 4.9% of its run stage. Planted errors 23 (never made again) and 24 (no
+store makes it again) are caught by the host test that stores into the
+playing data and the directory.
+
+Still slower than kept at the SPC's time, by 3%. The next idea (owner's,
+2026-12-20): sound RAM as values with a history, as the CPU's port writes
+are a queue at their cycles: the undo ledger the RSP already reads for
+untracked voices (`apu_streamLedger`, `apu_dsp_batch.h`) read by the front
+end too, so that a store never brings it up to date.
