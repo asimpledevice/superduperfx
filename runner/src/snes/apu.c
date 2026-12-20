@@ -1187,6 +1187,9 @@ static void apu_streamPost(Apu* apu) {
   apu->dspPending = 0;
   apu->dspLogN = 0;
   apu->feLogDone = 0;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 23)
+  apu->feWatchOld = true;   /* (a new batch: the front end's watch is made again at the next store) */
+#endif
   g_apu_stream_posts++;
   apu->dspAt = apu_yellow_progress();
   apu_streamLedgerDrop(apu);
@@ -1436,15 +1439,30 @@ static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
     l += n;
   }
 }
-/* May the front end run late from here? */
-static void apu_feLagAllowed(Apu* apu) {
+#ifndef SNESRECOMP_FE_WATCH_KEEP   /* (0: the watch made again after every run, as before) */
+#define SNESRECOMP_FE_WATCH_KEEP 1
+#endif
+/* May the front end run late from here? sources: a register write that
+ * changes what the voices read (KON, SRCN, DIR) or the echo's region was
+ * made. The watch is made again (feWatchOld) only then, when a new batch
+ * has begun, or when the late mode has just been allowed: a watch made at
+ * the front end's place covers each voice's reach for a whole batch at the
+ * highest pitch, and the batch it was made in is posted within that, with
+ * the front end brought up to date there. Planted error 23: never again. */
+static void apu_feLagAllowed(Apu* apu, bool sources) {
   const DspFrontEnd *fe = &apu->fe;
+  const bool was = apu->feLag;
   apu->feLag = SNESRECOMP_FE_DEFER && !fe->echo_writes && !fe->untracked
 #if SNESRECOMP_ECHO_IN_PLACE
                && !apu_echoLate(apu, apu->echoDirtyMax)
 #endif
                ;
-  apu->feWatchOld = true;   /* (what the voices may read has moved on) */
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 23
+  (void)was; (void)sources;
+  if (!apu->feWatchBatch) { apu->feWatchOld = true; apu->feWatchBatch = 1; }
+#else
+  if (!SNESRECOMP_FE_WATCH_KEEP || sources || !was || apu->dspEdges - apu->dspPending != apu->feWatchBatch) apu->feWatchOld = true;
+#endif
 }
 /* What a store must not touch while it does: made when a store first asks
  * (apu_feStore), not each time the front end is brought up to date. */
@@ -1467,13 +1485,18 @@ static void apu_feLagPlan(Apu* apu) {
     apu_feWatchRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);
   }
   apu->feWatchOld = false;
+  apu->feWatchBatch = apu->dspEdges - apu->dspPending;
   g_apu_fe_lag_stat[2]++;
 }
 /* A store to sound RAM at adr, while the front end runs late or has an
  * event due (APU_FE_BEFORE_ARAM_WRITE_AT). */
 void apu_feStore(Apu* apu, uint16_t adr) {
   if (apu->feLag && apu->feWatchOld) apu_feLagPlan(apu);
-  if (apu->feLag ? APU_FE_WATCHED(apu, adr) && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
+  const bool watched = apu->feLag && APU_FE_WATCHED(apu, adr);
+  if (apu->feLag ? watched && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
+  /* (A store into what a voice may read may move where it reads next, a
+   * directory entry's loop address: the watch is made again after it.) */
+  if (watched && SNESRECOMP_FE_WATCH_KEEP) apu->feWatchOld = true;
 }
 #else
 void apu_feStore(Apu* apu, uint16_t adr) { (void)adr; apu_feCatchUp(apu); }
@@ -1509,7 +1532,7 @@ void apu_feCatchUp(Apu* apu) {
 #if SNESRECOMP_DSP_STREAM
   apu->feLogDone = apu->dspLogN;
   g_apu_fe_lag_stat[1]++;
-  if (!idle) apu_feLagAllowed(apu);
+  if (!idle) apu_feLagAllowed(apu, false);
 #endif
 }
 #if SNESRECOMP_DSP_STREAM
@@ -1800,7 +1823,7 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
         e->adr = r; e->val = val; e->old = 0;
         e->tag = (uint16_t)apu->dspPending; e->isReg = 1;
         if (fe_later) g_apu_fe_lag_stat[0]++;
-        else { apu->feLogDone = apu->dspLogN; apu_feLagAllowed(apu); }   /* (made already; and what the voices may read has changed) */
+        else { apu->feLogDone = apu->dspLogN; apu_feLagAllowed(apu, true); }   /* (made already; and what the voices may read has changed) */
       }
       break;
 #endif
