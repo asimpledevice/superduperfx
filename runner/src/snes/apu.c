@@ -1475,6 +1475,7 @@ static void apu_feLagPlan(Apu* apu) {
   for (int i = 0; i < 8; i++) {
     const DspFeVoice *v = &fe->v[i];
     const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
+    apu->feWatchDir[i] = p;
     if (v->key_on) {     /* (taken at an even sample once key off is clear: also out of a park) */
       apu_feWatchRange(apu, p, 2);
       apu_feWatchRange(apu, (uint16_t)(apu->ram[p] | apu->ram[(uint16_t)(p + 1)] << 8), kReach);
@@ -1494,9 +1495,14 @@ void apu_feStore(Apu* apu, uint16_t adr) {
   if (apu->feLag && apu->feWatchOld) apu_feLagPlan(apu);
   const bool watched = apu->feLag && APU_FE_WATCHED(apu, adr);
   if (apu->feLag ? watched && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
-  /* (A store into what a voice may read may move where it reads next, a
-   * directory entry's loop address: the watch is made again after it.) */
-  if (watched && SNESRECOMP_FE_WATCH_KEEP) apu->feWatchOld = true;
+  /* (A store into a voice's directory entry moves where it reads next, its
+   * start or loop address: the watch is made again after it. A store into
+   * sample data does not move it. Planted error 24: no store makes it again.) */
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 24)
+  if (watched && SNESRECOMP_FE_WATCH_KEEP)
+    for (int i = 0; i < 8; i++)
+      if ((uint16_t)(adr - apu->feWatchDir[i]) < 4u) { apu->feWatchOld = true; break; }
+#endif
 }
 #else
 void apu_feStore(Apu* apu, uint16_t adr) { (void)adr; apu_feCatchUp(apu); }

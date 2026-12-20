@@ -144,6 +144,7 @@ struct Apu {
    * RAM a voice may read before it is next brought up to date. */
   bool feLag, feWatchOld;
   uint32_t feWatchBatch;   /* (the batch the watch was made in: its first sample, dspEdges - dspPending) */
+  uint16_t feWatchDir[8];  /* (each voice's directory entry the watch was made from: a store into one moves where it reads) */
   uint32_t feLogDone;
   uint32_t feWatch[128];
   DspFrontEnd fe;
