@@ -85,7 +85,16 @@ extern uint32_t g_fe_line_at[4096], g_fe_stores[4];
 #else
 #define APU_FE_STORE_NOTE(apu, adr, val) ((void)0)
 #endif
+#ifdef N64_FE_PROF_PAGES
+extern uint8_t g_fe_pages[32];
+extern uint32_t g_fe_pagestat[6];
+#define APU_FE_PAGE_NOTE(apu, adr, val) do { g_fe_pagestat[0]++; \
+    if ((g_fe_pages[(adr) >> 11] >> (((adr) >> 8) & 7)) & 1) { g_fe_pagestat[1]++; if ((apu)->ram[adr] != (val)) g_fe_pagestat[2]++; } } while (0)
+#else
+#define APU_FE_PAGE_NOTE(apu, adr, val) ((void)0)
+#endif
 static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
+  APU_FE_PAGE_NOTE(apu, adr, val);
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
   APU_FE_ECHO_LOG(apu, adr, 1);

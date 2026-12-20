@@ -1672,6 +1672,13 @@ static int host_main(void) {
           n64_platform_log("[feprof] the SPC's stores in 60 frames to lines a voice read in the last second: %lu (%lu change the byte); to lines read before that: %lu (%lu)\n",
                            (unsigned long)g_fe_stores[0], (unsigned long)g_fe_stores[1], (unsigned long)g_fe_stores[2], (unsigned long)g_fe_stores[3]);
           if (frame % 300 == 0) { extern void apu_fe_prof_dump(void); apu_fe_prof_dump(); }
+#ifdef N64_FE_PROF_PAGES
+          { extern uint32_t g_fe_pagestat[6];
+            n64_platform_log("[fepages] 60 frames: SPC stores %lu, into a page the voices may read %lu (%lu change the byte); pages marked %lu on average over %lu catch-ups\n",
+                             (unsigned long)g_fe_pagestat[0], (unsigned long)g_fe_pagestat[1], (unsigned long)g_fe_pagestat[2],
+                             (unsigned long)(g_fe_pagestat[4] ? g_fe_pagestat[3] / g_fe_pagestat[4] : 0), (unsigned long)g_fe_pagestat[4]);
+            memset(g_fe_pagestat, 0, sizeof g_fe_pagestat); }
+#endif
           { extern uint32_t g_fe_park[4];
             n64_platform_log("[feprof] block decodes in 60 frames: %lu; by a voice released at envelope 0: %lu; of those with its ENDX bit set already: %lu; writes to ENDX: %lu\n",
                              (unsigned long)g_fe_park[0], (unsigned long)g_fe_park[1], (unsigned long)g_fe_park[2], (unsigned long)g_fe_park[3]);

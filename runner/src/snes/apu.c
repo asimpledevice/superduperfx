@@ -1507,6 +1507,34 @@ void apu_feStore(Apu* apu, uint16_t adr) {
 #else
 void apu_feStore(Apu* apu, uint16_t adr) { (void)adr; apu_feCatchUp(apu); }
 #endif
+#ifdef N64_FE_PROF_PAGES
+/* (A measurement: the 256-byte pages the voices may read before the next
+ * batch, from the front end's place, as apu_feLagPlan's lines but by page;
+ * made after each catch-up. apu_dsp_watch.h counts the stores into them:
+ * all stores, into such a page, of those changing the byte, and the pages'
+ * count now and then.) */
+uint8_t g_fe_pages[32];
+uint32_t g_fe_pagestat[6];
+static void apu_fePagesRange(uint16_t from, uint32_t bytes) {
+  for (uint32_t pg = from >> 8, last = ((uint32_t)from + bytes - 1u) >> 8; pg <= last; pg++) g_fe_pages[(pg & 0xff) >> 3] |= (uint8_t)(1u << (pg & 7));
+}
+static void apu_fePages(Apu* apu) {
+  const DspFrontEnd *fe = &apu->fe;
+  enum { kReach = 9 * (APU_DSP_MAX_PENDING / 4 + 2) + 8 };
+  memset(g_fe_pages, 0, sizeof g_fe_pages);
+  for (int i = 0; i < 8; i++) {
+    const DspFeVoice *v = &fe->v[i];
+    const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
+    apu_fePagesRange(p, 4);
+    if (v->key_on) apu_fePagesRange((uint16_t)(apu->ram[p] | apu->ram[(uint16_t)(p + 1)] << 8), kReach);
+    apu_fePagesRange(v->offset, kReach);
+    apu_fePagesRange((uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);
+  }
+  uint32_t n = 0;
+  for (int k = 0; k < 32; k++) n += (uint32_t)__builtin_popcount(g_fe_pages[k]);
+  g_fe_pagestat[3] += n; g_fe_pagestat[4]++;
+}
+#endif
 /* The front end at the SPC's time, every logged write made. */
 void apu_feCatchUp(Apu* apu) {
   DspFrontEnd *fe = &apu->fe;
@@ -1535,6 +1563,9 @@ void apu_feCatchUp(Apu* apu) {
   }
 #endif
   dsp_fe_advance(fe, apu->dspEdges);
+#ifdef N64_FE_PROF_PAGES
+  apu_fePages(apu);
+#endif
 #if SNESRECOMP_DSP_STREAM
   apu->feLogDone = apu->dspLogN;
   g_apu_fe_lag_stat[1]++;
