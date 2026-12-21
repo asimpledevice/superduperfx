@@ -87,9 +87,9 @@ extern uint32_t g_fe_line_at[4096], g_fe_stores[4];
 #endif
 #ifdef N64_FE_PROF_PAGES
 extern uint8_t g_fe_pages[32];
-extern uint32_t g_fe_pagestat[6];
+extern uint32_t g_fe_pagestat[6], g_fe_pagehit[256];
 #define APU_FE_PAGE_NOTE(apu, adr, val) do { g_fe_pagestat[0]++; \
-    if ((g_fe_pages[(adr) >> 11] >> (((adr) >> 8) & 7)) & 1) { g_fe_pagestat[1]++; if ((apu)->ram[adr] != (val)) g_fe_pagestat[2]++; } } while (0)
+    if ((g_fe_pages[(adr) >> 11] >> (((adr) >> 8) & 7)) & 1) { g_fe_pagestat[1]++; g_fe_pagehit[(adr) >> 8]++; if ((apu)->ram[adr] != (val)) g_fe_pagestat[2]++; } } while (0)
 #else
 #define APU_FE_PAGE_NOTE(apu, adr, val) ((void)0)
 #endif

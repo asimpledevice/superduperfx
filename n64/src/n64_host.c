@@ -1677,7 +1677,19 @@ static int host_main(void) {
             n64_platform_log("[fepages] 60 frames: SPC stores %lu, into a page the voices may read %lu (%lu change the byte); pages marked %lu on average over %lu catch-ups\n",
                              (unsigned long)g_fe_pagestat[0], (unsigned long)g_fe_pagestat[1], (unsigned long)g_fe_pagestat[2],
                              (unsigned long)(g_fe_pagestat[4] ? g_fe_pagestat[3] / g_fe_pagestat[4] : 0), (unsigned long)g_fe_pagestat[4]);
-            memset(g_fe_pagestat, 0, sizeof g_fe_pagestat); }
+            memset(g_fe_pagestat, 0, sizeof g_fe_pagestat);
+            if (frame % 600 == 0) {   /* (the pages marked now, and the most-stored-into marked pages since the last) */
+              extern uint8_t g_fe_pages[32]; extern uint32_t g_fe_pagehit[256];
+              char b[200]; int o = 0;
+              for (int pg = 0; pg < 256 && o < 180; pg++) if ((g_fe_pages[pg >> 3] >> (pg & 7)) & 1) o += snprintf(b + o, sizeof b - o, " %02x", pg);
+              n64_platform_log("[fepages] marked:%s\n", b);
+              o = 0;
+              for (int k = 0; k < 8; k++) { int best = 0; for (int pg = 1; pg < 256; pg++) if (g_fe_pagehit[pg] > g_fe_pagehit[best]) best = pg;
+                if (!g_fe_pagehit[best]) break; o += snprintf(b + o, sizeof b - o, " %02x:%lu", best, (unsigned long)g_fe_pagehit[best]); g_fe_pagehit[best] = 0; }
+              n64_platform_log("[fepages] stored into most:%s\n", b);
+              memset(g_fe_pagehit, 0, sizeof g_fe_pagehit);
+              extern void apu_fe_prof_dump(void); apu_fe_prof_dump();
+            } }
 #endif
           { extern uint32_t g_fe_park[4];
             n64_platform_log("[feprof] block decodes in 60 frames: %lu; by a voice released at envelope 0: %lu; of those with its ENDX bit set already: %lu; writes to ENDX: %lu\n",

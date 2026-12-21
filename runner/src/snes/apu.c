@@ -1515,6 +1515,7 @@ void apu_feStore(Apu* apu, uint16_t adr) { (void)adr; apu_feCatchUp(apu); }
  * count now and then.) */
 uint8_t g_fe_pages[32];
 uint32_t g_fe_pagestat[6];
+uint32_t g_fe_pagehit[256];   /* (stores into a marked page, by page) */
 static void apu_fePagesRange(uint16_t from, uint32_t bytes) {
   for (uint32_t pg = from >> 8, last = ((uint32_t)from + bytes - 1u) >> 8; pg <= last; pg++) g_fe_pages[(pg & 0xff) >> 3] |= (uint8_t)(1u << (pg & 7));
 }

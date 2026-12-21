@@ -363,3 +363,50 @@ due event (`APU_FE_DUE`) was tried and was slower still (SMW +10.0%, JM2
 every sample or two. Not tried yet: syncing only for a store to a line
 the front end may read (its watch, `APU_FE_WATCHED`, kept as it is when
 it runs late), and what the rest of the cost is (no profile yet).
+
+## Cheap turn-taking for the lifted driver (design, 2026-12-21)
+
+Owner direction 2026-12-21. A profile of Joe & Mac 2 (frames 1500-1800,
+run-stage samples) with the lifted driver against the translator: the
+driver's own code 2,183 samples against 3,500 (38% less), but the C's
+time-keeping 2,063 (`spc_hle_sync`, `spc_hle_advance`, `spc_hle_set_stop`,
+the coroutine), sound RAM through out-of-line calls about 700 more
+(`apu_spcWriteRam`, `spc_hle_rd`), and the front end about 375 more; sound
+in all 10,138 against 8,646. The translator keeps time inline (a register
+compare against its limit; a flag at each sample edge; a short call only
+when something is due); the C does it by calls. The design makes the C's
+turn-taking as cheap, in three parts measured one at a time.
+
+**Part 1: time in a register.** The generated code keeps `left`, the SPC
+cycles before the next point the pass must stop at: the catch-up's end,
+the next queued port write, and (while a store there could be seen: fix 4)
+the next sample edge. `HLE_CYC(n)` is `left -= n` on a local;
+`HLE_ST()` is `if (left < 0) left = spc_hle_due(left)`; an I/O access
+passes its exact cycle to the runtime, which returns the new `left`. One
+short `spc_hle_due` replaces the chain stop check, sync, advance, set stop.
+Invariant: `left >= 0` means no event lies between the last sync and the
+instruction. The rules of fixes 1 to 4 are unchanged. Planted errors:
+`left` off by one; a taken branch's cycles not taken off.
+
+**Part 2: one slow-page map.** One byte a page, the OR of every reason a
+store or read there needs the runtime (the driver's code lines, the RSP's
+page bits `dspWatchLog`, the translator's code marks, the ledger while a
+voice is untracked); a store is `if (slow[a >> 8]) slow_write(a, v); else
+RAM[a] = v;`, a read likewise. Each reason's update gets a planted error.
+
+**Part 3: registers kept for a pass** (kept only if it measures faster).
+`left`, the sound RAM base and A, X, Y in callee-saved MIPS registers as
+GCC global register variables, in the generated driver's file only; written
+to `g_spc_hle_regs` only where the runtime needs them (a hand-over, a pass's
+end, an I/O call that reads them). As main keeps the 65816's registers in
+reserved FPU registers (`cpu_regs.h`, `fpu_slots.h`).
+
+**Part 4, later: the ledger.** With the front end reading old values from
+it, a store never needs it current, and the sample edge leaves `left`'s
+list: a pass stops only at the catch-up's end and port writes.
+
+Checks for each part: `check.sh` on the three games with its planted
+errors; state hashes in ares on the three games; times; a profile of
+Joe & Mac 2. Estimate (one profile, one game): parts 1 and 2 take the
+lifted driver's sound on Joe & Mac 2 from about 10,100 to 7,400-7,800
+samples, against the translator's 8,646.
