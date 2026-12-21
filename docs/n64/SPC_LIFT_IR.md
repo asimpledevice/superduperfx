@@ -557,3 +557,16 @@ edge may address some of the front end's extra. So before regions:
    own), measured alone;
 2. why the front end costs more with the lifted C: its calls and the
    samples each processes, counted in both builds.
+
+### Store and read paths inline: measured, removed (2026-12-21)
+
+`bf2f5af` forced `apu_spcWriteRam`, `apu_spcReadRam` and the driver's
+wrappers inline in the generated C only (`APU_RAM_INLINE`). `check.sh`
+same; state in ares exact on the three games. Run stage (ms), translator /
+fix 4 / part 1 / inline: SMW 27.45 / 28.75 / 28.57 / 29.19; JM2 (frames
+480-5580: the run was shorter) 18.38 / 21.64 / 20.46 / 20.39; Pitfall
+21.20 / 22.97 / 21.66 / 21.63. Against part 1: SMW +2.2%, JM2 -0.3%,
+Pitfall -0.1%. The JM2 profile: the calls' 479 samples went, and the
+driver's routines grew by 410 (the same checks, now in them); sound in all
+9,868 against 10,277, which the times do not show. The calls cost little;
+the checks inside are the cost. Reverted.
