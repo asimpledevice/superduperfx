@@ -261,10 +261,10 @@ static void transfer(uint32_t t, bool lost) {
   char b[8];
   const uint32_t pc = t & 0xffff;
   if (lost) fprintf(F, "HLE_LOST(0x%05x);", t);
-  else if (is_yield[pc]) fprintf(F, e_root ? "return;" : "HLE_YIELD();");
+  else if (is_yield[pc]) fprintf(F, e_root ? "HLE_PUT(); return;" : "HLE_YIELD();");
   else if (hook[pc]) fprintf(F, "%s", hook[pc]);
   else if (terminal(t) || !reach[t]) fprintf(F, "HLE_LOST(0x%05x);", t);
-  else if (wanted[t] && t != e_entry) fprintf(F, "f_%s(); return;", nm(t, b));
+  else if (wanted[t] && t != e_entry) fprintf(F, "HLE_PUT(); f_%s(); return;", nm(t, b));
   else fprintf(F, "goto L_%s;", nm(t, b));
 }
 static void emit_region(uint32_t key) {
@@ -354,7 +354,10 @@ static void emit_region(uint32_t key) {
           const uint32_t tgt = r->op[o->a].k;
           writeback(o->c, exit_mask(tgt, false), false);
           cycles(pend);
-          fprintf(F, "f_%s(); if (__builtin_expect(g_spc_hle_ret != 0x%04x, 0)) spc_hle_lost(g_spc_hle_ret);\n    ", nm(tgt, b), o->k & 0xffff);
+          /* (the countdown to the callee and back; planted error 27: not
+           * back, so the callee's cycles are lost) */
+          fprintf(F, "HLE_PUT(); f_%s(); %sif (__builtin_expect(g_spc_hle_ret != 0x%04x, 0)) HLE_LOST(g_spc_hle_ret);\n    ",
+                  nm(tgt, b), g_plant == 27 ? "" : "HLE_GET(); ", o->k & 0xffff);
           transfer(o->k, false);
           fprintf(F, "\n");
           break;
@@ -362,7 +365,7 @@ static void emit_region(uint32_t key) {
         writeback(o->c, kAll, false);
         if (!t) {
           cycles(pend);
-          if (o->f & kLiftOpRet) fprintf(F, "g_spc_hle_ret = (uint16_t)%s; return;\n", V(o->a, x));
+          if (o->f & kLiftOpRet) fprintf(F, "g_spc_hle_ret = (uint16_t)%s; HLE_PUT(); return;\n", V(o->a, x));
           else fprintf(F, "HLE_LOST(0x%05x);\n", o->k);
           break;
         }
@@ -392,6 +395,7 @@ static void emit_routine(uint32_t e) {
   char b[8];
   e_entry = e; e_root = is_root(e);
   fprintf(F, "%sstatic void f_%s(void) {\n", g_hits && (g_opt & SPO_LAYOUT) && !hits[e & 0xffff] ? "__attribute__((cold)) " : "", nm(e, b));
+  fprintf(F, "  HLE_ENTER();\n");
   if (!entry_ok(e) || !reach[e]) {   /* a call of something left to the SPC700 */
     fprintf(F, "  "); transfer(e, false); fprintf(F, "\n}\n");
     return;

@@ -25,27 +25,22 @@ extern SpcHleRegs g_spc_hle_regs;
 extern Apu *g_spc_hle_apu;
 /* Time in the driver's code (cheap turn-taking, part 1: docs/n64/SPC_LIFT_IR.md):
  * g_spc_hle_left counts down the SPC cycles before the pass has to look at
- * the runtime (a plain store at or past it stops: spc_hle_stop_check), and
+ * the runtime (a plain store at or past it stops: spc_hle_due), and
  * g_spc_hle_mark is the pass's cycle at which it reaches 0. The cycles the
- * driver's code has taken since the host cleared them: spc_hle_cyc(). */
+ * driver's code has taken since the host cleared them: spc_hle_cyc(). In the
+ * generated code the countdown is a local (hle_left, below), written here
+ * only around calls. */
 extern int32_t g_spc_hle_left;
 extern uint32_t g_spc_hle_mark;
 static inline uint32_t spc_hle_cyc(void) { return g_spc_hle_mark - (uint32_t)g_spc_hle_left; }
 
 /* A plain store at the cycle the pass has reached: the SPC700 makes it in a
  * catch-up only if its instruction starts before the catch-up's end, and
- * after the sample edges before its cycle. g_spc_hle_left at or below 0: the
- * pass stops here (spc_hle_stop_check), and the store is made after. (Sound
- * per frame and the atomic passes keep no clock inside a pass: nothing.)
- * Planted error 25: a store exactly at the mark not looked at. */
-void spc_hle_stop_check(void);
-#if SNESRECOMP_SND_FRAME || SNESRECOMP_SPC_HLE_ATOMIC
-#define HLE_ST() ((void)0)
-#elif defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 25
-#define HLE_ST() do { if (__builtin_expect(g_spc_hle_left < 0, 0)) spc_hle_stop_check(); } while (0)
-#else
-#define HLE_ST() do { if (__builtin_expect(g_spc_hle_left <= 0, 0)) spc_hle_stop_check(); } while (0)
-#endif
+ * after the sample edges before its cycle. The countdown at or below 0:
+ * the pass stops here (spc_hle_due takes the countdown and gives back the
+ * new one), and the store is made after. (Sound per frame and the atomic
+ * passes keep no clock inside a pass: nothing.) */
+int32_t spc_hle_due(int32_t left);
 uint8_t spc_hle_io_read(unsigned adr);              /* $F0-$FF */
 void spc_hle_io_write(unsigned adr, uint8_t val);
 void spc_hle_yield(int code) __attribute__((noreturn));   /* leaves the driver's code: 0 its main loop's wait, else a hook */
@@ -94,8 +89,31 @@ extern uint8_t g_spc_hle_host_transfer;   /* the host does the driver's block tr
 #define fN g_spc_hle_regs.n
 #define fV g_spc_hle_regs.v
 #define RAM (g_spc_hle_apu->ram)
-#define IOR(a) spc_hle_io_read(a)
-#define IOW(a, v) spc_hle_io_write(a, (uint8_t)(v))
+/* The countdown in the driver's code (part 1): a local of each generated
+ * routine, hle_left, so that stores through RAM do not make the compiler
+ * load and store it again; g_spc_hle_left holds it across every call that
+ * can look at the clock or call other generated code (HLE_PUT before,
+ * HLE_GET after). spc2c.py's own output (SPC_HLE_GLOBAL_CLOCK) keeps the
+ * global. */
+#ifndef SPC_HLE_GLOBAL_CLOCK
+#define HLE_ENTER() int32_t hle_left __attribute__((unused)) = g_spc_hle_left
+#define HLE_PUT() ((void)(g_spc_hle_left = hle_left))
+#define HLE_GET() ((void)(hle_left = g_spc_hle_left))
+#else
+#define HLE_ENTER() ((void)0)
+#define hle_left g_spc_hle_left
+#define HLE_PUT() ((void)0)
+#define HLE_GET() ((void)0)
+#endif
+#if SNESRECOMP_SND_FRAME || SNESRECOMP_SPC_HLE_ATOMIC
+#define HLE_ST() ((void)0)
+#elif defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 25   /* (a store exactly at the mark not looked at) */
+#define HLE_ST() do { if (__builtin_expect(hle_left < 0, 0)) hle_left = spc_hle_due(hle_left); } while (0)
+#else
+#define HLE_ST() do { if (__builtin_expect(hle_left <= 0, 0)) hle_left = spc_hle_due(hle_left); } while (0)
+#endif
+#define IOR(a) ({ HLE_PUT(); const uint8_t hle_iv = spc_hle_io_read(a); HLE_GET(); hle_iv; })
+#define IOW(a, v) do { const uint8_t hle_ov = (uint8_t)(v); HLE_PUT(); spc_hle_io_write(a, hle_ov); HLE_GET(); } while (0)
 /* A store: WMF where the generator knows the line holds no code. */
 #ifdef SPC_HLE_POLL
 #define HLE_NOTE(a, v) (g_spc_hle_changed |= (uint8_t)(RAM[a] ^ (v)))
@@ -113,26 +131,23 @@ static inline void spc_hle_wm(uint16_t a, uint8_t v) {
   apu_spcWriteRam(g_spc_hle_apu, a, v);
 }
 #define WM(a, v) spc_hle_wm((uint16_t)(a), (uint8_t)(v))
-static inline uint8_t spc_hle_rd(uint16_t a) {
-  if ((unsigned)(a - 0xf0u) < 0x10u) return spc_hle_io_read(a);
+static inline uint8_t spc_hle_rdm(uint16_t a) {
   /* (The boot ROM, while $F1 has it mapped: Pitfall reads its last byte
    * through a pointer of $FFFD.) */
   if (__builtin_expect(a >= 0xffc0u, 0)) return apu_cpuRead(g_spc_hle_apu, a);
   return apu_spcReadRam(g_spc_hle_apu, a);
 }
-static inline void spc_hle_wr(uint16_t a, uint8_t v) {
-  if ((unsigned)(a - 0xf0u) < 0x10u) spc_hle_io_write(a, v);
-  else { HLE_ST(); spc_hle_wm(a, v); }
-}
-#define RD(e) spc_hle_rd((uint16_t)(e))
-#define WR(e, v) spc_hle_wr((uint16_t)(e), (uint8_t)(v))
+#define HLE_IO(a) ((unsigned)((a) - 0xf0u) < 0x10u)
+#define RD(e) ({ const uint16_t hle_ra = (uint16_t)(e); uint8_t hle_rv; \
+  if (HLE_IO(hle_ra)) { HLE_PUT(); hle_rv = spc_hle_io_read(hle_ra); HLE_GET(); } else hle_rv = spc_hle_rdm(hle_ra); hle_rv; })
+#define WR(e, v) do { const uint16_t hle_wa = (uint16_t)(e); const uint8_t hle_wv = (uint8_t)(v); \
+  if (HLE_IO(hle_wa)) { HLE_PUT(); spc_hle_io_write(hle_wa, hle_wv); HLE_GET(); } \
+  else { HLE_ST(); spc_hle_wm(hle_wa, hle_wv); } } while (0)
 /* A store whose instruction reads its destination first (MOV mem,reg and
  * the like): an I/O register is read, then written. */
-static inline void spc_hle_wrd(uint16_t a, uint8_t v) {
-  if ((unsigned)(a - 0xf0u) < 0x10u) { (void)spc_hle_io_read(a); spc_hle_io_write(a, v); }
-  else { HLE_ST(); spc_hle_wm(a, v); }
-}
-#define WRD(e, v) spc_hle_wrd((uint16_t)(e), (uint8_t)(v))
+#define WRD(e, v) do { const uint16_t hle_wa = (uint16_t)(e); const uint8_t hle_wv = (uint8_t)(v); \
+  if (HLE_IO(hle_wa)) { HLE_PUT(); (void)spc_hle_io_read(hle_wa); spc_hle_io_write(hle_wa, hle_wv); HLE_GET(); } \
+  else { HLE_ST(); spc_hle_wm(hle_wa, hle_wv); } } while (0)
 #define RD16(lo, hi) ((uint16_t)(RAM[lo] | RAM[hi] << 8))
 #define RD16w(a) ((uint16_t)(RAM[(uint16_t)(a)] | RAM[(uint16_t)((a) + 1)] << 8))
 #define PUSH(v) (RAM[0x100 | SP--] = (v))
@@ -140,21 +155,21 @@ static inline void spc_hle_wrd(uint16_t a, uint8_t v) {
 #if SNESRECOMP_SND_FRAME
 #define HLE_CYC(n) ((void)0)   /* (sound per frame: no clock inside a pass) */
 #else
-#define HLE_CYC(n) (g_spc_hle_left -= (int32_t)(n))
+#define HLE_CYC(n) (hle_left -= (int32_t)(n))
 #endif
-#define HLE_YIELD() spc_hle_yield(0)
-#define HLE_HOOK(code) spc_hle_yield(code)
-#define HLE_LOST(pc) spc_hle_lost(pc)
+#define HLE_YIELD() (HLE_PUT(), spc_hle_yield(0))
+#define HLE_HOOK(code) (HLE_PUT(), spc_hle_yield(code))
+#define HLE_LOST(pc) (HLE_PUT(), spc_hle_lost(pc))
 /* CALL and RET keep the SPC's stack as the SPC700 does, so that the SPC700
  * can go on from anywhere; a routine that returns somewhere else than
  * after its call (it has changed the stack) hands over there. */
 #define HLE_CALL(f, ret) \
-  do { PUSH((uint8_t)((ret) >> 8)); PUSH((uint8_t)(ret)); f(); \
-       if (__builtin_expect(g_spc_hle_ret != (ret), 0)) spc_hle_lost(g_spc_hle_ret); } while (0)
-#define HLE_RET() do { g_spc_hle_ret = POP(); g_spc_hle_ret |= (uint16_t)(POP() << 8); return; } while (0)
+  do { PUSH((uint8_t)((ret) >> 8)); PUSH((uint8_t)(ret)); HLE_PUT(); f(); HLE_GET(); \
+       if (__builtin_expect(g_spc_hle_ret != (ret), 0)) HLE_LOST(g_spc_hle_ret); } while (0)
+#define HLE_RET() do { g_spc_hle_ret = POP(); g_spc_hle_ret |= (uint16_t)(POP() << 8); HLE_PUT(); return; } while (0)
 /* After an instruction that stored where code may be: on from the next
  * instruction on the SPC700 if it changed code. */
-#define HLE_CODECHK(pc) do { if (__builtin_expect(g_spc_hle_dirty, 0)) spc_hle_lost(pc); } while (0)
+#define HLE_CODECHK(pc) do { if (__builtin_expect(g_spc_hle_dirty, 0)) HLE_LOST(pc); } while (0)
 /* MUL YA (tools/n64/spc_hle/spcir.c's output calls it; spc2c.py's has it inline). */
 static inline void hle_mul(void) {
   const uint32_t r = (uint32_t)Y * A;

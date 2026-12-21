@@ -182,7 +182,7 @@ SpcHleRegs g_spc_hle_regs;
 Apu *g_spc_hle_apu;
 int32_t g_spc_hle_left = 0x7fffffff;
 uint32_t g_spc_hle_mark = 0x7fffffff;
-void spc_hle_stop_check(void) {}
+int32_t spc_hle_due(int32_t left) { (void)left; return 0x7fffffff; }
 uint16_t g_spc_hle_ret;
 uint8_t g_spc_hle_dirty;
 static const uint8_t s_no_lines[256];

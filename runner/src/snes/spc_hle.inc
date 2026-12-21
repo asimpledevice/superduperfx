@@ -255,26 +255,41 @@ static void spc_hle_sync(void) {
     spc_hle_set_stop();   /* (a later catch-up's end) */
   }
 }
-/* A plain store past the mark: most often only a sample edge lies between
- * SPC time and the store (no port write lands there, and the catch-up goes
- * on past it): then the edges, and the next mark, and nothing else. Planted
- * error 26: the lean path also where a port write lands on the way. */
-void spc_hle_stop_check(void) {
+/* A plain store past the mark (the generated code's countdown, left, at or
+ * below 0; the new countdown is given back). Most often only a sample edge
+ * lies between SPC time and the store (no port write lands there, and the
+ * catch-up goes on past it): then the edges, and the next mark (the next
+ * edge after the store, or the catch-up's end), and nothing else; set_stop
+ * inline. Else the full sync. Planted error 26: the lean path also where a
+ * port write lands on the way. */
+int32_t spc_hle_due(int32_t left) {
   Apu *apu = g_spc_hle_apu;
-  const uint64_t to = s_hle.base + spc_hle_cyc();
+  const uint32_t cyc = g_spc_hle_mark - (uint32_t)left;
+  const uint64_t to = s_hle.base + cyc;
+  g_spc_hle_left = left;
   if (s_hle.in_pass && to < s_hle.run_end && apu->cycles < to) {
     const uint64_t n = to - apu->cycles;
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 26)
     if (apu->portQHead != apu->portQTail &&
         apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)].target_cycle <= apu->portClock + n) {
-      spc_hle_sync(); return;
+      spc_hle_sync();
+      return g_spc_hle_left;
     }
 #endif
     spc_hle_advance(apu, (uint32_t)n);
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22)
+    uint64_t end = ((to + 31u) & ~(uint64_t)31u) + 1u;   /* (apu->cycles is now `to`: as set_stop) */
+    if (s_hle.run_end < end) end = s_hle.run_end;
+    left = (int32_t)(end - to);
+    g_spc_hle_mark = cyc + (uint32_t)left;
+    g_spc_hle_left = left;
+#else
     spc_hle_set_stop();
-    return;
+#endif
+    return g_spc_hle_left;
   }
   spc_hle_sync();
+  return g_spc_hle_left;
 }
 bool spc_hle_active(void) { return s_hle.active; }
 bool spc_hle_fell(void) { return s_hle.fell; }
