@@ -410,3 +410,35 @@ errors; state hashes in ares on the three games; times; a profile of
 Joe & Mac 2. Estimate (one profile, one game): parts 1 and 2 take the
 lifted driver's sound on Joe & Mac 2 from about 10,100 to 7,400-7,800
 samples, against the translator's 8,646.
+
+### Part 1, first cut: results (2026-12-21)
+
+Built (`2f51a24`) with `left` as a global, not a local: one countdown
+`g_spc_hle_left` against a mark `g_spc_hle_mark` in place of the two
+globals, and a lean `spc_hle_stop_check` that, when only sample edges lie
+before the store (no queued port write lands, the catch-up does not end
+there), runs the edges, sets the next mark and returns without the full
+sync. Planted errors 25 (`left < 0` for `<= 0`) and 26 (lean path despite
+a landing port write).
+
+- `check.sh`: same on all three games; 25 and 26 not caught there
+  (no front end on the host).
+- State in ares, against the interpret-only reference: exact on all
+  three (SMW 248 frames, JM2 262, Pitfall 192). Plant 25 on Pitfall:
+  also exact, so not caught: a store exactly at the mark is either
+  harmless or not seen by frame-end hashes. Plant 26 not run in ares.
+- Run stage (ms, median, frames 480 on), translator / fix 4 / part 1:
+  SMW 27.45 / 28.75 / 28.61; JM2 17.76 / 20.38 / 19.57;
+  Pitfall 21.20 / 22.97 / 22.19. Part 1 against fix 4: SMW -0.5%,
+  JM2 -4.0%, Pitfall -3.4%; still +4.2%, +10.2%, +4.7% on the
+  translator.
+- JM2 profile (frames 1500-1800): sound 10,080 samples (was 10,138);
+  time-keeping 2,175 (was 2,063, within noise): `spc_hle_advance` 4.2%,
+  `spc_hle_sync` 2.4%, `spc_hle_stop_check` 2.3%, `spc_hle_set_stop`
+  1.8%. The gain did not come from time-keeping's share.
+
+Reading: as a global the counter still costs a load and a store at each
+`HLE_CYC`, and the call-outs are as many as before; the lean path only
+makes some of them shorter. What the design counted on, the countdown in
+a local or register and one `spc_hle_due` returning the new `left`, is
+not built yet.
