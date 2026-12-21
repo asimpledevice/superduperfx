@@ -8,7 +8,7 @@
  * edges, the CPU's queued port writes land at their cycles) to the cycle
  * at which the loop's read of the timer would have found a count, and
  * calls `iter` with that count. The generated code keeps the SPC700's
- * cycle count as it goes (g_spc_hle_cyc), so a pass takes the SPC time it
+ * cycle count as it goes (spc_hle_cyc(): g_spc_hle_left, g_spc_hle_mark), so a pass takes the SPC time it
  * takes on the SPC700: before each access to an I/O register SPC time is
  * moved up to the instruction (spc_hle_sync), and the loop is back at its
  * timer read when the pass's cycles have gone by. A pass that is long
@@ -78,7 +78,8 @@
 extern const SpcHleDriver SNESRECOMP_SPC_HLE_DRIVER;
 SpcHleRegs g_spc_hle_regs;
 Apu *g_spc_hle_apu;
-uint32_t g_spc_hle_cyc;
+int32_t g_spc_hle_left;
+uint32_t g_spc_hle_mark;
 uint16_t g_spc_hle_ret;
 uint8_t g_spc_hle_dirty;
 uint8_t g_spc_hle_changed;
@@ -90,7 +91,7 @@ bool g_spc_hle_absolute;
 static struct {
   bool active, fell, in_transfer, in_pass;
   uint64_t ready;              /* the cycle the main loop is back at its timer read */
-  uint64_t base;               /* the cycle g_spc_hle_cyc counts from */
+  uint64_t base;               /* the cycle spc_hle_cyc() counts from */
   uint64_t run_end;            /* the catch-up's end: SPC time does not pass it */
   uint32_t debt;               /* cycles SPC time is ahead of what it was asked to run */
   uint32_t tries;
@@ -202,8 +203,7 @@ uint64_t g_spc_hle_ticks[2];
 #endif
 /* SPC time up to the instruction the driver's code is at (not past the
  * catch-up's end), with the CPU's port writes that land on the way. */
-uint32_t g_spc_hle_stop = UINT32_MAX;
-/* (g_spc_hle_stop for the pass's start, the catch-up's end and the next
+/* (g_spc_hle_left and g_spc_hle_mark for the pass's start, the catch-up's end and the next
  * sample edge: a store at a cycle past an edge not yet made waits for it,
  * since the S-DSP's front end reads sound RAM there, as on the SPC700 an
  * instruction runs after the edges before its cycle. Planted error 22: the
@@ -218,12 +218,15 @@ static void spc_hle_set_stop(void) {
   }
 #endif
   const uint64_t d = end > s_hle.base ? end - s_hle.base : 0;
-  g_spc_hle_stop = d < UINT32_MAX ? (uint32_t)d : UINT32_MAX;
+  const uint32_t cyc = spc_hle_cyc();
+  const uint64_t far = (uint64_t)cyc + 0x7fffffffu;   /* (left is 32 bits, signed) */
+  g_spc_hle_mark = (uint32_t)(d < far ? d : far);
+  g_spc_hle_left = (int32_t)(g_spc_hle_mark - cyc);
 }
 static void spc_hle_sync(void) {
   Apu *apu = g_spc_hle_apu;
   if (!s_hle.in_pass) return;
-  const uint64_t to = s_hle.base + g_spc_hle_cyc;
+  const uint64_t to = s_hle.base + spc_hle_cyc();
   for (;;) {
     const uint64_t lim = to < s_hle.run_end ? to : s_hle.run_end;
     while (apu->cycles < lim) {
@@ -252,14 +255,34 @@ static void spc_hle_sync(void) {
     spc_hle_set_stop();   /* (a later catch-up's end) */
   }
 }
-void spc_hle_stop_check(void) { spc_hle_sync(); }
+/* A plain store past the mark: most often only a sample edge lies between
+ * SPC time and the store (no port write lands there, and the catch-up goes
+ * on past it): then the edges, and the next mark, and nothing else. Planted
+ * error 26: the lean path also where a port write lands on the way. */
+void spc_hle_stop_check(void) {
+  Apu *apu = g_spc_hle_apu;
+  const uint64_t to = s_hle.base + spc_hle_cyc();
+  if (s_hle.in_pass && to < s_hle.run_end && apu->cycles < to) {
+    const uint64_t n = to - apu->cycles;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 26)
+    if (apu->portQHead != apu->portQTail &&
+        apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)].target_cycle <= apu->portClock + n) {
+      spc_hle_sync(); return;
+    }
+#endif
+    spc_hle_advance(apu, (uint32_t)n);
+    spc_hle_set_stop();
+    return;
+  }
+  spc_hle_sync();
+}
 bool spc_hle_active(void) { return s_hle.active; }
 bool spc_hle_fell(void) { return s_hle.fell; }
 #if SNESRECOMP_SND_FRAME
 /* A read of a port or a timer's counter is a wait loop's turn: kHleSpin
  * cycles, and the pass stops there if the catch-up has ended (it goes on in
  * the next). Nothing else in a pass takes time. */
-#define HLE_SYNC_READ(adr) do { if ((unsigned)((adr) - 0xf4u) < 4u || (adr) >= 0xfdu) { g_spc_hle_cyc += kHleSpin; spc_hle_sync(); } } while (0)
+#define HLE_SYNC_READ(adr) do { if ((unsigned)((adr) - 0xf4u) < 4u || (adr) >= 0xfdu) { g_spc_hle_left -= kHleSpin; spc_hle_sync(); } } while (0)
 #define HLE_SYNC_WRITE(adr) ((void)(adr))
 #elif SNESRECOMP_SPC_HLE_ATOMIC
 /* Only a read of a port or a timer's counter moves SPC time (a loop may be
@@ -281,7 +304,7 @@ uint8_t spc_hle_io_read(unsigned adr) {
   else if (adr >= 0xf4 && adr <= 0xf7) {
     const unsigned i = adr - 0xf4;
     if ((s_hle.port_seen >> i & 1) && s_hle.port_val[i] != v) g_spc_hle_changed = 1;   /* it changed during the turn */
-    if (!(s_hle.port_seen >> i & 1)) s_hle.port_first[i] = g_spc_hle_cyc;
+    if (!(s_hle.port_seen >> i & 1)) s_hle.port_first[i] = spc_hle_cyc();
     s_hle.port_seen |= (uint8_t)(1u << i);
     s_hle.port_val[i] = v;
   }
@@ -444,7 +467,7 @@ static void spc_hle_pass_done(Apu *apu) {
   s_hle.job_done = false;
   if (r == 99) return;
   s_hle.in_pass = false;
-  s_hle.ready = s_hle.base + g_spc_hle_cyc;
+  s_hle.ready = s_hle.base + spc_hle_cyc();
   if (r == 1) {                  /* the driver's block transfer: ready */
     apu->outPorts[0] = 0xaa;
     apu->outPorts[1] = 0xbb;
@@ -461,8 +484,8 @@ static void spc_hle_pass_done(Apu *apu) {
 static void spc_hle_pass(Apu *apu, void (*fn)(void), void (*then)(void), uint16_t then_pc, int kind) {
   s_hle.base = s_hle.base_at ? s_hle.base_at : apu->cycles;
   s_hle.base_at = 0;
+  g_spc_hle_mark = 0; g_spc_hle_left = 0;   /* (no cycles yet) */
   spc_hle_set_stop();
-  g_spc_hle_cyc = 0;
   s_hle.in_pass = true;
   s_hle.job_fn = fn; s_hle.job_then = then; s_hle.job_then_pc = then_pc; s_hle.job_kind = (uint8_t)kind;
   s_hle.job_done = false;

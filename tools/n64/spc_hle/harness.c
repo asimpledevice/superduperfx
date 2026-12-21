@@ -180,7 +180,9 @@ static void upload(unsigned bank, unsigned adr, int live, uint64_t end_cycle, un
 extern const SpcHleDriver HLE_DRIVER;
 SpcHleRegs g_spc_hle_regs;
 Apu *g_spc_hle_apu;
-uint32_t g_spc_hle_cyc;
+int32_t g_spc_hle_left = 0x7fffffff;
+uint32_t g_spc_hle_mark = 0x7fffffff;
+void spc_hle_stop_check(void) {}
 uint16_t g_spc_hle_ret;
 uint8_t g_spc_hle_dirty;
 static const uint8_t s_no_lines[256];

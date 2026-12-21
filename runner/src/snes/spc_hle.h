@@ -23,20 +23,28 @@ typedef struct SpcHleRegs {
 } SpcHleRegs;
 extern SpcHleRegs g_spc_hle_regs;
 extern Apu *g_spc_hle_apu;
-extern uint32_t g_spc_hle_cyc;   /* the SPC cycles the driver's code has taken since the host cleared it */
+/* Time in the driver's code (cheap turn-taking, part 1: docs/n64/SPC_LIFT_IR.md):
+ * g_spc_hle_left counts down the SPC cycles before the pass has to look at
+ * the runtime (a plain store at or past it stops: spc_hle_stop_check), and
+ * g_spc_hle_mark is the pass's cycle at which it reaches 0. The cycles the
+ * driver's code has taken since the host cleared them: spc_hle_cyc(). */
+extern int32_t g_spc_hle_left;
+extern uint32_t g_spc_hle_mark;
+static inline uint32_t spc_hle_cyc(void) { return g_spc_hle_mark - (uint32_t)g_spc_hle_left; }
 
-/* A plain store at the cycle g_spc_hle_cyc has reached: the SPC700 makes
- * it in a catch-up only if its instruction starts before the catch-up's
- * end. g_spc_hle_stop is that end less the pass's start (UINT32_MAX: none);
- * at or past it the pass stops here (spc_hle_stop_check) and the store is
- * made in the next catch-up. (Sound per frame and the atomic passes keep no
- * clock inside a pass: nothing.) */
-extern uint32_t g_spc_hle_stop;
+/* A plain store at the cycle the pass has reached: the SPC700 makes it in a
+ * catch-up only if its instruction starts before the catch-up's end, and
+ * after the sample edges before its cycle. g_spc_hle_left at or below 0: the
+ * pass stops here (spc_hle_stop_check), and the store is made after. (Sound
+ * per frame and the atomic passes keep no clock inside a pass: nothing.)
+ * Planted error 25: a store exactly at the mark not looked at. */
 void spc_hle_stop_check(void);
 #if SNESRECOMP_SND_FRAME || SNESRECOMP_SPC_HLE_ATOMIC
 #define HLE_ST() ((void)0)
+#elif defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 25
+#define HLE_ST() do { if (__builtin_expect(g_spc_hle_left < 0, 0)) spc_hle_stop_check(); } while (0)
 #else
-#define HLE_ST() do { if (__builtin_expect(g_spc_hle_cyc >= g_spc_hle_stop, 0)) spc_hle_stop_check(); } while (0)
+#define HLE_ST() do { if (__builtin_expect(g_spc_hle_left <= 0, 0)) spc_hle_stop_check(); } while (0)
 #endif
 uint8_t spc_hle_io_read(unsigned adr);              /* $F0-$FF */
 void spc_hle_io_write(unsigned adr, uint8_t val);
@@ -132,7 +140,7 @@ static inline void spc_hle_wrd(uint16_t a, uint8_t v) {
 #if SNESRECOMP_SND_FRAME
 #define HLE_CYC(n) ((void)0)   /* (sound per frame: no clock inside a pass) */
 #else
-#define HLE_CYC(n) (g_spc_hle_cyc += (n))
+#define HLE_CYC(n) (g_spc_hle_left -= (int32_t)(n))
 #endif
 #define HLE_YIELD() spc_hle_yield(0)
 #define HLE_HOOK(code) spc_hle_yield(code)
