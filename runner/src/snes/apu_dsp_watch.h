@@ -5,6 +5,12 @@
 
 #include "apu.h"
 #include "spc.h"
+/* The sound RAM paths below are inlined into every caller; the lifted
+ * driver's generated C (spc_hle.h) asks for it to be forced, since GCC
+ * otherwise leaves them as calls in that file. */
+#ifndef APU_RAM_INLINE
+#define APU_RAM_INLINE inline
+#endif
 
 #if SNESRECOMP_ECHO_IN_PLACE && !(SNESRECOMP_APU_DEFER_DSP && SNESRECOMP_DSP_FRONTEND)
 #error "SNESRECOMP_ECHO_IN_PLACE needs SNESRECOMP_APU_DEFER_DSP and SNESRECOMP_DSP_FRONTEND"
@@ -26,7 +32,7 @@
 #define APU_DSP_PAGE_BIT(marks, adr) ((marks)[(adr) >> 11] & (1u << (((adr) >> 8) & 7)))
 void apu_dspWriteSlow(Apu* apu, uint16_t adr, uint8_t val);
 uint8_t apu_dspReadSlow(Apu* apu, uint16_t adr);
-static inline bool apu_streamLate(const Apu* apu, uint32_t stamp) {
+static APU_RAM_INLINE bool apu_streamLate(const Apu* apu, uint32_t stamp) {
   return (int32_t)(stamp - apu->dspAt) > 0;
 }
 void apu_streamLedger(Apu* apu, uint16_t adr);
@@ -36,17 +42,17 @@ void apu_streamLedger(Apu* apu, uint16_t adr);
 extern uint32_t g_apu_stream_slow_bad;
 /* (An untracked voice: every store goes in the ledger, which the slow path
  * keeps. The fast path keeps it too, but translated code's does not.) */
-static inline bool apu_streamWriteExact(const Apu* apu, uint32_t p) {
+static APU_RAM_INLINE bool apu_streamWriteExact(const Apu* apu, uint32_t p) {
   return ((apu->echoRegion[p >> 3] >> (p & 7)) & 1) || apu_streamLate(apu, apu->echoPageTouch[p]) ||
          apu_streamLate(apu, apu->echoPageDirty[p]) || (SNESRECOMP_SPC_DBT && apu->fe.untracked);
 }
-static inline bool apu_streamReadExact(const Apu* apu, uint32_t p) {
+static APU_RAM_INLINE bool apu_streamReadExact(const Apu* apu, uint32_t p) {
   return (apu->fe.echo_writes && ((apu->echoRegion[p >> 3] >> (p & 7)) & 1)) ||
          apu_streamLate(apu, apu->echoPageDirty[p]);
 }
 bool apu_streamWriteSlowNow(Apu* apu, uint32_t p);
 bool apu_streamReadSlowNow(Apu* apu, uint32_t p);
-static inline bool apu_streamWriteIsSlow(Apu* apu, uint32_t p) {
+static APU_RAM_INLINE bool apu_streamWriteIsSlow(Apu* apu, uint32_t p) {
 #if SNESRECOMP_STREAM_SLOW_BITS == 0
   return apu_streamWriteExact(apu, p);
 #else
@@ -57,7 +63,7 @@ static inline bool apu_streamWriteIsSlow(Apu* apu, uint32_t p) {
   return __builtin_expect(bit, 0) && apu_streamWriteSlowNow(apu, p);
 #endif
 }
-static inline bool apu_streamReadIsSlow(Apu* apu, uint32_t p) {
+static APU_RAM_INLINE bool apu_streamReadIsSlow(Apu* apu, uint32_t p) {
 #if SNESRECOMP_STREAM_SLOW_BITS == 0
   return apu_streamReadExact(apu, p);
 #else
@@ -93,7 +99,7 @@ extern uint32_t g_fe_pagestat[6], g_fe_pagehit[256];
 #else
 #define APU_FE_PAGE_NOTE(apu, adr, val) ((void)0)
 #endif
-static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
+static APU_RAM_INLINE void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_PAGE_NOTE(apu, adr, val);
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
@@ -107,7 +113,7 @@ static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
     apu->ram[adr] = val;
   }
 }
-static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
+static APU_RAM_INLINE uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
   APU_FE_ECHO_LOG(apu, adr, 0);
   const uint32_t p = adr >> 8;
   if (__builtin_expect(apu_streamReadIsSlow(apu, p), 0))
@@ -130,7 +136,7 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
 #endif
 /* An SPC write to plain ARAM. The check stays small because it is inlined
  * into every SPC store; logging is out of line. */
-static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
+static APU_RAM_INLINE void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
@@ -146,7 +152,7 @@ static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
 #if SNESRECOMP_ECHO_IN_PLACE
 uint8_t apu_dspReadSlow(Apu* apu, uint16_t adr);
 #endif
-static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
+static APU_RAM_INLINE uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
   APU_FE_ECHO_LOG(apu, adr, 0);
   if (__builtin_expect(APU_DSP_PAGE_BIT(apu->spc->dspWatchSync, adr), 0)) {
 #if SNESRECOMP_ECHO_IN_PLACE
@@ -158,13 +164,13 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
   return apu->ram[adr];
 }
 #else
-static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
+static APU_RAM_INLINE void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
   apu->ram[adr] = val;
 }
-static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
+static APU_RAM_INLINE uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
   APU_FE_ECHO_LOG(apu, adr, 0);
   return apu->ram[adr];
 }

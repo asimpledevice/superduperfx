@@ -13,6 +13,11 @@
 #define SNES_SPC_HLE_H
 #include <stdint.h>
 #include <stdbool.h>
+#if defined(SPC_HLE_GENERATED) && !defined(APU_RAM_INLINE)
+/* (The generated driver: sound RAM's store and read paths inline, as the
+ * translator has them; GCC otherwise leaves them as calls in that file.) */
+#define APU_RAM_INLINE inline __attribute__((always_inline))
+#endif
 #include "apu.h"
 #include "spc.h"
 #include "apu_dsp_watch.h"
@@ -120,18 +125,18 @@ extern uint8_t g_spc_hle_host_transfer;   /* the host does the driver's block tr
 #else
 #define HLE_NOTE(a, v) ((void)0)
 #endif
-static inline void spc_hle_wmf(uint16_t a, uint8_t v) {
+static APU_RAM_INLINE void spc_hle_wmf(uint16_t a, uint8_t v) {
   HLE_NOTE(a, v);
   apu_spcWriteRam(g_spc_hle_apu, a, v);
 }
 #define WMF(a, v) spc_hle_wmf((uint16_t)(a), (uint8_t)(v))
-static inline void spc_hle_wm(uint16_t a, uint8_t v) {
+static APU_RAM_INLINE void spc_hle_wm(uint16_t a, uint8_t v) {
   if (__builtin_expect(g_spc_hle_lines[a >> 8] & (1u << ((a >> 5) & 7)), 0)) spc_hle_code_store(a);
   HLE_NOTE(a, v);
   apu_spcWriteRam(g_spc_hle_apu, a, v);
 }
 #define WM(a, v) spc_hle_wm((uint16_t)(a), (uint8_t)(v))
-static inline uint8_t spc_hle_rdm(uint16_t a) {
+static APU_RAM_INLINE uint8_t spc_hle_rdm(uint16_t a) {
   /* (The boot ROM, while $F1 has it mapped: Pitfall reads its last byte
    * through a pointer of $FFFD.) */
   if (__builtin_expect(a >= 0xffc0u, 0)) return apu_cpuRead(g_spc_hle_apu, a);
