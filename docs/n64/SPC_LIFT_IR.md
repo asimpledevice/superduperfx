@@ -442,3 +442,33 @@ Reading: as a global the counter still costs a load and a store at each
 makes some of them shorter. What the design counted on, the countdown in
 a local or register and one `spc_hle_due` returning the new `left`, is
 not built yet.
+
+### Part 1 as designed: results (2026-12-21)
+
+`1a2f8c1`: the countdown a local of each generated routine (`hle_left`),
+put into `g_spc_hle_left` only around calls that can look at the clock
+(I/O, calls, returns, hand-overs); a store past the mark calls
+`spc_hle_due(left)`, which runs the edges and gives back the next
+countdown (set_stop's rule inline) or does the full sync. spc2c.py's own
+output keeps the global (`SPC_HLE_GLOBAL_CLOCK`). Planted error 27 (the
+countdown not taken back after a call): caught by `check.sh` on JM2.
+
+- `check.sh`: same on all three games.
+- State in ares: exact on all three (SMW 248 frames, JM2 256,
+  Pitfall 192). Plant 26 on Pitfall: also exact, so not caught (like 25).
+- Run stage (ms), translator / fix 4 / first cut / part 1:
+  SMW 27.45 / 28.75 / 28.61 / 28.57; JM2 17.76 / 20.38 / 19.57 / 19.55;
+  Pitfall 21.20 / 22.97 / 22.19 / 21.66. Against fix 4: -0.6%, -4.1%,
+  -5.7%; against the translator still +4.1%, +10.1%, +2.2%.
+- JM2 profile: sound about 10,280 samples (10,080 with the first cut):
+  time-keeping 1,671 (2,175) but the runtime group 962 (519), which now
+  holds `spc_hle_due` (2.8%) and two helpers GCC no longer inlines
+  (`spc_hle_rdm` 0.7%, `spc_hle_wm` 0.5%). `spc_hle_advance` 4.5%.
+
+Reading: the countdown's own cost was small; what remains is the number
+of call-outs. With fix 4 a store stops at every sample edge it passes (one
+each 32 SPC cycles), and each stop runs the edge through
+`spc_hle_advance`. Part 1's estimate assumed the call-outs would be cheap
+enough not to matter; they are not. The edge stops go only with part 4
+(the ledger: the front end reads old values, so a store need not wait for
+an edge).
