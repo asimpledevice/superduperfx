@@ -472,3 +472,88 @@ each 32 SPC cycles), and each stop runs the edge through
 enough not to matter; they are not. The edge stops go only with part 4
 (the ledger: the front end reads old values, so a store need not wait for
 an edge).
+
+## Turn-taking as the translator does it (design, 2026-12-21)
+
+Owner direction 2026-12-21, after part 1. The translator (`n64/src/spc_dbt.c`)
+and the lifted C run the same driver over the same 533 sample edges a frame
+(JM2); they differ in what each access costs.
+
+| | Translator | Lifted C (part 1) |
+|---|---|---|
+| A, X, Y, the RAM base, the clock | MIPS registers for the block | A, X, Y and the RAM base globals, reloaded after calls; the countdown a local |
+| Port writes and the catch-up's end | once per block: its longest path must fit before them | at each store and I/O access, through the countdown's mark |
+| A store | the page's bit (`dspWatchLog`) and the byte, inline | `apu_spcWriteRam`: the front end's question, the translator's code lines, the stream's page bit, the untracked test, the byte (out of line in the driver's file) |
+| The front end's question | once a block and after each edge, from the flag `spc_dbt_edge` gives back | at every store (`APU_FE_BEFORE_ARAM_WRITE_AT`) |
+| An I/O access | the clock set to the instruction's cycle (the block fits), the access | `spc_hle_sync`: the edges, the port queue, the next mark |
+| A sample edge | an inline test before a store or I/O; a small C call | `spc_hle_due`, `spc_hle_advance`, the next mark |
+
+### Regions
+
+The unit is the lifter's region (`liftspc_region`): one entry key (pc, P),
+straight-line instructions, conditional branches as side exits, ending at a
+jump, call, return, an instruction left to the SPC700 or the instruction
+limit; each exit's cycles are known when the C is written, so the region's
+longest path is. In the generated C a region is a label `L_xxxx`. Static
+sizes (not weighted by how often they run):
+
+| | Regions | Longest path: median | 90% | largest | Stores a region | I/O a region |
+|---|---|---|---|---|---|---|
+| SMW | 408 | 13 cycles | 34 | 137 | 1.1 | 0.1 |
+| JM2 | 289 | 14 | 43 | 147 | 1.2 | 0.1 |
+| Pitfall | 434 | 13 | 44 | 233 | 1.4 | 0.4 |
+
+The translator's blocks are the same shape (to a branch, at most 32
+instructions).
+
+### The design
+
+- **Fit at region entry.** A region runs freely if its longest path ends
+  before the next queued port write and the catch-up's end. Sample edges
+  are not part of the test (a 13-cycle region crosses one about 40% of the
+  time).
+- **Inside a region that fits.** An I/O access sets SPC time to its cycle
+  (the edges up to it) and is made, with no sync; a store tests only for
+  a sample edge, and past one calls a small edge routine that runs the
+  edges and gives back the front end's flag; a store's path is the page
+  bit and the byte (the code-line bit where the generator cannot rule it
+  out), the front end caught up only when the flag says.
+- **A region that does not fit** (rare): the countdown's mark set to the
+  event, and the checks already in the code stop there (part 1's path);
+  one copy of each region. (Two copies, free and checked, is the other
+  way: about twice the driver's C.)
+- **Later:** a chain of regions without a loop, or a routine, checked
+  once for its summed longest path.
+
+Checks: `check.sh` with planted errors (a region's longest path short by
+one cycle; an I/O access past a port write in a region taken as fitting;
+the front end's flag not given back); state in ares on the three games;
+times; a profile of JM2.
+
+### What the profile says it can gain (read before building)
+
+The JM2 profiles (frames 1500-1800, run-stage samples) set against each
+other function by function, translator / lifted C after part 1:
+
+| | Translator | Lifted C |
+|---|---|---|
+| Driver code with its time-keeping and runtime (translated blocks hold their edge and front-end stubs) | 4,670 | 4,872 |
+| Front end (`dsp_fe_run` 1,727 / 2,447; `voice_next` 303 / 468; `apu_feStore` 1 / 103) | 3,263 | 3,986 |
+| Sound RAM stores and reads out of line (`apu_spcWriteRam` 26 / 338, `apu_spcReadRam` 0 / 136) | 160 | 629 |
+| I/O (`apu_cpuRead` 87 / 246) | 553 | 744 |
+| Sound in all | 8,763 | 10,277 |
+
+The comparison made before this one (time-keeping 1,170 against 2,633) set
+the translator's runtime alone against the C's, while the translator's
+inline time-keeping sits in its blocks: driver code and time-keeping
+together differ by about 200 samples. The 1,500 the lifted C loses are
+mostly elsewhere: the front end does about 720 more work for the same
+samples (not explained yet: more calls, each catching up less, is the
+first guess), and the store and read paths, which the translator has
+inline, are calls in the driver's file (about 470). The regions address
+the time-keeping and part of the I/O; the front end's question once an
+edge may address some of the front end's extra. So before regions:
+1. the sound RAM paths inline in the generated C (or a store path of its
+   own), measured alone;
+2. why the front end costs more with the lifted C: its calls and the
+   samples each processes, counted in both builds.
