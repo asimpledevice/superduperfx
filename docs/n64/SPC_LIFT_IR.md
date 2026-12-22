@@ -548,8 +548,8 @@ the translator's runtime alone against the C's, while the translator's
 inline time-keeping sits in its blocks: driver code and time-keeping
 together differ by about 200 samples. The 1,500 the lifted C loses are
 mostly elsewhere: the front end does about 720 more work for the same
-samples (not explained yet: more calls, each catching up less, is the
-first guess), and the store and read paths, which the translator has
+samples (explained since: an instruction-cache collision, "Why the front
+end cost more" below), and the store and read paths, which the translator has
 inline, are calls in the driver's file (about 470). The regions address
 the time-keeping and part of the I/O; the front end's question once an
 edge may address some of the front end's extra. So before regions:
@@ -570,3 +570,45 @@ Pitfall -0.1%. The JM2 profile: the calls' 479 samples went, and the
 driver's routines grew by 410 (the same checks, now in them); sound in all
 9,868 against 10,277, which the times do not show. The calls cost little;
 the checks inside are the cost. Reverted.
+
+### Why the front end cost more: an instruction-cache collision (2026-12-22)
+
+The front end does the same work in both builds: its blocks and events are
+equal on the three games over the whole run (JM2: 1,421,391 and 1,119,661),
+and it is entered slightly less often with the lifted C. `dsp_fe_run` was
+slower because `spc_hle_due`, `spc_hle_sync` and `spc_hle_advance` share its
+instruction-cache lines. JM2, frames 1500-1560, ares with both cache
+profilers, misses a frame, translator / lifted C:
+
+| | Translator | Lifted C |
+|---|---|---|
+| `dsp_fe_run`, instructions | 246 | 1,215 |
+| `dsp_fe_run`, data | 925 | 896 |
+| Run stage, instructions | 13,620 | 15,193 |
+
+`spc_hle_due` and `spc_hle_sync` evict `dsp_fe_run` 1,018 times a frame and
+it evicts them 1,046 times. `icache_order.ld` places the translator's
+helpers; it was trained before the lifted C and names none of its functions.
+
+Tried with a layout file only (`ICACHE_ORDER=`, not committed), positions
+chosen on JM2's trace: A places seven runtime helpers, B also ten of the
+driver's routines. The old layout relinked the same way (19.04) equals the
+earlier build. Run stage, ms, over the frames all runs reached:
+
+| | Translator | Lifted C | A | B |
+|---|---|---|---|---|
+| SMW (480-3060) | 27.00 | 27.94 | 25.72 | |
+| JM2 (480-3540) | 17.25 | 19.04 | 17.53 | 16.59 |
+| Pitfall (480-2760) | 21.17 | 21.60 | 21.80 | |
+
+JM2's run-stage instruction misses: 13,932 with A, 11,830 with B. Not
+settled: the translator had no such retraining (replaying its trace with
+eight sound functions moved gives 12,058 for 13,612); the added block also
+shifts unplaced code, so not all of SMW's gain need be the driver's; B is
+fitted to the game it is measured on; Pitfall gains nothing from A; state
+was not hashed in these builds (only addresses differ).
+
+The comparisons above of fix 4, part 1 and the forced inlining were all
+made with this collision in the build, so differences of a few per cent
+between them may be layout. Compare the translator and the lifted C again
+only with a layout trained for each.
