@@ -653,3 +653,27 @@ layout is measured on the game it was made from.
   driver's cold regions out of line (`__attribute__((cold))` labels).
 
 The driver's size was not a guide to its time once the layout was good.
+
+### Translator and lifted C, each with its own layout (2026-12-23)
+
+The same search for both: of each build's linked functions, the 60 with the
+most run-stage misses in its own 60-frame trace (frames 1500-1560) may
+move, engine, translator and driver alike; the translator's run-time code
+cannot. Run stage / whole frame, median ms:
+
+| | Translator, committed layout | Translator, own layout | Lifted C, own layout | Lifted against translator, own layouts |
+|---|---|---|---|---|
+| SMW (480-3420) | 28.26 / 38.10 | 26.00 / 36.14 | 24.59 / 34.13 | -5.4% / -5.6% |
+| JM2 (480-4020) | 17.64 / 30.38 | 15.94 / 30.04 | 15.65 / 29.65 | -1.8% / -1.3% |
+| Pitfall (480-3600) | 21.12 / 29.08 | 20.35 / 28.90 | 19.28 / 27.48 | -5.3% / -4.9% |
+
+State equal to the reference at every frame compared (112-149 a run, one in
+30) in all six. Simulated run-stage misses a frame, before -> after:
+translator 31,077 -> 25,704, 13,891 -> 10,254, 16,963 -> 13,789; lifted C
+34,257 -> 24,182, 17,275 -> 9,099, 16,622 -> 11,722.
+
+Each layout is measured on the game it was made from, over a run about 50
+times longer than its trace; none has been tried on a game it was not made
+from. The search tools and layouts are not committed (a driver's routines
+are named by its addresses, so a layout with them is made at build time or
+not at all).
