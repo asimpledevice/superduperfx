@@ -612,3 +612,44 @@ The comparisons above of fix 4, part 1 and the forced inlining were all
 made with this collision in the build, so differences of a few per cent
 between them may be layout. Compare the translator and the lifted C again
 only with a layout trained for each.
+
+### A layout of its own, -Os, and a two-instruction stop check (2026-12-23)
+
+Each build below had the lifted C's own functions (the 24 with the most
+misses: routines and `spc_hle_*`) placed by a search over a 60-frame trace
+(frames 1500-1560) of that build and game: each function tried at 128
+positions, the whole trace replayed, the fewest misses kept. Scratch tools,
+not committed. Run stage, median ms; the frames are those the first four
+columns' runs all reached (Pitfall's last two columns: 480-3840, where the
+translator is 21.13 and -O2 19.73):
+
+| | Translator | -O2, old layout | -O2, own layout | -Os, own layout | Check + folded clock | Check alone |
+|---|---|---|---|---|---|---|
+| SMW (480-3600) | 27.51 | 28.30 | 25.77 | 25.68 | 26.23 | 25.99 |
+| JM2 (480-4020) | 17.64 | 19.42 | 16.60 | 17.04 | 16.82 | 16.65 |
+| Pitfall (480-3360) | 21.14 | 21.60 | 19.75 | 19.98 | 19.84 | 19.71 |
+
+State in ares equal to the reference at every frame compared (97-144 a
+run, one in 30) for the four builds with their own layout. Not settled:
+the translator has not been given a layout by the same search, and each
+layout is measured on the game it was made from.
+
+- **-Os**: the driver is 39-43% smaller (JM2 96,749 -> 55,577 bytes) and
+  what runs in a median frame falls from 21.8 / 11.6 / 21.2 KB to 14.0 /
+  8.0 / 13.2 (SMW / JM2 / Pitfall), but it is slower on two games of three.
+  -O2 stays.
+- **Two-instruction stop check**: the countdown less 1 in $17 for the whole
+  driver file, a store's test `bltzal $17` to a stub that calls
+  `spc_hle_due`. Exact; the driver 7%, 3% and 0.6% smaller; +0.9%, +0.3%
+  and -0.1% time. Removed.
+- **The next clock update in that branch's delay slot**: exact, and slower
+  still. The stub took the slot's cycles from the instruction, a read of
+  code through the data cache: 226 (SMW) and 158 (JM2) misses a frame there,
+  about 1,000 and 340 more in both caches together, which is about the time
+  lost. It saves one instruction a store. Removed.
+- **Not a size problem**: fixed registers for A, X, Y, SP and the RAM base
+  change the size by -2% to +2%; the store path is already out of line (a
+  bare byte store would save 3-4%). GCC moves 216 bytes or fewer of a
+  driver's cold regions out of line (`__attribute__((cold))` labels).
+
+The driver's size was not a guide to its time once the layout was good.
