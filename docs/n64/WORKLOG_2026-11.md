@@ -697,7 +697,7 @@ of a few cycles cheap, or let the SPC run ahead to its next port access
 while the 65816 is in a replayed poll (it cannot be affected by the 65816
 until it reads a port, and the 65816 sees nothing until it writes one).
 
-**Polls given up on for good (2026-12-23, `PORTRETRY=1`, a trial).** In
+**Polls given up on for good (2026-12-23, `PORTRETRY=1`, the default).** In
 today's build Pitfall's two loadings (frames 600-720 and 1800-1980) had
 hardly any of this: a pc whose lap does not close the first time was never
 tried again, and the main loop's poll (`$80FCD7`) failed its one try at
@@ -709,7 +709,7 @@ replayed less 4 a hand-over, and goes back on the list when it falls to -32.
 
 Run stage, ms a frame, 60-frame windows, translator, ares:
 
-| window ending at | default | `PORTRETRY=1` |
+| window ending at | `PORTRETRY=0` | `PORTRETRY=1` |
 |---|---|---|
 | Pitfall 240 / 300 | 272.5 / 278.1 | 229.0 / 223.6 |
 | Pitfall 660 / 720 | 252.1 / 307.2 | 209.3 / 259.8 |

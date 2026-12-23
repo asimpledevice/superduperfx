@@ -90,16 +90,14 @@ through with the date and the answer once decided.
   become `main`'s defaults.~~ 2026-12-17, decided: all four are the
   defaults.
 
-- `PORTRETRY=1` as the default (2026-12-23, [WORKLOG](WORKLOG_2026-11.md),
-  "port handshake"): Pitfall's loadings 15 to 20% shorter, play unchanged;
-  Super Mario World pays 4 ms a frame in its first second and 2.6 in one
-  second of a level load.
-- `FEDEFER=1 SPCIO=1 FEPARK=1` as defaults together with the lifted driver
-  (2026-12-23, [DSP_FRONT_END.md](DSP_FRONT_END.md), "Exact parking, as
-  built"): exact on the three games, and against the lifted driver alone
-  4.2 to 5.3% off the run stage. Like the driver, they need the build to
-  make its own layout first. A game with echo writes on gains nothing from
-  `FEDEFER` or `FEPARK`.
+- ~~`PORTRETRY=1` as the default ([WORKLOG](WORKLOG_2026-11.md), "port
+  handshake").~~ 2026-12-23, decided: yes.
+- ~~`FEDEFER=1 SPCIO=1 FEPARK=1` as defaults ([DSP_FRONT_END.md](DSP_FRONT_END.md),
+  "Exact parking, as built").~~ 2026-12-23, decided: yes. Measured after
+  that with the translator, which the default build still uses: run stage
+  SMW -4.4%, Joe & Mac 2 -2.7%, Pitfall +8.0% (in play). So, open: leave
+  that until the lifted driver is the default (with it all three games gain),
+  or have `FEDEFER` and `FEPARK` follow `SPCDRV` until then.
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
@@ -240,6 +238,11 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   `PORTRETRY=1` takes 15 to 20% off (2026-12-23); next, the SPC run ahead
   during a replayed poll (same worklog section). Not started.
 - `SPCDBT_TEST` runs two APUs and does not cover the split.
+- The lifted driver's stack pushes (`PUSH`, `spc_hle.h`) do not ask the
+  front end, so a voice that plays from page $01 may read a byte pushed
+  after its sample. Pitfall's unused voices do now and then (493 blocks of
+  244,788 in a recorded run; none in the others). No state difference seen
+  (773 frames compared). Parking refuses such samples.
 - SPCHLE: descriptions for Pitfall and Joe & Mac 2; SMW past frame 600;
   save states; a stricter form for drivers that depend on port timing
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). Capturing the whole driver at
@@ -291,6 +294,16 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
 - Out of scope: multitap, mouse, Super Scope, PAL.
 
 ## 7. Caches and layout
+
+- A layout made by the build, for the lifted driver (proposed 2026-12-23,
+  waiting for the owner): a shared layout retrained on the three games with
+  the front end and the driver's helpers; the game's own driver routines
+  placed from the explorer's run counts and the first link's sizes; the gaps
+  filled with cold code; a size limit with a message. Simulated run-stage
+  misses for a game left out of the training, on a short piece of its trace:
+  shared functions alone -12% / -7% / -13% (SMW / Joe & Mac 2 / Pitfall),
+  with its own routines placed too (from its own trace, so at best)
+  -14% / -14% / -19%.
 
 - Retrain the layout: not retrained since step 1b (SMW +0.2 ms from
   placement); profile both SPC configurations; make the kernel's layout

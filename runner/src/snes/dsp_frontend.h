@@ -68,9 +68,9 @@ typedef void DspFeEchoFn(void *ctx, uint32_t unit, uint32_t count, uint32_t s_en
  * its key on, or from the loop it was looked up at. leg of them from base on, up to and with the one that ends
  * the sample; then len from loop on, over and over. n: passed so far.
  * first, last: the first and the last block with filter 0 among the leg;
- * fresh: the loop has one. */
+ * fresh: the loop has one. entry: the directory entry it was made from. */
 typedef struct DspFeWalk {
-  uint16_t base, loop, leg, len, first, last;
+  uint16_t base, loop, leg, len, first, last, entry;
   bool fresh;
   uint32_t n;
 } DspFeWalk;

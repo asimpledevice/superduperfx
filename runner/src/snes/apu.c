@@ -122,6 +122,7 @@ void apu_reset(Apu* apu) {
   memset(apu->echoPageTouch, 0, sizeof apu->echoPageTouch);
   memset(apu->echoPageDirty, 0, sizeof apu->echoPageDirty);
   memset(apu->spc->dspWatchLog, 0, sizeof apu->spc->dspWatchLog);
+  memset(apu->feWalkPage, 0, sizeof apu->feWalkPage);
   memset(apu->spc->dspWatchSync, 0, sizeof apu->spc->dspWatchSync);
   memset(apu->echoRegion, 0, sizeof apu->echoRegion);
   memset(apu->dspRegAt, 0, sizeof apu->dspRegAt);
@@ -1125,7 +1126,8 @@ static void apu_streamRegion(Apu* apu) {
 uint32_t g_apu_stream_slow_bad;
 bool apu_streamWriteSlowNow(Apu* apu, uint32_t p) {
   if (apu_streamWriteExact(apu, p)) return true;
-  apu->spc->dspWatchLog[p >> 3] &= (uint8_t)~(1u << (p & 7));
+  /* (a page of a voice's walk keeps its bit, for translated code) */
+  if (!((apu->feWalkPage[p >> 3] >> (p & 7)) & 1)) apu->spc->dspWatchLog[p >> 3] &= (uint8_t)~(1u << (p & 7));
   return false;
 }
 bool apu_streamReadSlowNow(Apu* apu, uint32_t p) {
@@ -1473,6 +1475,31 @@ static void apu_feWatchWalk(Apu* apu, const DspFeWalk *w) {
   if (dsp_fe_leg_used(w)) apu_feWatchRange(apu, w->base, 9u * w->leg);
   apu_feWatchRange(apu, w->loop, 9u * w->len);
 }
+/* The pages of all walks, as bits: feWalkPage, and in the SPC's page marks,
+ * where translated code's stores look (apu_dbtWriteSlow). Made again when a
+ * walk is new; one that is gone may leave its bits until then. Planted
+ * error 37: the marks are not set. */
+static void apu_fePageRange(Apu* apu, uint16_t from, uint32_t bytes) {
+  const uint32_t last = ((uint32_t)from + bytes - 1u) >> 8;
+  for (uint32_t p = from >> 8; p <= last; p++) apu->feWalkPage[(p & 255) >> 3] |= (uint8_t)(1u << (p & 7));
+}
+static void apu_feWalkPages(Apu* apu) {
+  memset(apu->feWalkPage, 0, sizeof apu->feWalkPage);
+  for (int i = 0; i < 8; i++) {
+    const DspFeVoice *v = &apu->fe.v[i];
+    for (int k = 0; k < 2; k++) {
+      const DspFeWalk *w = k ? &v->owed : &v->w;
+      if (!(k ? v->owes : v->walk)) continue;
+      if (dsp_fe_leg_used(w)) apu_fePageRange(apu, w->base, 9u * w->leg);
+      apu_fePageRange(apu, w->loop, 9u * w->len);
+      apu_fePageRange(apu, w->entry, 4);
+    }
+    if (v->owes) apu_fePageRange(apu, v->offset, 1);
+  }
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 37)
+  for (int k = 0; k < 32; k++) apu->spc->dspWatchLog[k] |= apu->feWalkPage[k];
+#endif
+}
 #ifndef SNESRECOMP_FE_WATCH_KEEP   /* (0: the watch made again after every run, as before) */
 #define SNESRECOMP_FE_WATCH_KEEP 1
 #endif
@@ -1498,7 +1525,7 @@ static void apu_feLagAllowed(Apu* apu, bool sources) {
   /* (A voice is parked only while stores are watched for it.) */
   fe->may_park = apu->feLag;
   if (!apu->feLag && fe->walks) { dsp_fe_unpark_all(fe); apu->feLogDone = apu->dspLogN; }
-  if (fe->new_walks) { fe->new_walks = false; apu->feWatchOld = true; }
+  if (fe->new_walks) { fe->new_walks = false; apu->feWatchOld = true; apu_feWalkPages(apu); }
   if (!SNESRECOMP_FE_WATCH_KEEP || sources || !was || apu->dspEdges - apu->dspPending != apu->feWatchBatch) apu->feWatchOld = true;
 #endif
 }

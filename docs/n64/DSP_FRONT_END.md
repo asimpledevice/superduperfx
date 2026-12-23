@@ -448,6 +448,16 @@ its late mode. The S-DSP on the RSP gets the voice's counter, place, flags
 and last two samples through log entries that write its state
 (`apu_feState`); the microcode is unchanged.
 
+**Stores by translated code.** The SPC translator's stores bring the front
+end up to date without an address, so at first they did not end a park: one
+byte of Pitfall's driver variables ($53, a copy of ENDX) was wrong in some
+frames. Found when the switches became defaults, in one frame of the 150
+compared. Now the pages a walk covers have the page mark that translated
+stores already test, and such a store goes through `apu_dbtWriteSlow`, which
+has the address. The host test makes its stores that way too
+(`SNESRECOMP_TEST_DBT_STORES`; planted error 37). A sample in page $01 is
+not parked: the lifted driver's stack pushes ask nothing.
+
 **Limits.** Only while the front end runs late, since that is when stores
 are watched: so nothing with `FEDEFER=0`, with echo writes on, or with a
 voice left to the S-DSP. A voice whose walk a store has dropped is stepped
@@ -469,11 +479,12 @@ a run of over 1,024 blocks without one, is not parked.
 - Recorded port traces, about 3.8 million samples a game: no wrong ENDX,
   output or voice state in any of the three. Blocks a frame: SMW 360 ->
   189, Joe & Mac 2 137 -> 77, Pitfall 74 -> 34.
-- State hashes in ares (sound and game RAM, S-DSP registers) equal to the
-  reference: SMW 119 frames compared (to 3,540), Joe & Mac 2 135 (to
-  4,020), Pitfall 130 (to 3,870).
+- State hashes in ares (sound and game RAM, sound output) equal to a build
+  with the four switches at 0, one frame in 3 (Pitfall) or 6: the default
+  build, SMW 534 frames compared, Joe & Mac 2 681, Pitfall 795; with the
+  lifted driver 512, 663 and 773.
 
-**Times.** ares, all with the default `PORTRETRY=0`; the same 60-frame
+**Times.** ares, with `PORTRETRY=0`, before the fix for translated stores; the same 60-frame
 windows of both builds, from frame 540 on, Pitfall without its two
 loadings; the mean, and in how many windows parking is the faster. All
 three with `FEDEFER=1 SPCIO=1 FEPARK=1` and the lifted driver:
@@ -486,6 +497,13 @@ three with `FEDEFER=1 SPCIO=1 FEPARK=1` and the lifted driver:
 | | whole frame | -4.1% | -1.7% | -3.5% |
 | the translator | run stage | 26.75 -> 24.06 ms | 17.60 -> 16.11 | 19.95 -> 18.03 |
 | | whole frame | 37.81 -> 34.52 ms | 32.49 -> 31.19 | 28.44 -> 25.99 |
+
+With the translator, the default build against the four switches at 0, both
+on the committed layout, after the fix: run stage SMW 30.49 -> 29.15 ms
+(-4.4%, 46 of 46 windows), Joe & Mac 2 19.28 -> 18.76 (-2.7%, 50 of 61),
+Pitfall 21.31 -> 23.01 (+8.0%, 0 of 27); whole frame -3.8%, -1.4%, +5.0%.
+Every translated store brings a late front end up to date, so there is
+little to win; what Pitfall loses was not profiled.
 
 Each build has a layout made for it, except Super Mario World with parking:
 its own came to 224 KB, too large for the RAM left (it stops at the start),

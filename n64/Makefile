@@ -208,21 +208,20 @@ endif
 # in release at envelope 0 is not stepped through its sample's blocks until
 # its next key on; runner/src/snes/dsp_frontend.h, "Parked voices"). Exact.
 # Only while the front end runs late, since that is when stores are watched.
-# 0: every voice is stepped, the reference. A trial until it has numbers on
-# the three games.
-FEPARK ?= 0
+# 0: every voice is stepped, the reference. Default since 2026-12-23 (owner).
+FEPARK ?= 1
 N64_CFLAGS += -DSNESRECOMP_FE_PARK=$(FEPARK)
 # FEDEFER=1: the S-DSP front end runs late, once a batch, from the log of
 # register writes, and a store to sound RAM brings it up to date only where
 # a voice may read (runner/src/snes/apu.c, "The front end run late"). 0: it
 # is at the SPC's time at every store and register write, the reference.
-# A trial until it has numbers on the three games.
-FEDEFER ?= 0
+# Default since 2026-12-23 (owner).
+FEDEFER ?= 1
 # SPCIO=1: with the sound driver as C (SPCDRV=1), its accesses to the S-DSP's
 # registers and the ports bring SPC time up to date only where they can tell
-# (runner/src/snes/spc_hle.inc, spc_hle_write_free, spc_hle_read_free). Exact. A trial; 0: every
-# access does, the reference.
-SPCIO ?= 0
+# (runner/src/snes/spc_hle.inc, spc_hle_write_free, spc_hle_read_free). Exact.
+# 0: every access does, the reference. Default since 2026-12-23 (owner).
+SPCIO ?= 1
 N64_CFLAGS += -DSNESRECOMP_SPC_IO=$(SPCIO)
 N64_CFLAGS += -DSNESRECOMP_FE_DEFER=$(FEDEFER)
 ifeq ($(FEPARK)$(FEDEFER),10)
@@ -746,8 +745,9 @@ PORTPOLL ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_POLL_REPLAY=$(PORTPOLL)
 # PORTRETRY=1 (with PORTPOLL=1): a port poll whose lap did not close at the
 # first try is tried again, at growing intervals, not given up for good
-# (SNESRECOMP_PORT_POLL_RETRY, interp_bridge.c). 0 is the reference. A trial.
-PORTRETRY ?= 0
+# (SNESRECOMP_PORT_POLL_RETRY, interp_bridge.c). 0 is the reference. Default
+# since 2026-12-23 (owner).
+PORTRETRY ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_POLL_RETRY=$(PORTRETRY)
 # DMABULK=1: a general DMA to the PPU's data ports (VRAM, OAM, CGRAM) from
 # work RAM or a plain cartridge runs as one loop (dma_bulk, ppu_dmaRun);

@@ -354,6 +354,9 @@ static void walks_bit(DspFrontEnd *fe, int i) {
   const DspFeVoice *v = &fe->v[i];
   if (v->walk || v->owes) fe->walks |= (uint8_t)(1u << i); else fe->walks &= (uint8_t)~(1u << i);
 }
+static bool walk_in_page1(uint16_t from, uint32_t bytes) {   /* does [from, from + bytes) (mod 64K) meet $0100-$01FF? */
+  return (uint16_t)(from - 0x100) < 0x100 || (uint16_t)(0x100 - from) < bytes;
+}
 /* The walk of the voice from v->offset, the block it decodes next. */
 static void walk_make(DspFrontEnd *fe, int i) {
   DspFeVoice *v = &fe->v[i];
@@ -369,12 +372,13 @@ static void walk_make(DspFrontEnd *fe, int i) {
   if (v->walk && fe->may_park && w->base == at &&
       (SNESRECOMP_PLANT == 36 || w->loop == (uint16_t)(ram[(uint16_t)(p + 2)] | ram[(uint16_t)(p + 3)] << 8))) {
     v->leaves = false; w->n = 0;
+    if (w->entry != p) { w->entry = p; fe->new_walks = true; }
     g_dsp_fe_walks_kept++;
     return;
   }
   v->walk = v->leaves = false; w->n = 0;
   if (!fe->may_park) return;
-  w->base = at;
+  w->base = at; w->entry = p;
   for (n = 1; n <= kLeg; n++, at = (uint16_t)(at + 9)) {
     const uint8_t h = ram[at];
     if (!(h & 0xc)) { if (!first) first = n; last = n; far = 0; }
@@ -396,6 +400,9 @@ static void walk_make(DspFrontEnd *fe, int i) {
 #if SNESRECOMP_PLANT == 33
   if (!first) w->first = w->last = first = 1;
 #endif
+  /* (Nor one through page 1: the lifted driver's stack pushes are plain
+   * stores that ask nothing, spc_hle.h, PUSH.) */
+  if (ok && n <= kLoop && (walk_in_page1(w->base, 9u * w->leg) || walk_in_page1(w->loop, 9u * w->len))) ok = false;
   v->walk = ok && n <= kLoop && first && most <= DSP_FE_WALK_FAR;
   if (!v->walk) { v->stay = true; g_dsp_fe_walks_refused++; }
   fe->new_walks = true;

@@ -146,6 +146,7 @@ struct Apu {
   uint16_t feWatchDir[8];  /* (each voice's directory entry the watch was made from: a store into one moves where it reads) */
   uint32_t feLogDone;
   uint32_t feWatch[128];
+  uint8_t feWalkPage[32];  /* (the 256-byte pages the voices' walks cover: apu_feWalkPages) */
   DspFrontEnd fe;
 #endif
 #if SNESRECOMP_ECHO_IN_PLACE

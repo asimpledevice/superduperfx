@@ -979,12 +979,7 @@ void spc_dbt_slow_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
 #if SNESRECOMP_DSP_STREAM
   /* The audio split: the page's bit says "maybe". (apu_spcWriteRam after
    * its front-end and code-line steps, which translated code has made.) */
-  if (apu_streamWriteIsSlow(apu, adr >> 8)) {
-    apu_dspWriteSlow(apu, (uint16_t)adr, (uint8_t)val);
-  } else {
-    if (apu->fe.untracked) apu_streamLedger(apu, (uint16_t)adr);
-    apu->ram[adr] = (uint8_t)val;
-  }
+  apu_dbtWriteSlow(apu, (uint16_t)adr, (uint8_t)val);
 #else
   apu_dspWriteSlow(apu, (uint16_t)adr, (uint8_t)val);
 #endif

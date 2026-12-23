@@ -454,10 +454,22 @@ for plant in 34 35; do
       -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
       "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_plant$plant" &
 done
+# (the same with every store made as the SPC translator's code makes it, SNESRECOMP_TEST_DBT_STORES;
+# planted error 37: the pages of the voices' walks are not marked for it)
+for late in 0 1; do
+  "$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" -DEIP_LATE=$late -DSNESRECOMP_TEST_DBT_STORES=1 \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_dbt$late" &
+done
+"$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" -DEIP_LATE=1 -DSNESRECOMP_TEST_DBT_STORES=1 -DSNESRECOMP_PLANT=37 \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+    "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_plant37" &
 wait
 park_check() {   # which program, steps, a checkpoint every
   "$OUT/park_ref$1" "$2" "$3" > "$OUT/park_ref.txt"
   "$OUT/park_split$1" "$2" "$3" > "$OUT/park_split.txt"
+  cmp "$OUT/park_ref.txt" "$OUT/park_split.txt"
+  "$OUT/park_dbt$1" "$2" "$3" > "$OUT/park_split.txt"
   cmp "$OUT/park_ref.txt" "$OUT/park_split.txt"
 }
 park_check 0 20000 7
@@ -467,6 +479,8 @@ park_check 1 600000 500
 if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 34 was NOT caught"; exit 1; fi
 "$OUT/park_plant35" 600000 500 > "$OUT/park_split.txt" 2>/dev/null
 if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 35 was NOT caught"; exit 1; fi
+"$OUT/park_plant37" 600000 500 > "$OUT/park_split.txt" 2>/dev/null
+if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 37 was NOT caught"; exit 1; fi
 echo "parked voices: audio split matches lockstep, planted errors caught"
 
 echo "=== audio trace history modes ==="
