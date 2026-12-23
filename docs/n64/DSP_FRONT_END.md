@@ -251,3 +251,25 @@ Still slower than kept at the SPC's time, by 3%. The next idea (owner's,
 are a queue at their cycles: the undo ledger the RSP already reads for
 untracked voices (`apu_streamLedger`, `apu_dsp_batch.h`) read by the front
 end too, so that a store never brings it up to date.
+
+### With the lifted driver and a layout for each build (2026-12-23)
+
+The table above was measured on the translator and one shared layout, which
+moves such a comparison by several per cent (SPC_LIFT_IR.md, "Translator
+and lifted C, each with its own layout"). Again, `SPCDRV=1`, each build
+with its own layout by that search; run stage / whole frame, median ms:
+
+| | `FEDEFER=0` | `FEDEFER=1` | Run stage |
+|---|---|---|---|
+| SMW (480-3420) | 24.59 / 34.13 | 23.56 / 33.16 | -4.2% |
+| Joe & Mac 2 (480-4020) | 15.65 / 29.65 | 14.60 / 29.54 | -6.7% |
+| Pitfall (480-3600) | 19.28 / 27.48 | 19.08 / 27.35 | -1.0% |
+
+State equal to the reference at every frame compared (119, 136 and 125,
+one in 30). So run late it is the faster one here, on all three games.
+Not measured again on the translator with a layout of its own.
+
+The driver's stores to sound RAM, for the history idea above (host, the
+recorded port traces, 7,188 frames; stack pushes left out): 428 a frame in
+SMW, 560 in Joe & Mac 2, 377 in Pitfall, of which 44%, 53% and 46% write
+the value already there and would need no entry.
