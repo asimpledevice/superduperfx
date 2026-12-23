@@ -282,7 +282,9 @@ the value already there and would need no entry.
 State: Joe & Mac 2 equal (119 frames); Pitfall's sound RAM differs in 38 of
 76 frames compared from frame 300 on, game RAM and S-DSP registers equal,
 as "Parked voices" above says it does. So it is not an exact option.
-Super Mario World's own layout did not start: see below.
+Super Mario World's own layout did not start (below); on the `FEDEFER`
+build's layout, 23.56 -> 22.77 (-3.4%, whole 33.16 -> 32.05), state equal
+(160 frames).
 
 **A layout can use up the RAM.** That build stopped in `abort`, without a
 message, at the first screen: `n64_cmprsp_init`'s `memalign` had no room.
