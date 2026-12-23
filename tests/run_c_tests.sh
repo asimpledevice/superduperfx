@@ -333,13 +333,23 @@ echo "=== S-DSP front end vs the C S-DSP (random states and logs) ==="
 "$OUT/dsp_frontend_test"
 
 echo "=== S-DSP front end: parked voices vs the C S-DSP ==="
-"$CC" -std=gnu11 -O2 -w \
-    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
-    "$ROOT/tests/audio/dsp_fe_park_test.c" \
-    "$ROOT/runner/src/snes/dsp_frontend.c" "$ROOT/runner/src/snes/dsp.c" \
-    "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
-    "$ROOT/runner/src/audio_trace.c" -o "$OUT/dsp_fe_park_test"
-"$OUT/dsp_fe_park_test"
+echo "    (and with planted errors, which it must see: 31 the decoder's last samples not handed back,"
+echo "     32 stores into a walk not seen, 33 a walk without filter 0 used,"
+echo "     36 a walk kept though the loop is another)"
+for plant in 0 31 32 33 36; do
+  "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_PLANT=$plant \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+      "$ROOT/tests/audio/dsp_fe_park_test.c" \
+      "$ROOT/runner/src/snes/dsp_frontend.c" "$ROOT/runner/src/snes/dsp.c" \
+      "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
+      "$ROOT/runner/src/audio_trace.c" -o "$OUT/dsp_fe_park_test$plant" &
+done
+wait
+"$OUT/dsp_fe_park_test0"
+for plant in 31 32 33 36; do
+  if "$OUT/dsp_fe_park_test$plant" > /dev/null; then echo "planted error $plant was NOT caught"; exit 1; fi
+done
+echo "parked voices: the planted errors are caught"
 
 echo "=== Echo in place: deferred S-DSP owning its echo ring vs lockstep ==="
 EIP_SRCS=("$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_frontend.c"
@@ -370,18 +380,6 @@ for every in 500 7; do
   cmp "$OUT/echo_in_place_ref.txt" "$OUT/audio_split_test.txt"
 done
 echo "audio split matches lockstep"
-echo "    (parked voices, the default: the sound is not lockstep's sample for sample, by design; the"
-echo "     front end and the S-DSP model must stay in step, so no record may be missing)"
-"$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 \
-    -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_FE_PARK=1 \
-    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
-    "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/audio_split_park_test"
-for every in 500 7; do
-  "$OUT/audio_split_park_test" 20000 $every > "$OUT/audio_split_park_test.txt" 2> "$OUT/audio_split_park_test.err"
-  cat "$OUT/audio_split_park_test.err"
-  grep -q " 0 unsupported, 0 missing records" "$OUT/audio_split_park_test.err"
-done
-echo "audio split with parked voices: every record in step"
 echo "    (the stopgap model, SNESRECOMP_DSP_STREAM_STOPGAP: only voices untracked by an echo"
 echo "     conflict are silenced, so without samples in the echo ring it is exact)"
 "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_NORING=1 -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
@@ -437,6 +435,39 @@ if cmp -s "$OUT/echo_in_place_ref_late.txt" "$OUT/audio_split_late_plant.txt"; t
   echo "front end run late: the planted error (no watched lines) was NOT caught"; exit 1
 fi
 echo "front end run late: the planted error (no watched lines) is caught"
+echo "    (parked voices on top, SNESRECOMP_FE_PARK: reads, sound RAM, output and, once the voices are"
+echo "     out of their parks, the S-DSP's whole state are lockstep's; planted errors: 34 the log not in"
+echo "     the order of its samples, 35 a store into a walk with the front end behind it)"
+SPLIT_DEFS=(-DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1
+            -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1
+            -DSNESRECOMP_FE_PARK=1 -DSNESRECOMP_FE_DEFER=1 -DEIP_SETTLE=1)
+for late in 0 1; do
+  "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_SETTLE=1 -DEIP_LATE=$late \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      -o "$OUT/park_ref$late" &
+  "$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" -DEIP_LATE=$late \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_split$late" &
+done
+for plant in 34 35; do
+  "$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" -DEIP_LATE=1 -DSNESRECOMP_PLANT=$plant \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_plant$plant" &
+done
+wait
+park_check() {   # which program, steps, a checkpoint every
+  "$OUT/park_ref$1" "$2" "$3" > "$OUT/park_ref.txt"
+  "$OUT/park_split$1" "$2" "$3" > "$OUT/park_split.txt"
+  cmp "$OUT/park_ref.txt" "$OUT/park_split.txt"
+}
+park_check 0 20000 7
+park_check 1 40000 7
+park_check 1 600000 500
+"$OUT/park_plant34" 600000 500 > "$OUT/park_split.txt" 2>/dev/null
+if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 34 was NOT caught"; exit 1; fi
+"$OUT/park_plant35" 600000 500 > "$OUT/park_split.txt" 2>/dev/null
+if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 35 was NOT caught"; exit 1; fi
+echo "parked voices: audio split matches lockstep, planted errors caught"
 
 echo "=== audio trace history modes ==="
 for mode in 0 1 2 3; do

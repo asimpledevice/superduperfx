@@ -1229,6 +1229,9 @@ void apu_yellow_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
         HALF_OP(o, log[i].tag, RSPDSP_M_KEYON, log[i].val & ~s_silenced);
       else if (((r & 0xf) == 2 || (r & 0xf) == 3) && ((s_silenced >> (r >> 4)) & 1))
         HALF_OP(o, log[i].tag, RSPDSP_V_PITCH + 2 * (r >> 4), 0);
+    } else if (log[i].isReg == 5) {   /* a voice out of a park (dsp_frontend.h) */
+      static const uint16_t at[5] = {RSPDSP_V_COUNTER, RSPDSP_V_DECOFF, RSPDSP_V_PREVFLAGS, RSPDSP_V_OLD, RSPDSP_V_OLDER};
+      HALF_OP(o, log[i].tag, at[log[i].adr >> 4] + 2 * (log[i].adr & 7), log[i].old << 8 | log[i].val);
     } else if (log[i].isReg == 4) {
       if ((uint8_t)log[i].adr & ~s_silenced) o = untrack(o, log[i].tag, (uint8_t)(log[i].adr & ~s_silenced));
     } else if (log[i].isReg == 3) {

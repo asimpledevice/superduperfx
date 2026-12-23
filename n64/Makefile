@@ -204,10 +204,12 @@ $(BUILD_DIR)/rsp_cmp.o: rspcmp/rsp_cmp.S rspcmp/cmp_rsp_layout.h
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
 endif
 
-# FEPARK=1: the S-DSP front end parks silent voices (a voice in release at
-# envelope 0 is not stepped through its sample's blocks until its next key
-# on; runner/src/snes/dsp_frontend.h, "Parked voices"). 0: every voice is
-# stepped, the reference. A trial until it has numbers on the three games.
+# FEPARK=1 (with FEDEFER=1): the S-DSP front end parks silent voices (a voice
+# in release at envelope 0 is not stepped through its sample's blocks until
+# its next key on; runner/src/snes/dsp_frontend.h, "Parked voices"). Exact.
+# Only while the front end runs late, since that is when stores are watched.
+# 0: every voice is stepped, the reference. A trial until it has numbers on
+# the three games.
 FEPARK ?= 0
 N64_CFLAGS += -DSNESRECOMP_FE_PARK=$(FEPARK)
 # FEDEFER=1: the S-DSP front end runs late, once a batch, from the log of
@@ -223,6 +225,9 @@ FEDEFER ?= 0
 SPCIO ?= 0
 N64_CFLAGS += -DSNESRECOMP_SPC_IO=$(SPCIO)
 N64_CFLAGS += -DSNESRECOMP_FE_DEFER=$(FEDEFER)
+ifeq ($(FEPARK)$(FEDEFER),10)
+$(warning FEPARK=1 parks no voice without FEDEFER=1)
+endif
 
 # APUTIME=1: log the time spent in SPC catch-ups per frame ("[aputime]"),
 # which other code's layout disturbs less than the frame's run time.
@@ -739,6 +744,11 @@ endif
 # interp_bridge.c; the default); 0 steps every poll (the reference).
 PORTPOLL ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_POLL_REPLAY=$(PORTPOLL)
+# PORTRETRY=1 (with PORTPOLL=1): a port poll whose lap did not close at the
+# first try is tried again, at growing intervals, not given up for good
+# (SNESRECOMP_PORT_POLL_RETRY, interp_bridge.c). 0 is the reference. A trial.
+PORTRETRY ?= 0
+N64_CFLAGS += -DSNESRECOMP_PORT_POLL_RETRY=$(PORTRETRY)
 # DMABULK=1: a general DMA to the PPU's data ports (VRAM, OAM, CGRAM) from
 # work RAM or a plain cartridge runs as one loop (dma_bulk, ppu_dmaRun);
 # 0 is the byte-at-a-time reference. Default since 2026-12-01 (owner).

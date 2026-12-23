@@ -16,7 +16,10 @@ typedef struct ApuDspLogEntry {
   uint8_t old;    /* ARAM value before the write (ARAM entries) */
   uint16_t tag;   /* samples owed when written */
   uint8_t isReg;  /* 1 register write, 0 ARAM write (2: verify builds;
-                     3: diverted, SNESRECOMP_ECHO_IN_PLACE) */
+                     3: diverted, SNESRECOMP_ECHO_IN_PLACE; 4: voices to
+                     untrack; 5: a voice's place as it leaves a park,
+                     adr = field << 4 | voice (DSP_FE_COUNTER ..), the
+                     value's low byte in val, its high byte in old) */
 } ApuDspLogEntry;
 
 /* SNESRECOMP_DSP_BATCH_HOOK names a host function that runs a batch:

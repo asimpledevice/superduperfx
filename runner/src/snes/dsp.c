@@ -670,6 +670,24 @@ static inline __attribute__((always_inline)) void dsp_brrBlock(
   *oldp = old; *olderp = older;
 }
 
+/* A block's effect on the decoder's last two samples alone (dsp_frontend.c,
+ * parked voices). With filter 0 they are the block's last two, whatever
+ * came before it. */
+void dsp_brrHistory(const uint8_t *ram, uint16_t at, int16_t *oldp, int16_t *olderp) {
+  const int shift = ram[at] >> 4, filter = (ram[at] & 0xc) >> 2;
+  int old = *oldp, older = *olderp;
+  for (int k = filter ? 1 : 8; k < 9; k++) {
+    const uint8_t b = ram[(uint16_t)(at + k)];
+    for (int half = 0; half < 2; half++) {
+      const int n = half ? b & 0xf : b >> 4;
+      const int s = filter == 0 ? dsp_brrStep(n, shift, 0, old, older) : filter == 1 ? dsp_brrStep(n, shift, 1, old, older)
+                  : filter == 2 ? dsp_brrStep(n, shift, 2, old, older) : dsp_brrStep(n, shift, 3, old, older);
+      older = old; old = s;
+    }
+  }
+  *oldp = (int16_t)old; *olderp = (int16_t)older;
+}
+
 static void dsp_decodeBrr(Dsp* dsp, int ch) {
   DspChannel *c = &dsp->channel[ch];
   const uint8_t *ram = dsp->apu_ram;

@@ -111,7 +111,6 @@ void apu_reset(Apu* apu) {
 #if SNESRECOMP_DSP_FRONTEND
   apu->dspEdges = 0;
   apu->feValid = false;   /* rebuilt from the reset Dsp at its next use */
-  apu->fePark = 0;
 #if SNESRECOMP_ECHO_IN_PLACE
   apu->dspAt = apu->dspFlightEnd = 0;
   memset(apu->echoTouch, 0, sizeof apu->echoTouch);
@@ -717,7 +716,24 @@ void apu_dspViewStale(Apu* apu) { (void)apu; }
 static inline void apu_native_timers_sync(Apu *apu);
 #endif
 
+#if SNESRECOMP_DSP_STREAM
+/* The Dsp up to date and whole: every voice out of its park, and the ENDX
+ * bits that parked voices set, which only the front end knows. */
+static void apu_feSettle(Apu *apu) {
+  if (apu->feValid) {
+    apu_feCatchUp(apu);
+    dsp_fe_unpark_all(&apu->fe);
+    apu->feLogDone = apu->dspLogN;
+  }
+  apu_dspSync(apu);
+  if (apu->feValid)
+    apu->dsp->ram[0x7c] = (uint8_t)((apu->dsp->ram[0x7c] & apu->fe.untracked) | (apu->fe.endx & ~apu->fe.untracked));
+}
+#endif
 void apu_saveload(Apu *apu, SaveLoadInfo *sli) {
+#if SNESRECOMP_DSP_STREAM
+  apu_feSettle(apu);
+#endif
   apu_dspSync(apu);  /* a save must see the DSP and ARAM up to date */
 #if SNESRECOMP_APU_NATIVE
   apu_native_timers_sync(apu);  /* a save must see current timers */
@@ -741,7 +757,6 @@ void apu_saveload(Apu *apu, SaveLoadInfo *sli) {
   spc_saveload(apu->spc, sli);
 #if SNESRECOMP_DSP_FRONTEND
   apu->feValid = false;   /* rebuilt from the Dsp at its next use */
-  apu->fePark = 0;        /* (a voice parked when the state was saved has pitch 0 until the driver writes it) */
 #if SNESRECOMP_DSP_STREAM
   apu->dspAt = apu->dspEdges;
   apu_feNow(apu);         /* (the Dsp is current: synced above, or loaded) */
@@ -1272,6 +1287,23 @@ void apu_fe_prof_dump(void) {   /* (each voice as the front end has it) */
   memset(g_fe_read_kind, 0, sizeof g_fe_read_kind);
 }
 #endif
+#if SNESRECOMP_DSP_STREAM
+/* An entry of the front end's own, at the start of `sample`. The log is in
+ * the order of its samples, and the front end takes the voices of one
+ * sample in turn: one may be parked from the next sample on before another
+ * is found to be keyed on in this one. So the entry goes in before any of a
+ * later sample. */
+static void apu_feLog(Apu *apu, uint32_t sample, uint8_t kind, uint16_t adr, uint16_t val) {
+  const uint16_t tag = (uint16_t)(sample - (apu->dspEdges - apu->dspPending));
+  uint32_t n = apu->dspLogN++;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 34)   /* (planted error 34: at the end) */
+  for (; n && apu->dspLog[n - 1].tag > tag; n--) apu->dspLog[n] = apu->dspLog[n - 1];
+#endif
+  ApuDspLogEntry *e = &apu->dspLog[n];
+  e->adr = adr; e->val = (uint8_t)val; e->old = (uint8_t)(val >> 8);
+  e->tag = tag; e->isReg = kind;
+}
+#endif
 static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsigned len) {
   Apu *apu = ctx;
   (void)voice; (void)sample;
@@ -1313,9 +1345,7 @@ static void apu_feRead(void *ctx, int voice, uint32_t sample, uint16_t adr, unsi
   /* The bytes are the S-DSP's to write yet: the voice is the S-DSP's to
    * read from here (an untracked voice, as with pitch modulation). */
   dsp_fe_untrack(&apu->fe, voice);
-  ApuDspLogEntry *e = &apu->dspLog[apu->dspLogN++];
-  e->adr = (uint16_t)(1u << voice); e->val = 0; e->old = 0;
-  e->tag = (uint16_t)(sample - (apu->dspEdges - apu->dspPending)); e->isReg = 4;
+  apu_feLog(apu, sample, 4, (uint16_t)(1u << voice), 0);
 #else
   s_feRecOk = false;
 #endif
@@ -1439,6 +1469,10 @@ static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
     l += n;
   }
 }
+static void apu_feWatchWalk(Apu* apu, const DspFeWalk *w) {
+  if (dsp_fe_leg_used(w)) apu_feWatchRange(apu, w->base, 9u * w->leg);
+  apu_feWatchRange(apu, w->loop, 9u * w->len);
+}
 #ifndef SNESRECOMP_FE_WATCH_KEEP   /* (0: the watch made again after every run, as before) */
 #define SNESRECOMP_FE_WATCH_KEEP 1
 #endif
@@ -1450,7 +1484,7 @@ static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
  * highest pitch, and the batch it was made in is posted within that, with
  * the front end brought up to date there. Planted error 23: never again. */
 static void apu_feLagAllowed(Apu* apu, bool sources) {
-  const DspFrontEnd *fe = &apu->fe;
+  DspFrontEnd *fe = &apu->fe;
   const bool was = apu->feLag;
   apu->feLag = SNESRECOMP_FE_DEFER && !fe->echo_writes && !fe->untracked
 #if SNESRECOMP_ECHO_IN_PLACE
@@ -1461,6 +1495,10 @@ static void apu_feLagAllowed(Apu* apu, bool sources) {
   (void)was; (void)sources;
   if (!apu->feWatchBatch) { apu->feWatchOld = true; apu->feWatchBatch = 1; }
 #else
+  /* (A voice is parked only while stores are watched for it.) */
+  fe->may_park = apu->feLag;
+  if (!apu->feLag && fe->walks) { dsp_fe_unpark_all(fe); apu->feLogDone = apu->dspLogN; }
+  if (fe->new_walks) { fe->new_walks = false; apu->feWatchOld = true; }
   if (!SNESRECOMP_FE_WATCH_KEEP || sources || !was || apu->dspEdges - apu->dspPending != apu->feWatchBatch) apu->feWatchOld = true;
 #endif
 }
@@ -1480,7 +1518,12 @@ static void apu_feLagPlan(Apu* apu) {
       apu_feWatchRange(apu, p, 2);
       apu_feWatchRange(apu, (uint16_t)(apu->ram[p] | apu->ram[(uint16_t)(p + 1)] << 8), kReach);
     }
-    if (v->parked) continue;   /* (its headers are read when they are needed: dsp_frontend.h) */
+    if (v->owes) apu_feWatchWalk(apu, &v->owed);
+    if (v->walk) {   /* (all it will read, parked or not: what dsp_fe_touch looks for) */
+      apu_feWatchWalk(apu, &v->w);
+      apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
+      if (!v->leaves) continue;
+    }
     apu_feWatchRange(apu, v->offset, kReach);
     apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
     apu_feWatchRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);
@@ -1495,6 +1538,15 @@ void apu_feStore(Apu* apu, uint16_t adr) {
   if (apu->feLag && apu->feWatchOld) apu_feLagPlan(apu);
   const bool watched = apu->feLag && APU_FE_WATCHED(apu, adr);
   if (apu->feLag ? watched && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
+  /* (Then to this very sample: a parked voice has no events of its own, so
+   * nothing being due says nothing about where it is. Planted error 35.) */
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 35)
+  if (watched && apu->fe.walks && apu->fe.now != apu->dspEdges) apu_feCatchUp(apu);
+#endif
+  if (watched && apu->fe.walks && dsp_fe_touch(&apu->fe, adr)) {
+    apu->feLogDone = apu->dspLogN;
+    apu->feWatchOld = true;
+  }
   /* (A store into a voice's directory entry moves where it reads next, its
    * start or loop address: the watch is made again after it. A store into
    * sample data does not move it. Planted error 24: no store makes it again.) */
@@ -1580,13 +1632,13 @@ void apu_feCatchUp(Apu* apu) {
  * writes of a parked voice's pitch stay out of the log: apu_cpuWrite.) */
 static void apu_fePark(void *ctx, int voice, uint32_t sample, bool parked, uint16_t pitch) {
   Apu *apu = ctx;
-  if (parked) apu->fePark |= (uint8_t)(1u << voice); else apu->fePark &= (uint8_t)~(1u << voice);
-  const uint16_t tag = (uint16_t)(sample - (apu->dspEdges - apu->dspPending));
-  for (int k = 0; k < 2; k++) {
-    ApuDspLogEntry *e = &apu->dspLog[apu->dspLogN++];
-    e->adr = (uint16_t)(voice << 4 | (2 + k)); e->val = (uint8_t)(k ? pitch >> 8 : pitch); e->old = 0;
-    e->tag = tag; e->isReg = 1;
-  }
+  (void)parked;
+  apu_feLog(apu, sample, 1, (uint16_t)(voice << 4 | 2), pitch & 0xff);
+  apu_feLog(apu, sample, 1, (uint16_t)(voice << 4 | 3), pitch >> 8);
+}
+/* ... and out of the park, where the voice is by then. */
+static void apu_feState(void *ctx, int voice, uint32_t sample, int field, uint16_t value) {
+  apu_feLog(ctx, sample, 5, (uint16_t)(field << 4 | voice), value);
 }
 #endif
 static void apu_feNow(Apu* apu) {
@@ -1609,12 +1661,7 @@ static void apu_feNow(Apu* apu) {
     apu->dspUntracked = apu->fe.untracked;
     apu->dspConflict = apu->fe.conflict;
     apu->fe.on_park = apu_fePark;
-    /* (Voices parked before the rebuild: the S-DSP still has their pitch
-     * as 0; the driver's is in the registers as it wrote them.) */
-    apu->fePark &= (uint8_t)~apu->fe.untracked;
-    for (int v = 0; v < 8; v++)
-      if ((apu->fePark >> v) & 1)
-        dsp_fe_repark(&apu->fe, v, (uint16_t)((apu->dspRegs[v << 4 | 2] | apu->dspRegs[v << 4 | 3] << 8) & 0x3fff));
+    apu->fe.on_state = apu_feState;
 #endif
     apu->feValid = true;
   }

@@ -136,7 +136,6 @@ struct Apu {
    * the S-DSP samples run (sample edges), the front end's clock. */
   uint32_t dspEdges;
   bool feValid;
-  uint8_t fePark;   /* voices the front end has parked (the back end's pitch for them is 0): kept across its rebuilds */
   /* The front end run late (SNESRECOMP_FE_DEFER, apu.c "The front end run
    * late"): feLag, it may be behind the SPC; feLogDone, the entries of
    * dspLog it has taken (the rest are register writes it has still to

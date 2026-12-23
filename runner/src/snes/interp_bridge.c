@@ -125,22 +125,72 @@ static uint32_t s_port_head_mask;   /* a bit a head, by its low five bits (never
  * read a port (a translated block leaves at once after such a step); the
  * third time in a row at the same pc it hands the run to the big loop to
  * try a lap from there (s_port_try_pc). A pc whose lap did not close is not
- * tried again for a while (s_port_bad). */
+ * tried again (s_port_bad) until four others have taken its place, which in
+ * a game with few port polls is never: one try that the port's change cut
+ * short stops the replay there for good.
+ * SNESRECOMP_PORT_POLL_RETRY=1: it is tried again after 8 more such
+ * refusals, then 16, 32 ... 4096 (a loop that counts its polls never
+ * closes). And a poll keeps its replay only while it pays: handing a wait
+ * over costs about as much as SNESRECOMP_PORT_POLL_WORTH laps stepped, so
+ * one whose waits are mostly shorter goes back on the list. A try changes
+ * nothing but the time it takes. 0 is the reference. */
+#ifndef SNESRECOMP_PORT_POLL_RETRY
+#define SNESRECOMP_PORT_POLL_RETRY 0
+#endif
+#if SNESRECOMP_PORT_POLL_RETRY
+static uint16_t s_port_bad_wait[4], s_port_bad_left[4];
+#ifndef SNESRECOMP_PORT_POLL_WORTH
+#define SNESRECOMP_PORT_POLL_WORTH 4
+#endif
+static int8_t s_port_score[8];   /* (by s_port_heads) */
+#endif
 static uint32_t s_port_try_pc, s_port_cand_pc, s_port_bad[4];
 static uint8_t s_port_cand_n, s_port_bad_next;
+static inline void bridge_port_poll_new(unsigned hi) {
+#if SNESRECOMP_PORT_POLL_RETRY
+    s_port_score[hi] = 0;
+#else
+    (void)hi;
+#endif
+}
 static int bridge_port_poll_at(uint32_t pc) {
     for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return 1;
     if (pc != s_port_cand_pc) { s_port_cand_pc = pc; s_port_cand_n = 1; return 0; }
     if (++s_port_cand_n < 3) return 0;
     s_port_cand_n = 0;
-    for (unsigned i = 0; i < 4; i++) if (s_port_bad[i] == pc) return 0;
+    for (unsigned i = 0; i < 4; i++) if (s_port_bad[i] == pc) {
+#if SNESRECOMP_PORT_POLL_RETRY
+        if (!s_port_bad_left[i]) break;
+        s_port_bad_left[i]--;
+#endif
+        return 0;
+    }
     s_port_try_pc = pc;
     return 1;
 }
 static void bridge_port_poll_failed(uint32_t pc) {
     for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return;   /* (it has closed before) */
+#if SNESRECOMP_PORT_POLL_RETRY
+    for (unsigned i = 0; i < 4; i++) if (s_port_bad[i] == pc) {
+        if (s_port_bad_wait[i] < 4096) s_port_bad_wait[i] *= 2;
+        s_port_bad_left[i] = s_port_bad_wait[i];
+        return;
+    }
+    s_port_bad_wait[s_port_bad_next & 3u] = s_port_bad_left[s_port_bad_next & 3u] = 8;
+#endif
     s_port_bad[s_port_bad_next++ & 3u] = pc;
 }
+#if SNESRECOMP_PORT_POLL_RETRY
+/* A replay at head hi went `laps` laps before the port changed. */
+static void bridge_port_poll_score(unsigned hi, long laps) {
+    long score = s_port_score[hi] + (laps < 64 ? laps : 64) - SNESRECOMP_PORT_POLL_WORTH;
+    if (score > 64) score = 64;
+    if (score > -32) { s_port_score[hi] = (int8_t)score; return; }
+    const uint32_t pc = s_port_heads[hi];
+    s_port_heads[hi] = 0; s_port_score[hi] = 0;
+    bridge_port_poll_failed(pc);
+}
+#endif
 uint32_t g_port_replay_stat[5];   /* laps recorded, of them replayed, steps replayed, left for a changed port, left otherwise */
 #endif
 /* 1: straight-line instructions after an interpreted step run in a small
@@ -4056,7 +4106,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     unsigned hi;
                     g_port_replay_stat[1]++;
                     for (hi = 0; hi < 8; hi++) if (s_port_heads[hi] == pc_before) break;
-                    if (hi == 8) { s_port_heads[s_port_head_next++ & 7u] = pc_before; s_port_head_mask |= 1u << (pc_before & 31u); }
+                    if (hi == 8) { bridge_port_poll_new(s_port_head_next & 7u); s_port_heads[s_port_head_next++ & 7u] = pc_before; s_port_head_mask |= 1u << (pc_before & 31u); }
                 }
 #endif
                 const uint32_t tcat_wr = tcat_enter(TCAT_REPLAY);
@@ -4072,6 +4122,10 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                 if (_wr == BRIDGE_COLD_CONTINUE) {
                     /* The port changed: on from the step the replay stopped before. */
                     steps += wr_done;
+#if SNESRECOMP_PORT_POLL_RETRY
+                    for (unsigned hi = 0; hi < 8; hi++)
+                        if (s_port_heads[hi] == wr_lap[0].pc) { bridge_port_poll_score(hi, wr_done / wr_n); break; }
+#endif
                     wr_n = 0;
                     s_step_port_mask = 0;
                     continue;

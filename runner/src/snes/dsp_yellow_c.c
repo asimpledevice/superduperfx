@@ -22,6 +22,7 @@
 #include "apu.h"
 #include "dsp.h"
 #include "apu_dsp_batch.h"
+#include "dsp_frontend.h"   /* (DSP_FE_COUNTER ..) */
 
 #if SNESRECOMP_DSP_STREAM
 
@@ -92,6 +93,16 @@ static void yellow_run_one(void) {
 #endif
       } else if (e->isReg == 3) {
         y.aram[e->adr] = e->val;
+      } else if (e->isReg == 5) {   /* (a voice out of a park) */
+        DspChannel *c = &y.dsp.channel[e->adr & 7];
+        const uint16_t val = (uint16_t)(e->old << 8 | e->val);
+        switch (e->adr >> 4) {
+          case DSP_FE_COUNTER: c->pitchCounter = val; break;
+          case DSP_FE_OFFSET: c->decodeOffset = val; break;
+          case DSP_FE_FLAGS: c->previousFlags = (uint8_t)val; break;
+          case DSP_FE_OLD: c->old = (int16_t)val; break;
+          case DSP_FE_OLDER: c->older = (int16_t)val; break;
+        }
       } else if (e->isReg == 4) {
         y.untracked |= (uint8_t)e->adr;
         y.conflict |= (uint8_t)e->adr;
@@ -160,7 +171,7 @@ void apu_yellow_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   YellowBatch *b = &y.batch[y.tail % kSlots];
   b->n = 0;
   for (uint32_t i = 0; i < n; i++)
-    if (log[i].isReg == 1 || log[i].isReg == 3 || log[i].isReg == 4) b->log[b->n++] = log[i];
+    if (log[i].isReg == 1 || log[i].isReg == 3 || log[i].isReg == 4 || log[i].isReg == 5) b->log[b->n++] = log[i];
   b->samples = samples;
   const ApuDspRecords *r = &g_apu_dsp_records;
   b->nblocks = r->nblocks < 2048 ? r->nblocks : 2048;

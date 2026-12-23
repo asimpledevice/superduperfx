@@ -15,7 +15,7 @@ def load(path):
     out = []
     for l in open(path):
         if l[0] == 'D':
-            _, c, r, v = l.split()
+            c, r, v = l.split()[1:4]   # (then the sample edges made so far)
             out.append((int(c, 16), int(r, 16), int(v, 16)))
     return out
 def events(log, reg):

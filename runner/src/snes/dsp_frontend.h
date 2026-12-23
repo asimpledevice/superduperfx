@@ -55,11 +55,25 @@ typedef void DspFeReadFn(void *ctx, int voice, uint32_t sample, uint16_t adr, un
  * voices" below): the back end is to take its pitch as `pitch` from that
  * sample (0 while parked, the voice's own again after). */
 typedef void DspFeParkFn(void *ctx, int voice, uint32_t sample, bool parked, uint16_t pitch);
+/* With the end of a park: where the voice would be by then, for the back
+ * end to take over at the start of `sample`. */
+enum { DSP_FE_COUNTER, DSP_FE_OFFSET, DSP_FE_FLAGS, DSP_FE_OLD, DSP_FE_OLDER };
+typedef void DspFeStateFn(void *ctx, int voice, uint32_t sample, int field, uint16_t value);
 /* Echo slots the S-DSP touches: `count` 4-byte units from unit `unit`
  * (wrapping at 16384), read each sample and also written when `writes`, at
  * samples before `s_end`. Called for every run, echo writes on or off. */
 typedef void DspFeEchoFn(void *ctx, uint32_t unit, uint32_t count, uint32_t s_end, bool writes);
 
+/* A note's walk (below, "Parked voices"): the blocks it passes, counted from
+ * its key on, or from the loop it was looked up at. leg of them from base on, up to and with the one that ends
+ * the sample; then len from loop on, over and over. n: passed so far.
+ * first, last: the first and the last block with filter 0 among the leg;
+ * fresh: the loop has one. */
+typedef struct DspFeWalk {
+  uint16_t base, loop, leg, len, first, last;
+  bool fresh;
+  uint32_t n;
+} DspFeWalk;
 typedef struct DspFeVoice {
   uint32_t t;          /* the counter is as of the start of sample t */
   uint16_t pitch, counter, offset;
@@ -71,15 +85,21 @@ typedef struct DspFeVoice {
   uint16_t rates[4];   /* attack, decay, sustain, gain (dsp.c adsrRates) */
   uint8_t state, gain_mode;
   bool use_gain, direct_gain;
-  /* Parked (below): the walk the voice would be on, not made block by
-   * block. Its own pitch; the counter at the start of sample gt; the next
-   * block's address and the last one's flags, behind by gowed decodes; the
-   * sample of the decode that will set its ENDX bit (UINT32_MAX: none
-   * planned). */
+  /* The note's walk, if known (w.n counts in any case). leaves: it holds
+   * only up to the next end of the sample. stay: none is to be made before
+   * the next key on or source. */
+  bool walk, leaves, stay;
+  DspFeWalk w;
+  /* Parked: its own pitch; its counter at the start of sample gt (w.n is as
+   * of then); w.n when the park began; the sample of the decode that will
+   * set its ENDX bit or at which the walk ends (UINT32_MAX: none). */
   bool parked;
-  uint8_t gflags;
-  uint16_t gpitch, gcounter, goffset;
-  uint32_t gt, gowed, gend;
+  uint16_t gpitch, gcounter;
+  uint32_t gpark, gt, gend;
+  /* Keyed on out of a park, the new note's first block not decoded yet: the
+   * walk of the note before. */
+  bool owes;
+  DspFeWalk owed;
 } DspFeVoice;
 
 typedef struct DspFrontEnd {
@@ -107,25 +127,50 @@ typedef struct DspFrontEnd {
   DspFeBlockFn *on_block;
   DspFeKeyOnFn *on_keyon;   /* optional */
   DspFeReadFn *on_read;     /* optional; called after the bytes are read */
-  /* Parked voices (SNESRECOMP_FE_PARK, with on_park set). A voice in
-   * release whose envelope has reached 0 is silent until its next key on,
-   * and the S-DSP still steps it through its sample for ever. Here it is
-   * parked instead: from then on its pitch counts as 0 on both sides (no
-   * decodes, no block records; the back end is told through on_park, as
-   * if the pitch registers had been written), and only its ENDX bit is
-   * kept right, by reading ahead to the block that ends the sample and
-   * computing the sample at which the voice would have passed it. A key on
-   * ends the park at the sample that takes it. What differs from the
-   * S-DSP: the pitch counter stands still meanwhile, so after the key on
-   * the voice's blocks fall up to one block's time apart from where they
-   * would; and block headers a parked voice passes are read when they are
-   * needed, not at their samples, which only differs if they change. */
+  /* Parked voices (SNESRECOMP_FE_PARK, with on_park and on_state set,
+   * while may_park). A voice in release whose envelope has reached 0 is
+   * silent until its next key on, and the S-DSP still steps it through its
+   * sample for ever. Here it is parked: its pitch counts as 0 on both
+   * sides (no decodes, no block records; the back end is told through
+   * on_park, as if the pitch registers had been written), and where it
+   * would be is arithmetic.
+   *
+   * That rests on the note's walk: at its key on the blocks it will pass
+   * are looked up, the sample to its end and then its loop, by their
+   * headers. From the walk and a count of samples follow the voice's place,
+   * the decode that sets its ENDX bit, and the decoder's last two samples,
+   * which after a block with filter 0 are that block's own: they are made
+   * again from the last such block on, when asked for. A sample starts with
+   * one; a walk without one, or with too long a way from it
+   * (DSP_FE_WALK_FAR), is not used, and its voice is never parked.
+   *
+   * A walk holds while its blocks and the loop's address stay as they are,
+   * so the host allows walks (may_park) only while it passes on every store
+   * to a byte one uses (dsp_fe_touch, before the store). Such a store,
+   * pitch modulation or the host's word (dsp_fe_unpark_all) drops the walk.
+   * If the voice is parked, that ends: the back end gets it as it would be
+   * (on_state) and goes on with it. Another source or directory matters
+   * where the voice next passes the end of its sample, so the walk holds up
+   * to there.
+   *
+   * A voice in release without a walk gets one where it next passes the end
+   * of its sample, counted from there: its loop, over and over. (Not if a
+   * store dropped the last one: the driver uses those bytes.)
+   *
+   * A key on ends a park too. It sets all of the voice but the decoder's
+   * last two samples, and a first block with filter 0 replaces those. So
+   * for such a note they are only made if a store comes between the key on
+   * and that block's decode and touches it or what they are made from
+   * (owes); for another they are made at the key on. */
   /* Where the next block record goes, if the host gives a place (then
    * on_block is not called): up to rec_end; rec_full if one did not fit. */
   DspFeBlockRec *rec, *rec_end;
   bool rec_full;
   DspFeParkFn *on_park;     /* optional */
-  uint8_t parked;           /* voices parked */
+  DspFeStateFn *on_state;   /* optional */
+  uint8_t parked, walks;    /* voices parked; voices with a walk or that owe */
+  bool may_park;
+  bool new_walks;           /* (set here, cleared by the host: other bytes to pass stores on for) */
   DspFeEchoFn *on_echo;     /* optional */
   void *ctx;
 } DspFrontEnd;
@@ -153,9 +198,17 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val);
 uint16_t dsp_fe_counter(const DspFrontEnd *fe, int voice);
 static inline uint8_t dsp_fe_endx(const DspFrontEnd *fe) { return fe->endx; }
 static inline bool dsp_fe_parked(const DspFrontEnd *fe, int voice) { return fe->v[voice].parked; }
-/* After dsp_fe_init from a state in which the back end has voice `voice`
- * parked (its pitch there is 0): park it here too, with its own pitch. */
-void dsp_fe_repark(DspFrontEnd *fe, int voice, uint16_t pitch);
+/* A store to adr is about to be made, at sample fe->now: the walks it would
+ * upset are dropped, their parks end. True if there were any. */
+bool dsp_fe_touch(DspFrontEnd *fe, uint16_t adr);
+/* Every walk is dropped and every park ends, at sample fe->now. */
+void dsp_fe_unpark_all(DspFrontEnd *fe);
+/* May the first leg blocks of a walk still be needed? (To go on, or for the
+ * decoder's last two samples.) */
+enum { DSP_FE_WALK_FAR = 1024 };
+static inline bool dsp_fe_leg_used(const DspFeWalk *w) {
+  return !w->fresh || w->n <= w->leg + (uint32_t)DSP_FE_WALK_FAR;
+}
 /* ENVX at sample fe->now (gain >> 4): steps the voice's envelope up to now. */
 uint8_t dsp_fe_envx(DspFrontEnd *fe, int voice);
 /* Has the S-DSP's echo rewritten any byte of [adr, adr + len) (mod 64K)?

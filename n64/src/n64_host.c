@@ -1699,10 +1699,11 @@ static int host_main(void) {
             n64_platform_log("[feprof] front end in 60 frames: %lu runs, %lu register writes left to the log\n",
                              (unsigned long)g_apu_fe_lag_stat[1], (unsigned long)g_apu_fe_lag_stat[0]);
             memset(g_apu_fe_lag_stat, 0, sizeof g_apu_fe_lag_stat); }
-          { extern uint32_t g_dsp_fe_parks, g_dsp_fe_ghost_ends, g_dsp_fe_ghost_blocks;
-            n64_platform_log("[feprof] parked voices in 60 frames: %lu parks, %lu ENDX bits set by the read-ahead, %lu blocks walked by header\n",
-                             (unsigned long)g_dsp_fe_parks, (unsigned long)g_dsp_fe_ghost_ends, (unsigned long)g_dsp_fe_ghost_blocks);
-            g_dsp_fe_parks = g_dsp_fe_ghost_ends = g_dsp_fe_ghost_blocks = 0; }
+          { extern uint32_t g_dsp_fe_parks, g_dsp_fe_ghost_ends, g_dsp_fe_walk_stores, g_dsp_fe_walks_refused;
+            n64_platform_log("[feprof] parked voices in 60 frames: %lu parks, %lu ENDX bits set; walks: %lu dropped by a store, %lu not used\n",
+                             (unsigned long)g_dsp_fe_parks, (unsigned long)g_dsp_fe_ghost_ends,
+                             (unsigned long)g_dsp_fe_walk_stores, (unsigned long)g_dsp_fe_walks_refused);
+            g_dsp_fe_parks = g_dsp_fe_ghost_ends = g_dsp_fe_walk_stores = g_dsp_fe_walks_refused = 0; }
           { extern uint32_t g_fe_store_page[256], g_fe_read_page[256];
             for (int k = 0; k < 4; k++) {   /* (the four pages with the most such stores) */
               int b = 0;

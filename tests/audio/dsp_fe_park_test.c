@@ -1,22 +1,24 @@
 /* The S-DSP front end's parked voices (runner/src/snes/dsp_frontend.h,
  * "Parked voices") against the C S-DSP, twice over:
  *
- *   B, the back end as the front end drives it: it gets the driver's
- *   register writes, less the pitch writes of parked voices, plus the pitch
- *   writes on_park asks for at their samples. The front end must agree with
- *   it on every tracked voice's counter, block address, flags, key-on latch
- *   and envelope at every sample, and report exactly the blocks it decodes:
- *   that is what keeps the block records in step.
+ *   A, the S-DSP itself: it gets every register write. The front end must
+ *   agree with it on every tracked voice's ENDX bit at every sample, parked
+ *   or not, and on the counter, block address and flags of every voice
+ *   that is not parked.
  *
- *   A, the S-DSP itself: it gets every write. Every tracked voice's ENDX
- *   bit must be A's, parked or not: that is the read-ahead that stands in
- *   for the walk. And a voice that is not parked must be where A's is
- *   (counter, block address, flags): a key on restarts a voice's counter
- *   (dsp_konCounter), so a park leaves no trace once the voice plays again.
+ *   B, the back end as the front end drives it: it gets the register
+ *   writes less the pitch writes of parked voices, plus what on_park and
+ *   on_state ask for at their samples. It must decode exactly the blocks
+ *   the front end reports, that is what keeps the block records in step;
+ *   its output must be A's, sample for sample; and so must the place and
+ *   the decoder's last two samples of every voice that is not parked (the
+ *   latter, just after a key on, only once its first block is decoded).
  *
- * Sound RAM does not change during a run here, so echo writes are off (the
- * read-ahead reads block headers when it needs them, not at their
- * samples). Exits non-zero on any difference. */
+ * Sound RAM is random, and stores are made into it while it plays (each
+ * announced by dsp_fe_touch, as the host does), many of them into the
+ * blocks and directory entries of parked voices. The host's permission to
+ * park comes and goes. Echo writes are off: the host allows no parks with
+ * them on. Exits non-zero on any difference. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +29,7 @@
 int snes_frame_counter;
 void RtlApuLock(void) {}
 void RtlApuUnlock(void) {}
-extern uint32_t g_dsp_fe_parks, g_dsp_fe_ghost_ends, g_dsp_fe_ghost_blocks;
+extern uint32_t g_dsp_fe_walks_kept, g_dsp_fe_parks, g_dsp_fe_ghost_ends, g_dsp_fe_walk_stores, g_dsp_fe_walks_refused;
 
 static uint32_t s_rng = 0x1D872B41u;
 static uint32_t rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
@@ -40,23 +42,41 @@ static void on_block(void *ctx, int voice, uint32_t sample, uint16_t start, cons
   if (s_nblk < 64) { s_blk[s_nblk].voice = voice; s_blk[s_nblk].sample = sample; }
   s_nblk++;
 }
-/* on_park's pitch writes, for B at their samples */
-static struct { uint32_t sample; int voice; uint16_t pitch; } s_q[64];
+/* What on_park and on_state ask for, for B at their samples (field -1: the pitch). */
+static struct { uint32_t sample; int voice, field; uint16_t value; } s_q[256];
 static int s_nq;
-static bool s_left[8];   /* the voice has left a park in this run */
-static uint32_t s_unparks;
+static uint32_t s_unparks, s_handed;
+static void queue(int voice, uint32_t sample, int field, uint16_t value) {
+  if (s_nq < 256) { s_q[s_nq].sample = sample; s_q[s_nq].voice = voice; s_q[s_nq].field = field; s_q[s_nq].value = value; s_nq++; }
+}
 static void on_park(void *ctx, int voice, uint32_t sample, bool parked, uint16_t pitch) {
   (void)ctx;
-  if (s_nq < 64) { s_q[s_nq].sample = sample; s_q[s_nq].voice = voice; s_q[s_nq].pitch = pitch; s_nq++; }
-  if (!parked) { s_left[voice] = true; s_unparks++; }
+  queue(voice, sample, -1, pitch);
+  if (!parked) s_unparks++;
+}
+static void on_state(void *ctx, int voice, uint32_t sample, int field, uint16_t value) {
+  (void)ctx;
+  queue(voice, sample, field, value);
+  if (field == DSP_FE_OLD) s_handed++;
 }
 static int flush(Dsp *b, uint32_t upto) {
   int late = 0, keep = 0;
   for (int i = 0; i < s_nq; i++) {
     if (s_q[i].sample > upto) { s_q[keep++] = s_q[i]; continue; }
     if (s_q[i].sample != upto) late++;
-    dsp_write(b, (uint8_t)(s_q[i].voice << 4 | 2), (uint8_t)s_q[i].pitch);
-    dsp_write(b, (uint8_t)(s_q[i].voice << 4 | 3), (uint8_t)(s_q[i].pitch >> 8));
+    DspChannel *c = &b->channel[s_q[i].voice];
+    const uint16_t v = s_q[i].value;
+    switch (s_q[i].field) {
+      case -1:
+        dsp_write(b, (uint8_t)(s_q[i].voice << 4 | 2), (uint8_t)v);
+        dsp_write(b, (uint8_t)(s_q[i].voice << 4 | 3), (uint8_t)(v >> 8));
+        break;
+      case DSP_FE_COUNTER: c->pitchCounter = v; break;
+      case DSP_FE_OFFSET: c->decodeOffset = v; break;
+      case DSP_FE_FLAGS: c->previousFlags = (uint8_t)v; break;
+      case DSP_FE_OLD: c->old = (int16_t)v; break;
+      case DSP_FE_OLDER: c->older = (int16_t)v; break;
+    }
   }
   s_nq = keep;
   return late;
@@ -72,7 +92,7 @@ static void random_state(Dsp *d) {
     if (r == 0x2d) v = (rnd() % 8 == 0) ? v : 0;
     if (r == 0x4c) v &= (uint8_t)rnd();
     if (r == 0x5c) v |= (uint8_t)rnd();               /* most voices keyed off: they fall silent */
-    if (r == 0x6c) v = (uint8_t)((v & 0x7f) | 0x20);   /* (echo writes off: sound RAM stays as it is) */
+    if (r == 0x6c) v = (uint8_t)((v & 0x7f) | 0x20);   /* (echo writes off) */
     dsp_write(d, (uint8_t)r, v);
   }
   for (int c = 0; c < 8; c++) {
@@ -80,17 +100,21 @@ static void random_state(Dsp *d) {
     ch->pitchCounter = (uint16_t)rnd();
     ch->decodeOffset = (uint16_t)rnd();
     ch->previousFlags = rnd() & 3;
+    ch->old = (int16_t)((int16_t)rnd() >> 1);
+    ch->older = (int16_t)((int16_t)rnd() >> 1);
     if (rnd() % 4 == 0) ch->pitch = (uint16_t)(rnd() & 0x3fff);
     if (rnd() % 16 == 0) ch->pitch = 0;
   }
   d->evenCycle = rnd() & 1;
 }
 
+#define FAIL(...) do { if (fails < 5) printf(__VA_ARGS__); fails++; } while (0)
+
 int main(void) {
   static Dsp a, b;
   static DspFrontEnd fe;
   int fails = 0;
-  uint32_t samples_total = 0, blocks_total = 0, endx_checks = 0, parked_samples = 0, endx_parked_set = 0;
+  uint32_t samples_total = 0, blocks_total = 0, endx_checks = 0, parked_samples = 0, endx_parked_set = 0, stores = 0;
   for (int t = 0; t < 3000 && fails < 5; t++) {
     /* Sound RAM: random, with end flags as rare as in samples in some runs
      * (long walks to the end) and as common as chance in others. */
@@ -99,13 +123,24 @@ int main(void) {
       s_aram[i] = (uint8_t)rnd();
       if (rare && (rnd() % (rare == 1 ? 8 : 64))) s_aram[i] &= 0xfe;
     }
+    const int storing = t % 5;   /* (0: no stores) */
     random_state(&a);
+    if (t & 1) {   /* a directory of few starts and loops, in any pairing: the same note keyed on again, and one like it */
+      uint16_t at[5];
+      for (int k = 0; k < 5; k++) at[k] = (uint16_t)rnd();
+      for (int e = 0; e < 256; e++) {
+        const uint16_t p = (uint16_t)(a.dirPage + 4 * e), st = at[rnd() % 2], lo = at[2 + rnd() % 3];
+        s_aram[p] = (uint8_t)st; s_aram[(uint16_t)(p + 1)] = (uint8_t)(st >> 8);
+        s_aram[(uint16_t)(p + 2)] = (uint8_t)lo; s_aram[(uint16_t)(p + 3)] = (uint8_t)(lo >> 8);
+      }
+    }
     b = a;
     const uint32_t base = rnd() % 1000;
     dsp_fe_init(&fe, &a, s_aram, base, on_block, NULL);
     fe.on_park = on_park;
+    fe.on_state = on_state;
+    fe.may_park = true;
     s_nq = 0;
-    memset(s_left, 0, sizeof s_left);
     const uint32_t n = 600 + rnd() % 3000;
     for (uint32_t k = 0; k < n && fails < 5; k++) {
       const uint32_t s = base + k;
@@ -125,87 +160,91 @@ int main(void) {
         if (r == 0x5d && (rnd() & 3)) continue;        /* (the directory seldom moves) */
         dsp_write(&a, r, v);
         dsp_fe_write(&fe, r, v);
-        if (flush(&b, s)) { if (fails < 5) printf("test %d sample %u: a park's write came late\n", t, k); fails++; }
+        if (flush(&b, s)) FAIL("test %d sample %u: a park's write came late\n", t, k);
         if (!(r < 0x80 && ((r & 0xf) == 2 || (r & 0xf) == 3) && dsp_fe_parked(&fe, r >> 4))) dsp_write(&b, r, v);
       }
+      if (storing && rnd() % 64 == 0) {   /* a store: anywhere, or where some voice is or will be */
+        dsp_fe_advance(&fe, s);
+        const DspFeVoice *v = &fe.v[rnd() % 8];
+        uint16_t adr = (uint16_t)rnd();
+        const uint32_t kind = rnd() % 8;
+        if (kind < 2) adr = (uint16_t)(fe.dir + 4 * v->srcn + rnd() % 4);
+        else if (kind < 7 && v->walk)
+          adr = (uint16_t)((rnd() & 1 && v->w.leg ? v->w.base + 9 * (rnd() % v->w.leg) : v->w.loop + 9 * (rnd() % v->w.len)) +
+                           (rnd() & 1 ? rnd() % 9 : 0));
+        else if (kind < 7) adr = (uint16_t)(v->offset + rnd() % 64);
+        dsp_fe_touch(&fe, adr);
+        if (flush(&b, s)) FAIL("test %d sample %u: a park's write came late\n", t, k);
+        s_aram[adr] = (uint8_t)rnd();
+        stores++;
+      }
+      if (rnd() % 512 == 0) {   /* the host's word */
+        dsp_fe_advance(&fe, s);
+        fe.may_park = !fe.may_park || rnd() % 2;
+        if (!fe.may_park) dsp_fe_unpark_all(&fe);
+      }
       bool dec[8];
-      for (int c = 0; c < 8; c++) dec[c] = (uint32_t)b.channel[c].pitchCounter + b.channel[c].pitch > 0xffff;
       s_nblk = 0;
       dsp_fe_advance(&fe, s + 1);
       /* (a park ends at the sample of its key on, s: before B runs it; a
        * park starts after the sample, s + 1) */
-      if (flush(&b, s)) { if (fails < 5) printf("test %d sample %u: a park's write came late\n", t, k); fails++; }
+      if (flush(&b, s)) FAIL("test %d sample %u: a park's write came late\n", t, k);
       for (int c = 0; c < 8; c++) dec[c] = (uint32_t)b.channel[c].pitchCounter + b.channel[c].pitch > 0xffff;
       dsp_cycle(&a);
       dsp_cycle(&b);
-      if (flush(&b, s + 1)) { if (fails < 5) printf("test %d sample %u: a park's write came late\n", t, k); fails++; }
+      if (flush(&b, s + 1)) FAIL("test %d sample %u: a park's write came late\n", t, k);
       samples_total++;
-      /* B: every tracked voice, and the blocks. */
-      for (int c = 0; c < 8; c++) {
-        if (!dsp_fe_tracked(&fe, c)) continue;
-        const DspChannel *ch = &b.channel[c];
-        const DspFeVoice *v = &fe.v[c];
-        dsp_fe_env_sync(&fe, c);
-        if (dsp_fe_counter(&fe, c) != ch->pitchCounter || v->offset != ch->decodeOffset ||
-            v->prev_flags != ch->previousFlags || v->key_on != ch->keyOn || v->pitch != ch->pitch ||
-            v->gain != ch->gain || v->state != ch->adsrState) {
-          if (fails < 5)
-            printf("test %d sample %u voice %d%s: counter %04x/%04x offset %04x/%04x flags %u/%u kon %d/%d "
-                   "pitch %04x/%04x gain %03x/%03x state %u/%u\n", t, k, c, v->parked ? " (parked)" : "",
-                   dsp_fe_counter(&fe, c), ch->pitchCounter, v->offset, ch->decodeOffset, v->prev_flags,
-                   ch->previousFlags, v->key_on, ch->keyOn, v->pitch, ch->pitch, v->gain, ch->gain, v->state,
-                   ch->adsrState);
-          fails++;
-        }
-        if (v->parked) {
-          parked_samples++;
-          if (ch->gain || ch->adsrState != 4) {
-            if (fails < 5) printf("test %d sample %u voice %d: parked with gain %03x state %u\n", t, k, c, ch->gain, ch->adsrState);
-            fails++;
-          }
-        }
-      }
+      /* B: the sound, and the blocks. */
+      { const uint32_t w = (a.sampleWrite - 1) & (DSP_SAMPLE_RING - 1), x = (b.sampleWrite - 1) & (DSP_SAMPLE_RING - 1);
+        if (a.sampleBuffer[w * 2] != b.sampleBuffer[x * 2] || a.sampleBuffer[w * 2 + 1] != b.sampleBuffer[x * 2 + 1])
+          FAIL("test %d sample %u: output %d %d, the S-DSP's %d %d\n", t, k, b.sampleBuffer[x * 2], b.sampleBuffer[x * 2 + 1],
+               a.sampleBuffer[w * 2], a.sampleBuffer[w * 2 + 1]);
+        a.sampleRead = a.sampleWrite; b.sampleRead = b.sampleWrite; }
       int want = 0, got = 0;
       for (int c = 0; c < 8; c++) want += dec[c] && dsp_fe_tracked(&fe, c);
       for (int i = 0; i < s_nblk && i < 64; i++) {
         if (!dsp_fe_tracked(&fe, s_blk[i].voice)) continue;
         got++;
-        if (s_blk[i].sample != s || !dec[s_blk[i].voice]) {
-          if (fails < 5) printf("test %d sample %u voice %d: a block the back end does not decode\n", t, k, s_blk[i].voice);
-          fails++;
-        }
+        if (s_blk[i].sample != s || !dec[s_blk[i].voice])
+          FAIL("test %d sample %u voice %d: a block the back end does not decode\n", t, k, s_blk[i].voice);
       }
-      if (got != want) {
-        if (fails < 5) printf("test %d sample %u: %d blocks, the back end decodes %d\n", t, k, got, want);
-        fails++;
-      }
+      if (got != want) FAIL("test %d sample %u: %d blocks, the back end decodes %d\n", t, k, got, want);
       blocks_total += (uint32_t)got;
-      /* A: ENDX, and where a voice that is not parked is. */
       for (int c = 0; c < 8; c++) {
+        const DspChannel *ca = &a.channel[c], *cb = &b.channel[c];
+        const DspFeVoice *v = &fe.v[c];
+        if (v->parked) {
+          parked_samples++;
+          if (cb->pitch || ca->gain || ca->adsrState != 4)
+            FAIL("test %d sample %u voice %d: parked with pitch %04x gain %03x state %u\n", t, k, c, cb->pitch, ca->gain, ca->adsrState);
+        } else if (ca->pitchCounter != cb->pitchCounter || ca->decodeOffset != cb->decodeOffset ||
+                   ca->previousFlags != cb->previousFlags ||
+                   (!v->owes && (ca->old != cb->old || ca->older != cb->older)) || ca->pitch != cb->pitch) {
+          FAIL("test %d sample %u voice %d: counter %04x offset %04x flags %u old %d older %d, the S-DSP's %04x %04x %u %d %d\n",
+               t, k, c, cb->pitchCounter, cb->decodeOffset, cb->previousFlags, cb->old, cb->older, ca->pitchCounter,
+               ca->decodeOffset, ca->previousFlags, ca->old, ca->older);
+        }
         if (!dsp_fe_tracked(&fe, c)) continue;
-        if (!fe.v[c].parked && (dsp_fe_counter(&fe, c) != a.channel[c].pitchCounter || fe.v[c].offset != a.channel[c].decodeOffset ||
-                                fe.v[c].prev_flags != a.channel[c].previousFlags)) {
-          if (fails < 5)
-            printf("test %d sample %u voice %d%s: counter %04x offset %04x flags %u, the S-DSP's %04x %04x %u\n", t, k, c,
-                   s_left[c] ? " (was parked)" : "", dsp_fe_counter(&fe, c), fe.v[c].offset, fe.v[c].prev_flags,
-                   a.channel[c].pitchCounter, a.channel[c].decodeOffset, a.channel[c].previousFlags);
-          fails++;
-        }
+        dsp_fe_env_sync(&fe, c);
+        if ((!v->parked && (dsp_fe_counter(&fe, c) != ca->pitchCounter || v->offset != ca->decodeOffset ||
+                            v->prev_flags != ca->previousFlags || v->pitch != ca->pitch)) ||
+            v->key_on != ca->keyOn || v->gain != ca->gain || v->state != ca->adsrState)
+          FAIL("test %d sample %u voice %d%s: front end counter %04x offset %04x flags %u gain %03x state %u, the S-DSP's %04x %04x %u %03x %u\n",
+               t, k, c, v->parked ? " (parked)" : "", dsp_fe_counter(&fe, c), v->offset, v->prev_flags, v->gain, v->state,
+               ca->pitchCounter, ca->decodeOffset, ca->previousFlags, ca->gain, ca->adsrState);
         endx_checks++;
-        if (fe.v[c].parked && (fe.endx >> c & 1)) endx_parked_set++;
-        if ((fe.endx >> c & 1) != (a.ram[0x7c] >> c & 1)) {
-          if (fails < 5)
-            printf("test %d sample %u voice %d%s: ENDX %u, the S-DSP's %u\n", t, k, c,
-                   fe.v[c].parked ? " (parked)" : "", fe.endx >> c & 1, a.ram[0x7c] >> c & 1);
-          fails++;
-        }
+        if (v->parked && (fe.endx >> c & 1)) endx_parked_set++;
+        if ((fe.endx >> c & 1) != (a.ram[0x7c] >> c & 1))
+          FAIL("test %d sample %u voice %d%s: ENDX %u, the S-DSP's %u\n", t, k, c,
+               v->parked ? " (parked)" : "", fe.endx >> c & 1, a.ram[0x7c] >> c & 1);
       }
     }
   }
-  printf("parked voices: %u samples, %u blocks, %u parks, %u left a park; %u voice-samples parked\n",
-         samples_total, blocks_total, g_dsp_fe_parks, s_unparks, parked_samples);
-  printf("ENDX against the S-DSP: %u checks (%u of a parked voice with the bit set), %u bits set by the read-ahead, "
-         "%u blocks walked by header\n", endx_checks, endx_parked_set, g_dsp_fe_ghost_ends, g_dsp_fe_ghost_blocks);
+  printf("parked voices: %u samples, %u blocks, %u stores, %u parks, %u walks not used, %u dropped by a store; %u parks ended (%u with the decoder's samples); "
+         "%u voice-samples parked, %u walks kept over a key on\n", samples_total, blocks_total, stores, g_dsp_fe_parks, g_dsp_fe_walks_refused,
+         g_dsp_fe_walk_stores, s_unparks, s_handed, parked_samples, g_dsp_fe_walks_kept);
+  printf("ENDX against the S-DSP: %u checks (%u of a parked voice with the bit set), %u bits set by the walk\n",
+         endx_checks, endx_parked_set, g_dsp_fe_ghost_ends);
   printf("%s\n", fails ? "FAIL" : "PASS");
   return fails ? 1 : 0;
 }

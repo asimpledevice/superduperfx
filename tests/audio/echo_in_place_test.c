@@ -124,6 +124,9 @@ static void checkpoint(Apu *apu, unsigned step) {
 #if SNESRECOMP_APU_DEFER_DSP
   apu_dspSync(apu);
 #endif
+#if defined(EIP_SETTLE) && SNESRECOMP_DSP_STREAM   /* (parked voices back in the S-DSP first: then all of its state compares) */
+  apu_feSettle(apu);
+#endif
   drain(apu);
   uint32_t hr = 2166136261u, hd = 2166136261u;
   for (int i = 0; i < 0x10000; i++) { hr ^= apu->ram[i]; hr *= 16777619u; }
@@ -135,6 +138,9 @@ static void checkpoint(Apu *apu, unsigned step) {
   for (int c = 0; c < 8; c++) {
     const DspChannel *ch = &x->channel[c];
     HV(ch->pitch); HV(ch->pitchCounter); HV(ch->pitchModulation);
+#ifdef EIP_SETTLE   /* (nor what a silent voice last decoded, which its next key on clears) */
+    if (ch->gain || ch->adsrState != 4)
+#endif
     for (int i = 0; i < 19; i++) HV(ch->decodeBuffer[i]);
     HV(ch->srcn); HV(ch->decodeOffset); HV(ch->previousFlags); HV(ch->old); HV(ch->older); HV(ch->useNoise);
     for (int i = 0; i < 4; i++) HV(ch->adsrRates[i]);
