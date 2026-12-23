@@ -273,3 +273,109 @@ The driver's stores to sound RAM, for the history idea above (host, the
 recorded port traces, 7,188 frames; stack pushes left out): 428 a frame in
 SMW, 560 in Joe & Mac 2, 377 in Pitfall, of which 44%, 53% and 46% write
 the value already there and would need no entry.
+
+## Design: sound RAM with a history, rewound and replayed (2026-12-23)
+
+Not built. Name: `FEHIST=1`, on top of `FEDEFER=1`; 0 stays the reference.
+
+**The idea.** The driver runs ahead of the front end. The CPU's port writes
+have the same problem the other way round: there the reader is behind the
+new values, so they wait in a queue at their cycles. Here the driver reads
+its own stores back at once, so sound RAM must hold the new value, and the
+list holds the old one. When the front end runs (once a batch, or at a read
+of ENDX or ENVX), sound RAM is taken back to where the front end stands,
+and each store is made again when the front end reaches its time. The front
+end reads plain sound RAM, right for the sample it is at. No store asks
+what a voice may read, so there is no watch (`feWatch`, `apu_feLagPlan`).
+
+**The list.** `{ uint32_t time; uint16_t adr; uint8_t val; }`, 8 bytes.
+
+- *A store:* if the byte changes, append (time, address, old value), then
+  store. If it does not, nothing: at that moment old and new are the same.
+- *A run:* if the front end has no event before the target and no register
+  write to take, empty the list and return: nothing is read. Otherwise swap
+  `val` with sound RAM for each entry from last to first (rewind), then run
+  as now with three things merged in time order: the front end's events,
+  the logged register writes, and the entries, each swapped again (replay).
+  What is left is replayed at the end, and the list is empty.
+- *List full* (1,024, say; a song load fills it): run, then go on.
+
+A store at sample s is seen by the front end's events from s on, as today,
+where the front end is brought to s before the store.
+
+**Why a swap.** Sound RAM ends as the driver left it whatever happened in
+between: an address stored to twice, or written by something that did not
+use the list, gets its last value back. So a missed entry can only show the
+front end a wrong byte; it cannot damage the driver's memory. A list of new
+values would not have this property.
+
+**Length** (host count above, one entry a changed byte): about 240 a frame
+in SMW, 264 in Joe & Mac 2, 202 in Pitfall. Three drivers: not a bound for
+others, hence the full-list path. Cost, estimated and not measured: 0.1 to
+0.2 ms a frame, mostly data cache misses on the lines rewound.
+
+### When it may not be used
+
+- **The RSP reads or writes the same bytes.** A rewound line may leave the
+  data cache for RDRAM at any moment, where the RSP would read it. So the
+  list is kept only when `FEDEFER` runs late now (`feLag`: echo writes off,
+  no voice untracked, no echo line owed). With echo writes off the S-DSP
+  still *reads* its echo slots: a store to a page with its slow bit set
+  brings the front end up to date first and takes today's path, so such a
+  page is never in the list. Entering or leaving the mode empties it.
+- **Posting a batch** writes sound RAM back for the RSP: after the replay.
+- **Writers other than the driver's stores** (the IPL's transfer, the SPC700
+  interpreter, the translator, a state load) either keep the list or bring
+  the front end up to date first, as `APU_FE_BEFORE_ARAM_WRITE` does.
+- **Stack pushes** (`PUSH` in `spc_hle.h`) write sound RAM directly and do
+  not ask the front end today either, so a voice reading page $01 sees the
+  stack as of the front end's run, not of its sample. That is an existing
+  inexactness which running late widens. Pitfall's unused voices play from
+  address 0, so it may be reached: count block reads in the stack's part of
+  page $01 first. If there are any, pushes keep the list while a voice is
+  in page $01.
+
+**A limit that matters beyond the three games:** a game with echo writes on
+gets nothing, from this or from `FEDEFER`. Many SNES games use echo. The
+slow page bits already send stores and reads in the echo's pages down their
+own path, so the condition could perhaps be made one of pages and not of
+the whole mode; step 4, not worked out.
+
+### Steps, each measured and checked alone
+
+1. **The list, with today's stops.** The time is `dspEdges`. Removes the
+   watch and the catch-ups for stores. KON, SRCN and DIR writes no longer
+   need the front end at once (they did because the watch depended on
+   them); PMON, FLG, ESA and EDL still do.
+2. **Times in SPC cycles, and fewer stops.** An entry's time is the pass's
+   cycle count (`spc_hle_cyc()`), turned into a sample only in the replay.
+   The driver then no longer stops at each sample edge: its countdown aims
+   at the nearest of a full batch, the output ring's end, a queued port
+   write and the end of the run, and is aimed again after an I/O access. A
+   store exactly on an edge must fall on the same side as in
+   `spc_hle_due` now.
+3. **Decide `FEDEFER`'s watch:** if step 1 is the faster on all three games
+   the watch goes, by the owner's rule of 2026-12-04.
+4. **Echo writes on,** if a design for it holds up.
+
+What it can win: on Joe & Mac 2 (tuned build, one profile, `FEDEFER=0`)
+stops at edges are 0.70 ms a frame and the front end 2.79 ms. Step 2 can
+take most of the first. Of the second, part is gone already with `FEDEFER`,
+and the sample events themselves stay. Pitfall gains least: its time is in
+about 1,000 clock syncs a frame at I/O accesses, a separate piece of work.
+
+If step 1 is not faster than `FEDEFER=1`, it is still needed for step 2, so
+the two are judged together; if step 2 is not faster either, both go.
+
+### Checks
+
+- A host test: the front end late with the list against the front end kept
+  at the SPC's time, on random stores (into playing blocks, headers, the
+  directory, the same address repeatedly), register writes and reads of
+  ENDX and ENVX: equal block records, key ons, ENDX, ENVX and sound RAM.
+- Planted errors, each to be caught: rewinding first to last; an entry's
+  time one sample late; an unchanged byte judged against the wrong value;
+  the list not emptied after a run; a full list dropped; a store on an edge
+  taken to the wrong side (step 2).
+- State hashes on the three games in ares, and times with a layout for each
+  build.
