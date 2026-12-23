@@ -697,6 +697,41 @@ of a few cycles cheap, or let the SPC run ahead to its next port access
 while the 65816 is in a replayed poll (it cannot be affected by the 65816
 until it reads a port, and the 65816 sees nothing until it writes one).
 
+**Polls given up on for good (2026-12-23, `PORTRETRY=1`, a trial).** In
+today's build Pitfall's two loadings (frames 600-720 and 1800-1980) had
+hardly any of this: a pc whose lap does not close the first time was never
+tried again, and the main loop's poll (`$80FCD7`) failed its one try at
+frame 29, long before the loading. With `PORTRETRY=1` such a pc is tried
+again after 8 refusals, then 16, up to 4,096. A replay is not worth its
+hand-over when waits are short, as in Super Mario World's upload at boot
+(first form: 334 -> 374 ms a frame there), so each poll has a score, laps
+replayed less 4 a hand-over, and goes back on the list when it falls to -32.
+
+Run stage, ms a frame, 60-frame windows, translator, ares:
+
+| window ending at | default | `PORTRETRY=1` |
+|---|---|---|
+| Pitfall 240 / 300 | 272.5 / 278.1 | 229.0 / 223.6 |
+| Pitfall 660 / 720 | 252.1 / 307.2 | 209.3 / 259.8 |
+| Pitfall 1860 / 1920 / 1980 | 207.8 / 343.3 / 134.4 | 175.0 / 282.7 / 126.2 |
+| Pitfall 60 (boot) | 266.5 | 270.6 |
+| SMW 60 / 120 (boot) | 333.6 / 50.6 | 337.4 / 51.2 |
+| SMW 420 (a level load) | 30.2 | 32.8 |
+
+In play the windows are within about 0.3 ms either way. Joe & Mac 2, first
+form only: 214.9 -> 221.7 in its worst window (180), play unchanged.
+State (sound and game RAM, S-DSP registers) equal to the reference: Pitfall
+76 frames compared (to 2,250, both loadings), SMW and Joe & Mac 2 61 each
+(to 1,800).
+
+**What is left there** (PC samples, frames 640-655 with the retry, 24,638):
+the SPC's own run about 33%, the layers that catch it up about 15%, the
+replay and the loops around it about 28%, beam and bus about 10%. No one
+function stands out (the largest is 11%): the cost is some 6,000 catch-ups
+a frame of a cycle or two. So the next step is the second idea above: in a
+replayed poll, let the SPC run ahead until it writes a port, and find by
+its cycle the poll that sees it. Not started.
+
 ## 65816 JIT: a dense block form (owner 2026-11-24: try a prototype)
 
 The JIT is as wide as the compiled C: 20 words a guest instruction (Joe &

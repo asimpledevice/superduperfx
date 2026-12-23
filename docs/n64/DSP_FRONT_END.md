@@ -71,42 +71,17 @@ $00 and $02 (driver variables), nothing in sample data except one burst of
 
 ## Done: parked voices (`FEPARK=1`, a trial)
 
+Made exact on 2026-12-23 (below, "Exact parking, as built"). The numbers
+here are of the first form, of 2026-12-14, whose sound could differ from
+the S-DSP's after a key on.
+
 A voice in release whose envelope has reached 0 is silent until its next
 key on. It is parked: from the next sample its pitch counts as 0 for the
 front end and for the S-DSP alike, so it takes no decodes and no block
-records. The S-DSP is told through two ordinary pitch writes in the log
+records. The S-DSP is told through ordinary pitch writes in the log
 (`apu_fePark`), so the microcode is unchanged and both sides change at the
 same sample; the driver's own writes of a parked voice's pitch are kept by
-the front end and stay out of the log. The key on ends the park at the
-sample that takes it, with the driver's pitch.
-
-Only the voice's ENDX bit has to stay right meanwhile. The front end reads
-ahead through the block headers to the block that ends the sample, and
-computes the sample at which the voice's counter would have wrapped that
-many times; one event then sets the bit. A write that clears ENDX, or
-changes the voice's pitch, source or the directory, settles the walk so
-far (headers only, a repeated loop cut short) and plans again.
-
-What differs from the S-DSP, by design:
-
-- A parked voice's pitch counter stands still. After its next key on its
-  blocks fall up to one block's time from where they would, so the sound
-  is not the reference's sample for sample.
-- The headers a parked voice passes are read when they are needed, not at
-  their samples. That differs only if they change in between: Pitfall's
-  two voices in the zero page.
-- A state saved while a voice is parked loads with that voice's pitch 0
-  until the driver writes it.
-
-Checks. Host: `tests/audio/dsp_fe_park_test.c` runs the front end against
-two copies of the C S-DSP over 6.3 million samples and 43,814 parks. One
-copy is driven as the back end is (the log's writes): every tracked voice's
-counter, block address, flags, key-on latch, pitch and envelope agree at
-every sample, and the blocks reported are the blocks it decodes. The other
-gets every write (the S-DSP itself): a voice's ENDX bit agrees for as long
-as it has not left a park. The audio split test with parking on reports no
-missing record; the tests that compare the split with lockstep sample for
-sample build with `SNESRECOMP_FE_PARK=0`.
+the front end and stay out of the log.
 
 N64, ares, against `FEPARK=0` (both with the front end's timers), after
 frame 420:
@@ -124,10 +99,6 @@ and 848 frames). Sound RAM equal on SMW and JM2, whose drivers read nothing
 back; on Pitfall it differs from frame 229 (its driver reads ENDX and
 ENVX). The audio output's hash differs on all three, as the design says it
 must; whether it sounds right has not been checked by ear.
-
-Open before it can be a default (owner decision, three-game rule): a
-listen; the cause of the audio hash differing as early as it does in SMW
-(frame 4), which a per-frame output level comparison is to settle.
 
 ## The plan
 
@@ -275,7 +246,7 @@ recorded port traces, 7,188 frames; stack pushes left out): 428 a frame in
 SMW, 560 in Joe & Mac 2, 377 in Pitfall, of which 44%, 53% and 46% write
 the value already there and would need no entry.
 
-### Parked voices on top (2026-12-23)
+### Parked voices on top (2026-12-23, the form before "Exact parking, as built")
 
 `FEPARK=1 FEDEFER=1`, lifted driver, a layout for each build, against
 `FEDEFER=1`: Joe & Mac 2 14.59 -> 14.03 ms run stage (-3.8%, whole frame
@@ -447,42 +418,81 @@ the two are judged together; if step 2 is not faster either, both go.
 - State hashes on the three games in ares, and times with a layout for each
   build.
 
-## Exact parking: what is wrong with it, and a rule that is right (2026-12-23)
+## Exact parking, as built (2026-12-23)
 
-Not built in; a host trial. A second front end, with parking on, was run
-beside the C S-DSP on the recorded port traces (about 3.8 million samples a
-game), its ENDX bits compared at every sample.
+`FEPARK=1`, with `FEDEFER=1`. A parked voice is right at every sample in
+what the driver can read (ENDX, ENVX), in the sound, and in the S-DSP's
+state once it leaves the park.
 
-- *As it is now.* Super Mario World and Joe & Mac 2: right at every sample.
-  Pitfall: wrong on 831,609. All 4,596 wrong stretches begin with a voice
-  whose block headers changed under it: silent voices stepping through the
-  driver's variables (14 of them with a directory entry changed as well).
-  Parking plans a sample's end from the headers as they are when it plans.
-- *The rule.* A parked voice whose walk (to its sample's end, and its loop's)
-  reads a header in the driver's own pages (here $0000-$03FF) is stepped a
-  block at a time, each header read at its sample; no block record, nothing
-  for the RSP. Any other is planned to its end as now, and settled and
-  planned again before a store changes a header it has still to settle or to
-  read, or its directory entry, and at SRCN and DIR writes. Settled means
-  from the last block settled, not from where the voice is now: the first
-  trial had this wrong, and one stretch of 192 samples showed it.
-- *With it:* no sample wrong in any of the three games. Block-at-a-time
-  steps: 12 a frame in Pitfall, none in the others. Stores that change a
-  planned voice's header or entry: under 1,600 a game in all.
-- *Blocks left for sounding voices:* 152 a frame of 360, 62 of 135, 26 of
-  73.
+**What was wrong before.** Parking planned a sample's end from the block
+headers as they were when it planned, and Pitfall's unused voices step
+through the driver's own variables: ENDX was wrong on 831,609 of 3.8 million
+samples of a recorded run (none in the other two games). And the decoder's
+last two samples were not kept up, which matters when the new note's first
+block has a filter other than 0: 5 key ons of 1,550 in Pitfall, none in the
+others.
 
-"Parked voices" above says the sound after a key on may come up to a block
-late. That is out of date: a key on now resets the counter, the decode
-buffer and ENDX (`dsp_konCounter`). What is left is the decoder's last two
-samples, which matter only if the new note's first block has a filter other
-than 0: never in Super Mario World and Joe & Mac 2, 5 key ons of 1,550 in
-Pitfall. Those need an answer before this is exact in sound as well as in
-state (the last blocks before the key on given to the RSP after all, say).
+**The walk.** At a voice's key on the front end reads the headers of its
+sample once: the blocks up to the one that ends it, then the loop. From
+that and the number of blocks passed, arithmetic gives where the voice is,
+when it next sets ENDX, and which blocks its decoder's last two samples
+come from. Those two are made again only when needed, from the last block
+with filter 0 (`walk_history`). A key on of the same note keeps the walk it
+has. When a voice's source or the directory changes, the walk holds up to
+the sample's end, and a silent voice gets a new one at its new loop.
 
-To settle in the real thing: which pages count as the driver's (the lift
-knows its fixed store addresses), and how a store finds out cheaply that it
-touches a planned voice's header (`FEDEFER`'s watch, or a page bit).
+**What ends a park.** A key on; a store into anything the walk covers, or
+its loop's directory entry (the front end is brought up to that sample
+first); pitch modulation switched on; a state save; `FEDEFER` going out of
+its late mode. The S-DSP on the RSP gets the voice's counter, place, flags
+and last two samples through log entries that write its state
+(`apu_feState`); the microcode is unchanged.
+
+**Limits.** Only while the front end runs late, since that is when stores
+are watched: so nothing with `FEDEFER=0`, with echo writes on, or with a
+voice left to the S-DSP. A voice whose walk a store has dropped is stepped
+until its next key on or source. A sample with no block of filter 0, or with
+a run of over 1,024 blocks without one, is not parked.
+
+**Checks.**
+
+- `tests/audio/dsp_fe_park_test.c`: 6.3 million samples, 79,386 stores
+  (many aimed at what the voices read), 34,135 parks, against the C S-DSP
+  with every write: output, ENDX, place and history equal. Planted errors
+  31, 32, 33 and 36 are caught.
+- The whole split against lockstep (`tests/run_c_tests.sh`): port reads,
+  sound RAM, output and the S-DSP's whole state equal at every checkpoint,
+  600,000 steps; planted errors 34 and 35 are caught. This found two faults
+  in the first version: a store could drop a walk while the front end stood
+  at an earlier sample, and two voices' log entries could go in out of the
+  order of their samples.
+- Recorded port traces, about 3.8 million samples a game: no wrong ENDX,
+  output or voice state in any of the three. Blocks a frame: SMW 360 ->
+  189, Joe & Mac 2 137 -> 77, Pitfall 74 -> 34.
+- State hashes in ares (sound and game RAM, S-DSP registers) equal to the
+  reference: SMW 119 frames compared (to 3,540), Joe & Mac 2 135 (to
+  4,020), Pitfall 130 (to 3,870).
+
+**Times.** ares, all with the default `PORTRETRY=0`; the same 60-frame
+windows of both builds, from frame 540 on, Pitfall without its two
+loadings; the mean, and in how many windows parking is the faster. All
+three with `FEDEFER=1 SPCIO=1 FEPARK=1` and the lifted driver:
+
+| against | | SMW | Joe & Mac 2 | Pitfall |
+|---|---|---|---|---|
+| the same without `FEPARK` | run stage | -2.0%, 40 of 46 | -0.5%, 45 of 57 | -0.7%, 35 of 41 |
+| | whole frame | -2.2%, 39 of 46 | -0.8%, 45 of 57 | -1.4%, 38 of 41 |
+| the lifted driver alone | run stage | -4.9% | -5.3% | -4.2% |
+| | whole frame | -4.1% | -1.7% | -3.5% |
+| the translator | run stage | 26.75 -> 24.06 ms | 17.60 -> 16.11 | 19.95 -> 18.03 |
+| | whole frame | 37.81 -> 34.52 ms | 32.49 -> 31.19 | 28.44 -> 25.99 |
+
+Each build has a layout made for it, except Super Mario World with parking:
+its own came to 224 KB, too large for the RAM left (it stops at the start),
+so it has the layout of the build without parking. On such a borrowed
+layout, and before a repeated note kept its walk, Pitfall was about 2% slower
+with parking, so for Pitfall the gain is less than what a layout moves.
+
 
 ## Room in the S-DSP microcode for reading the blocks itself (2026-12-23)
 
