@@ -59,6 +59,14 @@ first step for most of these.
 Waiting on the owner (listed 2026-12-13). Add new ones here; strike one
 through with the date and the answer once decided.
 
+- ~~The lifted sound driver (`SPCDRV=1`, [SPC_LIFT_IR.md](SPC_LIFT_IR.md))
+  as the default.~~ 2026-12-23, decided: yes, with the translator kept for
+  comparison (and for a driver no description can be made for). Not
+  switched yet: on the committed layout it is the slower one (SMW 29.29 ms
+  against 28.26, JM2 19.42 against 17.64, Pitfall 21.58 against 21.12), and
+  faster only with a layout made for it (24.59, 15.65, 19.28). First that
+  layout made by the build. The scratch layouts pad with empty space: with
+  the driver they leave 272 to 320 KB less RAM than the default build.
 - ~~The S-DSP front end's optimisations brought from `hle-draft`
   ([BACKPORT.md](BACKPORT.md), group 1) are slower on `main` (run stage
   SMW +1.2%, JM2 +1.6%, Pitfall +5.0%; with `FEPARK=1 FEDEFER=1` 6 to
