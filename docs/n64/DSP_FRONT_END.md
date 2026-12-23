@@ -274,6 +274,24 @@ recorded port traces, 7,188 frames; stack pushes left out): 428 a frame in
 SMW, 560 in Joe & Mac 2, 377 in Pitfall, of which 44%, 53% and 46% write
 the value already there and would need no entry.
 
+### Parked voices on top (2026-12-23)
+
+`FEPARK=1 FEDEFER=1`, lifted driver, a layout for each build, against
+`FEDEFER=1`: Joe & Mac 2 14.59 -> 14.03 ms run stage (-3.8%, whole frame
+29.52 -> 29.45), Pitfall 19.10 -> 19.27 (+0.9%, whole 27.39 -> 27.58).
+State: Joe & Mac 2 equal (119 frames); Pitfall's sound RAM differs in 38 of
+76 frames compared from frame 300 on, game RAM and S-DSP registers equal,
+as "Parked voices" above says it does. So it is not an exact option.
+Super Mario World's own layout did not start: see below.
+
+**A layout can use up the RAM.** That build stopped in `abort`, without a
+message, at the first screen: `n64_cmprsp_init`'s `memalign` had no room.
+Its layout block was 224 KB against 192 for the `FEDEFER` build, which
+left 900 KB above the heap at the start; 916 KB is enough. So Super Mario
+World has less than 16 KB to spare with a layout of this kind. A build that
+makes its own layout must limit its size, and running out of RAM there
+should say so.
+
 ## Design: sound RAM with a history, rewound and replayed (2026-12-23)
 
 Not built. Name: `FEHIST=1`, on top of `FEDEFER=1`; 0 stays the reference.
