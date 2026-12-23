@@ -294,6 +294,22 @@ World has less than 16 KB to spare with a layout of this kind. A build that
 makes its own layout must limit its size, and running out of RAM there
 should say so.
 
+### I/O accesses without the clock (`SPCIO=1`, 2026-12-23)
+
+The lifted driver brought SPC time up to date at every access to $F0-$FF.
+At $F2-$F7 most cannot tell (`spc_hle_write_free`, `spc_hle_read_free` in
+`spc_hle.inc`), and the read an instruction makes of its destination first
+is left out. On top of `FEDEFER=1`, a layout for each build, median ms, run
+stage / whole frame:
+
+| | `SPCIO=0` | `SPCIO=1` | Run stage |
+|---|---|---|---|
+| SMW (480-3240) | 23.07 / 32.67 | 23.37 / 32.64 | +1.3% |
+| Joe & Mac 2 (480-3900) | 14.58 / 29.51 | 14.36 / 29.63 | -1.5% |
+| Pitfall (480-3540) | 19.10 / 27.37 | 18.32 / 26.62 | -4.1% |
+
+State equal at every frame compared (107, 130 and 123).
+
 ## Design: sound RAM with a history, rewound and replayed (2026-12-23)
 
 Not built. Name: `FEHIST=1`, on top of `FEDEFER=1`; 0 stays the reference.
