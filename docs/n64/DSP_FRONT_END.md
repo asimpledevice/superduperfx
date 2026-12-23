@@ -311,8 +311,14 @@ values would not have this property.
 
 **Length** (host count above, one entry a changed byte): about 240 a frame
 in SMW, 264 in Joe & Mac 2, 202 in Pitfall. Three drivers: not a bound for
-others, hence the full-list path. Cost, estimated and not measured: 0.1 to
-0.2 ms a frame, mostly data cache misses on the lines rewound.
+others, hence the full-list path. Cost, from the three loops compiled
+alone for the VR4300 (-O2; not run): a store that changes its byte 19
+instructions more than a plain one, one that does not about 4, the rewind
+8 an entry, the replay 8. So about 35 an entry, 8,000 to 10,500 a frame,
+0.08 to 0.11 ms at one a cycle. Data cache misses come on top (the list is
+about 2 KB a frame, and the lines rewound): by estimate 0.15 to 0.35 ms a
+frame in all. The store's part must stay in one shared routine: at each
+store it would cost instruction cache.
 
 ### When it may not be used
 
