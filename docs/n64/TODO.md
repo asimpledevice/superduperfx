@@ -222,7 +222,11 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   800 ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)): find out whether that is
   a determinism fault.
 - Pitfall's loading scene: the SPC is caught up 5,900 times a frame, a cycle
-  or two each ([WORKLOG](WORKLOG_2026-11.md), "port handshake").
+  or two each ([WORKLOG](WORKLOG_2026-11.md), "port handshake"). In ares
+  (2026-12-23, four sound builds) its two loadings, frames 600-720 and
+  1800-1980, take 260-520 ms a frame at their worst and 78-113 s together
+  for 5 s of the game. Frame 1919: 16,838 65816 opcodes, 230-306 ms in them
+  and 68-137 ms in the SPC; no translated or lifted SPC code runs there.
 - `SPCDBT_TEST` runs two APUs and does not cover the split.
 - SPCHLE: descriptions for Pitfall and Joe & Mac 2; SMW past frame 600;
   save states; a stricter form for drivers that depend on port timing

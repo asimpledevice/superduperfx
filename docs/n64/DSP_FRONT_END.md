@@ -266,7 +266,8 @@ with its own layout by that search; run stage / whole frame, median ms:
 | Pitfall (480-3600) | 19.28 / 27.48 | 19.08 / 27.35 | -1.0% |
 
 State equal to the reference at every frame compared (119, 136 and 125,
-one in 30). So run late it is the faster one here, on all three games.
+one in 30). The medians overstate it, and Pitfall is mixed: "The same windows, paired"
+below.
 Not measured again on the translator with a layout of its own.
 
 The driver's stores to sound RAM, for the history idea above (host, the
@@ -308,7 +309,31 @@ stage / whole frame:
 | Joe & Mac 2 (480-3900) | 14.58 / 29.51 | 14.36 / 29.63 | -1.5% |
 | Pitfall (480-3540) | 19.10 / 27.37 | 18.32 / 26.62 | -4.1% |
 
-State equal at every frame compared (107, 130 and 123).
+State equal at every frame compared (107, 130 and 123). SMW's +1.3% is not
+a slowdown: see next.
+
+### The same windows, paired (2026-12-23)
+
+The tables above compare the medians of two runs. The windows (60 frames
+each) differ a lot in cost, so a median can land on another window in
+another build, and it hid Pitfall's loading. Below, each window is taken
+against the same window of the other build; frames from 540, windows over
+40 ms a frame (Pitfall's loading) left out; mean change of the run stage /
+whole frame, and in how many windows the run stage was faster:
+
+| | `FEDEFER=1` | `SPCIO=1` on top | Both |
+|---|---|---|---|
+| SMW | -2.2% / -1.5%, 43 of 49 | -0.6% / -0.4%, 33 of 46 | -2.8% / -1.8%, 40 of 46 |
+| Joe & Mac 2 | -3.5% / -0.3%, 46 of 59 | -1.3% / -0.6%, 41 of 57 | -4.7% / -0.8%, 45 of 57 |
+| Pitfall | +1.0% / +0.8%, 23 of 44 | -4.5% / -3.0%, 43 of 43 | -3.5% / -2.1%, 43 of 43 |
+
+- Pitfall with `FEDEFER=1` alone is slower before its second loading
+  (840-1740: +3.4%, all 16 windows) and slightly faster after it (2220-3600:
+  -0.8%, 23 of 24). `FEPARK=1` on top is the other way round: -3.4%, then
+  +1.1%. Why is not known.
+- SMW with the two layouts swapped (31 and 32 windows): `SPCIO=1` is faster
+  on either, -0.9% on `FEDEFER`'s layout and -1.0% on its own; the layouts
+  differ by 0.4%.
 
 ## Design: sound RAM with a history, rewound and replayed (2026-12-23)
 

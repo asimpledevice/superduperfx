@@ -58,6 +58,10 @@ checked.
 
 ## Deciding
 
+Compare two builds window by window (the same frames of both), not by the
+median of each: on 2026-12-23 the medians had the wrong sign for a change of
+under 1%, and hid windows of 400 ms a frame.
+
 A build option turns on by default only after the owner decides, with its
 numbers on all three games; one that measures slower is fixed or removed
 rather than left as an option (owner direction 2026-12-04, `AGENTS.md`).
