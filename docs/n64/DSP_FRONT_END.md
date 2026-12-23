@@ -405,3 +405,61 @@ the two are judged together; if step 2 is not faster either, both go.
   taken to the wrong side (step 2).
 - State hashes on the three games in ares, and times with a layout for each
   build.
+
+## Exact parking: what is wrong with it, and a rule that is right (2026-12-23)
+
+Not built in; a host trial. A second front end, with parking on, was run
+beside the C S-DSP on the recorded port traces (about 3.8 million samples a
+game), its ENDX bits compared at every sample.
+
+- *As it is now.* Super Mario World and Joe & Mac 2: right at every sample.
+  Pitfall: wrong on 831,609. All 4,596 wrong stretches begin with a voice
+  whose block headers changed under it: silent voices stepping through the
+  driver's variables (14 of them with a directory entry changed as well).
+  Parking plans a sample's end from the headers as they are when it plans.
+- *The rule.* A parked voice whose walk (to its sample's end, and its loop's)
+  reads a header in the driver's own pages (here $0000-$03FF) is stepped a
+  block at a time, each header read at its sample; no block record, nothing
+  for the RSP. Any other is planned to its end as now, and settled and
+  planned again before a store changes a header it has still to settle or to
+  read, or its directory entry, and at SRCN and DIR writes. Settled means
+  from the last block settled, not from where the voice is now: the first
+  trial had this wrong, and one stretch of 192 samples showed it.
+- *With it:* no sample wrong in any of the three games. Block-at-a-time
+  steps: 12 a frame in Pitfall, none in the others. Stores that change a
+  planned voice's header or entry: under 1,600 a game in all.
+- *Blocks left for sounding voices:* 152 a frame of 360, 62 of 135, 26 of
+  73.
+
+"Parked voices" above says the sound after a key on may come up to a block
+late. That is out of date: a key on now resets the counter, the decode
+buffer and ENDX (`dsp_konCounter`). What is left is the decoder's last two
+samples, which matter only if the new note's first block has a filter other
+than 0: never in Super Mario World and Joe & Mac 2, 5 key ons of 1,550 in
+Pitfall. Those need an answer before this is exact in sound as well as in
+state (the last blocks before the key on given to the RSP after all, say).
+
+To settle in the real thing: which pages count as the driver's (the lift
+knows its fixed store addresses), and how a store finds out cheaply that it
+touches a planned voice's header (`FEDEFER`'s watch, or a page bit).
+
+## Room in the S-DSP microcode for reading the blocks itself (2026-12-23)
+
+Assembled sizes; 4,096 bytes each of code and data, rspq's kernel (704 bytes
+of code) included:
+
+| | Code free | Data free |
+|---|---|---|
+| As built | 16 | 32 |
+| No-echo variant | 336 | 32 |
+| As built, `RSPDSP_COMPACT_BRR` | 224 | 48 |
+| No-echo, compact | 544 | 48 |
+| Reading blocks and directory itself (no `RSPDSP_BLOCKS`, no `RSPDSP_STREAM`), compact | 208 | 432 |
+| The same, no echo | 528 | 432 |
+
+So reading its own blocks costs about 16 bytes of code against taking
+records, and gives back data memory. That source is the older batch
+microcode, not the stream: it has no answer to a block changed by the SPC
+after its sample, which is what the front end's watch would have to rule
+out, voice by voice. The compact decoder is one filter loop for four; its
+cost in RSP time has not been measured here.
