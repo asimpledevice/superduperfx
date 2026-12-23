@@ -321,7 +321,7 @@ static void emit_region(uint32_t key) {
          * planted error 15: not) */
         { const bool dum = (o->f & kSpcDummy) && g_plant != 15;
           if (kadr && adr >= 0xf0 && adr <= 0xff) {
-            if (dum) fprintf(F, "(void)IOR(0x%02x); ", adr);
+            if (dum) fprintf(F, "IORD(0x%02x); ", adr);
             fprintf(F, "IOW(0x%02x, %s);\n", adr, V(o->b, y));
           }
           else fprintf(F, "%s(%s, %s);\n", !(o->f & kLiftOpWram) ? (dum ? "WRD" : "WR") : o->f & kSpcNoCode ? "WMF" : "WM", V(o->a, x), V(o->b, y)); }

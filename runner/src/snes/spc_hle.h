@@ -79,6 +79,21 @@ typedef struct SpcHleDriver {
 extern uint8_t g_spc_hle_changed;
 extern uint8_t g_spc_hle_host_transfer;   /* the host does the driver's block transfers (spc_hle.inc) */
 
+/* SNESRECOMP_SPC_IO (SPCIO=1): an access to $F2-$F7 brings SPC time up to
+ * date only where it can tell (spc_hle.inc, spc_hle_write_free, spc_hle_read_free), and the read
+ * an instruction makes of $F2-$F7 before it writes them is left out: it
+ * gives nothing back and changes nothing. 0: every access does, the
+ * reference. */
+#ifndef SNESRECOMP_SPC_IO
+#define SNESRECOMP_SPC_IO 0
+#endif
+#if SNESRECOMP_SPC_IO && !SNESRECOMP_SND_FRAME && !SNESRECOMP_SPC_HLE_ATOMIC
+#define HLE_IO_LEAN 1
+#define HLE_DUMMY_FREE(a) ((unsigned)((a) - 0xf2u) < 6u)
+#else
+#define HLE_IO_LEAN 0
+#define HLE_DUMMY_FREE(a) 0
+#endif
 #ifdef SPC_HLE_GENERATED
 #define A g_spc_hle_regs.a
 #define X g_spc_hle_regs.x
@@ -114,6 +129,7 @@ extern uint8_t g_spc_hle_host_transfer;   /* the host does the driver's block tr
 #endif
 #define IOR(a) ({ HLE_PUT(); const uint8_t hle_iv = spc_hle_io_read(a); HLE_GET(); hle_iv; })
 #define IOW(a, v) do { const uint8_t hle_ov = (uint8_t)(v); HLE_PUT(); spc_hle_io_write(a, hle_ov); HLE_GET(); } while (0)
+#define IORD(a) do { if (!HLE_DUMMY_FREE(a)) (void)IOR(a); } while (0)   /* (such a read) */
 /* A store: WMF where the generator knows the line holds no code. */
 #ifdef SPC_HLE_POLL
 #define HLE_NOTE(a, v) (g_spc_hle_changed |= (uint8_t)(RAM[a] ^ (v)))
@@ -146,7 +162,7 @@ static inline uint8_t spc_hle_rdm(uint16_t a) {
 /* A store whose instruction reads its destination first (MOV mem,reg and
  * the like): an I/O register is read, then written. */
 #define WRD(e, v) do { const uint16_t hle_wa = (uint16_t)(e); const uint8_t hle_wv = (uint8_t)(v); \
-  if (HLE_IO(hle_wa)) { HLE_PUT(); (void)spc_hle_io_read(hle_wa); spc_hle_io_write(hle_wa, hle_wv); HLE_GET(); } \
+  if (HLE_IO(hle_wa)) { HLE_PUT(); if (!HLE_DUMMY_FREE(hle_wa)) (void)spc_hle_io_read(hle_wa); spc_hle_io_write(hle_wa, hle_wv); HLE_GET(); } \
   else { HLE_ST(); spc_hle_wm(hle_wa, hle_wv); } } while (0)
 #define RD16(lo, hi) ((uint16_t)(RAM[lo] | RAM[hi] << 8))
 #define RD16w(a) ((uint16_t)(RAM[(uint16_t)(a)] | RAM[(uint16_t)((a) + 1)] << 8))

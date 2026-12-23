@@ -309,8 +309,53 @@ bool spc_hle_fell(void) { return s_hle.fell; }
 #define HLE_SYNC_READ(adr) spc_hle_sync()
 #define HLE_SYNC_WRITE(adr) spc_hle_sync()
 #endif
+#ifndef HLE_IO_LEAN
+#error "spc_hle.h must say whether accesses may do without the clock"
+#endif
+#if HLE_IO_LEAN
+/* Can this access do without SPC time brought up to it? (SPCIO=1; $F2-$F7
+ * only, the timers and $F1 always need it.)
+ * A write: when no sample edge is owed before it and the catch-up goes on
+ * past it, which is what a countdown above 0 says (spc_hle_set_stop). The
+ * S-DSP's log, the ports and the byte of sound RAM under the register want
+ * no more than that.
+ * A read: $F2 is the driver's own. $F3 is too, except ENVX, OUTX and ENDX.
+ * A port, when the catch-up goes on past the read and none of the CPU's
+ * writes lands before it.
+ * Planted errors: 30, a write with edges owed; 31, a port read before the
+ * CPU's write; 32, ENVX, OUTX and ENDX taken for the driver's own. */
+#ifndef SNESRECOMP_PLANT
+#define HLE_IO_PLANT(n) 0
+#else
+#define HLE_IO_PLANT(n) (SNESRECOMP_PLANT == (n))
+#endif
+static inline bool spc_hle_write_free(unsigned adr) {
+  return adr - 0xf2u < 6u && s_hle.in_pass && (HLE_IO_PLANT(30) || g_spc_hle_left > 0);
+}
+static inline bool spc_hle_read_free(unsigned adr) {
+  const Apu *apu = g_spc_hle_apu;
+  if (adr - 0xf2u >= 6u || !s_hle.in_pass) return false;
+  if (adr == 0xf2) return true;
+  if (adr == 0xf3) {
+    const unsigned r = apu->dspAdr & 0x7f;
+#if SNESRECOMP_DSP_FRONTEND
+    if (!apu->feValid) return false;   /* (the read is to start the front end, at its time) */
+#endif
+    return HLE_IO_PLANT(32) || !((r & 0xf) == 8 || (r & 0xf) == 9 || r == 0x7c);
+  }
+  const uint64_t to = s_hle.base + spc_hle_cyc();
+  if (to >= s_hle.run_end || to < apu->cycles) return false;
+  return HLE_IO_PLANT(31) || apu->portQHead == apu->portQTail ||
+         apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)].target_cycle > apu->portClock + (to - apu->cycles);
+}
+#else
+#define spc_hle_write_free(adr) false
+#define spc_hle_read_free(adr) false
+#endif
+/* The SPC cycle the driver is at, brought up to date or not (the host's log). */
+uint64_t spc_hle_now(const Apu *apu) { return s_hle.in_pass ? s_hle.base + spc_hle_cyc() : apu->cycles; }
 uint8_t spc_hle_io_read(unsigned adr) {
-  HLE_SYNC_READ(adr);
+  if (!spc_hle_read_free(adr)) HLE_SYNC_READ(adr);
   const uint8_t v = apu_cpuRead(g_spc_hle_apu, (uint16_t)adr);
   /* (A polling loop's turn: a count read from a timer or a register of the
    * S-DSP's is a change; a port's value is kept to compare.) */
@@ -326,7 +371,7 @@ uint8_t spc_hle_io_read(unsigned adr) {
   return v;
 }
 void spc_hle_io_write(unsigned adr, uint8_t val) {
-  HLE_SYNC_WRITE(adr);
+  if (!spc_hle_write_free(adr)) HLE_SYNC_WRITE(adr);
   g_spc_hle_changed = 1;
   apu_cpuWrite(g_spc_hle_apu, (uint16_t)adr, val);
 }

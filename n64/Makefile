@@ -216,6 +216,12 @@ N64_CFLAGS += -DSNESRECOMP_FE_PARK=$(FEPARK)
 # is at the SPC's time at every store and register write, the reference.
 # A trial until it has numbers on the three games.
 FEDEFER ?= 0
+# SPCIO=1: with the sound driver as C (SPCDRV=1), its accesses to the S-DSP's
+# registers and the ports bring SPC time up to date only where they can tell
+# (runner/src/snes/spc_hle.inc, spc_hle_write_free, spc_hle_read_free). Exact. A trial; 0: every
+# access does, the reference.
+SPCIO ?= 0
+N64_CFLAGS += -DSNESRECOMP_SPC_IO=$(SPCIO)
 N64_CFLAGS += -DSNESRECOMP_FE_DEFER=$(FEDEFER)
 
 # APUTIME=1: log the time spent in SPC catch-ups per frame ("[aputime]"),
