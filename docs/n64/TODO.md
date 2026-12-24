@@ -93,11 +93,10 @@ through with the date and the answer once decided.
 - ~~`PORTRETRY=1` as the default ([WORKLOG](WORKLOG_2026-11.md), "port
   handshake").~~ 2026-12-23, decided: yes.
 - ~~`FEDEFER=1 SPCIO=1 FEPARK=1` as defaults ([DSP_FRONT_END.md](DSP_FRONT_END.md),
-  "Exact parking, as built").~~ 2026-12-23, decided: yes. Measured after
-  that with the translator, which the default build still uses: run stage
-  SMW -4.4%, Joe & Mac 2 -2.7%, Pitfall +8.0% (in play). So, open: leave
-  that until the lifted driver is the default (with it all three games gain),
-  or have `FEDEFER` and `FEPARK` follow `SPCDRV` until then.
+  "Exact parking, as built").~~ 2026-12-23, decided: yes. With the translator,
+  which the default build still uses, Pitfall was 8.0% slower at first;
+  found and fixed 2026-12-24 (same section): run stage in play now SMW
+  -0.2%, Joe & Mac 2 -3.2%, Pitfall +0.3%.
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
@@ -304,6 +303,11 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
   shared functions alone -12% / -7% / -13% (SMW / Joe & Mac 2 / Pitfall),
   with its own routines placed too (from its own trace, so at best)
   -14% / -14% / -19%.
+- Hot functions with no place in the committed layout, which therefore move
+  with every change: `bridge_jit_event_update` (0.75 ms in SMW, 2026-12-24,
+  [DSP_FRONT_END.md](DSP_FRONT_END.md)), and the front end's
+  `apu_feCatchUp`, `apu_feLagAllowed` and `apu_feStore`. A new shared layout
+  (above) places them.
 
 - Retrain the layout: not retrained since step 1b (SMW +0.2 ms from
   placement); profile both SPC configurations; make the kernel's layout

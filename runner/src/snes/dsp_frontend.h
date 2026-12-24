@@ -171,6 +171,13 @@ typedef struct DspFrontEnd {
   uint8_t parked, walks;    /* voices parked; voices with a walk or that owe */
   bool may_park;
   bool new_walks;           /* (set here, cleared by the host: other bytes to pass stores on for) */
+  /* Pages whose stores keep dropping walks: a driver's variables, which a
+   * voice it does not use may "play" (Pitfall's do). A park there ends at
+   * once, and every store there would have to be passed on; so the fourth
+   * drop within some 4 s (2^17 samples) is the last: no walk through that
+   * page until those are over. drops: two bits a page (low, high). */
+  uint8_t drops[2][32];
+  uint32_t drops_at;
   DspFeEchoFn *on_echo;     /* optional */
   void *ctx;
 } DspFrontEnd;

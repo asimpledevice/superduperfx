@@ -1107,6 +1107,9 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
       const uint32_t nofit0 = g_spc_dbt_stats[5];
 #endif
       const uint32_t ran = spc_dbt_run(apu, limit);
+#if SNESRECOMP_DSP_STREAM
+      apu->feWatchOld = true; apu->feAsked = 0;   /* (its stores may have moved where a voice reads next, and do not say so) */
+#endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
       why_tried = ran ? (g_spc_dbt_exit_o ? 5 : -1) :
                   g_spc_dbt_stats[5] != nofit0 ? 2 : bpc < 0x200 || bpc >= 0xff00 ? 4 :

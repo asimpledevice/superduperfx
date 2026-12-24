@@ -40,6 +40,10 @@
   *(.sdata.g_wlog_addr_enabled)
   *(.sdata.g_wlog_halt_off)
   *(.sdata.g_spc_dbt_watch)
+  /* (by hand, 2026-12-24: read at each SPC step; unpinned it shared a line
+   * with g_ram_routine_overflow, 4,800 misses a frame each in Pitfall's boot.
+   * It fits the gap here: nothing after it moves.) */
+  *(.sdata.g_spc_dbt_enabled)
   *(.sdata.s_open_drop_event)
 }
 .sbss : {

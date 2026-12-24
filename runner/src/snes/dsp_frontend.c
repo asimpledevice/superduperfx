@@ -357,6 +357,22 @@ static void walks_bit(DspFrontEnd *fe, int i) {
 static bool walk_in_page1(uint16_t from, uint32_t bytes) {   /* does [from, from + bytes) (mod 64K) meet $0100-$01FF? */
   return (uint16_t)(from - 0x100) < 0x100 || (uint16_t)(0x100 - from) < bytes;
 }
+#ifndef SNESRECOMP_FE_WALK_DROPS
+#define SNESRECOMP_FE_WALK_DROPS 1   /* 0: a page never counts as such (tests: walks dropped by stores all the time) */
+#endif
+/* Has [from, from + bytes) a page whose stores keep dropping walks? */
+static bool walk_dropped_page(const DspFrontEnd *fe, uint16_t from, uint32_t bytes) {
+  if (!SNESRECOMP_FE_WALK_DROPS) return false;
+  for (uint32_t p = from >> 8, last = ((uint32_t)from + bytes - 1u) >> 8; p <= last; p++)
+    if ((fe->drops[0][(p & 255) >> 3] & fe->drops[1][(p & 255) >> 3]) >> (p & 7) & 1) return true;
+  return false;
+}
+static void walk_note_drop(DspFrontEnd *fe, uint16_t adr) {
+  if (fe->drops_at != fe->now >> 17) { fe->drops_at = fe->now >> 17; memset(fe->drops, 0, sizeof fe->drops); }
+  uint8_t *const lo = &fe->drops[0][adr >> 11], *const hi = &fe->drops[1][adr >> 11], bit = (uint8_t)(1u << ((adr >> 8) & 7));
+  if (!(*lo & bit)) *lo |= bit;                       /* 0 -> 1, 2 -> 3 */
+  else if (!(*hi & bit)) { *hi |= bit; *lo &= (uint8_t)~bit; }   /* 1 -> 2; 3 stays */
+}
 /* The walk of the voice from v->offset, the block it decodes next. */
 static void walk_make(DspFrontEnd *fe, int i) {
   DspFeVoice *v = &fe->v[i];
@@ -378,6 +394,8 @@ static void walk_make(DspFrontEnd *fe, int i) {
   }
   v->walk = v->leaves = false; w->n = 0;
   if (!fe->may_park) return;
+  if (fe->drops_at != fe->now >> 17) { fe->drops_at = fe->now >> 17; memset(fe->drops, 0, sizeof fe->drops); }
+  if (walk_dropped_page(fe, at, 9)) { v->stay = true; g_dsp_fe_walks_refused++; fe->new_walks = true; return; }   /* (before all is read) */
   w->base = at; w->entry = p;
   for (n = 1; n <= kLeg; n++, at = (uint16_t)(at + 9)) {
     const uint8_t h = ram[at];
@@ -402,7 +420,8 @@ static void walk_make(DspFrontEnd *fe, int i) {
 #endif
   /* (Nor one through page 1: the lifted driver's stack pushes are plain
    * stores that ask nothing, spc_hle.h, PUSH.) */
-  if (ok && n <= kLoop && (walk_in_page1(w->base, 9u * w->leg) || walk_in_page1(w->loop, 9u * w->len))) ok = false;
+  if (ok && n <= kLoop && (walk_in_page1(w->base, 9u * w->leg) || walk_in_page1(w->loop, 9u * w->len) ||
+                          walk_dropped_page(fe, w->base, 9u * w->leg) || walk_dropped_page(fe, w->loop, 9u * w->len))) ok = false;
   v->walk = ok && n <= kLoop && first && most <= DSP_FE_WALK_FAR;
   if (!v->walk) { v->stay = true; g_dsp_fe_walks_refused++; }
   fe->new_walks = true;
@@ -524,8 +543,10 @@ bool dsp_fe_touch(DspFrontEnd *fe, uint16_t adr) {
     DspFeVoice *v = &fe->v[i];
     if (v->owes && (adr == v->offset || walk_uses(&v->owed, adr))) { walk_pay(fe, i, fe->now); any = true; }
     if (!v->walk || !(walk_uses(&v->w, adr) || (!v->leaves && (uint16_t)(adr - fe->dir - 4 * v->srcn - 2) < 2u))) continue;
+    if (walk_uses(&v->w, adr)) walk_note_drop(fe, adr);
     walk_drop(fe, i);
     v->stay = true;
+    fe->new_walks = true;   /* (fewer bytes to pass on) */
     g_dsp_fe_walk_stores++;
     any = true;
   }

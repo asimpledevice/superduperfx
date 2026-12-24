@@ -98,9 +98,9 @@ extern uint32_t g_fe_pagestat[6], g_fe_pagehit[256];
  * dropped translations of the line. (The pages of the voices' walks have
  * their bit set for this: apu_feWalkPages. Without it a store into a parked
  * voice's walk would not end the park.) */
-void apu_feStore(Apu* apu, uint16_t adr);
+void apu_feWalkStore(Apu* apu, uint16_t adr);
 static inline void apu_dbtWriteSlow(Apu* apu, uint16_t adr, uint8_t val) {
-  if (apu->feValid && apu->feLag && apu->fe.walks) apu_feStore(apu, adr);
+  if (APU_DSP_PAGE_BIT(apu->feWalkPage, adr) && apu->fe.walks) apu_feWalkStore(apu, adr);
   if (__builtin_expect(apu_streamWriteIsSlow(apu, adr >> 8), 0)) {
     apu_dspWriteSlow(apu, adr, val);
   } else {
@@ -111,6 +111,7 @@ static inline void apu_dbtWriteSlow(Apu* apu, uint16_t adr, uint8_t val) {
 static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
 #ifdef SNESRECOMP_TEST_DBT_STORES   /* (host tests: every store made as translated code makes it) */
   APU_FE_BEFORE_ARAM_WRITE(apu);
+  apu->feWatchOld = true;   /* (as after a run of it: apu_native.inc) */
   if (apu->fe.untracked) memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog);   /* (spc_dbt_fe) */
   if (APU_DSP_PAGE_BIT(apu->spc->dspWatchLog, adr)) apu_dbtWriteSlow(apu, adr, val);
   else apu->ram[adr] = val;

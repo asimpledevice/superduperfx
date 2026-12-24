@@ -1205,7 +1205,7 @@ static void apu_streamPost(Apu* apu) {
   apu->dspLogN = 0;
   apu->feLogDone = 0;
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 23)
-  apu->feWatchOld = true;   /* (a new batch: the front end's watch is made again at the next store) */
+  apu->feWatchOld = true; apu->feAsked = 0;   /* (a new batch: the front end's watch is made again at the next store) */
 #endif
   g_apu_stream_posts++;
   apu->dspAt = apu_yellow_progress();
@@ -1471,10 +1471,6 @@ static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
     l += n;
   }
 }
-static void apu_feWatchWalk(Apu* apu, const DspFeWalk *w) {
-  if (dsp_fe_leg_used(w)) apu_feWatchRange(apu, w->base, 9u * w->leg);
-  apu_feWatchRange(apu, w->loop, 9u * w->len);
-}
 /* The pages of all walks, as bits: feWalkPage, and in the SPC's page marks,
  * where translated code's stores look (apu_dbtWriteSlow). Made again when a
  * walk is new; one that is gone may leave its bits until then. Planted
@@ -1500,6 +1496,9 @@ static void apu_feWalkPages(Apu* apu) {
   for (int k = 0; k < 32; k++) apu->spc->dspWatchLog[k] |= apu->feWalkPage[k];
 #endif
 }
+#ifndef SNESRECOMP_FE_WATCH_AFTER   /* (0: the watch made at the first store that finds it old and the front end behind) */
+#define SNESRECOMP_FE_WATCH_AFTER 8   /* (about what one making costs, in catch-ups; 8 beat 2 in Pitfall) */
+#endif
 #ifndef SNESRECOMP_FE_WATCH_KEEP   /* (0: the watch made again after every run, as before) */
 #define SNESRECOMP_FE_WATCH_KEEP 1
 #endif
@@ -1537,6 +1536,12 @@ static void apu_feLagPlan(Apu* apu) {
    * highest pitch decodes a block every 4.0004 of them. */
   enum { kReach = 9 * (APU_DSP_MAX_PENDING / 4 + 2) + 8 };
   memset(apu->feWatch, 0, sizeof apu->feWatch);
+  /* All that the walks read, by whole pages (what dsp_fe_touch looks for):
+   * by lines, a long sample's took longer to mark than the front end's run. */
+  if (fe->walks)
+    for (int k = 0; k < 32; k++)
+      for (uint32_t b = apu->feWalkPage[k], p = (uint32_t)k * 8; b; b >>= 1, p++)
+        if (b & 1) apu->feWatch[p >> 1] |= 0xffffu << ((p & 1) * 16);
   for (int i = 0; i < 8; i++) {
     const DspFeVoice *v = &fe->v[i];
     const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
@@ -1545,12 +1550,7 @@ static void apu_feLagPlan(Apu* apu) {
       apu_feWatchRange(apu, p, 2);
       apu_feWatchRange(apu, (uint16_t)(apu->ram[p] | apu->ram[(uint16_t)(p + 1)] << 8), kReach);
     }
-    if (v->owes) apu_feWatchWalk(apu, &v->owed);
-    if (v->walk) {   /* (all it will read, parked or not: what dsp_fe_touch looks for) */
-      apu_feWatchWalk(apu, &v->w);
-      apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
-      if (!v->leaves) continue;
-    }
+    if (v->walk && !v->leaves) continue;   /* (its walk's pages, above) */
     apu_feWatchRange(apu, v->offset, kReach);
     apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
     apu_feWatchRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);
@@ -1559,10 +1559,33 @@ static void apu_feLagPlan(Apu* apu) {
   apu->feWatchBatch = apu->dspEdges - apu->dspPending;
   g_apu_fe_lag_stat[2]++;
 }
+/* A store to a page of the voices' walks: the front end to this very
+ * sample, then what it upsets. */
+void apu_feWalkStore(Apu* apu, uint16_t adr) {
+  if (!apu->feValid || !apu->feLag) return;
+  if (apu->fe.now != apu->dspEdges || apu->feLogDone != apu->dspLogN) apu_feCatchUp(apu);
+  if (apu->fe.walks && dsp_fe_touch(&apu->fe, adr)) {
+    apu->feLogDone = apu->dspLogN;
+    apu->feWatchOld = true;
+  }
+}
 /* A store to sound RAM at adr, while the front end runs late or has an
  * event due (APU_FE_BEFORE_ARAM_WRITE_AT). */
 void apu_feStore(Apu* apu, uint16_t adr) {
-  if (apu->feLag && apu->feWatchOld) apu_feLagPlan(apu);
+  /* The watch is old: making it asks where all eight voices read, which
+   * costs more than bringing the front end up to date a few times (as the
+   * reference does at any store). So the first stores do that, whatever
+   * they touch, and it is made only when more come: the translator's build
+   * has few stores here between its blocks (Pitfall made it 17 times a
+   * frame), the driver as C has many. */
+  if (apu->feLag && apu->feWatchOld) {
+    if (!APU_FE_BEHIND(apu) || apu->feAsked < SNESRECOMP_FE_WATCH_AFTER) {
+      if (APU_FE_BEHIND(apu)) { apu->feAsked++; apu_feCatchUp(apu); }
+      if (APU_DSP_PAGE_BIT(apu->feWalkPage, adr) && apu->fe.walks) apu_feWalkStore(apu, adr);
+      return;   /* (the watch is old still, so a store into the directory needs no word) */
+    }
+    apu_feLagPlan(apu);
+  }
   const bool watched = apu->feLag && APU_FE_WATCHED(apu, adr);
   if (apu->feLag ? watched && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
   /* (Then to this very sample: a parked voice has no events of its own, so

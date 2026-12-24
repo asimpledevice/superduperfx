@@ -142,11 +142,11 @@ struct Apu {
    * make, at their samples); feWatch, a bit for each 16-byte line of sound
    * RAM a voice may read before it is next brought up to date. */
   bool feLag, feWatchOld;
+  uint8_t feAsked;         /* (stores that had to bring it up to date since the watch went old: apu_feStore) */
   uint32_t feWatchBatch;   /* (the batch the watch was made in: its first sample, dspEdges - dspPending) */
   uint16_t feWatchDir[8];  /* (each voice's directory entry the watch was made from: a store into one moves where it reads) */
   uint32_t feLogDone;
   uint32_t feWatch[128];
-  uint8_t feWalkPage[32];  /* (the 256-byte pages the voices' walks cover: apu_feWalkPages) */
   DspFrontEnd fe;
 #endif
 #if SNESRECOMP_ECHO_IN_PLACE
@@ -188,8 +188,15 @@ struct Apu {
 #endif
   /* (host-only) the rest of 8 KB with cachePad, so the struct is as long
    * modulo the data cache as it was and what is allocated after it keeps
-   * its cache lines: the pad moves the fields above, nothing else. */
+   * its cache lines: the pad moves the fields above, nothing else. (Less
+   * part of what the front end has grown by since: 145,832 bytes in all on
+   * N64, where the PPU's state, next in the heap, measured best.) */
+#if SNESRECOMP_DSP_FRONTEND
+  uint8_t feWalkPage[32];  /* (the 256-byte pages the voices' walks cover: apu_feWalkPages) */
+  uint8_t cachePadEnd[0x2000 - 0x1d20 - 64];
+#else
   uint8_t cachePadEnd[0x2000 - 0x1d20];
+#endif
 };
 #if SNESRECOMP_DSP_STREAM && !(SNESRECOMP_ECHO_IN_PLACE && SNESRECOMP_DSP_RECORDS)
 #error "SNESRECOMP_DSP_STREAM needs SNESRECOMP_ECHO_IN_PLACE and SNESRECOMP_DSP_RECORDS"

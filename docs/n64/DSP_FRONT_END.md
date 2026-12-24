@@ -458,6 +458,34 @@ has the address. The host test makes its stores that way too
 (`SNESRECOMP_TEST_DBT_STORES`; planted error 37). A sample in page $01 is
 not parked: the lifted driver's stack pushes ask nothing.
 
+**What it cost Pitfall with the translator (found and fixed 2026-12-24).**
+As first made the default, the four switches made Pitfall's run stage in
+play 8.0% slower. Instruction and data cache traces of the builds named
+four causes:
+
+- *Parks on the driver's variables.* Pitfall's unused voices "play" the
+  pages its driver keeps its variables in. Such a park ends at the next
+  store, and until then all of the driver's translated stores there took
+  the slow path (some 9,000 cache lines of code a frame). Now a page whose
+  stores have dropped walks four times within 2^17 samples (some 4 s) has
+  no walk made through it until those are over (`walk_note_drop`,
+  `walk_dropped_page`; `SNESRECOMP_FE_WALK_DROPS=0`: never, for tests).
+- *Marking what walks read, by lines.* A walk covers a whole sample; by
+  16-byte lines that was a good part of the making of the watch. Now by the 256-byte
+  pages already kept for translated stores.
+- *The watch made for a few stores.* The watch goes old whenever translated
+  code has run, and the next interpreted store made it again for all eight
+  voices, 17 times a frame. Now the first eight stores that find it old
+  and the front end behind bring the front end up to date instead, as the
+  reference does at any store; only then is it made
+  (`SNESRECOMP_FE_WATCH_AFTER`; 8 was faster than 2 in 23 of 24 windows).
+- *Placement.* `struct Apu` had grown, and `g_spc_dbt_enabled`, read at
+  each SPC step, shared a data cache line with another variable in the
+  boot screens (4,800 misses a frame each). It is pinned now
+  (`data_order.ld`), and the struct's end padding takes up most of the
+  growth. Its exact size matters to the PPU's state after it in the heap:
+  145,408 bytes cost the PPU stage 0.6 ms a frame in Pitfall, 145,832 none.
+
 **Limits.** Only while the front end runs late, since that is when stores
 are watched: so nothing with `FEDEFER=0`, with echo writes on, or with a
 voice left to the S-DSP. A voice whose walk a store has dropped is stepped
@@ -466,13 +494,14 @@ a run of over 1,024 blocks without one, is not parked.
 
 **Checks.**
 
-- `tests/audio/dsp_fe_park_test.c`: 6.3 million samples, 79,386 stores
-  (many aimed at what the voices read), 34,135 parks, against the C S-DSP
+- `tests/audio/dsp_fe_park_test.c`: 6.3 million samples, 78,567 stores
+  (many aimed at what the voices read), 32,681 parks, against the C S-DSP
   with every write: output, ENDX, place and history equal. Planted errors
   31, 32, 33 and 36 are caught.
 - The whole split against lockstep (`tests/run_c_tests.sh`): port reads,
   sound RAM, output and the S-DSP's whole state equal at every checkpoint,
-  600,000 steps; planted errors 34 and 35 are caught. This found two faults
+  600,000 steps, also with no page left unparked and with the watch always
+  made at once; planted errors 34, 35 and 37 are caught. This found two faults
   in the first version: a store could drop a walk while the front end stood
   at an earlier sample, and two voices' log entries could go in out of the
   order of their samples.
@@ -481,8 +510,8 @@ a run of over 1,024 blocks without one, is not parked.
   189, Joe & Mac 2 137 -> 77, Pitfall 74 -> 34.
 - State hashes in ares (sound and game RAM, sound output) equal to a build
   with the four switches at 0, one frame in 3 (Pitfall) or 6: the default
-  build, SMW 534 frames compared, Joe & Mac 2 681, Pitfall 795; with the
-  lifted driver 512, 663 and 773.
+  build and the lifted driver, each SMW 534 frames compared, Joe & Mac 2
+  683, Pitfall 795 (2026-12-24).
 
 **Times.** ares, with `PORTRETRY=0`, before the fix for translated stores; the same 60-frame
 windows of both builds, from frame 540 on, Pitfall without its two
@@ -498,12 +527,26 @@ three with `FEDEFER=1 SPCIO=1 FEPARK=1` and the lifted driver:
 | the translator | run stage | 26.75 -> 24.06 ms | 17.60 -> 16.11 | 19.95 -> 18.03 |
 | | whole frame | 37.81 -> 34.52 ms | 32.49 -> 31.19 | 28.44 -> 25.99 |
 
-With the translator, the default build against the four switches at 0, both
-on the committed layout, after the fix: run stage SMW 30.49 -> 29.15 ms
-(-4.4%, 46 of 46 windows), Joe & Mac 2 19.28 -> 18.76 (-2.7%, 50 of 61),
-Pitfall 21.31 -> 23.01 (+8.0%, 0 of 27); whole frame -3.8%, -1.4%, +5.0%.
-Every translated store brings a late front end up to date, so there is
-little to win; what Pitfall loses was not profiled.
+With the translator, the default build against the same source with the four
+switches at 0 (2026-12-24, both on the committed layout, in play, the mean):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| time in the SPC and front end | 9.02 -> 8.17 ms | 8.68 -> 8.18 | 8.92 -> 9.08 |
+| run stage | 29.83 -> 29.76 (-0.2%, faster in 27 of 53 windows) | 19.50 -> 18.87 (-3.2%, 45 of 59) | 20.42 -> 20.48 (+0.3%, 8 of 16) |
+| whole frame | 0.0% | -1.4% | +0.4% |
+
+Pitfall was +8.0% before the fixes above; with its loadings its run stage is
+22% shorter (`PORTRETRY`). Every translated store brings a late front end up
+to date, so with the translator there is little for `FEDEFER` to win. The
+0.85 ms SMW gains in sound are lost to placement: its 65816 code is 0.75 ms
+slower in that build. `bridge_jit_event_update`, which runs after each piece
+of translated game code, has no place in `icache_order.ld`, and the link put
+it on `bridge_lean_run`'s cache lines (863 misses a frame, 248 in the other
+build). Two builds that do the same (switches at 0, before and after these
+changes) differ by up to 1.8% in the run stage, so smaller differences than
+that say little here. With the lifted driver the times above were not
+measured again after 2026-12-24's changes.
 
 Each build has a layout made for it, except Super Mario World with parking:
 its own came to 224 KB, too large for the RAM left (it stops at the start),
