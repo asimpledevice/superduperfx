@@ -413,14 +413,38 @@ SPCHLE_IMAGE ?=
 SPCHLE_COV ?=
 comma := ,
 SPCIR ?=
-SPCIR_SRC = ../tools/n64/spc_hle/spcir.c ../tools/n64/spc_hle/liftspc.c ../tools/n64/t1/t1opt.c
-$(BUILD_DIR)/spcir: $(SPCIR_SRC) ../tools/n64/spc_hle/liftspc.h ../tools/n64/t1/t1opt.h $(RUNNER)/snes/lift816.h
-	@mkdir -p $(dir $@)
-	$(or $(HOSTCC),gcc) -O2 -I$(RUNNER)/snes -I../tools/n64/t1 -o $@ $(SPCIR_SRC)
 $(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) $(SPCHLE_IMAGE) ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),$(BUILD_DIR)/spcir)
 	@mkdir -p $(dir $@)
 	$(if $(SPCIR),SPCIR_TOOL=$(BUILD_DIR)/spcir) python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),--ir=$(SPCIR)$(if $(SPCHLE_COV),$(comma)$(SPCHLE_COV))) $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
 $(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
+	$(CC) -c $(CFLAGS) -O2 -o $@ $<
+endif
+
+# The lifter of the sound driver (docs/n64/SPC_LIFT_IR.md).
+SPCIR_SRC = ../tools/n64/spc_hle/spcir.c ../tools/n64/spc_hle/liftspc.c ../tools/n64/t1/t1opt.c
+$(BUILD_DIR)/spcir: $(SPCIR_SRC) ../tools/n64/spc_hle/liftspc.h ../tools/n64/t1/t1opt.h $(RUNNER)/snes/lift816.h
+	@mkdir -p $(dir $@)
+	$(or $(HOSTCC),gcc) -O2 -I$(RUNNER)/snes -I../tools/n64/t1 -o $@ $(SPCIR_SRC)
+
+# FEVARS=1 (with FEPARK=1): no voice is parked on a page that holds the sound
+# driver's variables, which the driver's stores would end at once (Pitfall's
+# unused voices "play" them; docs/n64/DSP_FRONT_END.md). The pages are read
+# here from the driver's code: the lifter's record of its stores at fixed
+# addresses, from the coverage explorer's record (SPCCOV); for either
+# driver, the C or the SPC700's. Without the record, or where the driver
+# cannot be lifted, the table is empty and the front end only counts the
+# parks that stores end. 0: no table, the reference.
+FEVARS ?= $(if $(filter 1,$(FEPARK)),$(if $(SPCCOV),1,0),0)
+ifeq ($(FEVARS),1)
+N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
+OBJS += $(BUILD_DIR)/spc_var_pages.o
+$(BUILD_DIR)/spc_var_pages.c: $(if $(filter 1,$(TIER1)),$(T1COV)/cov.bin) $(wildcard $(SPCCOV)/spc_cov.bin) $(BUILD_DIR)/spcir ../tools/n64/spc_hle/spc2c.py ../tools/n64/spc_hle/auto.py
+	@mkdir -p $(dir $@)
+	@img=$$(python3 ../tools/n64/spc_hle/auto.py $(SPCCOV) auto_drv $@.json 2>/dev/null | tail -1); \
+	if [ -n "$$img" ] && SPCIR_TOOL=$(BUILD_DIR)/spcir python3 ../tools/n64/spc_hle/spc2c.py --ir=pages "$$img" $@.json $@.tmp; then :; \
+	else echo "    [SPCVARS] no table of the sound driver's variables (no record in $(SPCCOV), or not lifted)"; \
+		{ echo '#include <stdint.h>'; echo 'const uint8_t g_spc_var_pages[32] = { 0 };'; } > $@.tmp; fi; mv $@.tmp $@
+$(BUILD_DIR)/spc_var_pages.o: $(BUILD_DIR)/spc_var_pages.c
 	$(CC) -c $(CFLAGS) -O2 -o $@ $<
 endif
 

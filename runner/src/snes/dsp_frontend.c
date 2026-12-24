@@ -360,8 +360,22 @@ static bool walk_in_page1(uint16_t from, uint32_t bytes) {   /* does [from, from
 #ifndef SNESRECOMP_FE_WALK_DROPS
 #define SNESRECOMP_FE_WALK_DROPS 1   /* 0: a page never counts as such (tests: walks dropped by stores all the time) */
 #endif
-/* Has [from, from + bytes) a page whose stores keep dropping walks? */
-static bool walk_dropped_page(const DspFrontEnd *fe, uint16_t from, uint32_t bytes) {
+/* SNESRECOMP_FE_VAR_PAGES=1: the build gives the pages of the driver's
+ * variables, a bit a page. A wrong bit costs time, never a wrong value: a
+ * voice not parked is stepped. */
+#ifndef SNESRECOMP_FE_VAR_PAGES
+#define SNESRECOMP_FE_VAR_PAGES 0
+#endif
+#if SNESRECOMP_FE_VAR_PAGES
+extern const uint8_t g_spc_var_pages[32];
+#endif
+/* Has [from, from + bytes) a page that holds the driver's variables, or one
+ * whose stores keep dropping walks? */
+static bool walk_busy_page(const DspFrontEnd *fe, uint16_t from, uint32_t bytes) {
+#if SNESRECOMP_FE_VAR_PAGES
+  for (uint32_t p = from >> 8, last = ((uint32_t)from + bytes - 1u) >> 8; p <= last; p++)
+    if (g_spc_var_pages[(p & 255) >> 3] >> (p & 7) & 1) return true;
+#endif
   if (!SNESRECOMP_FE_WALK_DROPS) return false;
   for (uint32_t p = from >> 8, last = ((uint32_t)from + bytes - 1u) >> 8; p <= last; p++)
     if ((fe->drops[0][(p & 255) >> 3] & fe->drops[1][(p & 255) >> 3]) >> (p & 7) & 1) return true;
@@ -395,7 +409,7 @@ static void walk_make(DspFrontEnd *fe, int i) {
   v->walk = v->leaves = false; w->n = 0;
   if (!fe->may_park) return;
   if (fe->drops_at != fe->now >> 17) { fe->drops_at = fe->now >> 17; memset(fe->drops, 0, sizeof fe->drops); }
-  if (walk_dropped_page(fe, at, 9)) { v->stay = true; g_dsp_fe_walks_refused++; fe->new_walks = true; return; }   /* (before all is read) */
+  if (walk_busy_page(fe, at, 9)) { v->stay = true; g_dsp_fe_walks_refused++; fe->new_walks = true; return; }   /* (before all is read) */
   w->base = at; w->entry = p;
   for (n = 1; n <= kLeg; n++, at = (uint16_t)(at + 9)) {
     const uint8_t h = ram[at];
@@ -421,7 +435,7 @@ static void walk_make(DspFrontEnd *fe, int i) {
   /* (Nor one through page 1: the lifted driver's stack pushes are plain
    * stores that ask nothing, spc_hle.h, PUSH.) */
   if (ok && n <= kLoop && (walk_in_page1(w->base, 9u * w->leg) || walk_in_page1(w->loop, 9u * w->len) ||
-                          walk_dropped_page(fe, w->base, 9u * w->leg) || walk_dropped_page(fe, w->loop, 9u * w->len))) ok = false;
+                          walk_busy_page(fe, w->base, 9u * w->leg) || walk_busy_page(fe, w->loop, 9u * w->len))) ok = false;
   v->walk = ok && n <= kLoop && first && most <= DSP_FE_WALK_FAR;
   if (!v->walk) { v->stay = true; g_dsp_fe_walks_refused++; }
   fe->new_walks = true;

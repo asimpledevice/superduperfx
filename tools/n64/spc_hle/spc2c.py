@@ -15,7 +15,8 @@ never committed.
 --ir: the C is written by spcir (spcir.c, built by build.sh here or named
 by SPCIR_TOOL) through Tier 1's IR with the passes in OPT
 (docs/n64/SPC_LIFT_IR.md; SPC_COV.bin: the coverage explorer's record, for
-the layout pass); this file then only reads the description.
+the layout pass); this file then only reads the description. --ir=pages:
+only the table of the pages that hold the driver's variables.
 """
 import json, re, sys
 

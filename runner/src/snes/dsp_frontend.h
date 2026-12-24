@@ -173,7 +173,10 @@ typedef struct DspFrontEnd {
   bool new_walks;           /* (set here, cleared by the host: other bytes to pass stores on for) */
   /* Pages whose stores keep dropping walks: a driver's variables, which a
    * voice it does not use may "play" (Pitfall's do). A park there ends at
-   * once, and every store there would have to be passed on; so the fourth
+   * once, and every store there would have to be passed on. The build finds
+   * most of them in the driver's code (SNESRECOMP_FE_VAR_PAGES,
+   * g_spc_var_pages: tools/n64/spc_hle/spcir.c). For what it does not know
+   * (another driver, stores through pointers) they are counted: the fourth
    * drop within some 4 s (2^17 samples) is the last: no walk through that
    * page until those are over. drops: two bits a page (low, high). */
   uint8_t drops[2][32];

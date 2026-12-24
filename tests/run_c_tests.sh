@@ -351,6 +351,13 @@ for plant in 31 32 33 36; do
 done
 echo "parked voices: the planted errors are caught"
 
+echo "=== The sound driver's variables, from its code (spcir's pages) ==="
+T="$ROOT/tools/n64/spc_hle"; mkdir -p "$OUT/vars"
+"$CC" -O2 -w -I "$ROOT/runner/src/snes" -I "$ROOT/tools/n64/t1" "$T/spcir.c" "$T/liftspc.c" "$ROOT/tools/n64/t1/t1opt.c" -o "$OUT/vars/spcir"
+python3 "$T/test/make_test.py" "$OUT/vars" > /dev/null
+SPCIR_TOOL="$OUT/vars/spcir" python3 "$T/spc2c.py" --ir=pages "$OUT/vars/test.sfc" "$OUT/vars/test.json" "$OUT/vars/pages.c"
+grep -q '= { 0x01, \(0x00, \)\{31\}}' "$OUT/vars/pages.c" || { echo "the made-up driver's variables are in page 0"; exit 1; }
+
 echo "=== Echo in place: deferred S-DSP owning its echo ring vs lockstep ==="
 EIP_SRCS=("$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_frontend.c"
           "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" "$ROOT/runner/src/audio_trace.c")
@@ -455,12 +462,17 @@ for plant in 34 35; do
       -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
       "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_plant$plant" &
 done
+{ echo '#include <stdint.h>'; echo 'const uint8_t g_spc_var_pages[32] = {'; for i in $(seq 32); do echo 0x55,; done; echo '};'; } > "$OUT/var_pages.c"
 # (the same with every store made as the SPC translator's code makes it, SNESRECOMP_TEST_DBT_STORES;
 # planted error 37: the pages of the voices' walks are not marked for it)
 for late in 0 1; do
   "$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" -DEIP_LATE=$late -DSNESRECOMP_TEST_DBT_STORES=1 \
       -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
       "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_dbt$late" &
+  # (and with a table of the driver's variables, here every other page: no voice is parked there)
+  "$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" -DSNESRECOMP_FE_VAR_PAGES=1 -DEIP_LATE=$late \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      "$OUT/var_pages.c" "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/park_vars$late" &
   # (and where the watch is made at once, not after some stores: the path that uses it, all the time)
   "$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" -DSNESRECOMP_FE_WATCH_AFTER=0 -DSNESRECOMP_FE_WALK_DROPS=0 -DEIP_LATE=$late \
       -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
@@ -478,9 +490,9 @@ wait
 park_check() {   # which program, steps, a checkpoint every
   "$OUT/park_ref$1" "$2" "$3" > "$OUT/park_ref.txt"
   local k
-  for k in split dbt all alld watch; do "$OUT/park_$k$1" "$2" "$3" > "$OUT/park_$k.txt" & done
+  for k in split dbt all alld watch vars; do "$OUT/park_$k$1" "$2" "$3" > "$OUT/park_$k.txt" & done
   wait
-  for k in split dbt all alld watch; do cmp "$OUT/park_ref.txt" "$OUT/park_$k.txt"; done
+  for k in split dbt all alld watch vars; do cmp "$OUT/park_ref.txt" "$OUT/park_$k.txt"; done
 }
 park_check 0 20000 7
 park_check 1 40000 7

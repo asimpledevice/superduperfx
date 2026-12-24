@@ -469,7 +469,17 @@ four causes:
   the slow path (some 9,000 cache lines of code a frame). Now a page whose
   stores have dropped walks four times within 2^17 samples (some 4 s) has
   no walk made through it until those are over (`walk_note_drop`,
-  `walk_dropped_page`; `SNESRECOMP_FE_WALK_DROPS=0`: never, for tests).
+  `walk_busy_page`; `SNESRECOMP_FE_WALK_DROPS=0`: never, for tests).
+  The build also finds such pages beforehand (`FEVARS=1`, 2026-12-24): the
+  lifter lists the addresses the driver stores into with the address fixed
+  in the instruction (`spcir ... pages`, `g_spc_var_pages`), and no walk is
+  made through a page with one, for either driver. SMW has 3 such pages,
+  Joe & Mac 2 3, Pitfall 8. A page too many or too few costs time, never a
+  wrong value; the counting stays for what the list does not know (stores
+  through pointers, a driver that cannot be lifted). `FEVARS=0`: no list.
+  Against that build, run stage in play: SMW -0.1% (faster in 36 of 64
+  windows), Joe & Mac 2 -0.4% (68 of 68), Pitfall -0.3% (43 of 44); state
+  equal to the reference with either driver (534, 683, 795 frames).
 - *Marking what walks read, by lines.* A walk covers a whole sample; by
   16-byte lines that was a good part of the making of the watch. Now by the 256-byte
   pages already kept for translated stores.
