@@ -11,9 +11,11 @@
    in ares, and how to decide it.
 
 Branches: `main` is the main branch: the exact build (every game's state
-matches the interpret-only reference). `hle-draft` is `main` plus the HLE
-draft and Tier 1, behind `HLEDRAFT=1` and `TIER1=1`; it will be merged into
-`main` eventually. Other branches are experiments and history.
+matches the interpret-only reference), and where the work is. `hle-draft`
+was an exploration of an inexact build without the emulated timing
+(`HLEDRAFT=1`); it is kept for reference only, for solutions worth bringing
+over, and will not be merged (owner direction 2026-12-24). Other branches
+are experiments and history.
 `n64-bringup` is the exact reference up to 2026-12-08 and is now part of
 `main`.
 

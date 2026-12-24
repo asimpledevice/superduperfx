@@ -168,7 +168,9 @@ through with the date and the answer once decided.
   - ~~"Publish at the end" (2026-10-29).~~ 2026-12-13: removed.
   - ~~The merge direction between `main` and `hle-draft`.~~ 2026-12-13:
     `main` is the main branch; `hle-draft` will be merged into it
-    eventually.
+    eventually. 2026-12-24, changed by the owner: it will not be; `main`
+    is the primary work again, and keeps the emulated timing, for sound
+    above all. `hle-draft` stays as a reference.
   - `PERMISSIONS.md` and `CONTRIBUTING.md` speak of SNESRecomp, the
     upstream project; whether the same grant covers SuperDuperFX's own code
     is a licence question for the owner.

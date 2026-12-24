@@ -24,10 +24,12 @@ Pitfall: The Mayan Adventure. Builds are checked in the
   (2026-12-04, plain builds, run + PPU + present, in play): Super Mario
   World 46 ms a frame, Joe & Mac 2 31 ms, Pitfall 32 to 42 ms. A
   full-speed NTSC frame is 16.7 ms.
-- **Towards full speed** (the `hle-draft` branch, `HLEDRAFT=1`): game logic
-  runs as one step a frame, sound-port traffic is handled as messages, and
-  65816 routines are lifted to C at recompile time (`TIER1=1`). Its notes
-  are `docs/n64/HLE_DRAFT.md` and `docs/n64/TIER1_C.md`, on that branch.
+- **The HLE draft** (the `hle-draft` branch, `HLEDRAFT=1`; kept for
+  reference, not developed further): game logic runs as one step a frame and
+  sound-port traffic is handled as messages, without the emulated timing.
+  Its notes are in `docs/n64/HLE_DRAFT.md` on that branch. What it taught
+  that stays exact, such as 65816 routines lifted to C (`TIER1=1`), is on
+  `main` ([`BACKPORT.md`](docs/n64/BACKPORT.md)).
 
 The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 
