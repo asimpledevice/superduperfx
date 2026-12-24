@@ -1523,7 +1523,7 @@ static void apu_feLagAllowed(Apu* apu, bool sources) {
 #else
   /* (A voice is parked only while stores are watched for it.) */
   fe->may_park = apu->feLag;
-  if (!apu->feLag && fe->walks) { dsp_fe_unpark_all(fe); apu->feLogDone = apu->dspLogN; }
+  if (!apu->feLag && (fe->walks | fe->parked)) { dsp_fe_unpark_all(fe); apu->feLogDone = apu->dspLogN; }
   if (fe->new_walks) { fe->new_walks = false; apu->feWatchOld = true; apu_feWalkPages(apu); }
   if (!SNESRECOMP_FE_WATCH_KEEP || sources || !was || apu->dspEdges - apu->dspPending != apu->feWatchBatch) apu->feWatchOld = true;
 #endif
@@ -1551,6 +1551,7 @@ static void apu_feLagPlan(Apu* apu) {
       apu_feWatchRange(apu, (uint16_t)(apu->ram[p] | apu->ram[(uint16_t)(p + 1)] << 8), kReach);
     }
     if (v->walk && !v->leaves) continue;   /* (its walk's pages, above) */
+    if (v->parked && !v->walk) continue;   /* (skipped: it reads nothing) */
     apu_feWatchRange(apu, v->offset, kReach);
     apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
     apu_feWatchRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);

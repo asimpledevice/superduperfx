@@ -97,6 +97,15 @@ through with the date and the answer once decided.
   which the default build still uses, Pitfall was 8.0% slower at first;
   found and fixed 2026-12-24 (same section): run stage in play now SMW
   -0.2%, Joe & Mac 2 -3.2%, Pitfall +0.3%.
+- `FESKIP=1` ([DSP_FRONT_END.md](DSP_FRONT_END.md), "Skipped voices"),
+  2026-12-24: a silent voice on the driver's own variables is not read. The
+  difference is accepted (Pitfall: byte $0053 of sound RAM). Pitfall -1.9%
+  with the lifted driver, +0.2% with the translator; SMW and Joe & Mac 2
+  skip no voice. Make it the default together with the lifted driver?
+  Until then it is off.
+- Plain stores for the lifted driver's variables while nothing reads them
+  (same document, "What the lifted driver's store checks cost"): at most
+  -5.3%, -7.6%, -6.9% of the run stage. Build it?
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;

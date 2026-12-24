@@ -565,6 +565,76 @@ layout, and before a repeated note kept its walk, Pitfall was about 2% slower
 with parking, so for Pitfall the gain is less than what a layout moves.
 
 
+## Skipped voices (`FESKIP=1`, a trial, not exact; 2026-12-24)
+
+Pitfall's unused voices are left "playing" the driver's variables. Nothing
+is heard; the one thing a driver can see of them is the ENDX bit, set when
+a block header with bit 0 set goes by. Where that header is a variable, the
+bit comes whenever the driver's values happen to say so, and no driver can
+mean anything by it. With `FESKIP=1` such a voice is parked where it is and
+not read again until its next key on, or a source or directory that leads
+it to a real sample: no blocks, no ENDX bit, no stores watched for it.
+
+A silent voice on a real sample is not touched: its end comes when it
+should, since a driver may use one as a timer. So a voice is skipped only
+if a header on the way to its next end and one round its loop are both in
+the lifter's list (`g_spc_vars`, by address: a page may hold variables and
+a sample; `walk_ends_by_vars`).
+
+**What differs** (the owner accepted it, 2026-12-24; the first chosen
+difference in a game's state): the ENDX bits of such voices and what the
+driver keeps of them, and the decoder's last two samples if the next note
+does not begin with filter 0. In Pitfall that is one byte of sound RAM,
+$0053, its copy of ENDX: a recorded game, 232 images of sound RAM over two
+minutes, no other byte, the same orders to the S-DSP at the same times and
+the same output; in ares, 1,085 frames with that byte left out of the hash
+(`N64_STATE_HASH_BUT=0x53`), game RAM, sound RAM and output equal, with
+either driver. SMW and Joe & Mac 2 skip no voice, and stay exact (485 and
+683 frames with the translator, 534 and 683 with the lifted driver).
+
+**Times**, Pitfall, run stage in play, the same program with the list of
+variables and with it empty (every address equal, so no placement in it):
+
+| Driver | Without | With | Windows faster |
+|---|---:|---:|---|
+| lifted (`SPCDRV=1`) | 18.86 ms | 18.50 (-1.9%) | 16 of 16 |
+| translator (the default) | 21.40 | 21.44 (+0.2%) | 6 of 22 |
+
+The blocks not read (34.3 to 27.6 a frame) save next to nothing; the lifted
+driver gains because its stores to the variables no longer find a voice
+reading there. Between separate builds SMW was 1.7% and Joe & Mac 2 2.4%
+faster with the switch, though they skip no voice: placement. The gain is
+in the game's code, and `bridge_jit_event_update`, which has no place in
+`icache_order.ld`, lies 672 bytes further on in those builds.
+
+The first form woke the voice at each new source, which Pitfall's driver
+gives such voices all the time (1.54 parks a frame against 0.46), and was
+0.7% slower.
+
+Checks: `dsp_fe_park_test.c` with the switch (output equal; only voices
+that may be skipped are; planted errors 38, a voice skipped for its page,
+and 39, for its loop alone, are caught).
+
+## What the lifted driver's store checks cost (2026-12-24)
+
+Each store of the lifted driver asks whether a voice or the echo may be
+about to read there. An upper bound of what a way around that could gain:
+the stores at fixed addresses (353, 265 and 395 of them) made as plain
+memory writes, the clock test before each kept. A measurement, not exact,
+not in the tree. Run stage in play, `SPCDRV=1`:
+
+| | As it is | Plain | |
+|---|---:|---:|---|
+| SMW | 27.51 ms | 26.04 | -5.3%, 27 of 27 windows |
+| Joe & Mac 2 | 15.82 | 14.62 | -7.6%, 36 of 36 |
+| Pitfall | 19.04 | 17.74 | -6.9%, 16 of 16 |
+
+The sound part falls by 1.2 to 1.3 ms a frame in each. (Separate builds, so
+some 2% of it may be placement.) The way there: look once, when a note
+starts or a source, the directory or the echo's place changes, whether
+anything reads the variables; if nothing does, the plain stores. In Pitfall
+that is only so with `FESKIP=1`.
+
 ## Room in the S-DSP microcode for reading the blocks itself (2026-12-23)
 
 Assembled sizes; 4,096 bytes each of code and data, rspq's kernel (704 bytes

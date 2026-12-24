@@ -435,6 +435,16 @@ $(BUILD_DIR)/spcir: $(SPCIR_SRC) ../tools/n64/spc_hle/liftspc.h ../tools/n64/t1/
 # cannot be lifted, the table is empty and the front end only counts the
 # parks that stores end. 0: no table, the reference.
 FEVARS ?= $(if $(filter 1,$(FEPARK)),$(if $(SPCCOV),1,0),0)
+# FESKIP=1 (with FEVARS=1; not exact; faster only with SPCDRV=1): a
+# silent voice whose sample would end by the value of one of those variables
+# is not read at all ("Skipped voices", runner/src/snes/dsp_frontend.h). Its
+# ENDX bit differs from the S-DSP's; a silent voice on a real sample stays
+# exact. 0: every silent voice exact, the reference.
+FESKIP ?= 0
+N64_CFLAGS += -DSNESRECOMP_FE_SKIP=$(FESKIP)
+ifeq ($(FESKIP)$(FEVARS),10)
+$(warning FESKIP=1 skips no voice without FEVARS=1)
+endif
 ifeq ($(FEVARS),1)
 N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
 OBJS += $(BUILD_DIR)/spc_var_pages.o
@@ -443,7 +453,8 @@ $(BUILD_DIR)/spc_var_pages.c: $(if $(filter 1,$(TIER1)),$(T1COV)/cov.bin) $(wild
 	@img=$$(python3 ../tools/n64/spc_hle/auto.py $(SPCCOV) auto_drv $@.json 2>/dev/null | tail -1); \
 	if [ -n "$$img" ] && SPCIR_TOOL=$(BUILD_DIR)/spcir python3 ../tools/n64/spc_hle/spc2c.py --ir=pages "$$img" $@.json $@.tmp; then :; \
 	else echo "    [SPCVARS] no table of the sound driver's variables (no record in $(SPCCOV), or not lifted)"; \
-		{ echo '#include <stdint.h>'; echo 'const uint8_t g_spc_var_pages[32] = { 0 };'; } > $@.tmp; fi; mv $@.tmp $@
+		{ echo '#include <stdint.h>'; echo 'const uint8_t g_spc_var_pages[32] = { 0 };'; \
+		echo 'const uint16_t g_spc_vars[1] = { 0 };'; echo 'const uint32_t g_spc_vars_n = 0;'; } > $@.tmp; fi; mv $@.tmp $@
 $(BUILD_DIR)/spc_var_pages.o: $(BUILD_DIR)/spc_var_pages.c
 	$(CC) -c $(CFLAGS) -O2 -o $@ $<
 endif

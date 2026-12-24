@@ -1251,7 +1251,10 @@ static int host_main(void) {
       if (frame % N64_STATE_HASH_PERIOD == 0) {
         uint32_t h = 2166136261u, ha = 2166136261u;
         for (int i = 0; i < 0x20000; ++i) h = (h ^ g_snes->ram[i]) * 16777619u;
-        for (int i = 0; i < 0x10000; ++i) ha = (ha ^ g_snes->apu->ram[i]) * 16777619u;
+#ifndef N64_STATE_HASH_BUT   /* (an address of sound RAM left out of its hash: where FESKIP=1 may differ, Pitfall's 0x53) */
+#define N64_STATE_HASH_BUT -1
+#endif
+        for (int i = 0; i < 0x10000; ++i) ha = (ha ^ (i == N64_STATE_HASH_BUT ? 0 : g_snes->apu->ram[i])) * 16777619u;
         n64_platform_log("[state] frame %lu wram %08lx aram %08lx dsp-out %08lx (%lu samples)\n",
                          (unsigned long)frame, (unsigned long)h, (unsigned long)ha,
                          (unsigned long)s_out_hash, (unsigned long)s_out_pos);

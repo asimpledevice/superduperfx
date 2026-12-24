@@ -89,6 +89,7 @@ typedef struct DspFeVoice {
    * only up to the next end of the sample. stay: none is to be made before
    * the next key on or source. */
   bool walk, leaves, stay;
+  bool vars;   /* without a walk, and it may be among the driver's variables ("Skipped voices"); parked without a walk: skipped */
   DspFeWalk w;
   /* Parked: its own pitch; its counter at the start of sample gt (w.n is as
    * of then); w.n when the park began; the sample of the decode that will
@@ -162,6 +163,20 @@ typedef struct DspFrontEnd {
    * for such a note they are only made if a store comes between the key on
    * and that block's decode and touches it or what they are made from
    * (owes); for another they are made at the key on. */
+  /* Skipped voices (SNESRECOMP_FE_SKIP=1; not exact, owner decision
+   * 2026-12-24). A silent voice may be left "playing" the driver's own
+   * variables. Its sample ends when a header it passes has bit 0 set, and
+   * where one is a variable (g_spc_vars, from the driver's code), both on
+   * the way to its next end and round its loop, that is whenever the
+   * driver's values happen to say so: no driver can mean anything by it.
+   * Such a voice is parked where it is and not read
+   * any more, until its next key on or another source or directory: it
+   * passes no block, sets no ENDX bit, and no store is watched for it.
+   * What differs from the S-DSP: that voice's ENDX bit (and what the
+   * driver keeps of it in sound RAM), and the decoder's last two samples
+   * if its next note does not begin with filter 0. A silent voice on a
+   * real sample is not such a voice: its end comes when it should, for a
+   * driver that uses it as a timer. */
   /* Where the next block record goes, if the host gives a place (then
    * on_block is not called): up to rec_end; rec_full if one did not fit. */
   DspFeBlockRec *rec, *rec_end;

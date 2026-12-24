@@ -350,6 +350,23 @@ for plant in 31 32 33 36; do
   if "$OUT/dsp_fe_park_test$plant" > /dev/null; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
 echo "parked voices: the planted errors are caught"
+# (Skipped voices, FESKIP=1: heard the same, only voices whose sample ends by
+# a variable, only their ENDX bits another. Planted errors: 38 by its page,
+# 39 by its loop alone.)
+for plant in 0 38 39; do
+  "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_PLANT=$plant -DSNESRECOMP_FE_VAR_PAGES=1 -DSNESRECOMP_FE_SKIP=1 \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+      "$ROOT/tests/audio/dsp_fe_park_test.c" \
+      "$ROOT/runner/src/snes/dsp_frontend.c" "$ROOT/runner/src/snes/dsp.c" \
+      "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
+      "$ROOT/runner/src/audio_trace.c" -o "$OUT/dsp_fe_skip_test$plant" &
+done
+wait
+"$OUT/dsp_fe_skip_test0"
+for plant in 38 39; do
+  if "$OUT/dsp_fe_skip_test$plant" > /dev/null; then echo "planted error $plant was NOT caught"; exit 1; fi
+done
+echo "skipped voices: the planted errors are caught"
 
 echo "=== The sound driver's variables, from its code (spcir's pages) ==="
 T="$ROOT/tools/n64/spc_hle"; mkdir -p "$OUT/vars"

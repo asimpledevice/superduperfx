@@ -19,6 +19,9 @@
  * blocks and directory entries of parked voices. The host's permission to
  * park comes and goes. Echo writes are off: the host allows no parks with
  * them on. Exits non-zero on any difference. */
+#ifndef SNESRECOMP_FE_SKIP
+#define SNESRECOMP_FE_SKIP 0
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,10 +113,41 @@ static void random_state(Dsp *d) {
 
 #define FAIL(...) do { if (fails < 5) printf(__VA_ARGS__); fails++; } while (0)
 
+#if SNESRECOMP_FE_SKIP
+/* Skipped voices (dsp_frontend.h): a made-up table of variables, a quarter
+ * of the bytes of pages $00-$3F. */
+uint8_t g_spc_var_pages[32];
+uint16_t g_spc_vars[0x4000];
+uint32_t g_spc_vars_n;
+static uint8_t s_isvar[0x10000];
+static void make_vars(void) {
+  for (uint32_t a = 0; a < 0x4000; a++)
+    if (rnd() % 4 == 0) { g_spc_vars[g_spc_vars_n++] = (uint16_t)a; s_isvar[a] = 1; g_spc_var_pages[a >> 11] |= (uint8_t)(1u << (a >> 8 & 7)); }
+}
+/* Do the voice's way to its sample's end and the way round its loop both pass a header that is a variable? */
+static bool ends_by_vars(const Dsp *d, int c) {
+  uint16_t at = d->channel[c].decodeOffset;
+  const uint16_t p = (uint16_t)(d->dirPage + 4 * d->channel[c].srcn);
+  bool end = d->channel[c].previousFlags & 1;
+  bool seen = false;
+  for (int left = end ? 1 : 2, n = 0; n < 20000; n++) {
+    if (end) { at = (uint16_t)(s_aram[(uint16_t)(p + 2)] | s_aram[(uint16_t)(p + 3)] << 8); end = false; }
+    if (s_isvar[at]) seen = true;
+    if (seen || (s_aram[at] & 1)) { if (!seen) return false; if (!--left) return true; seen = false; end = true; }
+    at = (uint16_t)(at + 9);
+  }
+  return false;
+}
+#endif
+
 int main(void) {
   static Dsp a, b;
   static DspFrontEnd fe;
   int fails = 0;
+  uint32_t skipped_samples = 0, off_endx = 0;
+#if SNESRECOMP_FE_SKIP
+  make_vars();
+#endif
   uint32_t samples_total = 0, blocks_total = 0, endx_checks = 0, parked_samples = 0, endx_parked_set = 0, stores = 0;
   for (int t = 0; t < 3000 && fails < 5; t++) {
     /* Sound RAM: random, with end flags as rare as in samples in some runs
@@ -135,6 +169,7 @@ int main(void) {
       }
     }
     b = a;
+    bool skip[8] = {0}, off[8] = {0}, hist[8] = {0};   /* skipped; not where the S-DSP has it since; its history still owed */
     const uint32_t base = rnd() % 1000;
     dsp_fe_init(&fe, &a, s_aram, base, on_block, NULL);
     fe.on_park = on_park;
@@ -213,6 +248,31 @@ int main(void) {
       for (int c = 0; c < 8; c++) {
         const DspChannel *ca = &a.channel[c], *cb = &b.channel[c];
         const DspFeVoice *v = &fe.v[c];
+#if SNESRECOMP_FE_SKIP
+        {
+          DspChannel *const cw = &b.channel[c];
+          const bool now = v->parked && !v->walk;
+          if (now && !skip[c] && !off[c] && !ends_by_vars(&a, c)) FAIL("test %d sample %u voice %d: skipped, but its sample's end is no variable\n", t, k, c);
+          skip[c] = now;
+          if (now) { off[c] = true; skipped_samples++; }
+          if (hist[c]) { cw->old = ca->old; cw->older = ca->older; hist[c] = v->owes; }   /* (paid after the key on: as below) */
+          if (off[c]) {
+            /* (the decoder's last two samples of a voice not read: another
+             * difference there may be, not to spread into the next note here) */
+            cw->old = ca->old; cw->older = ca->older;
+            if (!v->parked && ca->decodeOffset == cb->decodeOffset && ca->pitchCounter == cb->pitchCounter && ca->previousFlags == cb->previousFlags &&
+                (!dsp_fe_tracked(&fe, c) || (fe.endx >> c & 1) == (a.ram[0x7c] >> c & 1))) { off[c] = false; hist[c] = v->owes; }
+            else {   /* silent on both sides, and the front end is with the back end */
+              if (ca->gain || ca->adsrState != 4 || cb->gain || v->gain) FAIL("test %d sample %u voice %d: heard, and not in its place\n", t, k, c);
+              if (!now && dsp_fe_tracked(&fe, c) && (dsp_fe_counter(&fe, c) != cb->pitchCounter || v->offset != cb->decodeOffset || v->prev_flags != cb->previousFlags))
+                FAIL("test %d sample %u voice %d: after a skip, the front end (%04x %04x %u) and the back end (%04x %04x %u) differ\n", t, k, c,
+                     dsp_fe_counter(&fe, c), v->offset, v->prev_flags, cb->pitchCounter, cb->decodeOffset, cb->previousFlags);
+              off_endx += (fe.endx >> c & 1) != (a.ram[0x7c] >> c & 1);
+              continue;
+            }
+          }
+        }
+#endif
         if (v->parked) {
           parked_samples++;
           if (cb->pitch || ca->gain || ca->adsrState != 4)
@@ -245,6 +305,10 @@ int main(void) {
          g_dsp_fe_walk_stores, s_unparks, s_handed, parked_samples, g_dsp_fe_walks_kept);
   printf("ENDX against the S-DSP: %u checks (%u of a parked voice with the bit set), %u bits set by the walk\n",
          endx_checks, endx_parked_set, g_dsp_fe_ghost_ends);
+  if (SNESRECOMP_FE_SKIP) {
+    printf("skipped voices: %u voice-samples, %u with another ENDX bit\n", skipped_samples, off_endx);
+    if (!skipped_samples || !off_endx) FAIL("no voice was skipped, or none passed an end\n");
+  }
   printf("%s\n", fails ? "FAIL" : "PASS");
   return fails ? 1 : 0;
 }

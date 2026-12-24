@@ -253,6 +253,11 @@ static inline uint32_t fp_count(void) { uint32_t c; __asm__ volatile("mfc0 %0, $
 #ifndef SNESRECOMP_FE_BLOCK_COPY
 #define SNESRECOMP_FE_BLOCK_COPY 0
 #endif
+/* SNESRECOMP_FE_SKIP=1 (needs FE_VAR_PAGES): a silent voice that "plays" the
+ * driver's variables is not read at all, "Skipped voices" in the header. */
+#ifndef SNESRECOMP_FE_SKIP
+#define SNESRECOMP_FE_SKIP 0
+#endif
 static void walk_paid(DspFrontEnd *fe, int i);
 static void walk_loop(DspFrontEnd *fe, int i);
 static void decode(DspFrontEnd *fe, int i, uint32_t s) {
@@ -303,6 +308,7 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
 #ifdef N64_FE_PROF
   g_fe_prof[7]++;
 #endif
+  if (SNESRECOMP_FE_SKIP && loops && !v->walk) v->vars = true;   /* (in its loop now: looked at again) */
   if (loops && (v->leaves || (!v->walk && v->state == 4 && !v->stay && fe->may_park))) walk_loop(fe, i);
   v->prev_flags = flags;
   v->offset = (uint16_t)(v->offset + 9);
@@ -322,10 +328,12 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
 #endif
 /* parks; walks not used; dropped by a store; ENDX bits set while parked */
 uint32_t g_dsp_fe_parks, g_dsp_fe_walks_refused, g_dsp_fe_walk_stores, g_dsp_fe_ghost_ends;
+uint32_t g_dsp_fe_skips;            /* silent voices no longer read, on the driver's variables */
 uint32_t g_dsp_fe_walks_kept;       /* a key on on the walk the voice had */
 uint32_t g_dsp_fe_walk_histories;   /* times the decoder's last two samples were made */
 /* The parked voice up to the start of sample s. */
 static void ghost_now(DspFeVoice *v, uint32_t s) {
+  if (!v->walk) { v->gt = s; return; }   /* (a skipped voice stays where it is) */
   const uint64_t total = v->gcounter + (uint64_t)v->gpitch * (uint32_t)(s - v->gt);
   v->w.n += (uint32_t)(total >> 16);
   v->gcounter = (uint16_t)total;
@@ -341,6 +349,7 @@ static uint16_t walk_block(const DspFeWalk *w, uint32_t n) {
 static void ghost_plan(DspFrontEnd *fe, int i) {
   DspFeVoice *v = &fe->v[i];
   v->gend = UINT32_MAX;
+  if (!v->walk) return;   /* (a skipped voice passes no end) */
   if ((!v->leaves && ((fe->endx >> i) & 1)) || !v->gpitch) return;
   uint32_t n = v->w.leg + 1u;
   if (v->w.n >= n) n += ((v->w.n - n) / v->w.len + 1) * v->w.len;
@@ -368,6 +377,35 @@ static bool walk_in_page1(uint16_t from, uint32_t bytes) {   /* does [from, from
 #endif
 #if SNESRECOMP_FE_VAR_PAGES
 extern const uint8_t g_spc_var_pages[32];
+#endif
+#if SNESRECOMP_FE_VAR_PAGES && SNESRECOMP_FE_SKIP
+extern const uint16_t g_spc_vars[];   /* the variables' addresses, in order */
+extern const uint32_t g_spc_vars_n;
+static bool var_page(uint16_t adr) { return g_spc_var_pages[adr >> 11] >> ((adr >> 8) & 7) & 1; }
+static bool is_var(uint16_t adr) {
+  if (!var_page(adr)) return false;
+  uint32_t lo = 0, hi = g_spc_vars_n;
+  while (lo < hi) { const uint32_t m = (lo + hi) / 2; if (g_spc_vars[m] < adr) lo = m + 1; else hi = m; }
+  return lo < g_spc_vars_n && g_spc_vars[lo] == adr;
+}
+/* Is one of the block headers from here to the end of the voice's sample a
+ * variable, and one round its loop too? The headers say where a sample
+ * ends: then all its ends come whenever the driver's values happen to say
+ * so. (Both: a real sample's end comes when it should, whatever its loop
+ * address is, and so do a real loop's. Not by pages: a page may hold
+ * variables and a sample.) */
+static bool walk_ends_by_vars(const DspFrontEnd *fe, const DspFeVoice *v) {
+  const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
+  const uint16_t loop = (uint16_t)(fe->aram[(uint16_t)(p + 2)] | fe->aram[(uint16_t)(p + 3)] << 8);
+  for (int k = v->prev_flags & 1; k < 2; k++) {
+    uint16_t at = k ? loop : v->offset;
+    for (uint32_t n = 0; ; n++, at = (uint16_t)(at + 9)) {
+      if (SNESRECOMP_PLANT == 38 ? var_page(at) : is_var(at)) break;
+      if ((fe->aram[at] & 1) || n == 4096) { if (SNESRECOMP_PLANT == 39 && !k) break; return false; }
+    }
+  }
+  return true;
+}
 #endif
 /* Has [from, from + bytes) a page that holds the driver's variables, or one
  * whose stores keep dropping walks? */
@@ -407,6 +445,7 @@ static void walk_make(DspFrontEnd *fe, int i) {
     return;
   }
   v->walk = v->leaves = false; w->n = 0;
+  v->vars = SNESRECOMP_FE_SKIP;   /* (perhaps: looked at when it is silent) */
   if (!fe->may_park) return;
   if (fe->drops_at != fe->now >> 17) { fe->drops_at = fe->now >> 17; memset(fe->drops, 0, sizeof fe->drops); }
   if (walk_busy_page(fe, at, 9)) { v->stay = true; g_dsp_fe_walks_refused++; fe->new_walks = true; return; }   /* (before all is read) */
@@ -437,6 +476,7 @@ static void walk_make(DspFrontEnd *fe, int i) {
   if (ok && n <= kLoop && (walk_in_page1(w->base, 9u * w->leg) || walk_in_page1(w->loop, 9u * w->len) ||
                           walk_busy_page(fe, w->base, 9u * w->leg) || walk_busy_page(fe, w->loop, 9u * w->len))) ok = false;
   v->walk = ok && n <= kLoop && first && most <= DSP_FE_WALK_FAR;
+  if (v->walk) v->vars = false;
   if (!v->walk) { v->stay = true; g_dsp_fe_walks_refused++; }
   fe->new_walks = true;
 }
@@ -538,9 +578,16 @@ static void walk_drop(DspFrontEnd *fe, int i) {
   v->walk = v->leaves = false;
   walks_bit(fe, i);
 }
-/* Another source or directory at fe->now: the voice's next loop. */
+/* Another source or directory at fe->now (already set): the voice's next loop. */
 static void walk_leave(DspFrontEnd *fe, int i) {
   DspFeVoice *v = &fe->v[i];
+  if (!v->walk) {   /* (skipped, or it may be: looked at again, with the loop it has now) */
+#if SNESRECOMP_FE_VAR_PAGES && SNESRECOMP_FE_SKIP
+    if (v->parked && !walk_ends_by_vars(fe, v)) walk_drop(fe, i);   /* (else it stays: Pitfall gives such voices another source all the time) */
+#endif
+    v->vars = SNESRECOMP_FE_SKIP;
+    return;
+  }
   v->leaves = true;
   if (!v->parked) return;
   ghost_now(v, fe->now);
@@ -569,7 +616,7 @@ bool dsp_fe_touch(DspFrontEnd *fe, uint16_t adr) {
   return any;
 }
 void dsp_fe_unpark_all(DspFrontEnd *fe) {
-  for (int i = 0; i < 8; i++) if (fe->v[i].walk || fe->v[i].owes) walk_drop(fe, i);
+  for (int i = 0; i < 8; i++) if (fe->v[i].walk || fe->v[i].owes || fe->v[i].parked) walk_drop(fe, i);
   refresh_next(fe);
 }
 /* A parked voice's pitch registers written at fe->now. */
@@ -652,6 +699,13 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
   if (SNESRECOMP_FE_PARK && v->walk && v->state == 4 && !v->gain && !v->parked && v->pitch && v->w.n >= v->w.first &&
       !(v->key_on && !v->key_off) && !fe->reset)
     voice_park(fe, i, s + 1);
+#if SNESRECOMP_FE_PARK && SNESRECOMP_FE_VAR_PAGES && SNESRECOMP_FE_SKIP
+  if (v->vars && !v->walk && v->state == 4 && !v->gain && !v->parked && v->pitch && fe->may_park && !v->pmod && !v->owes &&
+      !(v->key_on && !v->key_off) && !fe->reset) {
+    if (walk_ends_by_vars(fe, v)) { voice_park(fe, i, s + 1); g_dsp_fe_skips++; }   /* (no new watch for it: the old one asks more, not less) */
+    else v->vars = false;
+  }
+#endif
 }
 
 void dsp_fe_run(DspFrontEnd *fe, uint32_t target) {
@@ -755,11 +809,12 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
       break;
     case 0x04:
       if (adr < 0x80) {
-        if (fe->v[ch].srcn != val) {
-          fe->v[ch].stay = false;
-          if (fe->v[ch].walk) walk_leave(fe, ch);
-        }
+        const bool other = fe->v[ch].srcn != val;
         fe->v[ch].srcn = val;   /* read at the next loop or key on */
+        if (other) {
+          fe->v[ch].stay = false;
+          if (fe->v[ch].walk || SNESRECOMP_FE_SKIP) walk_leave(fe, ch);
+        }
       }
       break;
     case 0x05:
@@ -815,16 +870,17 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
     case 0x2d:
       for (int i = 1; i < 8; i++)
         if (((val >> i) & 1) && !fe->v[i].pmod) {
-          if (fe->v[i].walk || fe->v[i].owes) walk_drop(fe, i);   /* (the back end reads its samples itself from here) */
+          if (fe->v[i].walk || fe->v[i].owes || fe->v[i].parked) walk_drop(fe, i);   /* (the back end reads its samples itself from here) */
           VOICE_CHANGE(i, v_->pmod = true);
           fe->untracked |= (uint8_t)(1u << i);
         }
       /* Clearing PMON does not resume tracking: the counter is unknown. */
       break;
     case 0x5d:
-      if (fe->dir != (uint16_t)(val << 8))
-        for (int i = 0; i < 8; i++) if (fe->v[i].walk) walk_leave(fe, i);
-      fe->dir = (uint16_t)(val << 8);
+      if (fe->dir != (uint16_t)(val << 8)) {
+        fe->dir = (uint16_t)(val << 8);
+        for (int i = 0; i < 8; i++) if (fe->v[i].walk || SNESRECOMP_FE_SKIP) walk_leave(fe, i);
+      }
       break;
     case 0x6c:
       if (fe->reset != ((val & 0x80) != 0))
