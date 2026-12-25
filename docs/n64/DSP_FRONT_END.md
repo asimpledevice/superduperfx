@@ -565,7 +565,10 @@ layout, and before a repeated note kept its walk, Pitfall was about 2% slower
 with parking, so for Pitfall the gain is less than what a layout moves.
 
 
-## Skipped voices (`FESKIP=1`, a trial, not exact; 2026-12-24)
+## Skipped voices (`FESKIP=1`, not exact; 2026-12-24)
+
+The default with the lifted driver since 2026-12-25 (owner decision); off
+with the translator, where it gains nothing. `FESKIP=0` is the reference.
 
 Pitfall's unused voices are left "playing" the driver's variables. Nothing
 is heard; the one thing a driver can see of them is the ENDX bit, set when
@@ -598,7 +601,7 @@ variables and with it empty (every address equal, so no placement in it):
 | Driver | Without | With | Windows faster |
 |---|---:|---:|---|
 | lifted (`SPCDRV=1`) | 18.86 ms | 18.50 (-1.9%) | 16 of 16 |
-| translator (the default) | 21.40 | 21.44 (+0.2%) | 6 of 22 |
+| translator (the default then) | 21.40 | 21.44 (+0.2%) | 6 of 22 |
 
 The blocks not read (34.3 to 27.6 a frame) save next to nothing; the lifted
 driver gains because its stores to the variables no longer find a voice
@@ -606,6 +609,9 @@ reading there. Between separate builds SMW was 1.7% and Joe & Mac 2 2.4%
 faster with the switch, though they skip no voice: placement. The gain is
 in the game's code, and `bridge_jit_event_update`, which has no place in
 `icache_order.ld`, lies 672 bytes further on in those builds.
+
+A voice once skipped stays skipped while the echo is on (2026-12-25): it is
+the choice to skip that needs the watch, not the skipping.
 
 The first form woke the voice at each new source, which Pitfall's driver
 gives such voices all the time (1.54 parks a frame against 0.46), and was
@@ -634,6 +640,83 @@ some 2% of it may be placement.) The way there: look once, when a note
 starts or a source, the directory or the echo's place changes, whether
 anything reads the variables; if nothing does, the plain stores. In Pitfall
 that is only so with `FESKIP=1`.
+
+## Plain stores for variables (`SPCPLAIN=1`, 2026-12-25)
+
+With the lifted driver. Each store the driver makes to one of its variables
+at a fixed address (the build's list, `g_spc_vars`: `FEVARS=1`) looks at one
+flag, `g_apu_vars_plain`. While it is 1, the store is a plain memory write;
+otherwise it is made as before and then asks. Exact: the flag is 1 only
+while every one of those variables is out of reach of all that reads sound
+RAM later than the store:
+
+- **the voices**: no line that holds a variable is in the watch (what any
+  voice may read during the batch, from where the front end stands, at the
+  highest pitch);
+- **the echo**: no page of theirs is one the S-DSP's echo writes in the
+  batch;
+- **the SPC700 translator**: no translated code stands in those lines.
+
+The question is asked once for each watch, not for each store. Whatever may
+change the answer sets the flag back: the watch's end (a new batch, a voice
+keyed on, a source or directory change), a page newly the echo's, newly
+translated code, a front end that must be built again.
+
+These had to change for it to be worth anything:
+
+- The watch now stands while the front end is **not** late too (it is not
+  while the echo is on), for this question alone. Without that Pitfall's
+  stores were plain 35% of the time.
+- **Backing off**: where the answer keeps being no, it is asked at every
+  second watch, then every fourth, up to every sixteenth.
+- The translator's check is by the bytes its code was made from, not by the
+  line (`SPC_DBT_LIVE_BYTES`): variables share lines with code.
+- A **still voice** (pitch 0, no pitch write waiting) is left out of the
+  watch: it reads nothing until its pitch is written, and that write ends
+  the watch. A voice the game has not used yet stands at address 0, which is
+  where the driver keeps its variables; one such voice kept all of SMW's
+  stores from being plain (0% -> 99%).
+
+Checks. `SPCPLAIN=2` makes the plain store and asks all the same, counting
+those that should not have been plain, with the reasons by page
+(`[spcplain]`). `tests/audio/echo_in_place_test.c` runs random programs that
+store to variables under voices, echo and directory changes against the
+lockstep reference: some 534,000 plain stores, none wrong, and four planted
+errors (40-43: the voices, the echo, a directory store and a still voice
+that moves, each not looked at) are caught. A first version of the test
+missed two of the four: it never moved a loop by a single directory store.
+In ares with `SPCPLAIN=2`, no store wrong in any of the three games, and the
+state equal to the reference at every frame compared (Pitfall 1,085 with
+$0053 left out, Joe & Mac 2 642, SMW 534).
+
+Run stage in play, the lifted driver without and with it (separate builds of
+one layout; the driver's data pinned in both):
+
+| | Without | With | | Windows faster |
+|---|---:|---:|---:|---|
+| SMW | 24.30 ms | 21.43 | -11.8% | 11 of 11 |
+| Joe & Mac 2 | 15.10 | 12.04 | -20.2% | 12 of 12 |
+| Pitfall | 18.57 | 18.52 | -0.3% | 14 of 19 |
+
+More than the bound measured above (-5% to -8%), so a good part of it in the
+first two is placement. In Pitfall it gains next to nothing: 63% of its
+stores were plain in frames 780-3600; for the rest, a voice could still read
+page 2, where some of its variables are, or the watch had not been made
+again yet.
+
+Two placement traps on the way, both of which looked like the plain stores
+being slow in Pitfall (+4% in play, +23% in its longest loading screens):
+
+- `apu_spcWriteRam` was `static inline`, and with plain stores the compiler
+  kept a copy out of line in three files. The layout places one; another
+  shared its instruction-cache lines with the wait loop. It is one function
+  now (`APU_SPC_WRITE_RAM`), and `layout_pack.py` warns of a hot name that
+  several objects have.
+- The rest was the **data** cache: a few new variables moved the driver's
+  state (`s_hle`) and stack onto the lines of its descriptor (`auto_drv`).
+  Data-cache misses in a loading screen went from 6.3 to 8.6 million over
+  the traced frames, instruction-cache misses not at all. The three are
+  pinned now (`data_order.ld`) on lines the games leave quiet.
 
 ## Room in the S-DSP microcode for reading the blocks itself (2026-12-23)
 

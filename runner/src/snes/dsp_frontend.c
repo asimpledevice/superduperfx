@@ -619,6 +619,10 @@ void dsp_fe_unpark_all(DspFrontEnd *fe) {
   for (int i = 0; i < 8; i++) if (fe->v[i].walk || fe->v[i].owes || fe->v[i].parked) walk_drop(fe, i);
   refresh_next(fe);
 }
+void dsp_fe_unwalk_all(DspFrontEnd *fe) {
+  for (int i = 0; i < 8; i++) if (fe->v[i].walk || fe->v[i].owes) walk_drop(fe, i);
+  refresh_next(fe);
+}
 /* A parked voice's pitch registers written at fe->now. */
 static void ghost_pitch(DspFrontEnd *fe, int i, uint16_t pitch) {
   DspFeVoice *v = &fe->v[i];
@@ -700,7 +704,7 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
       !(v->key_on && !v->key_off) && !fe->reset)
     voice_park(fe, i, s + 1);
 #if SNESRECOMP_FE_PARK && SNESRECOMP_FE_VAR_PAGES && SNESRECOMP_FE_SKIP
-  if (v->vars && !v->walk && v->state == 4 && !v->gain && !v->parked && v->pitch && fe->may_park && !v->pmod && !v->owes &&
+  if (v->vars && !v->walk && v->state == 4 && !v->gain && !v->parked && v->pitch && (fe->may_park || fe->may_skip) && !v->pmod && !v->owes &&
       !(v->key_on && !v->key_off) && !fe->reset) {
     if (walk_ends_by_vars(fe, v)) { voice_park(fe, i, s + 1); g_dsp_fe_skips++; }   /* (no new watch for it: the old one asks more, not less) */
     else v->vars = false;

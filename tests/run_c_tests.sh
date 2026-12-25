@@ -368,6 +368,23 @@ for plant in 38 39; do
 done
 echo "skipped voices: the planted errors are caught"
 
+echo "=== The sound driver as C: handed to the SPC700 and taken back ==="
+echo "    (a made-up driver; planted error 18, taken back with other code in its place, must be seen)"
+bash "$ROOT/tools/n64/spc_hle/test/run_test.sh" "$OUT/spc_hle_test" | tail -1
+if PLANT=18 bash "$ROOT/tools/n64/spc_hle/test/run_test.sh" "$OUT/spc_hle_test18" > /dev/null; then echo "planted error 18 was NOT caught"; exit 1; fi
+
+echo "=== The sound driver as C beside a late S-DSP, the echo near its variables ==="
+echo "    (a made-up driver; planted errors 44 taken over while a byte is owed, 45 a store left to the S-DSP,"
+echo "    46 the echo's writes over the variables not noticed, 47 a byte stored and read back in one sample)"
+bash "$ROOT/tools/n64/spc_hle/test/run_echo_test.sh" "$OUT/spc_echo_test" | tail -1
+for plant in 44 45 46 47; do
+  ( if PLANT=$plant bash "$ROOT/tools/n64/spc_hle/test/run_echo_test.sh" "$OUT/spc_echo_test$plant" > /dev/null 2>&1; then echo caught-not > "$OUT/spc_echo_missed$plant"; else rm -f "$OUT/spc_echo_missed$plant"; fi ) &
+done
+wait
+for plant in 44 45 46 47; do
+  if [ -e "$OUT/spc_echo_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
+done
+
 echo "=== The sound driver's variables, from its code (spcir's pages) ==="
 T="$ROOT/tools/n64/spc_hle"; mkdir -p "$OUT/vars"
 "$CC" -O2 -w -I "$ROOT/runner/src/snes" -I "$ROOT/tools/n64/t1" "$T/spcir.c" "$T/liftspc.c" "$ROOT/tools/n64/t1/t1opt.c" -o "$OUT/vars/spcir"
@@ -521,6 +538,61 @@ if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 35
 "$OUT/park_plant37" 600000 500 > "$OUT/park_split.txt" 2>/dev/null
 if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 37 was NOT caught"; exit 1; fi
 echo "parked voices: audio split matches lockstep, planted errors caught"
+
+echo "    (the lifted driver's stores to its variables made plain, SNESRECOMP_SPC_PLAIN: with three tables of"
+echo "     variables, in the sample data, in the directory, in the echo's reach; also voices of pitch 0 and"
+echo "     echo writes on and off. Every plain store asks all the same, and none may be wrong. Planted"
+echo "     errors: 40 the voices not looked at, 41 the echo's pages not looked at, 42 a store into the directory"
+echo "     while the echo writes, 43 a still voice's pitch written)"
+python3 - "$OUT" <<'PY'
+import sys
+# (whole 16-byte lines; in the program, sources are at $1000, samples at $2000-$208f and $2c00-$2c8f, the ring at $6000 or $7000, in the other program anywhere from $3000)
+low = list(range(0x0200, 0x0210))
+tables = {1: low + list(range(0x2c00, 0x2c90)) + [a for a in range(0xe000, 0xf000) if a >> 4 & 1],
+          2: low + list(range(0x1000, 0x1010)) + list(range(0x2000, 0x2090)),
+          3: low + [a for a in range(0x3000, 0xf000) if a >> 11 & 3 == 0]}
+for k, t in tables.items():
+    t.sort()
+    pages = [0] * 32
+    for a in t: pages[a >> 11] |= 1 << (a >> 8 & 7)
+    open("%s/plain_vars%d.c" % (sys.argv[1], k), "w").write("#include <stdint.h>\nconst uint8_t g_spc_var_pages[32] = {%s};\nconst uint16_t g_spc_vars[] = {%s};\nconst uint32_t g_spc_vars_n = %d;\n"
+        % (",".join(map(str, pages)), ",".join(map(str, t)), len(t)))
+PY
+PLAIN_PROG0="-DEIP_LATE=0"; PLAIN_PROG1="-DEIP_LATE=1 -DEIP_MORE=1"
+plain_build() {   # output, program, table, more flags
+  local o=$1 p=PLAIN_PROG$2 t=$3; shift 3
+  "$CC" -std=gnu11 -O2 -w "${SPLIT_DEFS[@]}" ${!p} -DSNESRECOMP_SPC_PLAIN=2 -DSNESRECOMP_FE_VAR_PAGES=1 "$@" \
+      -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" \
+      "$OUT/plain_vars$t.c" "$ROOT/runner/src/snes/dsp_yellow_c.c" -o "$OUT/$o"
+}
+for prog in 0 1; do
+  p=PLAIN_PROG$prog
+  "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_SETTLE=1 ${!p} -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+      "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/plain_ref$prog" &
+  for t in 1 2 3; do plain_build plain_$prog$t $prog $t & done
+done
+wait
+for x in "40 1" "41 3" "42 1" "43 1"; do set -- $x; plain_build plain_plant$1 1 $2 -DSNESRECOMP_PLANT=$1 & done
+wait
+for prog in 0 1; do
+  "$OUT/plain_ref$prog" 200000 50 > "$OUT/plain_ref$prog.txt" &
+  for t in 1 2 3; do "$OUT/plain_$prog$t" 200000 50 > "$OUT/plain_$prog$t.txt" 2> "$OUT/plain_$prog$t.err" & done
+  wait
+  for t in 1 2 3; do
+    cmp "$OUT/plain_ref$prog.txt" "$OUT/plain_$prog$t.txt"
+    grep "plain stores" "$OUT/plain_$prog$t.err"
+    grep -q "plain stores: [0-9]*, 0 of them wrong" "$OUT/plain_$prog$t.err"
+  done
+done
+for t in 1 2 3; do grep -q "plain stores: [1-9][0-9][0-9][0-9]" "$OUT/plain_1$t.err"; done   # (the second program makes many; the first next to none)
+for plant in 40 41 42 43; do
+  "$OUT/plain_plant$plant" 200000 50 > "$OUT/plain_plant$plant.txt" 2>/dev/null &
+done
+wait
+for plant in 40 41 42 43; do
+  if cmp -s "$OUT/plain_ref1.txt" "$OUT/plain_plant$plant.txt"; then echo "planted error $plant was NOT caught"; exit 1; fi
+done
+echo "plain stores: audio split matches lockstep, planted errors caught"
 
 echo "=== audio trace history modes ==="
 for mode in 0 1 2 3; do

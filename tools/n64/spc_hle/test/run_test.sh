@@ -16,7 +16,10 @@ $CC -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER
     $SRC "$W/test_drv.c" -o "$W/harness_c"
 "$W/harness_ref" "$W/test.sfc" "$W/test.trace" --log "$W/ref.log"
 "$W/harness_c" "$W/test.sfc" "$W/test.trace" --log "$W/c.log"
-grep '^[DO] ' "$W/ref.log" | cut -d' ' -f1,3- | sed 's/^O [0-9a-f]* /O /' > "$W/ref.seq"
-grep '^[DO] ' "$W/c.log" | cut -d' ' -f1,3- | sed 's/^O [0-9a-f]* /O /' > "$W/c.seq"
+# (In order, not at the same time: without the cycle, and without the count of
+# samples at the end of a D line, which is a time too.)
+seq_of() { grep '^[DO] ' "$1" | awk '$1 == "D" { print $1, $3, $4; next } { $2 = $3 = ""; print }'; }
+seq_of "$W/ref.log" > "$W/ref.seq"
+seq_of "$W/c.log" > "$W/c.seq"
 if cmp -s "$W/ref.seq" "$W/c.seq"; then echo "same: $(wc -l < "$W/ref.seq") S-DSP writes and port replies"
 else echo "DIFFERENT (first lines):"; diff "$W/ref.seq" "$W/c.seq" | head -8; exit 1; fi

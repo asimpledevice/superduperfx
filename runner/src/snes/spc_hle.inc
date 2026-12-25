@@ -82,6 +82,9 @@ int32_t g_spc_hle_left;
 uint32_t g_spc_hle_mark;
 uint16_t g_spc_hle_ret;
 uint8_t g_spc_hle_dirty;
+uint8_t g_spc_hle_echo;
+/* (A generator that does not say, spc2c.py's own: pages 0 and 1.) */
+__attribute__((weak)) const uint8_t g_spc_hle_pages[32] = { 3 };
 uint8_t g_spc_hle_changed;
 static const uint8_t s_hle_no_lines[256];
 const uint8_t *g_spc_hle_lines = s_hle_no_lines;
@@ -99,6 +102,7 @@ static struct {
    * (`quiet`), took `period` cycles and read these port values; a turn
    * like it is not run again until something it reads has changed. */
   bool quiet;
+  uint64_t echo_until;   /* no take-over before this cycle (spc_hle_echo_near) */
   uint8_t port_seen, port_val[4];   /* (a bit for each port the turn read) */
   uint32_t port_first[4];           /* (how far into the turn it first read each) */
   uint64_t base_at;                 /* a turn that is started after its start: where it started (0: now) */
@@ -436,6 +440,8 @@ void spc_hle_reset(void) {
   s_hle.debt = 0;
   s_hle.quiet = false;
   s_hle.seek = 0;
+  s_hle.echo_until = 0;
+  g_spc_hle_echo = 0;
   g_spc_hle_dirty = 0;
   g_spc_hle_lines = s_hle_no_lines;
   /* The driver starts on the SPC700 (the boot loader, a loader of its own,
@@ -451,6 +457,25 @@ uint32_t spc_hle_owed(uint32_t clocks) {
   s_hle.debt -= d;
   return clocks - d;
 }
+/* May the C have the driver? It uses its variables and its stack straight
+ * from sound RAM. Near the echo that is not where the newest byte is: a store
+ * there may still be the S-DSP's to make (apu_echoDivert), and the SPC700's
+ * reads wait for it, the C's do not. Pitfall's start-up sets a flag as its
+ * last instruction before the main loop, while the echo's address is still
+ * page 0: the C read the flag as it was, stored the byte again for another
+ * flag of it, and the first was lost. So not while a page it uses is owed a
+ * byte, or is the echo's to write.
+ * (No page and no stamp: the S-DSP is run in place, nothing is owed.) */
+static bool spc_hle_echo_near(Apu *apu) {
+#if SNESRECOMP_DSP_STREAM && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 44)   /* (a deliberate error, never in a real build: not asked) */
+  if (!apu->feValid) return true;
+  apu_echoNow(apu);
+  for (uint32_t p = 0; p < 256; p++)
+    if (((g_spc_hle_pages[p >> 3] & apu->spc->dspWatchSync[p >> 3]) >> (p & 7) & 1) && apu_streamReadSlowNow(apu, p)) return true;
+#endif
+  g_spc_hle_echo = 0;
+  return false;
+}
 /* The SPC700 has the driver (after a hand-over): if it is at the main
  * loop's timer read with the code the C was made from, the C has it again. */
 void spc_hle_rejoin(Apu *apu) {
@@ -461,6 +486,8 @@ void spc_hle_rejoin(Apu *apu) {
    * the code the C was made from. (Once it is known not to be, it is
    * looked at again only now and then.) */
   if (g_spc_hle_dirty && (s_hle.tries++ & 63u)) return;
+  if (s_hle.echo_until > apu->cycles) return;
+  if (spc_hle_echo_near(apu)) { s_hle.echo_until = apu->cycles + 1024u; return; }   /* (asked again a millisecond on) */
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 18)   /* (a deliberate error, never in a real build: no look) */
   if (!spc_hle_code_ok(apu)) { g_spc_hle_dirty = 1; return; }
 #endif
@@ -615,6 +642,19 @@ static void spc_hle_lle(Apu *apu) {
       if (s_hle.active) return;
     }
   }
+}
+/* Has the SPC700 this whole catch-up, with nothing to look for? What
+ * apu_runCycles asks first: a loading screen's catch-ups are an instruction
+ * long, thousands a frame, and the way through spc_hle_run to the same
+ * answer cost Pitfall's a tenth of the frame. (Yes: exactly where
+ * spc_hle_rejoin does nothing and spc_hle_lle makes the one plain run.) */
+static inline bool spc_hle_lle_only(const Apu *apu) {
+#if SNESRECOMP_SND_FRAME
+  return false;
+#endif
+  if (!s_hle.fell || s_hle.debt || s_hle.seek || apu->spc->pc == SNESRECOMP_SPC_HLE_DRIVER.wait || !((s_hle.tries + 1u) & 7u)) return false;
+  s_hle.tries++;   /* (counted here only if it is yes: every eighth is stepped, in spc_hle_lle, which counts it) */
+  return true;
 }
 /* A polling loop's turns. One is run when it is due (the loop is back at
  * `wait`) unless the last one was quiet and what it read is as it was:
@@ -789,6 +829,14 @@ void spc_hle_run(Apu *apu, uint32_t clocks) {
         if (s_hle.suspended) return;
         continue;
       }
+    } else if (__builtin_expect(g_spc_hle_echo, 0)) {
+      /* The echo has begun to write a page the C uses (spc_hle_echo_near):
+       * the SPC700 goes on, from the main loop's next turn. */
+      const uint32_t turn = !d->poll ? kHleSpin : s_hle.quiet ? s_hle.period : 0;
+      if (turn && s_hle.ready < apu->cycles) s_hle.ready += (apu->cycles - s_hle.ready + turn - 1u) / turn * turn;
+      s_hle.quiet = false;
+      if (apu->cycles >= s_hle.ready) { spc_hle_handover(d->wait); continue; }
+      if (s_hle.ready < next) next = s_hle.ready;
     } else if (d->poll) {
       if (apu->cycles >= s_hle.ready) {
         const int due = spc_hle_poll_due(apu, &at);

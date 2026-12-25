@@ -377,25 +377,33 @@ SPCHLE ?=
 # spc_cov.bin. The description is made from that record
 # (tools/n64/spc_hle/auto.py). The C keeps the SPC700's cycle count: SPC
 # time is brought up to each I/O access, call and exit (spcir), and a pass
-# stops at an I/O access where the catch-up ends (spc_hle.inc). With
-# HLEDRAFT=1 it is the default (owner decision 2026-12-14); on main a trial,
-# 0 by default (2026-12-18: being ported), 0 being the SPC700, the
-# reference. Without the record the SPC700 as before.
-ifeq ($(HLEDRAFT),1)
+# stops at an I/O access where the catch-up ends (spc_hle.inc). The default
+# (owner decisions 2026-12-23 and 2026-12-25), with FESKIP=1 and SPCPLAIN=1;
+# 0: the SPC700 (the translator, SPCDBT=1), the reference. Without the record,
+# or if no description comes of it, the SPC700 too.
+SPCDRV_ASKED := $(filter-out undefined default file,$(origin SPCDRV))
 SPCDRV ?= 1
-else
-SPCDRV ?= 0
-endif
 SPCCOV ?= $(T1COV)
 ifeq ($(SPCHLE)$(SPCDRV),1)
+# (The record is looked for as this file is read, and the first build of a
+# game makes it: then it is made first, and make reads this file again, as it
+# does whenever a file it includes was made.)
+ifeq ($(T1COV_AUTO)$(wildcard $(SPCCOV)/spc_cov.bin)$(filter clean,$(MAKECMDGOALS)),1)
+-include $(BUILD_DIR)/spc_cov.mk
+$(BUILD_DIR)/spc_cov.mk: $(T1COV)/cov.bin
+	@mkdir -p $(dir $@); echo "# ($(T1COV)/spc_cov.bin is there)" > $@
+endif
 ifneq ($(wildcard $(SPCCOV)/spc_cov.bin),)
 SPCHLE_IMAGE := $(shell mkdir -p $(BUILD_DIR) && python3 ../tools/n64/spc_hle/auto.py $(SPCCOV) auto_drv $(BUILD_DIR)/spc_auto.json.new | tail -1 && { cmp -s $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json || cp $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json; rm -f $(BUILD_DIR)/spc_auto.json.new; })
-ifeq ($(SPCHLE_IMAGE),)
-$(error the sound driver's description could not be made from $(SPCCOV) (tools/n64/spc_hle/auto.py); SPCDRV=0 builds without it)
-endif
+ifneq ($(SPCHLE_IMAGE),)
 SPCHLE := $(BUILD_DIR)/spc_auto.json
 SPCIR ?= 15
 SPCHLE_COV ?= $(SPCCOV)/spc_cov.bin
+else ifneq ($(SPCDRV_ASKED),)
+$(error the sound driver's description could not be made from $(SPCCOV) (tools/n64/spc_hle/auto.py); SPCDRV=0 builds without it)
+else
+$(warning the sound driver runs on the SPC700, not as C: no description of it could be made from $(SPCCOV) (tools/n64/spc_hle/auto.py))
+endif
 endif
 endif
 ifneq ($(SPCHLE),)
@@ -439,9 +447,18 @@ FEVARS ?= $(if $(filter 1,$(FEPARK)),$(if $(SPCCOV),1,0),0)
 # silent voice whose sample would end by the value of one of those variables
 # is not read at all ("Skipped voices", runner/src/snes/dsp_frontend.h). Its
 # ENDX bit differs from the S-DSP's; a silent voice on a real sample stays
-# exact. 0: every silent voice exact, the reference.
-FESKIP ?= 0
+# exact. 0: every silent voice exact, the reference. The default with the
+# lifted driver (owner decision 2026-12-25).
+SPC_LIFTED := $(if $(SPCHLE),$(if $(SPCIR),1))
+FESKIP ?= $(if $(SPC_LIFTED),$(FEVARS),0)
 N64_CFLAGS += -DSNESRECOMP_FE_SKIP=$(FESKIP)
+# SPCPLAIN=1 (with SPCDRV=1, SPCIR= and FEVARS=1): the lifted driver stores
+# to its own variables with a plain memory write while no voice and no echo
+# can read one of them before the front end next looks (exact; "Plain stores
+# for variables", docs/n64/DSP_FRONT_END.md). 0: every store asks, the
+# reference. 2: plain, and each asks all the same (a check).
+SPCPLAIN ?= $(if $(SPC_LIFTED),$(FEVARS),0)
+N64_CFLAGS += -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN)
 ifeq ($(FESKIP)$(FEVARS),10)
 $(warning FESKIP=1 skips no voice without FEVARS=1)
 endif
@@ -902,7 +919,20 @@ $(BUILD_DIR)/snesrecomp_interp.elf: $(OBJS)
 # variables pinned at fixed cache positions, from profile/dcache_order.py).
 # ICACHE_ORDER= (empty) links in the default order.
 ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
-CACHE_ORDER_PARTS = icache_order.ld $(if $(filter 1,$(TIER1)),tier1_order.ld) data_order.ld
+# LAYOUT=1: the functions' part is made for this build, from their cache
+# positions (icache_pos.txt) and the sizes they have here, cold code in the
+# gaps (profile/layout_pack.py; docs/n64/WORKLOG_2026-11.md, "The layout made
+# by the build"). 0: icache_order.ld as committed.
+LAYOUT ?= 1
+ICACHE_POS ?= icache_pos.txt
+ifeq ($(LAYOUT),1)
+FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
+$(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py
+	@python3 profile/layout_pack.py $(ICACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a $(OBJS)
+else
+FUNC_ORDER = icache_order.ld
+endif
+CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(TIER1)),tier1_order.ld) data_order.ld
 $(BUILD_DIR)/cache_order.ld: $(CACHE_ORDER_PARTS)
 	@mkdir -p $(dir $@)
 	cat $^ > $@
@@ -922,8 +952,8 @@ snesrecomp_interp.z64: $(BUILD_DIR)/snesrecomp_interp.dfs
 PLACEMENT_STRICT ?= 0
 ifneq ($(ICACHE_ORDER),)
 snesrecomp_interp.z64: $(BUILD_DIR)/placement.check
-$(BUILD_DIR)/placement.check: $(BUILD_DIR)/snesrecomp_interp.elf icache_order.ld
-	@python3 profile/check_placement.py $(BUILD_DIR)/snesrecomp_interp.map icache_order.ld \
+$(BUILD_DIR)/placement.check: $(BUILD_DIR)/snesrecomp_interp.elf $(FUNC_ORDER)
+	@python3 profile/check_placement.py $(BUILD_DIR)/snesrecomp_interp.map $(FUNC_ORDER) \
 		|| { echo "*** WARNING: code placement shifted (see above) ***"; test "$(PLACEMENT_STRICT)" != 1; }
 	@touch $@
 endif

@@ -50,6 +50,11 @@ void spc_hle_yield(int code) __attribute__((noreturn));   /* leaves the driver's
  * P flag) with the registers as they are. Does not return. */
 void spc_hle_lost(unsigned pc_p) __attribute__((noreturn));
 extern uint16_t g_spc_hle_ret;       /* where the last RET returned to (the address it took off the stack) */
+/* The pages the C uses straight from sound RAM (spcir lists them): the S-DSP
+ * must owe them nothing while it has the driver. g_spc_hle_echo: the echo
+ * has begun to write one of them. */
+extern const uint8_t g_spc_hle_pages[32];
+extern uint8_t g_spc_hle_echo;
 extern uint8_t g_spc_hle_dirty;      /* a store has changed the driver's code */
 extern const uint8_t *g_spc_hle_lines;   /* a bit for each 32-byte line of sound RAM that holds driver code */
 void spc_hle_code_store(unsigned adr);   /* a store to such a line */
@@ -141,6 +146,20 @@ static inline void spc_hle_wmf(uint16_t a, uint8_t v) {
   apu_spcWriteRam(g_spc_hle_apu, a, v);
 }
 #define WMF(a, v) spc_hle_wmf((uint16_t)(a), (uint8_t)(v))
+/* A store to a variable (g_spc_vars, which spcir lists): apu.h, SNESRECOMP_SPC_PLAIN. */
+#if SNESRECOMP_SPC_PLAIN
+static inline void spc_hle_wmv(uint16_t a, uint8_t v) {
+  HLE_NOTE(a, v);
+  if (__builtin_expect(g_apu_vars_plain != 1, 0)) { apu_varsStore(g_spc_hle_apu, a, v); return; }
+#if SNESRECOMP_SPC_PLAIN == 2
+  apu_varsCheck(g_spc_hle_apu, a);
+#endif
+  RAM[a] = v;
+}
+#define WMV(a, v) spc_hle_wmv((uint16_t)(a), (uint8_t)(v))
+#else
+#define WMV(a, v) WMF(a, v)
+#endif
 static inline void spc_hle_wm(uint16_t a, uint8_t v) {
   if (__builtin_expect(g_spc_hle_lines[a >> 8] & (1u << ((a >> 5) & 7)), 0)) spc_hle_code_store(a);
   HLE_NOTE(a, v);

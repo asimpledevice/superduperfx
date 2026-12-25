@@ -912,6 +912,22 @@ static int host_main(void) {
 #endif
     uint64_t t3 = n64_platform_time_us() + (t1p - t1);   /* present: both parts */
 
+#if SNESRECOMP_SPC_PLAIN == 2
+    if (frame % 60 == 59) {
+      uint32_t *const s = g_apu_vars_stat;
+      n64_platform_log("[spcplain] frames to %lu: %lu plain stores, %lu wrong; not plain: %lu no watch possible, %lu it is old, %lu a variable watched; watches found free %lu\n",
+                       (unsigned long)frame, (unsigned long)s[0], (unsigned long)g_apu_vars_bad, (unsigned long)s[1],
+                       (unsigned long)s[2], (unsigned long)s[3], (unsigned long)s[4]);
+      memset(g_apu_vars_stat, 0, sizeof g_apu_vars_stat);
+      extern uint16_t g_apu_vars_why[3][256];
+      for (int k = 0; k < 3; k++)
+        for (int p = 0; p < 256; p++)
+          if (g_apu_vars_why[k][p])
+            n64_platform_log("[spcplain]   page %02x kept from it by %s: %u times\n", p, k == 0 ? "a voice" : k == 1 ? "the echo" : "translated code", g_apu_vars_why[k][p]);
+      memset(g_apu_vars_why, 0, sizeof g_apu_vars_why);
+    }
+#endif
+
 #ifdef N64_TIME_CATS
     { /* Exclusive time by category over the frame (time_cats.h), in us. */
       extern uint64_t g_tcat_acc[];

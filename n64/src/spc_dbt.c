@@ -206,6 +206,14 @@ void spc_dbt_code_written(uint16_t adr) {
   s_flush_why = 3;
   spc_dbt_flush();
 }
+bool spc_dbt_store_free(uint16_t adr) {
+  if (!(g_spc_dbt_code[adr >> 8] & (1u << ((adr >> 5) & 7)))) return true;
+#if SPC_DBT_LIVE_BYTES
+  return live_at(adr);
+#else
+  return false;
+#endif
+}
 /* A page got a sync mark it did not have: the blocks that read it must be
  * checked again before they run (spc_dbt_valid: the mark may be stale, or
  * the block is refused). The other blocks' checks stand: a block's validity
@@ -2037,7 +2045,7 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
   s_nblocks++;
   /* New code lines: blocks validated before may store to them. (Lines
    * already marked were part of every validation since.) */
-  if (new_lines) g_spc_dbt_epoch += 2;
+  if (new_lines) { g_spc_dbt_epoch += 2; APU_VARS_ASK(); }
   for (uint32_t w = start; w < w_cold; w++) if (!s_code[w]) g_spc_dbt_cat[8]++;
   g_spc_dbt_words[0] += (uint32_t)n; g_spc_dbt_words[1] += w_cold - start; g_spc_dbt_words[2] += s_ncode - w_cold;
   g_spc_dbt_words[3]++;

@@ -41,6 +41,7 @@ static int g_plant;
 
 enum { NK = 0x20000, kAll = kSpcRegs };
 static uint8_t mem[0x10000], cyc[256], stop[NK], live[0x10000], lines[256], code[0x10000], starts[0x10000], cstore[0x10000];
+static uint8_t direct[32];
 static uint8_t is_yield[0x10000], is_lost[0x10000], lostkey[NK], wanted[NK], reach[NK];
 static char *hook[0x10000];
 typedef struct { uint32_t pc, n, t[128]; } Table;
@@ -308,7 +309,10 @@ static void emit_region(uint32_t key) {
       case LO_LD8:
         if (!used[i]) break;
         fprintf(F, "    ");
-        if (o->f & kSpcRaw) { fprintf(F, "const uint32_t v%u = RAM[%s];\n", i, V(o->a, x)); break; }
+        if (o->f & kSpcRaw) {
+          if (kadr) direct[adr >> 11] |= (uint8_t)(1u << ((adr >> 8) & 7));
+          fprintf(F, "const uint32_t v%u = RAM[%s];\n", i, V(o->a, x)); break;
+        }
         if (!(o->f & kLiftOpWram) && g_plant != 13) { cycles(pend); pend = 0; }
         if (kadr && adr >= 0xf0 && adr <= 0xff) fprintf(F, "const uint32_t v%u = IOR(0x%02x);\n", i, adr);
         else if (o->f & kLiftOpWram) fprintf(F, "const uint32_t v%u = apu_spcReadRam(g_spc_hle_apu, (uint16_t)%s);\n", i, V(o->a, x));
@@ -329,7 +333,7 @@ static void emit_region(uint32_t key) {
             if (dum) fprintf(F, "IORD(0x%02x); ", adr);
             fprintf(F, "IOW(0x%02x, %s);\n", adr, V(o->b, y));
           }
-          else fprintf(F, "%s(%s, %s);\n", !(o->f & kLiftOpWram) ? (dum ? "WRD" : "WR") : o->f & kSpcNoCode ? "WMF" : "WM", V(o->a, x), V(o->b, y)); }
+          else fprintf(F, "%s(%s, %s);\n", !(o->f & kLiftOpWram) ? (dum ? "WRD" : "WR") : o->f & kSpcNoCode ? (kadr && cstore[adr] ? "WMV" : "WMF") : "WM", V(o->a, x), V(o->b, y)); }
         break;
       case LO_CYC: pend += r->op[o->a].k; break;
       case LO_SYNC:
@@ -470,6 +474,17 @@ static uint32_t root_pc(const char *name) {
   return ~0u;
 }
 
+/* The pages the C reads or writes in RAM[] itself, not through the runtime:
+ * at a fixed address, and the stack (page 1). The runtime keeps the driver
+ * on the SPC700 while the S-DSP owes them a byte (spc_hle.inc,
+ * spc_hle_echo_near). */
+static void write_direct(void) {
+  direct[0] |= 2;
+  for (uint32_t a = 0; a < 0x10000; a++) if (cstore[a]) direct[a >> 11] |= (uint8_t)(1u << ((a >> 8) & 7));
+  fprintf(F, "const uint8_t g_spc_hle_pages[32] = { ");
+  for (int i = 0; i < 32; i++) fprintf(F, "0x%02x, ", direct[i]);
+  fprintf(F, "};\n");
+}
 static int write_pages(const char *path) {
   uint8_t pages[32] = {0};
   uint32_t n = 0;
@@ -559,6 +574,7 @@ int main(int argc, char **argv) {
     for (uint32_t k = 0; k < NK; k++) if (wanted[k] || is_root(k)) emit_routine(k);
   fprintf(F, "static const uint16_t (*code_runs(unsigned *n, uint32_t *hash))[2] { *n = sizeof s_code_runs / sizeof s_code_runs[0]; "
              "*hash = CODE_HASH; return s_code_runs; }\n");
+  write_direct();
   uint32_t wait = 0xffff;
   for (uint32_t a = 0x10000; a-- > 0;) if (is_yield[a]) wait = a;
   static const char *rn[4] = { "boot", "iter", "after_transfer", "iter_rest" };

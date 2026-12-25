@@ -6,6 +6,19 @@
 #include "apu.h"
 #include "spc.h"
 
+/* apu_spcWriteRam, a store to sound RAM with every check. With plain stores
+ * (SNESRECOMP_SPC_PLAIN) the lifted driver seldom needs it, and the compiler
+ * kept a copy out of line in each of three files, of which the layout
+ * (n64/icache_pos.txt) can place only one: the interpreter's, used for each
+ * byte of an upload, then shared its cache lines with the wait loop. So it
+ * is one function there, spc.c's. */
+#if SNESRECOMP_SPC_PLAIN
+void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val);
+#define APU_SPC_WRITE_RAM static inline __attribute__((always_inline)) void apu_spcWriteRamHere
+#else
+#define APU_SPC_WRITE_RAM static inline void apu_spcWriteRam
+#endif
+
 #if SNESRECOMP_ECHO_IN_PLACE && !(SNESRECOMP_APU_DEFER_DSP && SNESRECOMP_DSP_FRONTEND)
 #error "SNESRECOMP_ECHO_IN_PLACE needs SNESRECOMP_APU_DEFER_DSP and SNESRECOMP_DSP_FRONTEND"
 #endif
@@ -108,10 +121,10 @@ static inline void apu_dbtWriteSlow(Apu* apu, uint16_t adr, uint8_t val) {
     apu->ram[adr] = val;
   }
 }
-static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
+APU_SPC_WRITE_RAM(Apu* apu, uint16_t adr, uint8_t val) {
 #ifdef SNESRECOMP_TEST_DBT_STORES   /* (host tests: every store made as translated code makes it) */
   APU_FE_BEFORE_ARAM_WRITE(apu);
-  apu->feWatchOld = true;   /* (as after a run of it: apu_native.inc) */
+  APU_FE_WATCH_OLD(apu);   /* (as after a run of it: apu_native.inc) */
   if (apu->fe.untracked) memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog);   /* (spc_dbt_fe) */
   if (APU_DSP_PAGE_BIT(apu->spc->dspWatchLog, adr)) apu_dbtWriteSlow(apu, adr, val);
   else apu->ram[adr] = val;
@@ -153,7 +166,7 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
 #endif
 /* An SPC write to plain ARAM. The check stays small because it is inlined
  * into every SPC store; logging is out of line. */
-static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
+APU_SPC_WRITE_RAM(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_DBT_BEFORE_ARAM_WRITE(adr);
@@ -181,7 +194,7 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
   return apu->ram[adr];
 }
 #else
-static inline void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) {
+APU_SPC_WRITE_RAM(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_DBT_BEFORE_ARAM_WRITE(adr);

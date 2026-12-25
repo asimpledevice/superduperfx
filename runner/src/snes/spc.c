@@ -88,6 +88,9 @@ static inline uint8_t spc_read(Spc* spc, uint16_t adr) {
   return val;
 }
 
+#if SNESRECOMP_SPC_PLAIN
+__attribute__((noinline)) void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) { apu_spcWriteRamHere(apu, adr, val); }
+#endif
 static inline void spc_write(Spc* spc, uint16_t adr, uint8_t val) {
 #if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
   if (__builtin_expect(spc->idleRec, 0)) apu_idleWrite(spc->apu, adr, val);

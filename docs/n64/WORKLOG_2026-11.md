@@ -1313,3 +1313,48 @@ on the RDP mid-command").
 7. **Sprite fallback lines.** Lines with range or time over, or a front
    sprite of lower priority overlapping one of higher priority, use the
    planes. An exact per-pixel answer on the RDP is still to design.
+
+## The layout made by the build (`LAYOUT=1`, the default; 2026-12-25)
+
+`icache_order.ld` fixes an order of functions and pads between them. When one
+grows, all after it move; and its padding costs RAM. What matters is only
+where a function lies modulo the cache's 16 KB, so that is what is kept now:
+
+- `icache_pos.txt`: for each of 517 hot runtime functions its line (0-511) in
+  the cache; `@end 228`, the line where Tier 1's code begins after them.
+- `profile/layout_pack.py`, at each build: takes the sizes the functions have
+  in this build, puts them one after another at their lines and fills the
+  gaps with functions that are not hot. About 0.4 KB stays empty.
+  `LAYOUT=0` links `icache_order.ld` as before.
+
+The lines were found by `profile/icsim/icopt.c` from cache-line traces of the
+three games, with the lifted driver and with the translator, in play and
+while loading: each function in turn goes where the traces miss least.
+
+**Not placed:** the game's own sound-driver routines. Their names are
+addresses in one game's driver, so a place for them means a profile of that
+game, which a build does not have.
+
+**A game it was not made with.** The search repeated with one game left out;
+simulated instruction-cache misses of that game against `icache_order.ld`
+(which had been made with it):
+
+| Left out | Play, lifted | Play, translator | Starting, lifted | Starting, translator |
+|---|---|---|---|---|
+| SMW | +2.9% | +4.9% | -17.2% | -34.5% |
+| Joe & Mac 2 | -7.8% | -13.6% | -72.7% | -77.4% |
+| Pitfall | +0.7% | -9.5% | -26.8% | -16.8% |
+
+So another game's start should gain, and its play be about as before.
+
+**The layout alone** (the translator, `LAYOUT=0` to `1`, run stage in play):
+SMW -5.2%, Joe & Mac 2 -5.8%, Pitfall -3.0%.
+
+To make it again (after hot code changes): trace each game (`TESTING.md`,
+instruction-cache profiler), write a CONFIG as `icopt.c`'s head describes,
+with `start` lines from `icache_pos.txt`, and run
+
+    cc -O2 -o icopt profile/icsim/icopt.c -lpthread && ./icopt CONFIG OUT
+
+then check each game in ares: the simulator sees instruction misses only.
+

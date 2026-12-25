@@ -312,7 +312,8 @@ N64, ares, `HLEDRAFT=1 TIER1=1 T1COV=<900 s record>`, the default against
 Owner direction 2026-12-18: port the lifted driver to `main` with cycle
 counting. Ported as `SPCDRV=1` (the description made from the explorer's
 record, `spcir` with all four passes); `SPCDRV=0`, the SPC700 under the
-translator, stays `main`'s default.
+translator, stayed `main`'s default until 2026-12-25 ("The default on main"
+below).
 
 The generated C already kept the SPC700's cycle count (SPC time brought
 up to each I/O access, call and exit; a pass stops at an I/O access where
@@ -677,3 +678,65 @@ times longer than its trace; none has been tried on a game it was not made
 from. The search tools and layouts are not committed (a driver's routines
 are named by its addresses, so a layout with them is made at build time or
 not at all).
+
+## The default on main (2026-12-25)
+
+`SPCDRV=1` is the default (owner decisions 2026-12-23 and 2026-12-25), with
+`FESKIP=1`, `SPCPLAIN=1` ([DSP_FRONT_END.md](DSP_FRONT_END.md)) and the
+layout made by the build ([WORKLOG](WORKLOG_2026-11.md), "The layout made by
+the build"). `SPCDRV=0` is the reference: the SPC700 under the translator,
+also used when no description can be made of a game's driver.
+
+Run stage / whole frame, mean ms over the same 60-frame windows in play:
+
+| | Default before (translator) | Default now | | Windows faster |
+|---|---:|---:|---:|---|
+| SMW | 27.91 / 39.23 | 23.47 / 34.63 | -15.9% / -11.7% | 28 of 28 |
+| Joe & Mac 2 | 16.62 / 31.30 | 13.26 / 29.37 | -20.3% / -6.2% | 44 / 36 of 44 |
+| Pitfall | 20.91 / 28.61 | 19.29 / 26.75 | -7.7% / -6.5% | 41 / 43 of 44 |
+
+(Pitfall from the repository's defaults as they stand; the other two with the
+same switches given by hand.) Against the translator **with the new layout
+too**, the run stage is 11.5%, 14.9% and 8.0% shorter, so most of the gain is
+the driver's.
+
+Loading, Pitfall, run stage in ms a frame: the two longest screens
+198 -> 165 and 245 -> 203, the start 126 -> 99. That depends on placement:
+another build of the same source, with the switches given by hand, had 184,
+226 and 134, and there the translator with the new layout was the faster one
+(178, 221, 123). So the lifted driver is ahead in play; while a game loads
+the two are about level.
+
+It uses 128 KB (SMW, Pitfall) to 176 KB (Joe & Mac 2) less RAM than the
+default before.
+
+### The echo beside the driver's variables
+
+With the S-DSP late, a store to a line the echo may still use is not made
+at once: it goes to the log, and the S-DSP makes it at its own sample
+(`apu_echoDivert`). The SPC700's reads know that (`apu_dspReadSlow`); the C
+reads sound RAM directly and does not. Pitfall sets a flag at `$08` just
+before its main loop, while the echo still stands near page 0; the C, taking
+over there, read the old value, wrote it back with its next `CLR1`, and the
+game waited for ever. The bug was there before; plain stores only moved the
+moment of the take-over onto it.
+
+`spcir` now lists the pages the C reads directly (`g_spc_hle_pages`), and:
+
+- the C does not take over while one of them has an echo or a store waiting
+  (`spc_hle_echo_near`; asked again 1,024 cycles later);
+- while it runs, a store to one of them waits for the S-DSP and is then made
+  at once, not logged;
+- if the echo is moved onto one, the C hands back to the SPC700 at its next
+  turn (`g_spc_hle_echo`).
+
+The test for it (`tools/n64/spc_hle/test/run_echo_test.sh`, a made-up driver,
+no game data) compares every port reply, with its cycle, between the SPC700
+alone and the C beside the late S-DSP. Planted errors 44 to 47 are caught.
+
+It also found an older error on the SPC700's side: a byte stored beside the
+echo and read back **in the same sample** gave the old value, since a batch
+of no samples was not waited for. Fixed in `apu_dspReadSlow`.
+
+Not covered: the C's `PUSH` does not ask the front end. Its stack page is in
+the list above, so the echo is; a voice playing the stack page is not.

@@ -175,6 +175,7 @@ int main(void) {
     fe.on_park = on_park;
     fe.on_state = on_state;
     fe.may_park = true;
+    fe.may_skip = t & 1;   /* (every other test: skipped voices outlast the host's no to parks) */
     s_nq = 0;
     const uint32_t n = 600 + rnd() % 3000;
     for (uint32_t k = 0; k < n && fails < 5; k++) {
@@ -216,7 +217,7 @@ int main(void) {
       if (rnd() % 512 == 0) {   /* the host's word */
         dsp_fe_advance(&fe, s);
         fe.may_park = !fe.may_park || rnd() % 2;
-        if (!fe.may_park) dsp_fe_unpark_all(&fe);
+        if (!fe.may_park) { if (fe.may_skip) dsp_fe_unwalk_all(&fe); else dsp_fe_unpark_all(&fe); }
       }
       bool dec[8];
       s_nblk = 0;

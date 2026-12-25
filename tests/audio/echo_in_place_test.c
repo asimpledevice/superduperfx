@@ -44,6 +44,28 @@ void snesdsp_rsp_init(void);
 #define printf(...) debugf(__VA_ARGS__)
 #endif
 
+#ifndef EIP_MORE
+/* 1 (with EIP_LATE): most voices stand still (pitch 0) most of the time;
+ * echo writes go on and off and the ring moves; a second lot of samples, out
+ * of the first's reach; several stores after each step, to memory nothing
+ * reads, the samples, the ring and the directory. */
+#define EIP_MORE 0
+#endif
+#if SNESRECOMP_SPC_PLAIN
+/* The program's stores to the addresses of g_spc_vars are made as the
+ * lifted driver makes them (spc_hle.h, WMV). */
+static uint8_t s_isvar[0x10000];
+static void eip_write(Apu *apu, uint16_t adr, uint8_t val) {
+  static bool made;
+  if (!made) { made = true; for (uint32_t i = 0; i < g_spc_vars_n; i++) s_isvar[g_spc_vars[i]] = 1; }
+  if (!s_isvar[adr]) { apu_cpuWrite(apu, adr, val); return; }
+  if (g_apu_vars_plain != 1) { apu_varsStore(apu, adr, val); return; }
+  apu_varsCheck(apu, adr);
+  apu->ram[adr] = val;
+}
+#define apu_cpuWrite eip_write
+#endif
+
 uint64_t g_apu_timer0_total_ticks;
 int snes_frame_counter;
 void RtlApuLock(void) {}
@@ -214,6 +236,8 @@ int main(int argc, char **argv) {
     p[0] = (uint8_t)((rnd() % 12) << 4 | (rnd() % 4) << 2 | (b == 15 ? 3 : 0));
     for (int k = 1; k < 9; k++) p[k] = (uint8_t)rnd();
   }
+  if (EIP_MORE)
+    for (int k = 0; k < 9 * 16; k++) apu->ram[0x2c00 + k] = (uint8_t)(apu->ram[0x2000 + k] ^ (k % 9 ? rnd() : 0));
   for (int e = 0; e < 4; e++) {
     const uint16_t loop = (uint16_t)(0x2000 + 9 * (e * 3));
     apu->ram[0x1000 + 4 * e] = 0x00; apu->ram[0x1001 + 4 * e] = 0x20;
@@ -249,7 +273,12 @@ int main(int argc, char **argv) {
      * elsewhere, and reads of what the front end answers. */
     {
       const uint8_t v = (uint8_t)(rnd() % 8);
-      if (r < 22) {                /* pitch */
+      if (EIP_MORE && r < 22) {    /* a voice stands still, or goes on */
+        const bool still = rnd() % 5 != 0;
+        dspw(apu, (uint8_t)(v * 16 + 2), still ? 0 : (uint8_t)rnd());
+        if (rnd() & 1) apu_runCycles(apu, rnd() % 100);
+        dspw(apu, (uint8_t)(v * 16 + 3), still ? 0 : (uint8_t)(rnd() & 0x3f));
+      } else if (r < 22) {         /* pitch */
         if (rnd() & 1) dspw(apu, (uint8_t)(v * 16 + 2), (uint8_t)rnd());
         else dspw(apu, (uint8_t)(v * 16 + 3), (uint8_t)(rnd() & (rnd() % 4 ? 0x0f : 0x3f)));
       } else if (r < 32) {         /* ADSR, GAIN */
@@ -261,7 +290,7 @@ int main(int argc, char **argv) {
       } else if (r < 53) {         /* source */
         dspw(apu, (uint8_t)(v * 16 + 4), (uint8_t)(rnd() % 4));
       } else if (r < 60) {         /* a directory entry rewritten */
-        const uint16_t e = (uint16_t)(0x1000 + 4 * (rnd() % 4)), to = (uint16_t)(0x2000 + 9 * (rnd() % 16));
+        const uint16_t e = (uint16_t)(0x1000 + 4 * (rnd() % 4)), to = (uint16_t)(0x2000 + 9 * (rnd() % 16) + (EIP_MORE && (rnd() & 1) ? 0xc00 : 0));
         const unsigned half = rnd() & 2;
         apu_cpuWrite(apu, (uint16_t)(e + half), (uint8_t)to);
         if (rnd() % 4) apu_runCycles(apu, rnd() % 200);
@@ -278,9 +307,21 @@ int main(int argc, char **argv) {
         mix(&got, 1);
       } else if (r < 95) {         /* clear ENDX */
         dspw(apu, 0x7c, 0);
+      } else if (EIP_MORE && r < 97) {   /* echo writes on/off, or the ring moved (no sample in it) */
+        if (rnd() & 1) dspw(apu, 0x6c, flg ^= 0x20);
+        else dspw(apu, 0x6d, esa ^= 0x10);
       } else {                     /* volume */
         dspw(apu, (uint8_t)(v * 16 + (rnd() & 1)), (uint8_t)rnd());
       }
+      if (EIP_MORE)
+        for (uint32_t k = rnd() % 12; k; k--) {
+          const uint32_t w = rnd() % 32, at = rnd();
+          if (rnd() % 16 == 0)   /* (a loop from one lot of samples to the other, by one store) */
+            apu_cpuWrite(apu, (uint16_t)(0x1003 + 4 * (at % 4)), at & 64 ? 0x2c : 0x20);
+          apu_cpuWrite(apu, (uint16_t)(w < 24 ? 0x0200 + at % 16 : w < 28 ? 0x2c00 + at % 144 : w < 30 ? 0x2000 + at % 144 :
+                                       w < 31 ? 0x6000 + at % 0x1800 : 0x3000 + at % 0xc000), (uint8_t)rnd());
+          if (rnd() & 1) apu_runCycles(apu, rnd() % 80);
+        }
       drain(apu);
       if (step % every == every - 1) checkpoint(apu, step + 1);
       continue;
@@ -372,6 +413,10 @@ int main(int argc, char **argv) {
             g_dsp_fe_echo_conflicts); }
   { extern uint32_t g_apu_fe_lag_stat[3];
     fprintf(stderr, "front end run late: %u register writes left to the log, %u runs\n", g_apu_fe_lag_stat[0], g_apu_fe_lag_stat[1]); }
+#if SNESRECOMP_SPC_PLAIN
+  fprintf(stderr, "plain stores: %u, %u of them wrong; others to variables: %u, %u, %u\n", g_apu_vars_stat[0], g_apu_vars_bad,
+          g_apu_vars_stat[1], g_apu_vars_stat[2], g_apu_vars_stat[3]);
+#endif
 #endif
 #elif SNESRECOMP_ECHO_IN_PLACE
   fprintf(stderr, "echo in place: %u batches launched, %u left to C, %u diverted writes, %u echo conflicts\n",

@@ -185,6 +185,7 @@ typedef struct DspFrontEnd {
   DspFeStateFn *on_state;   /* optional */
   uint8_t parked, walks;    /* voices parked; voices with a walk or that owe */
   bool may_park;
+  bool may_skip;            /* (a voice may be skipped, whether or not it may be parked: no store is watched for it) */
   bool new_walks;           /* (set here, cleared by the host: other bytes to pass stores on for) */
   /* Pages whose stores keep dropping walks: a driver's variables, which a
    * voice it does not use may "play" (Pitfall's do). A park there ends at
@@ -228,6 +229,8 @@ static inline bool dsp_fe_parked(const DspFrontEnd *fe, int voice) { return fe->
 bool dsp_fe_touch(DspFrontEnd *fe, uint16_t adr);
 /* Every walk is dropped and every park ends, at sample fe->now. */
 void dsp_fe_unpark_all(DspFrontEnd *fe);
+/* The same for all that have a walk or owe; a skipped voice stays skipped. */
+void dsp_fe_unwalk_all(DspFrontEnd *fe);
 /* May the first leg blocks of a walk still be needed? (To go on, or for the
  * decoder's last two samples.) */
 enum { DSP_FE_WALK_FAR = 1024 };

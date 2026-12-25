@@ -179,6 +179,15 @@
   *(.sbss.s_apu_boundary_ns)
 }
 .bss : {
+  /* The lifted sound driver's stack and state (by hand, 2026-12-25): the
+   * stack's top is lines 164-195 of the data cache (it grows down from the
+   * end of its 32 KB) and the state 196-215, which the three games' profiles
+   * leave quiet. Unpinned, a few new variables put both on the lines of the
+   * driver's descriptor and Pitfall's loading screens took 23% longer. */
+  . = ALIGN(8192);
+  . += 0xc40;
+  *(.bss.s_hle_stack)
+  *(.bss.s_hle)
   . = ALIGN(8192);
   . += 0x540;
   *(.bss.g_cpu_entry_s_valid)
@@ -221,4 +230,8 @@
   *(.rodata.transferLength)
   *(.rodata.bAdrOffsets)
   *(.rodata.bootRom)
+  /* (the lifted sound driver's descriptor, after its state: lines 216-218
+   * of this same 8 KB) */
+  . = ALIGN(8192) - 0x2000 + 0xd80;
+  *(.rodata.auto_drv)
 }

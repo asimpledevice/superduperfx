@@ -110,7 +110,7 @@ void apu_reset(Apu* apu) {
   apu_clearPortQueue(apu);
 #if SNESRECOMP_DSP_FRONTEND
   apu->dspEdges = 0;
-  apu->feValid = false;   /* rebuilt from the reset Dsp at its next use */
+  apu->feValid = false; APU_VARS_ASK();   /* rebuilt from the reset Dsp at its next use */
 #if SNESRECOMP_ECHO_IN_PLACE
   apu->dspAt = apu->dspFlightEnd = 0;
   memset(apu->echoTouch, 0, sizeof apu->echoTouch);
@@ -757,7 +757,7 @@ void apu_saveload(Apu *apu, SaveLoadInfo *sli) {
 #endif
   spc_saveload(apu->spc, sli);
 #if SNESRECOMP_DSP_FRONTEND
-  apu->feValid = false;   /* rebuilt from the Dsp at its next use */
+  apu->feValid = false; APU_VARS_ASK();   /* rebuilt from the Dsp at its next use */
 #if SNESRECOMP_DSP_STREAM
   apu->dspAt = apu->dspEdges;
   apu_feNow(apu);         /* (the Dsp is current: synced above, or loaded) */
@@ -820,6 +820,9 @@ static inline void apu_cycle_reference(Apu* apu) {
 #if SNESRECOMP_APU_NATIVE
 #include "apu_native.inc"
 #endif
+#if SNESRECOMP_DSP_STREAM
+static inline void apu_echoNow(Apu* apu);
+#endif
 #include "spc_hle.inc"
 
 void apu_cycle(Apu* apu) {
@@ -850,12 +853,14 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
   const uint32_t t0 = snesrecomp_apu_ticks();
 #endif
 #if SNESRECOMP_SPC_HLE
+  if (spc_hle_lle_only(apu)) apu_runCycles_native(apu, clocks);
+  else {
   clocks = spc_hle_owed(clocks);
   spc_hle_rejoin(apu);
   if (spc_hle_active() || spc_hle_fell()) spc_hle_run(apu, clocks);   /* (fell: the SPC700 runs, watched for the main loop) */
-  else
-#endif
-#if SNESRECOMP_APU_NATIVE
+  else apu_runCycles_native(apu, clocks);
+  }
+#elif SNESRECOMP_APU_NATIVE
   apu_runCycles_native(apu, clocks);
 #else
   while (clocks--) apu_cycle(apu);
@@ -967,12 +972,18 @@ static void apu_streamSetSlow(Apu* apu, uint32_t p, bool reads) {
   const uint8_t bit = (uint8_t)(1u << (p & 7));
   Spc *const spc = apu->spc;
   spc->dspWatchLog[p >> 3] |= bit;
+  APU_VARS_ASK();
   if (reads && !(spc->dspWatchSync[p >> 3] & bit)) {
 #if SNESRECOMP_SPC_DBT
     if (g_spc_dbt_rpages[p >> 3] & bit) spc_dbt_page_marked(p);
     if (g_spc_dbt_code[p]) spc_dbt_code_page_written((uint16_t)(p << 8));
 #endif
     spc->dspWatchSync[p >> 3] |= bit;
+#if SNESRECOMP_SPC_HLE
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 46)
+    if (g_spc_hle_pages[p >> 3] & bit) g_spc_hle_echo = 1;
+#endif
+#endif
   }
 }
 #endif
@@ -1026,6 +1037,16 @@ static bool apu_echoDivert(Apu* apu, uint16_t adr, uint8_t val) {
   apu_echoNow(apu);
   const uint32_t l = adr >> 4;
   if (!apu_echoLate(apu, apu->echoTouch[l]) && !apu_echoLate(apu, apu->echoDirty[l])) return false;
+#if SNESRECOMP_DSP_STREAM && SNESRECOMP_SPC_HLE && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 45)
+  /* The lifted driver reads this page straight from sound RAM: the store
+   * must be there when it goes on. So the S-DSP is waited for instead. */
+  if (spc_hle_active() && ((g_spc_hle_pages[l >> 7] >> ((l >> 4) & 7)) & 1)) {
+    if (apu->dspPending) apu_dspSyncFor(apu, APU_DSP_SYNC_ECHO_READ);
+    apu_yellow_wait(apu->dspEdges);
+    apu->dspAt = apu_yellow_progress();
+    return false;
+  }
+#endif
 #if SNESRECOMP_DSP_STREAM
   if (apu->dspLogN >= APU_STREAM_LOG_MAX) {
     apu_dspSyncFor(apu, APU_DSP_SYNC_LOG_FULL);   /* post; the log is empty again */
@@ -1068,6 +1089,16 @@ uint8_t apu_dspReadSlow(Apu* apu, uint16_t adr) {
   g_apu_stream_slow_r++; g_apu_stream_slow_adr = adr;
   apu_echoNow(apu);
   if (!apu_echoLate(apu, apu->echoDirty[adr >> 4])) return apu->ram[adr];
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 47)
+  /* A byte the SPC stored in this very sample: the S-DSP applies it before
+   * its next one, so being at the SPC's time does not mean that it has. No
+   * echo write comes between: the log has the byte. */
+  for (uint32_t i = apu->dspLogN; i-- > 0 && apu->dspLog[i].tag == (uint16_t)apu->dspPending;)
+    if (apu->dspLog[i].isReg == 3 && apu->dspLog[i].adr == adr) return apu->dspLog[i].val;
+  /* (And no batch of no samples: the wait would not see it run, and the log
+   * would no longer have what is in it.) */
+  if (apu->dspPending)
+#endif
   /* Wait for the S-DSP to reach the SPC's time: post what is owed, then
    * its progress. */
   apu_dspSyncFor(apu, APU_DSP_SYNC_ECHO_READ);
@@ -1101,6 +1132,7 @@ static void apu_streamRegion(Apu* apu) {
   if (!apu->feValid) {
     memset(apu->echoRegion, 0xff, sizeof apu->echoRegion);
     memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog);
+    APU_VARS_ASK();
     memset(apu->spc->dspWatchSync, 0xff, sizeof apu->spc->dspWatchSync);
 #if SNESRECOMP_SPC_DBT
     spc_dbt_flush();   /* (every page is the S-DSP's to write, for all we know) */
@@ -1205,7 +1237,7 @@ static void apu_streamPost(Apu* apu) {
   apu->dspLogN = 0;
   apu->feLogDone = 0;
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 23)
-  apu->feWatchOld = true; apu->feAsked = 0;   /* (a new batch: the front end's watch is made again at the next store) */
+  APU_FE_WATCH_OLD(apu); apu->feAsked = 0;   /* (a new batch: the front end's watch is made again at the next store) */
 #endif
   g_apu_stream_posts++;
   apu->dspAt = apu_yellow_progress();
@@ -1229,7 +1261,7 @@ static void apu_streamStop(Apu* apu) {
 
 /* The S-DSP's registers as of the SPC's time: post and wait. */
 static const ApuYellowRegs *apu_streamRegs(Apu* apu) {
-  apu_dspSyncFor(apu, APU_DSP_SYNC_REG_READ);
+  if (apu->dspPending) apu_dspSyncFor(apu, APU_DSP_SYNC_REG_READ);
   apu_streamEnsure(apu);
   apu_yellow_wait(apu->dspEdges);
   g_apu_stream_waits++;
@@ -1519,13 +1551,22 @@ static void apu_feLagAllowed(Apu* apu, bool sources) {
                ;
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 23
   (void)was; (void)sources;
-  if (!apu->feWatchBatch) { apu->feWatchOld = true; apu->feWatchBatch = 1; }
+  if (!apu->feWatchBatch) { APU_FE_WATCH_OLD(apu); apu->feWatchBatch = 1; }
 #else
-  /* (A voice is parked only while stores are watched for it.) */
+  /* (A voice is parked only while stores are watched for it. A skipped one
+   * reads nothing: it may be, and stays, skipped at any time.) */
   fe->may_park = apu->feLag;
-  if (!apu->feLag && (fe->walks | fe->parked)) { dsp_fe_unpark_all(fe); apu->feLogDone = apu->dspLogN; }
-  if (fe->new_walks) { fe->new_walks = false; apu->feWatchOld = true; apu_feWalkPages(apu); }
-  if (!SNESRECOMP_FE_WATCH_KEEP || sources || !was || apu->dspEdges - apu->dspPending != apu->feWatchBatch) apu->feWatchOld = true;
+  fe->may_skip = true;
+  if (!apu->feLag && fe->walks) { dsp_fe_unwalk_all(fe); apu->feLogDone = apu->dspLogN; }
+  if (fe->new_walks) { fe->new_walks = false; APU_FE_WATCH_OLD(apu); apu_feWalkPages(apu); }
+  /* (Not late, the watch is of use only to the plain stores, below, and
+   * then stands as long.) */
+#if SNESRECOMP_SPC_PLAIN
+  if (fe->untracked) APU_VARS_ASK();
+  if (!SNESRECOMP_FE_WATCH_KEEP || sources || was != apu->feLag || apu->dspEdges - apu->dspPending != apu->feWatchBatch) APU_FE_WATCH_OLD(apu);
+#else
+  if (!SNESRECOMP_FE_WATCH_KEEP || sources || !was || apu->dspEdges - apu->dspPending != apu->feWatchBatch) APU_FE_WATCH_OLD(apu);
+#endif
 #endif
 }
 /* What a store must not touch while it does: made when a store first asks
@@ -1542,6 +1583,15 @@ static void apu_feLagPlan(Apu* apu) {
     for (int k = 0; k < 32; k++)
       for (uint32_t b = apu->feWalkPage[k], p = (uint32_t)k * 8; b; b >>= 1, p++)
         if (b & 1) apu->feWatch[p >> 1] |= 0xffffu << ((p & 1) * 16);
+#if SNESRECOMP_SPC_PLAIN
+  /* A voice of pitch 0 stands still, and reads nothing before its pitch is
+   * written (which ends the watch: apu_cpuWrite) or it is keyed on. (One a
+   * game has not used yet stands at address 0, on the driver's variables.)
+   * A pitch write in the log that the front end has not made counts. */
+  uint8_t moves = 0;
+  for (uint32_t k = apu->feLogDone; k < apu->dspLogN; k++)
+    if (apu->dspLog[k].isReg == 1 && (apu->dspLog[k].adr & 0xe) == 2) moves |= (uint8_t)(1u << ((apu->dspLog[k].adr >> 4) & 7));
+#endif
   for (int i = 0; i < 8; i++) {
     const DspFeVoice *v = &fe->v[i];
     const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
@@ -1552,11 +1602,15 @@ static void apu_feLagPlan(Apu* apu) {
     }
     if (v->walk && !v->leaves) continue;   /* (its walk's pages, above) */
     if (v->parked && !v->walk) continue;   /* (skipped: it reads nothing) */
+#if SNESRECOMP_SPC_PLAIN
+    if (!v->pitch && !v->parked && !((moves >> i) & 1)) continue;   /* (stands still) */
+#endif
     apu_feWatchRange(apu, v->offset, kReach);
     apu_feWatchRange(apu, (uint16_t)(p + 2), 2);
     apu_feWatchRange(apu, (uint16_t)(apu->ram[(uint16_t)(p + 2)] | apu->ram[(uint16_t)(p + 3)] << 8), kReach);
   }
   apu->feWatchOld = false;
+  APU_VARS_NEW();
   apu->feWatchBatch = apu->dspEdges - apu->dspPending;
   g_apu_fe_lag_stat[2]++;
 }
@@ -1567,7 +1621,7 @@ void apu_feWalkStore(Apu* apu, uint16_t adr) {
   if (apu->fe.now != apu->dspEdges || apu->feLogDone != apu->dspLogN) apu_feCatchUp(apu);
   if (apu->fe.walks && dsp_fe_touch(&apu->fe, adr)) {
     apu->feLogDone = apu->dspLogN;
-    apu->feWatchOld = true;
+    APU_FE_WATCH_OLD(apu);
   }
 }
 /* A store to sound RAM at adr, while the front end runs late or has an
@@ -1587,7 +1641,11 @@ void apu_feStore(Apu* apu, uint16_t adr) {
     }
     apu_feLagPlan(apu);
   }
+#if SNESRECOMP_SPC_PLAIN
+  const bool watched = (apu->feLag || !apu->feWatchOld) && APU_FE_WATCHED(apu, adr);
+#else
   const bool watched = apu->feLag && APU_FE_WATCHED(apu, adr);
+#endif
   if (apu->feLag ? watched && APU_FE_BEHIND(apu) : APU_FE_DUE(apu)) apu_feCatchUp(apu);
   /* (Then to this very sample: a parked voice has no events of its own, so
    * nothing being due says nothing about where it is. Planted error 35.) */
@@ -1596,7 +1654,7 @@ void apu_feStore(Apu* apu, uint16_t adr) {
 #endif
   if (watched && apu->fe.walks && dsp_fe_touch(&apu->fe, adr)) {
     apu->feLogDone = apu->dspLogN;
-    apu->feWatchOld = true;
+    APU_FE_WATCH_OLD(apu);
   }
   /* (A store into a voice's directory entry moves where it reads next, its
    * start or loop address: the watch is made again after it. A store into
@@ -1604,9 +1662,99 @@ void apu_feStore(Apu* apu, uint16_t adr) {
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 24)
   if (watched && SNESRECOMP_FE_WATCH_KEEP)
     for (int i = 0; i < 8; i++)
-      if ((uint16_t)(adr - apu->feWatchDir[i]) < 4u) { apu->feWatchOld = true; break; }
+      if ((uint16_t)(adr - apu->feWatchDir[i]) < 4u) { APU_FE_WATCH_OLD(apu); break; }
 #endif
 }
+#if SNESRECOMP_SPC_PLAIN
+extern const uint16_t g_spc_vars[];
+extern const uint32_t g_spc_vars_n;
+uint8_t g_apu_vars_plain;
+uint32_t g_apu_vars_bad, g_apu_vars_stat[5];
+/* The variables by page: a bit for each 16-byte line that holds one. */
+static struct { uint8_t page, pad; uint16_t lines; } s_varPages[256];
+static uint32_t s_varPagesN;
+#if SNESRECOMP_SPC_PLAIN == 2   /* (what kept the stores from being plain, by page: a voice, the echo, translated code) */
+uint16_t g_apu_vars_why[3][256];
+#define APU_VARS_WHY(k) (g_apu_vars_why[k][p]++)
+#else
+#define APU_VARS_WHY(k) ((void)0)
+#endif
+static bool apu_varsFree(Apu* apu) {
+  if (!s_varPagesN) {
+    if (!g_spc_vars_n) return false;
+    for (uint32_t i = 0; i < g_spc_vars_n; i++) {   /* (in order of address) */
+      const uint8_t p = (uint8_t)(g_spc_vars[i] >> 8);
+      if (!s_varPagesN || s_varPages[s_varPagesN - 1].page != p) s_varPages[s_varPagesN++].page = p;
+      s_varPages[s_varPagesN - 1].lines |= (uint16_t)(1u << ((g_spc_vars[i] >> 4) & 15));
+    }
+  }
+  for (uint32_t i = 0; i < s_varPagesN; i++) {
+    const uint32_t p = s_varPages[i].page, l = s_varPages[i].lines;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 40)
+    if ((apu->feWatch[p >> 1] >> ((p & 1) * 16)) & l) { APU_VARS_WHY(0); return false; }
+#endif
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 41)
+    if (((apu->spc->dspWatchLog[p >> 3] >> (p & 7)) & 1) && apu_streamWriteSlowNow(apu, p)) { APU_VARS_WHY(1); return false; }
+#endif
+#if SNESRECOMP_SPC_DBT
+    if (g_spc_dbt_code[p])
+      for (uint32_t k = 0; k < 8; k++)
+        if (((g_spc_dbt_code[p] >> k) & 1) && ((l >> (2 * k)) & 3)) {
+          /* Translated code where variables are. A store to one drops it, but
+           * once only: the byte is "live" from then on, read by the code when
+           * it runs, and a store there is free. So that is done here for each
+           * variable of the line. */
+          for (uint32_t i = 0; i < g_spc_vars_n; i++)
+            if (g_spc_vars[i] >> 5 == (p << 3 | k) && !spc_dbt_store_free(g_spc_vars[i])) {
+              APU_VARS_WHY(2);
+              spc_dbt_code_written(g_spc_vars[i]);
+              if (!spc_dbt_store_free(g_spc_vars[i])) return false;
+            }
+        }
+#endif
+  }
+  return true;
+}
+/* A store of the lifted driver to a variable while it is not known to be
+ * plain: made as any store, then the question, once for each watch, late or
+ * not. (Not late, the front end is brought up to date at each store that
+ * finds an event due, to read sound RAM as it is before the store: one it
+ * cannot read is as good after. The watch is made for this after
+ * SNESRECOMP_SPC_PLAIN_AFTER such stores, since it costs a few of them.) */
+#ifndef SNESRECOMP_SPC_PLAIN_AFTER
+#define SNESRECOMP_SPC_PLAIN_AFTER 1
+#endif
+void apu_varsStore(Apu* apu, uint16_t adr, uint8_t val) {
+  static uint8_t s_asked, s_wait, s_back;
+#if SNESRECOMP_SPC_PLAIN == 2
+  g_apu_vars_stat[!apu->feValid || apu->fe.untracked ? 1 : apu->feWatchOld ? 2 : 3]++;
+#endif
+  apu_spcWriteRam(apu, adr, val);
+  if (g_apu_vars_plain || !apu->feValid || apu->fe.untracked) return;
+  if (apu->feWatchOld) {
+    /* (Not late, a watch is made for this alone. While the answer keeps
+     * being no, it is made for fewer of them: up to every 16th.) */
+    if (!apu->feLag && s_wait) { s_wait--; g_apu_vars_plain = 2; return; }
+    if (s_asked < SNESRECOMP_SPC_PLAIN_AFTER) { s_asked++; return; }
+    apu_feLagPlan(apu);
+  }
+  s_asked = 0;
+  g_apu_vars_plain = apu_varsFree(apu) ? 1 : 2;
+  g_apu_vars_stat[4] += g_apu_vars_plain == 1;
+  s_back = g_apu_vars_plain == 1 || apu->feLag ? 0 : s_back < 15 ? 2 * s_back + 1 : 15;
+  s_wait = s_back;
+}
+void apu_varsCheck(Apu* apu, uint16_t adr) {
+  const uint32_t p = adr >> 8;
+  g_apu_vars_stat[0]++;
+  if (!apu->feValid || apu->feWatchOld || APU_FE_WATCHED(apu, adr) || apu->fe.untracked ||
+      apu_streamWriteExact(apu, p) || (APU_DSP_PAGE_BIT(apu->feWalkPage, adr) && apu->fe.walks)
+#if SNESRECOMP_SPC_DBT
+      || !spc_dbt_store_free(adr)
+#endif
+     ) g_apu_vars_bad++;
+}
+#endif
 #else
 void apu_feStore(Apu* apu, uint16_t adr) { (void)adr; apu_feCatchUp(apu); }
 #endif
@@ -1715,6 +1863,9 @@ static void apu_feNow(Apu* apu) {
     apu->fe.on_state = apu_feState;
 #endif
     apu->feValid = true;
+#if SNESRECOMP_SPC_PLAIN
+    APU_FE_WATCH_OLD(apu);
+#endif
   }
   apu_feCatchUp(apu);
 }
@@ -1949,6 +2100,10 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
          * not at all (the back end runs the former on its voice-major path). */
         if (r == 0x2d && !(apu->dspRegs[0x2d] & 0xfe) != !(val & 0xfe))
           apu_dspSyncFor(apu, APU_DSP_SYNC_LOG_FULL);
+#if SNESRECOMP_SPC_PLAIN && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 43)
+        /* (A voice that stood still moves: apu_feLagPlan. Planted error 43: not looked at.) */
+        if ((r & 0xe) == 2 && val && !(apu->dspRegs[r] | (apu->dspRegs[r ^ 1] & (r & 1 ? 0xff : 0x3f)))) APU_FE_WATCH_OLD(apu);
+#endif
         apu->dspRegs[r] = r == 0x7c ? 0 : val;
         apu->dspRegAt[r] = apu->dspEdges + 1;
         /* (A parked voice's pitch is 0 for the S-DSP until the park ends:
@@ -1959,7 +2114,7 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
         e->adr = r; e->val = val; e->old = 0;
         e->tag = (uint16_t)apu->dspPending; e->isReg = 1;
         if (fe_later) g_apu_fe_lag_stat[0]++;
-        else { apu->feLogDone = apu->dspLogN; apu_feLagAllowed(apu, true); }   /* (made already; and what the voices may read has changed) */
+        else { apu->feLogDone = apu->dspLogN; apu_feLagAllowed(apu, !SNESRECOMP_SPC_PLAIN || fe_now); }   /* (made already; and, if fe_now, what the voices may read has changed) */
       }
       break;
 #endif

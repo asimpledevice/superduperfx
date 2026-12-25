@@ -61,12 +61,9 @@ through with the date and the answer once decided.
 
 - ~~The lifted sound driver (`SPCDRV=1`, [SPC_LIFT_IR.md](SPC_LIFT_IR.md))
   as the default.~~ 2026-12-23, decided: yes, with the translator kept for
-  comparison (and for a driver no description can be made for). Not
-  switched yet: on the committed layout it is the slower one (SMW 29.29 ms
-  against 28.26, JM2 19.42 against 17.64, Pitfall 21.58 against 21.12), and
-  faster only with a layout made for it (24.59, 15.65, 19.28). First that
-  layout made by the build. The scratch layouts pad with empty space: with
-  the driver they leave 272 to 320 KB less RAM than the default build.
+  comparison (and for a driver no description can be made for). Done
+  2026-12-25, with the layout made by the build (SPC_LIFT_IR.md, "The
+  default on main").
 - ~~The S-DSP front end's optimisations brought from `hle-draft`
   ([BACKPORT.md](BACKPORT.md), group 1) are slower on `main` (run stage
   SMW +1.2%, JM2 +1.6%, Pitfall +5.0%; with `FEPARK=1 FEDEFER=1` 6 to
@@ -102,13 +99,12 @@ through with the date and the answer once decided.
   difference is accepted (Pitfall: byte $0053 of sound RAM). Pitfall -1.9%
   with the lifted driver, +0.2% with the translator; SMW and Joe & Mac 2
   skip no voice. Make it the default together with the lifted driver?~~
-  2026-12-25, decided: yes, with the lifted driver. Until then it is off.
+  2026-12-25, decided: yes, with the lifted driver. Done the same day.
 - ~~Plain stores for the lifted driver's variables while nothing reads them
   (same document, "What the lifted driver's store checks cost"): at most
   -5.3%, -7.6%, -6.9% of the run stage. Build it?~~ 2026-12-25, decided:
-  yes. The order: a fixed place for the hot functions that have none
-  (section 7), then this, then the build's own layout for the lifted
-  driver, with which that driver and `FESKIP=1` become the defaults.
+  yes. Done the same day (`SPCPLAIN=1`, the default with the lifted driver;
+  same document, "Plain stores for variables").
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
@@ -308,17 +304,13 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
 
 ## 7. Caches and layout
 
-- A layout made by the build, for the lifted driver (proposed 2026-12-23,
-  approved 2026-12-25): a shared layout retrained on the three games with
-  the front end and the driver's helpers; the game's own driver routines
-  placed from the explorer's run counts and the first link's sizes; the gaps
-  filled with cold code; a size limit with a message. Simulated run-stage
-  misses for a game left out of the training, on a short piece of its trace:
-  shared functions alone -12% / -7% / -13% (SMW / Joe & Mac 2 / Pitfall),
-  with its own routines placed too (from its own trace, so at best)
-  -14% / -14% / -19%.
+- The layout made by the build is the default since 2026-12-25
+  ([WORKLOG](WORKLOG_2026-11.md), "The layout made by the build"). Left out
+  of it: the game's own sound-driver routines, which would need a profile of
+  that game (simulated, from its own trace, so at best: some 2 to 7% fewer
+  run-stage misses).
 - Tier 1's helpers (`t1_run`, `t1c_find`, `t1_rw_q`) and libdragon's
-  `memset` still have no place in the committed layout: they have no section
+  `memset` have no place in either layout: they have no section
   of their own in the link. (The other hot functions without one were placed
   2026-12-25: [WORKLOG](WORKLOG_2026-11.md), "Functions that became hot
   since".)
