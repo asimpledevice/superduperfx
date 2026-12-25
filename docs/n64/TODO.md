@@ -97,15 +97,18 @@ through with the date and the answer once decided.
   which the default build still uses, Pitfall was 8.0% slower at first;
   found and fixed 2026-12-24 (same section): run stage in play now SMW
   -0.2%, Joe & Mac 2 -3.2%, Pitfall +0.3%.
-- `FESKIP=1` ([DSP_FRONT_END.md](DSP_FRONT_END.md), "Skipped voices"),
+- ~~`FESKIP=1` ([DSP_FRONT_END.md](DSP_FRONT_END.md), "Skipped voices"),
   2026-12-24: a silent voice on the driver's own variables is not read. The
   difference is accepted (Pitfall: byte $0053 of sound RAM). Pitfall -1.9%
   with the lifted driver, +0.2% with the translator; SMW and Joe & Mac 2
-  skip no voice. Make it the default together with the lifted driver?
-  Until then it is off.
-- Plain stores for the lifted driver's variables while nothing reads them
+  skip no voice. Make it the default together with the lifted driver?~~
+  2026-12-25, decided: yes, with the lifted driver. Until then it is off.
+- ~~Plain stores for the lifted driver's variables while nothing reads them
   (same document, "What the lifted driver's store checks cost"): at most
-  -5.3%, -7.6%, -6.9% of the run stage. Build it?
+  -5.3%, -7.6%, -6.9% of the run stage. Build it?~~ 2026-12-25, decided:
+  yes. The order: a fixed place for the hot functions that have none
+  (section 7), then this, then the build's own layout for the lifted
+  driver, with which that driver and `FESKIP=1` become the defaults.
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
@@ -306,7 +309,7 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
 ## 7. Caches and layout
 
 - A layout made by the build, for the lifted driver (proposed 2026-12-23,
-  waiting for the owner): a shared layout retrained on the three games with
+  approved 2026-12-25): a shared layout retrained on the three games with
   the front end and the driver's helpers; the game's own driver routines
   placed from the explorer's run counts and the first link's sizes; the gaps
   filled with cold code; a size limit with a message. Simulated run-stage
@@ -314,11 +317,11 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
   shared functions alone -12% / -7% / -13% (SMW / Joe & Mac 2 / Pitfall),
   with its own routines placed too (from its own trace, so at best)
   -14% / -14% / -19%.
-- Hot functions with no place in the committed layout, which therefore move
-  with every change: `bridge_jit_event_update` (0.75 ms in SMW, 2026-12-24,
-  [DSP_FRONT_END.md](DSP_FRONT_END.md)), and the front end's
-  `apu_feCatchUp`, `apu_feLagAllowed` and `apu_feStore`. A new shared layout
-  (above) places them.
+- Tier 1's helpers (`t1_run`, `t1c_find`, `t1_rw_q`) and libdragon's
+  `memset` still have no place in the committed layout: they have no section
+  of their own in the link. (The other hot functions without one were placed
+  2026-12-25: [WORKLOG](WORKLOG_2026-11.md), "Functions that became hot
+  since".)
 
 - Retrain the layout: not retrained since step 1b (SMW +0.2 ms from
   placement); profile both SPC configurations; make the kernel's layout

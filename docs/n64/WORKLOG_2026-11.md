@@ -1069,6 +1069,53 @@ reported as moved, since their sizes differ. What is still not pinned: functions
 the placed set (0.5% of the weight) follow in link order, and a code-cache
 module's address still depends on the order modules were loaded in.
 
+**Functions that became hot since: put into the layout's gaps
+(2026-12-25).** Twelve functions that run often had no place in
+`icache_order.ld`, so every change moved them, now and then onto other hot
+code: `bridge_jit_event_update`, `snes_advance_master_cycles`, the front
+end's `apu_feCatchUp`, `apu_feStore`, `apu_feLagAllowed` and
+`apu_feWalkStore`, `ppu_write_raw`, `spc_read_`, `snes_writeReg_raw`, and,
+busy while a game starts, `snes_catchupApu`, `apu_runCycles` and
+`snes_readReg_raw`. `profile/icache_fill.py` gives such functions a place in
+the gaps the layout has anyway (378 KB of them): nothing placed before
+moves, and no RAM is used.
+
+ares, default build, same frames in play, run stage; three builds without
+the places, which behave the same and differ by where the link put things:
+
+| Game | Without | With | Faster in |
+|---|---|---|---|
+| SMW | 28.89-29.40 ms | 27.61 | 60 of 60 windows |
+| Joe & Mac 2 | 17.85-18.29 | 17.42 | 54 of 54 |
+| Pitfall | 21.48-21.56 | 20.91 | 44 of 44 |
+
+State equal to the reference at every frame compared (534, 641, 795).
+
+A first version was chosen from traces of play only. It made the first
+seconds, while the sound driver is sent over, up to 22% slower in Joe &
+Mac 2 and Pitfall (273 -> 334 ms a frame). Traces of the first 60 frames now
+count too, at a quarter of the weight, and the start is no slower than
+before in any window of the three games (Pitfall, frames 50-180:
+131-143 -> 129 ms).
+
+How far it holds for another game: the search was repeated with each game
+left out. Simulated instruction-cache misses of the game left out, in play:
+SMW -7.1%, Joe & Mac 2 -6.5%, Pitfall **+7.8%**; at the start -7.7%, -34.7%,
+-18.6%. So for a game that is not one of the three it is likely to help and
+may cost: a game's own hot code is not in the layout, and what it needs is a
+layout made with the game ([TODO.md](TODO.md), section 7).
+
+To place more (after `profile/icache_fill.py ... --list` shows them):
+
+    python3 profile/icache_fill.py icache_order.ld -o icache_order.ld \
+        --build smw.elf smw.map smw.trace --build ... \
+        --light smw_start.elf smw_start.map smw_start.trace --light ... \
+        --place FUNCTION ...
+
+It takes seconds: `icsim/icpos` finds the misses for all 512 positions of a
+function in one pass over the trace (0.07 s for 8.5 million entries; the
+same numbers as replaying the trace 512 times, 10 s).
+
 **Data cache: a profile, two structural collisions, pinning from two
 games (2026-11-27).** ares's data-cache profile of SMW's level: 21,900
 misses a frame, about 9.8 ms of a 66 ms frame at the EverDrive's 42
