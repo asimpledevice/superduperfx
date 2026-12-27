@@ -281,7 +281,9 @@ $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 )$(if $(filter 1,$(T1FAR)),T1_FAR=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
 		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
 $(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
-ifeq ($(T1COV_AUTO),1)
+# (only when the record is missing: with one there, neither the explorer nor
+# the Z3 it links is needed, and a build does not make them)
+ifeq ($(T1COV_AUTO)$(wildcard $(T1COV)/cov.bin),1)
 # (the coverage explorer, built here from the runner's cores, and its record
 # made into a temporary directory first, so that an interrupted run leaves
 # none)
