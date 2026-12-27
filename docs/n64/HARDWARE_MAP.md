@@ -50,7 +50,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 
 | SNES feature | N64 counterpart | Class | Status | Left to do |
 |---|---|---|---|---|
-| Instructions, native mode, 8/16-bit A and X/Y | Translated blocks (JIT, per game at run time) or compiled C (per game at build time); interpreter as the reference | - | native; interpreter for JSR (a,X) and code in RAM | Compiled-code cost is deferred (dead flags, pinned registers) |
+| Instructions, native mode, 8/16-bit A and X/Y | Translated blocks (JIT, per game at run time) or Tier 1's C (per game at build time); interpreter as the reference | - | native; interpreter for JSR (a,X) and code in RAM | Compiled-code cost is deferred (dead flags, pinned registers) |
 | Emulation mode (E=1) | Interpreter only | - | exact, interpreted | Fine unless a game lives there; count it |
 | Decimal mode | In the flag model (D kept in P) | - | native | - |
 | Flags | Lazy N/Z, C and V in FPU registers | - | native | Dead-flag elimination (deferred) |

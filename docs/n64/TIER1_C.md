@@ -479,6 +479,9 @@ Plants (all passes):
 | 97 | an exit with the event test counts as a sure goto | all three | 0 (no such exit) |
 | 98 | liveness ignores the instruction-end exits | Pitfall (SMW: 0) | 1 |
 
+(2026-12-27: the call records, the table's "Call records" column and plant 94
+are gone. Only the removed recompiler's compiled routines read them.)
+
 c_test (800 routines, seed 21): 0 failures. lift_test (20,000): 0 failures.
 
 ## Step 2, second half: the N64 binding (2026-12-12)
@@ -822,7 +825,7 @@ Not done, and what the paging has to solve:
   cut out and linked against the linked program. Their references are
   calls to kept functions (2,574 in Pitfall) and to the unit's static bus
   functions (about 1,950), and `$gp`-relative data (4,692). The code-cache
-  pack (`tools/n64/pack_code_cache.py`) resolves imports this way already.
+  pack (`tools/n64/pack_code_cache.py`, since removed) resolved imports this way.
 - Where it runs. Owner decision 2026-12-14: route 2, the code cache in RAM.
   The two routes were:
   1. Mapped: the image linked at a fixed address behind the TLB and read

@@ -129,10 +129,7 @@ The three test games are built from the ROM alone: no game configuration
 and no generated code supplied. The first build of a game searches its code
 for 15 minutes (`T1COVSECS`) and keeps the record in
 `~/.cache/superduperfx/coverage` (`T1COVCACHE`); `T1COV=DIR` names a record
-to use instead. Compare builds made from the same record. A build with recompiled code (`GEN_DIR`, `GEN_INC`, and
-`CODECACHE=1` for SMW) needs the game's analysis config, which is kept with
-the game's port and not in this repository (SMW's came from
-SuperMarioWorldRecomp; `BRINGUP_NOTES.md`, "Measurement 1"). Every other
+to use instead. Compare builds made from the same record. Every other
 option and its default is listed with a comment in `n64/Makefile`.
 
 | Option | Meaning |

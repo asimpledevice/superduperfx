@@ -184,7 +184,6 @@ loops turn up deeper into gameplay. Re-run the census on longer play first.
 
 ## Not done
 
-- Rust analyzer (`recompiler-rs`) static-from-vectors baseline.
 - Comparison with what the N64 build actually executes.
 - Stricter static tracing (non-returning dispatch calls, tighter table
   filter), re-scored against SMWDisX.

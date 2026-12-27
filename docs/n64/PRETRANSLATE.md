@@ -4,6 +4,12 @@
 recompilation process. Companion: [CPU_REDESIGN.md](CPU_REDESIGN.md).
 Nothing here is built.
 
+**Closed, 2026-12-27.** The recompiler this plan builds on (`recompiler-rs`,
+`recompiler/v2`, the cfg files, `CODECACHE`) was removed; the last commit
+that has it is `983fdf7`. Tier 1 ([TIER1_C.md](TIER1_C.md)) does the
+plan's work from the ROM alone, for plain LoROM games. The text below is
+kept for its measurements and describes the tree as it was.
+
 **Deferred by owner direction, 2026-12-01.** P0 below was run and answered:
 translated code already runs Super Mario World at the compiled-C build's
 speed in steady state, so this plan can wait; work goes to the console

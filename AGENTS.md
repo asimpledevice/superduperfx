@@ -36,7 +36,7 @@ and the RDP. Every recompiled game builds for N64 hardware and nothing else.
 There are no desktop, Windows, Xbox or mobile targets. Do not keep
 cross-platform fallbacks or abstractions for N64-specific mechanisms (FPU
 register use, RSP microcode, cache layout). Host-side tools that run on the
-developer's machine (the recompiler, generators, test harnesses) remain tools,
+developer's machine (Tier 1's explorer and lifter, generators, test harnesses) remain tools,
 not targets. Measure on N64: ares, and the owner's EverDrive for hardware
 questions.
 

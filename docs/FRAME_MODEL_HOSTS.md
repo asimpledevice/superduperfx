@@ -44,18 +44,38 @@ is ignored under manual ownership. The choice is host configuration outside
 guest save states: select it when setting up a host and restore the proper
 policy when switching host models in the same process.
 
-## Beam-Aligned Driver and the Raster Journal
+## HDMA on the beam
 
-Independently clocked native reads must not also take HVBJOY's legacy
-64-master-clock polling step. The `cpu_read8_paced` / `cpu_read16_paced`
-accessors establish a clocked read scope automatically; `ReadRegOpenBus`
-synchronizes `$4212` to that charged master clock. A custom per-access host
-using raw register dispatch can bracket the read with
-`snes_set_cpu_read_clocked(snes, true)`, synchronize its beam to the charged
-read clock, and restore the returned previous scope afterward. This host
-scope is excluded from snapshots and does not change APU ownership.
-Ordinary block-clocked raw reads retain their polling step. Selecting this
-scope alone does not establish compiled/interpreted instruction-cycle parity.
+Interpreted and translated code advances the SNES beam from guest master cycles in
+`snes_sync_master_clock()` / `snes_advance_beam()`. HDMA is part of that hardware
+timeline, not a PPU draw-only effect:
+
+- `$420C` updates the persistent HDMA enable mask (`DmaChannel::hdmaActive`).
+- At the start of a new frame (`v=0, h=0` after the `261 -> 0` wrap), the DMA
+  core initializes each enabled channel from its current A address and clears
+  per-frame completion state.
+- On visible scanlines only, the beam step splits at `h=1024` and runs one HDMA
+  line transfer for every enabled, non-terminated channel.
+- Synthetic `$4212` polling advances only the reported beam position; it must
+  not run HDMA tables.
+
+Hosts that use `RtlRunFrame()` or otherwise let `snes_sync_master_clock()` own
+the beam get this automatically. A frame-model host that owns `hPos`/`vPos` and
+drives guest code through `interp_bridge_run_loop()` directly must call the same
+DMA entry points at the same hardware edges: `dma_initHdma(snes->dma)` at frame
+start, after the `261 -> 0` wrap has observed the current `$420C` enable mask,
+and `dma_doHdma(snes->dma)` once per visible scanline at HBlank (`h == 1024`).
+Do not call `dma_startDma(dma, 0, true)` for frame init; that writes `$420C=0`
+semantics and clears the persistent HDMA enable mask the frame init needs to
+latch.
+
+Presentation-time game code can still replay HDMA with `SimpleHdma` immediately
+around `ppu_runLine()` so scanline rendering sees the correct per-line PPU
+registers. That path is separate from the bus-time walker; do not move HDMA
+execution unconditionally into `ppu_runLine()` or existing game draw functions
+will double-apply their `SimpleHdma_DoLine()` calls.
+
+## Beam-Aligned Driver and the Raster Journal
 
 `runner/src/beam_frame_driver.h` is the framework's driver for whole-program
 LLE ports. The N64 host runs every frame through it (`n64/src/n64_host.c`);
@@ -89,7 +109,7 @@ Whole-program hosts using the beam driver must wire its `state_save`,
 `state_load`, `state_loaded`, `state_identity` and `state_preflight` callbacks
 into `RtlGameInfo`, as the scaffold did (removed 2026-11-12), and use its reset hook for
 both session and hardware reset. The device-only RTLS stream does not contain
-the recompiled CPU registers or execution cursor. The guarded beam-driver
+the CPU registers or execution cursor. The guarded beam-driver
 extension preserves those, the bridge's scheduling context and beam debt.
 Device-only or malformed states are rejected before restoration. The chunk
 is build-specific; old-state conversion is not part of this contract.

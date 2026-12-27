@@ -128,24 +128,16 @@ through with the date and the answer once decided.
   SMW runs out of heap with everything on (the code cache now evicts;
   [WORKLOG](WORKLOG_2026-11.md), "The whole stack together"), code-cache
   module placement, a 1 MB JIT buffer.
-- Coverage capture: `tier2_capture.c` is compiled in, but nothing turns it
-  on or gets its output off the console. Build an N64 path or drop the
-  capture side ([COVERAGE_FEEDBACK.md](../COVERAGE_FEEDBACK.md)).
-- The dispatch helper's dead scratch (`$0086DF` and the like): the mask is
-  the accepted answer, waiting for sign-off
-  ([LLE_SCHEDULER.md](../LLE_SCHEDULER.md)).
 - `THIRD_PARTY_ATTRIBUTION.md` names removed code (`keybinds.c`,
   `glsl_shader.c`, `snes/dsp_regs.h`, CMake targets, the CLI package tools,
-  the debug server's `cx4_state`), and has no section for
+  the debug server's `cx4_state`; since 2026-12-27 also `recompiler-rs/` and
+  the native analyzer), and has no section for
   `third_party/newlib`, which is built into every ROM. A licence text:
   the owner edits it.
 - Documents proposed for removal or merging (2026-12-13 review):
-  `RASTER_REGISTERS.md` with the raster headers no N64 code includes;
-  `CONTENT_VARIANTS.md` with the content-variant units below;
-  `COVERAGE_FEEDBACK.md`'s capture half; `ABSTRACT_INTERPRETATION_GAPS.md`
-  into `ANALYZER_GAPS_INVENTORY.md`; `LLE_SCHEDULER.md` split into
-  `FRAME_MODEL_HOSTS.md` and `MULTI_TIER.md`, its campaigns dropped; the
-  three coprocessor-selection notes into one.
+  `RASTER_REGISTERS.md` with the raster headers no N64 code includes; the
+  three coprocessor-selection notes into one. (The recompiler's notes went
+  with it, 2026-12-27.)
 - ~~The coverage explorer's frontier order (`COV_ORDER`, 2026-12-17). The
   default is 1: untried branch sides are tried biggest-first, by how much
   never-run code stands behind them (stopping at bytes normal runs read as
@@ -211,11 +203,8 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   first frame; whether a reference collection's used mark drops blocks
   reached only by chaining (read from the code, not measured); the ring's
   longest pause.
-- Compiled C bodies are entered by a bounce; emulation mode and code in RAM
+- Emulation mode and code in RAM
   are interpreted; rollback must save the timeline (CPU_REDESIGN section 9).
-- Compiled game code density: emitter changes (block charge on a pinned
-  counter, helpers without `cpu`, shared decimal/REP/SEP paths); SMW is the
-  consumer ([WORKLOG](WORKLOG_2026-11.md), "Compiled game code: density").
 - Torture test: more seeds; the write-only latches (window, colour maths,
   mode registers) are not covered (step 0).
 
@@ -332,28 +321,14 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
 
 ## 8. The recompiler (host side)
 
-- Audit Joe & Mac 2 and Pitfall for what the decoder does not model (RTI
-  inside a function, repeated XCE, unbalanced PHP/PLP) and for
-  `_emit_dispatch`'s assumption of SMW's trampoline (SEP #$30); both were
-  checked for SMW only ([ABSTRACT_INTERPRETATION_GAPS.md](../ABSTRACT_INTERPRETATION_GAPS.md)).
-- The entries of [ANALYZER_GAPS_INVENTORY.md](../ANALYZER_GAPS_INVENTORY.md)
-  still OPEN or PARTIAL (D register, PLB, JSL bank, indexed bank carry,
-  generic indirect jumps, phantom entries, wrapper lint); H7 and H8 name
-  functions that no longer exist, so their state is unknown. Is a `p_stack`
-  depth of 8 enough?
-- Native exit proofs (#110): native analysis keeps fallbacks Python proves
-  ([NATIVE_EXIT_PROOF_TRIAGE.md](../NATIVE_EXIT_PROOF_TRIAGE.md)); needs the
-  Metal Marines inputs.
-- [LLE_FIRST_ANALYSIS.md](../LLE_FIRST_ANALYSIS.md)'s acceptance list names
-  the desktop game set; re-base it on the three N64 test games.
+Nothing open: SNESRecomp's own recompiler was removed on 2026-12-27 (owner
+direction); the last commit that has it is `983fdf7`. Tier 1's open work is
+in the sections above.
 
 ## 9. Build, tests, tools
 
 - Build options documented only in `n64/Makefile`'s comments:
   `PORTNOWALK`, `JITKB`, `INTERPREGS`.
-- `CODECACHE_ASYNC`: a non-local return gap (GameMode08_FileSelect ->
-  HandleMenuCursor returns twice); the deny gate has the same gap
-  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "Code cache: background loading").
 - Tetris Attack: a BRK at boot whose handler's wait loop hits the step cap
   ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
 - libdragon's `rspq_set_syncpoint_hook` is unused since the RSP SPC was
@@ -375,7 +350,7 @@ ROM, default options; checked again after `n64-bringup` was merged).
 any of these changes the N64 build's code, so each needs the three games
 run against the reference ([MEASURING.md](MEASURING.md)) first. Most are discarded by the
 linker in the default interpreter-only build, but some may be used by
-build options or generated code; check before removing.
+build options; check before removing.
 
 | Unit | What it is | In the default N64 link |
 |---|---|---|
@@ -385,7 +360,7 @@ build options or generated code; check before removing.
 | `snes_overlay_draw.c` | on-screen panels for a desktop host | discarded |
 | `framedump.c`, `state_dump.c` | per-frame dumps for offline tools | discarded |
 | `host_mesh.c`, `host_mesh_builder.c` | mesh blobs ("N64MESHB"; check what uses them) | discarded |
-| `content_variant.c`, `variant_selector.c`, `program_module.c`, `rom_patch.c`, `guarded_patch.c` | content variants and patches | `program_module.c` partly kept |
+| `rom_patch.c`, `guarded_patch.c` | ROM patches | discarded |
 | `mod_audio.c` | mixer for mod audio | partly kept |
 | `snes/color_lut.c` | screen colour models | discarded |
 | `msu1.h`, the stubs in `n64/src/n64_stubs.c` | MSU-1 interface, stubbed off | calls kept |

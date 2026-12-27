@@ -1,5 +1,9 @@
 # N64 bring-up notes
 
+**Note, 2026-12-27.** The recompiler described here (`GEN_DIR`, `CODECACHE`,
+`recompiler/`, `recompiler-rs/`, the cfg files) was removed; the last commit
+that has it is `983fdf7`. This file keeps the measurements made with it.
+
 Working notes for running snesrecomp output on the Nintendo 64 with libdragon.
 Target: N64 with Expansion Pak (8 MB RDRAM), VR4300 at 93.75 MHz.
 

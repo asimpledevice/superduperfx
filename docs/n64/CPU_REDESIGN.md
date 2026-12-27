@@ -608,7 +608,7 @@ nothing) pointed this way. The retrained layout was not installed.
 every measurement in this document was made in is now the build with no
 flags. `0` stays the reference for each (`SPCDBT=0` is the SPC
 interpreter, the reference for everything in this step). The per-game
-options (`CODECACHE`, `ROMPAGING`) are still given per game. The rule
+options (`CODECACHE`, since removed, and `ROMPAGING`) are still given per game. The rule
 going forward: a proper design becomes the default; one that measures
 slower is fixed or removed, not left as an option.
 

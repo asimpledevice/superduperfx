@@ -1,5 +1,9 @@
 # N64 work log, 2026-11-13 to 2026-12-01
 
+**Note, 2026-12-27.** The recompiler described here (`GEN_DIR`, `CODECACHE`,
+`recompiler/`, `recompiler-rs/`, the cfg files) was removed; the last commit
+that has it is `983fdf7`. This file keeps the measurements made with it.
+
 This was `TODO.md` until 2026-12-13. It is kept as written: measurements,
 decisions and the reasoning behind them, by area. Many items in it have since
 been done or overtaken (see `CPU_REDESIGN.md` for 2026-12-01 to 12-08).

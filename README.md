@@ -1,8 +1,8 @@
 # SuperDuperFX
 
 SuperDuperFX turns Super Nintendo games into Nintendo 64 programs. It is a
-static recompiler: the SNES game's 65816 code becomes C, compiled for the
-N64's VR4300 CPU, with the rest of the SNES (PPU, SPC700, S-DSP, DMA and the
+static recompiler: the build finds the SNES game's 65816 code, turns it into
+C and compiles it for the N64's VR4300 CPU, with the rest of the SNES (PPU, SPC700, S-DSP, DMA and the
 cartridge coprocessors) emulated on the N64's CPU, RSP and RDP.
 
 It is a fork of [SNESRecomp](https://github.com/RetroPortingToolKit/snesrecomp)
@@ -64,19 +64,18 @@ The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 
 ## How it works
 
-- **Recompiler** (`recompiler/`, `recompiler-rs/`, `tools/`): analyzes a ROM
-  and emits C for its code. Code it cannot place statically runs through an
-  exact interpreter at run time.
 - **Tier 1** (`tools/n64/`): for a plain LoROM game, an explorer runs the ROM
   on your PC to find its 65816 code, which is lifted to C; the game's sound
-  driver is lifted the same way. What was not found, or cannot be lifted,
-  runs through the translators and the interpreter.
-- **Runtime** (`runner/src/`): the SNES hardware model the generated code runs
+  driver is lifted the same way. What was not found, or cannot be lifted, is
+  translated on the console (the JIT) or interpreted. Other cartridges
+  (HiROM, SA-1, Super FX and so on) run only through the JIT and the
+  interpreter.
+- **Runtime** (`runner/src/`): the SNES hardware model the game's code runs
   against: memory map, PPU, APU, DMA, coprocessors (Super FX, SA-1, Cx4, DSP-1,
   S-DD1), and the interpreter.
 - **N64 host** (`n64/`): boot, video, audio and input on libdragon; the RDP
   renderer; RSP microcode for the S-DSP (`rspdsp/`) and BG line building
-  (`rspbg/`); the SPC700 translator; ROM paging and a native code cache.
+  (`rspbg/`); the SPC700 translator; ROM paging and the code cache.
 - **libdragon** (`third_party/libdragon/`): SuperDuperFX's own copy of the N64
   library, built by the N64 Makefiles.
 
@@ -103,14 +102,9 @@ Other cartridges run through the interpreter and the JIT. The first build
 also builds libdragon and the project's newlib (a few minutes; newlib's
 source is downloaded once from sourceware.org).
 
-With recompiled code, generate C from the ROM and the game's analysis
-config (`bank*.cfg`, kept with the game's port, not in this repository),
-then build with it:
-
-```bash
-python3 snesrecomp_cli.py generate --rom <your .sfc> --cfg-dir <game config> --out-dir <generated C>
-make -C n64 GEN_DIR=<generated C> GEN_INC=<game config> ROM=<your .sfc>
-```
+SNESRecomp's own recompiler (a ROM plus hand-written `bank*.cfg` files in, C
+out; `GEN_DIR`, `CODECACHE`) was removed on 2026-12-27, since Tier 1 needs no
+configuration and replaced it. The last commit that has it is `983fdf7`.
 
 The build options and their defaults are listed, with a comment each, in
 [`n64/Makefile`](n64/Makefile); the design notes below explain them, and
@@ -158,8 +152,7 @@ python3 -m pytest
 ```
 
 The first runs the emulation core's C tests on your PC in seconds; the second
-runs the recompiler's tests. `cargo test` in `recompiler-rs/` tests the native
-analyzer. The test ROMs in `n64/rspdsp/test`, `n64/rspdsp/preptest`,
+runs the tools' and contract tests. The test ROMs in `n64/rspdsp/test`, `n64/rspdsp/preptest`,
 `n64/rspbg/test` and `n64/hwtest` check the RSP microcode and CPU/RSP
 signalling in ares or on hardware.
 
@@ -199,16 +192,9 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`ARES_TIMING.md`](docs/n64/ARES_TIMING.md) | how far ares's clock can be trusted |
 | [`LESSONS.md`](docs/n64/LESSONS.md) | ideas from other N64 projects |
 
-Recompiler and runtime contracts, in [`docs/`](docs/): how native code and
-the interpreter combine ([`MULTI_TIER.md`](docs/MULTI_TIER.md)), what static
-analysis can and cannot prove
-([`ANALYZER_GAPS_INVENTORY.md`](docs/ANALYZER_GAPS_INVENTORY.md),
-[`ABSTRACT_INTERPRETATION_GAPS.md`](docs/ABSTRACT_INTERPRETATION_GAPS.md)),
-and the per-game hooks a port can declare
-([`HLE_FUNC.md`](docs/HLE_FUNC.md), [`ENTRY_HOOK.md`](docs/ENTRY_HOOK.md),
-[`IDLE_POLL.md`](docs/IDLE_POLL.md),
-[`EXIT_WIDTH_CONTRACTS.md`](docs/EXIT_WIDTH_CONTRACTS.md),
-[`HIROM_ALIASES.md`](docs/HIROM_ALIASES.md)). Coprocessor build choices are
+Runtime contracts, in [`docs/`](docs/): who owns the beam and what the frame
+driver does ([`FRAME_MODEL_HOSTS.md`](docs/FRAME_MODEL_HOSTS.md)) and
+declared idle waits ([`IDLE_POLL.md`](docs/IDLE_POLL.md)). Coprocessor build choices are
 in [`DSP1_IMPLEMENTATIONS.md`](docs/DSP1_IMPLEMENTATIONS.md),
 [`SA1_TIMER_IMPLEMENTATIONS.md`](docs/SA1_TIMER_IMPLEMENTATIONS.md) and
 [`SUPERFX_IDLE_IMPLEMENTATIONS.md`](docs/SUPERFX_IDLE_IMPLEMENTATIONS.md).
