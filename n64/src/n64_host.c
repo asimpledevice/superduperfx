@@ -541,86 +541,6 @@ int main(void) {
 #endif
 }
 
-/* Code cache (N64_CODE_CACHE=1, n64/Makefile CODECACHE=1): compiled routine
- * bodies are modules rom:/cc/<name>.dso, loaded on first call and unloaded
- * to stay within N64_CODE_CACHE_BYTES (runner/src/recomp_cache.h). */
-#if N64_CODE_CACHE
-#include "recomp_cache.h"
-static uint64_t s_cc_load_us, s_cc_load_max_us;   /* time spent loading modules */
-static void code_cache_load(RecompRoutine *rt) {
-  const uint64_t t0 = n64_platform_time_us();
-  void *base = NULL;
-  /* No memory for it: other routines go, least recently used first, and
-   * the cache's capacity becomes what fits (recomp_cache_make_room). The
-   * budget is a guess made at build time; the translators' buffers and the
-   * renderer's caches come out of the same RAM. */
-  while (!(rt->fn = (RecompFn)n64_platform_codepack_load(rt->id, &base)))
-    if (!recomp_cache_make_room(rt)) Die("Code cache: out of memory loading a routine.");
-  rt->host = base;
-  const uint64_t dt = n64_platform_time_us() - t0;
-  s_cc_load_us += dt;
-  if (dt > s_cc_load_max_us) s_cc_load_max_us = dt;
-}
-static void code_cache_unload(RecompRoutine *rt) {
-  n64_platform_codepack_free(rt->host);
-  rt->host = NULL;
-}
-/* Background loading (N64_CODE_CACHE_ASYNC, make CODECACHE_ASYNC=1,
- * experimental): a call to an absent routine starts its DMA and runs the
- * routine in the interpreter this time (recomp_cache_interp_fallback), so no
- * frame waits for the cartridge. */
-#ifndef N64_CODE_CACHE_ASYNC
-#define N64_CODE_CACHE_ASYNC 0
-#endif
-#if N64_CODE_CACHE_ASYNC
-#define S_CC_BEGIN_US s_cc_begin_us
-static uint64_t s_cc_begin_us, s_cc_begin_last_us;
-static int code_cache_begin(RecompRoutine *rt) {
-  if (g_recomp_fallback[rt->id].pc24 == 0xFFFFFFFFu) {   /* must load first */
-    code_cache_load(rt);
-    return 0;
-  }
-  const uint64_t t0 = n64_platform_time_us();
-  void *base = NULL;
-  while (!n64_platform_codepack_begin(rt->id, &base))
-    if (!recomp_cache_make_room(rt)) Die("Code cache: out of memory loading a routine.");
-  rt->host = base;
-  s_cc_begin_last_us = n64_platform_time_us() - t0;
-  s_cc_begin_us += s_cc_begin_last_us;
-  return 1;
-}
-static int code_cache_finish(RecompRoutine *rt, int wait) {
-  if (rt->fn) return 1;                 /* loaded synchronously in begin */
-  const uint64_t t0 = n64_platform_time_us();
-  void *entry = n64_platform_codepack_finish(wait);
-  const uint64_t dt = n64_platform_time_us() - t0;
-  s_cc_load_us += dt;
-  if (!entry) return 0;
-  if (dt + s_cc_begin_last_us > s_cc_load_max_us) s_cc_load_max_us = dt + s_cc_begin_last_us;
-  rt->fn = (RecompFn)entry;
-  return 1;
-}
-#else
-#define S_CC_BEGIN_US 0
-#endif
-static void code_cache_size(uint32_t id, uint32_t bytes) {
-  if (id < g_recomp_routine_count) g_recomp_routines[id]->size = bytes;
-}
-static void code_cache_init(void) {
-  for (uint32_t i = 0; i < g_recomp_routine_count; i++) g_recomp_routines[i]->id = i;
-  const int n = n64_platform_codepack_open("rom:/cc.pack", code_cache_size);
-  if (n != (int)g_recomp_routine_count)
-    Die("Code cache: rom:/cc.pack is missing or does not match this build.");
-  recomp_cache_set_loader(code_cache_load, code_cache_unload);
-#if N64_CODE_CACHE_ASYNC
-  recomp_cache_set_async(code_cache_begin, code_cache_finish, recomp_cache_interp_fallback);
-#endif
-  recomp_cache_set_capacity(N64_CODE_CACHE_BYTES);
-  n64_platform_log("[n64] code cache: %u routines, %u KB budget\n",
-                   g_recomp_routine_count, (unsigned)(N64_CODE_CACHE_BYTES / 1024));
-}
-#endif
-
 /* ROM paging (N64_ROM_PAGING=1): N64_ROM_PAGE_SLOTS slots of 8 KB. */
 #ifndef N64_ROM_PAGING
 #define N64_ROM_PAGING 0
@@ -681,9 +601,6 @@ static int host_main(void) {
   if (!s_rdp_frame) Die("Out of memory for the RDP frame planes.");
 #endif
 
-#if N64_CODE_CACHE
-  code_cache_init();
-#endif
   RtlSetAudioOutputRate(n64_platform_audio_init(32000));
   RtlRegisterGame(&kN64GameInfo);
 #if defined(__mips__)
@@ -739,9 +656,6 @@ static int host_main(void) {
 #endif
 #if N64_RENDER
     n64_ppu_build_release_vram();   /* the RSP has its VRAM snapshot */
-#endif
-#if N64_CODE_CACHE
-    recomp_cache_poll();   /* background code-cache load (nothing to do without one) */
 #endif
 #ifdef N64_APU_PORTSTAT
     { extern uint64_t g_master_cycles; extern uint32_t g_frame_clk[3];
@@ -1157,16 +1071,6 @@ static int host_main(void) {
     if (frame == N64_PROFILE_START) n64_platform_profile_start(N64_PROFILE_US);
     if (frame == N64_PROFILE_START + N64_PROFILE_FRAMES) {
       n64_platform_profile_stop_and_dump();
-#if N64_CODE_CACHE
-      /* Where the resident compiled routines are, so symbolize.py can name
-       * samples in code-cache modules: "PROFMOD <base> <bytes> <name>". */
-      for (unsigned i = 0; i < g_recomp_routine_count; ++i) {
-        const RecompRoutine *rt = g_recomp_routines[i];
-        if (rt->fn && rt->host)
-          n64_platform_log("PROFMOD %08lx %lu %s\n", (unsigned long)(uintptr_t)rt->host,
-                 (unsigned long)rt->size, rt->name);
-      }
-#endif
     }
 #endif
     /* Data-cache miss profile window for ares's local profiler (see
@@ -1840,18 +1744,6 @@ static int host_main(void) {
                        (unsigned long)frame, (unsigned long)(acc_run / 60),
                        (unsigned long)(acc_draw / 60), (unsigned long)(acc_present / 60));
       acc_run = acc_draw = acc_present = 0;
-#if N64_CODE_CACHE
-      if (frame % 600 == 0) {
-        RecompCacheStats st;
-        recomp_cache_stats(&st);
-        n64_platform_log("[n64] code cache: loads %u (%lu KB, %lu us avg, %lu us max on the CPU), "
-                         "interpreted while loading %u, evictions %u (%u for memory), resident %u (%lu KB), over budget %u\n",
-                         st.loads, (unsigned long)(st.load_bytes / 1024),
-                         (unsigned long)(st.loads ? (s_cc_load_us + S_CC_BEGIN_US) / st.loads : 0),
-                         (unsigned long)s_cc_load_max_us, st.fallbacks, st.evictions, st.memory_evictions, st.resident,
-                         (unsigned long)(st.used_bytes / 1024), st.over_budget);
-      }
-#endif
 #if N64_ROM_PAGING
       if (s_rom_window && frame % 600 == 0)
         n64_platform_log("[n64] ROM pages copied in: %lu\n",

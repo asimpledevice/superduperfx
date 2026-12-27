@@ -41,21 +41,6 @@ uint8_t *n64_platform_rom_window(const char *path, int *size_out, int slots);
 /* Pages copied in so far. */
 uint32_t n64_platform_rom_window_misses(void);
 
-/* Code-cache pack (rom:/cc.pack, tools/n64/pack_code_cache.py): routine i of
- * g_recomp_routines is module i. open returns the module count (or -1) and
- * reports each module's memory size through size_cb; load copies module i
- * into newly allocated memory, relocates it and returns its entry (the base
- * to free in *base_out); free releases it. */
-int n64_platform_codepack_open(const char *path, void (*size_cb)(uint32_t id, uint32_t bytes));
-void *n64_platform_codepack_load(uint32_t id, void **base_out);
-/* The same in two steps, one load at a time: begin allocates module id
- * (*base_out, NULL when out of memory) and starts its DMA; finish completes
- * it and returns its entry, or NULL if !wait and the DMA is still running
- * (or nothing is in flight). */
-void *n64_platform_codepack_begin(uint32_t id, void **base_out);
-void *n64_platform_codepack_finish(int wait);
-void n64_platform_codepack_free(void *base);
-
 /* Status text position: inside the area TVs show (overscan). */
 enum { N64_STATUS_Y = 240 - 28 };
 

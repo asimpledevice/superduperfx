@@ -1,10 +1,6 @@
 # N64 build of the snesrecomp runtime (libdragon).
 #
-#   make ROM=/path/to/game.sfc                      # interpreter only
-#   make ROM=game.sfc GEN_DIR=gen GEN_INC=recomp     # plus generated code
-#
-# GEN_DIR is a v2_emit output directory; GEN_INC is the cfg directory that
-# holds its funcs.h. Generated code is compiled with -Os.
+#   make ROM=/path/to/game.sfc
 #
 # The ROM is copied into the cartridge filesystem (build/filesystem) at build
 # time. Nothing ROM-derived is written into the source tree.
@@ -19,7 +15,7 @@ RUNNER = ../runner/src
 # OSD, save-state menu, netplay, Lua, debug server, trace/replay writers,
 # host report, MSU-1 and render workers.
 RUNNER_SRCS = \
-	common_cpu_infra.c common_rtl.c widescreen.c recomp_hw.c framedump.c recomp_cache.c \
+	common_cpu_infra.c common_rtl.c widescreen.c recomp_hw.c framedump.c \
 	state_dump.c host_paths.c rom_image_verify.c rom_identity.c sha1.c \
 	crc32.c snapshot_guard.c sha256.c snes_overlay_draw.c snes_runahead.c \
 	snes_rewind.c cpu_state.c program_module.c rom_patch.c \
@@ -530,68 +526,6 @@ $(BUILD_DIR)/rsp_scene.o: rsptile/rsp_scene.S rsptile/scene_layout.h
 endif
 endif
 
-# CODECACHE=1: GEN_DIR was generated with SNESRECOMP_EMIT_LEAN=1 and
-# SNESRECOMP_EMIT_CODE_CACHE=1. tools/n64/split_code_cache.py moves every
-# compiled routine body into its own module object; the main program keeps
-# the runtime, the trampolines and routine records, and the host wrappers,
-# and keeps every symbol the modules import (code_cache_externs.py).
-# tools/n64/pack_code_cache.py then links each module against the linked
-# main program (imports resolved at build time) and packs them, with only
-# their internal relocations, into rom:/cc.pack, which the code cache
-# (runner/src/recomp_cache.h) loads from on first call, staying within
-# CODECACHE_BYTES.
-CODECACHE ?= 0
-CODECACHE_BYTES ?= 1572864
-# CODECACHE_ASYNC=1 (experimental): load modules in the background and run the
-# routine in the interpreter meanwhile (runner/src/recomp_cache_interp.c).
-# Known gap: a compiled callee's non-local return out of a routine being
-# interpreted (SMW GameMode08_FileSelect -> HandleMenuCursor ReturnsTwice) is
-# resolved by the outer interpreter, not as a return of that routine.
-CODECACHE_ASYNC ?= 0
-GEN_SRC_DIR := $(GEN_DIR)
-ifeq ($(CODECACHE),1)
-ifeq ($(GEN_DIR),)
-$(error CODECACHE=1 needs GEN_DIR)
-endif
-CC_SPLIT := $(BUILD_DIR)/ccsplit
-CC_SPLIT_OK := $(shell mkdir -p $(BUILD_DIR) && python3 ../tools/n64/split_code_cache.py $(GEN_DIR) $(CC_SPLIT) >&2 && echo ok)
-ifneq ($(CC_SPLIT_OK),ok)
-$(error split_code_cache.py failed)
-endif
-GEN_SRC_DIR := $(CC_SPLIT)/resident
-CC_MODULES := $(basename $(notdir $(wildcard $(CC_SPLIT)/cc/*.c)))
-CC_MODOBJS := $(addprefix $(BUILD_DIR)/cc/,$(addsuffix .o,$(CC_MODULES)))
-N64_CFLAGS += -DRECOMP_CACHE_EXTERNAL_BODIES -DN64_CODE_CACHE=1 -DN64_CODE_CACHE_BYTES=$(CODECACHE_BYTES) \
-	-DN64_CODE_CACHE_ASYNC=$(CODECACHE_ASYNC)
-OBJS += $(BUILD_DIR)/runner/recomp_cache_interp.o
-$(BUILD_DIR)/cc/%.o: $(CC_SPLIT)/cc/%.c
-	@mkdir -p $(dir $@)
-	@echo "    [CC] $<"
-	$(CC) -c $(CFLAGS) -Os -G 0 -I$(GEN_INC) -I$(GEN_DIR) -o $@ $<
-CC_EXTERNS := $(BUILD_DIR)/snesrecomp_interp.externs
-$(CC_EXTERNS): $(CC_MODOBJS)
-	@echo "    [EXTERNS] $@"
-	python3 ../tools/n64/code_cache_externs.py $@ $(BUILD_DIR)/cc $(N64_NM)
-$(BUILD_DIR)/snesrecomp_interp.elf: $(CC_EXTERNS)
-$(BUILD_DIR)/filesystem/cc.pack: $(BUILD_DIR)/snesrecomp_interp.elf $(CC_MODOBJS) cc_module.ld ../tools/n64/pack_code_cache.py
-	@mkdir -p $(dir $@)
-	@echo "    [PACK] $@"
-	python3 ../tools/n64/pack_code_cache.py $@ $(CC_SPLIT)/resident/dispatch_v2.c $(BUILD_DIR)/cc \
-		$< $(N64_LD) cc_module.ld $(BUILD_DIR)/ccmod 8
-$(BUILD_DIR)/snesrecomp_interp.dfs: $(BUILD_DIR)/filesystem/cc.pack
-endif
-
-ifneq ($(GEN_DIR),)
-GEN_SRCS := $(notdir $(wildcard $(GEN_SRC_DIR)/*.c))
-GEN_OBJS := $(addprefix $(BUILD_DIR)/gen/,$(GEN_SRCS:.c=.o))
-OBJS += $(GEN_OBJS)
-$(BUILD_DIR)/n64_stubs.o: CFLAGS += -DSNESRECOMP_N64_HAS_GENERATED_CODE
-$(BUILD_DIR)/gen/%.o: $(GEN_SRC_DIR)/%.c
-	@mkdir -p $(dir $@)
-	@echo "    [CC] $<"
-	$(CC) -c $(CFLAGS) -Os -I$(GEN_INC) -I$(GEN_DIR) -o $@ $<
-endif
-
 N64_CFLAGS += -Iinclude -I$(RUNNER) -I$(RUNNER)/snes -I$(RUNNER)/desktop \
 	-include include/n64_compat.h \
 	-DSNESRECOMP_TRACE=0 \
@@ -960,14 +894,14 @@ $(BUILD_DIR)/placement.check: $(BUILD_DIR)/snesrecomp_interp.elf $(FUNC_ORDER)
 	@touch $@
 endif
 
-# Fail the build if any linked code (or a code-cache module) touches a
+# Fail the build if any linked code touches a
 # reserved FPU register outside SDFX_FPU_OWNERS (n64/fpu_reserve.mk).
 snesrecomp_interp.z64: $(BUILD_DIR)/fpu_reserved.check
-$(BUILD_DIR)/fpu_reserved.check: $(BUILD_DIR)/snesrecomp_interp.elf $(CC_MODOBJS) fpu_reserve.mk \
+$(BUILD_DIR)/fpu_reserved.check: $(BUILD_DIR)/snesrecomp_interp.elf fpu_reserve.mk \
 		../tools/n64/check_fpu_reserved.py
 	@echo "    [FPUCHECK] $<"
 	@python3 ../tools/n64/check_fpu_reserved.py --objdump $(N64_OBJDUMP) $(if $(filter 1,$(CPUFPU)),--shared) \
-		$< $(CC_MODOBJS)
+		$<
 	@touch $@
 
 clean:
