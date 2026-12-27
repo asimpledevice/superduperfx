@@ -157,6 +157,15 @@
   . += 0xc40;
   *(.bss.s_hle_stack)
   *(.bss.s_hle)
+  /* (by simulation of access traces, 2026-12-27, dcache_sim.c: in the gap
+   * here, so nothing after moves. Unpinned, the sound trace's counters fell
+   * on the Blue thread's stack and the port heads on the SPC tables: 11,000
+   * and 2,600 misses a frame in Pitfall's loading screens. The jump tables
+   * and kApuWaitRead below go with them.) */
+  . = ALIGN(8192) - 0x2000 + 0x1d50;
+  *(.bss.s_stats)
+  . = ALIGN(8192) - 0x2000 + 0x1f80;
+  *(.bss.s_port_heads)
   . = ALIGN(8192);
   . += 0x540;
   *(.bss.lowpri)
@@ -199,4 +208,11 @@
    * of this same 8 KB) */
   . = ALIGN(8192) - 0x2000 + 0xd80;
   *(.rodata.auto_drv)
+  . = ALIGN(8192) - 0x2000 + 0x13d0;
+  *(.rodata.interp816_runOpcode)
+  . = ALIGN(8192) - 0x2000 + 0x1950;
+  *(.rodata.kApuWaitRead)
+  . = ALIGN(8192);
+  . += 0x690;
+  *(.rodata.spc_runOpcode)
 }
