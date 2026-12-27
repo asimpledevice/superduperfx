@@ -48,7 +48,9 @@ void snesdsp_rsp_init(void);
 /* 1 (with EIP_LATE): most voices stand still (pitch 0) most of the time;
  * echo writes go on and off and the ring moves; a second lot of samples, out
  * of the first's reach; several stores after each step, to memory nothing
- * reads, the samples, the ring and the directory. */
+ * reads, some way past the first samples (where a voice comes that runs on
+ * because a store took its sample's end away), the samples, the ring and the
+ * directory. */
 #define EIP_MORE 0
 #endif
 #if SNESRECOMP_SPC_PLAIN
@@ -318,7 +320,7 @@ int main(int argc, char **argv) {
           const uint32_t w = rnd() % 32, at = rnd();
           if (rnd() % 16 == 0)   /* (a loop from one lot of samples to the other, by one store) */
             apu_cpuWrite(apu, (uint16_t)(0x1003 + 4 * (at % 4)), at & 64 ? 0x2c : 0x20);
-          apu_cpuWrite(apu, (uint16_t)(w < 24 ? 0x0200 + at % 16 : w < 28 ? 0x2c00 + at % 144 : w < 30 ? 0x2000 + at % 144 :
+          apu_cpuWrite(apu, (uint16_t)(w < 14 ? 0x0200 + at % 16 : w < 24 ? 0x2300 + at % 64 : w < 28 ? 0x2c00 + at % 144 : w < 30 ? 0x2000 + at % 144 :
                                        w < 31 ? 0x6000 + at % 0x1800 : 0x3000 + at % 0xc000), (uint8_t)rnd());
           if (rnd() & 1) apu_runCycles(apu, rnd() % 80);
         }

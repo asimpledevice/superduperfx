@@ -1320,7 +1320,7 @@ on the RDP mid-command").
 grows, all after it move; and its padding costs RAM. What matters is only
 where a function lies modulo the cache's 16 KB, so that is what is kept now:
 
-- `icache_pos.txt`: for each of 517 hot runtime functions its line (0-511) in
+- `icache_pos.txt`: for each of some 520 hot runtime functions its line (0-511) in
   the cache; `@end 228`, the line where Tier 1's code begins after them.
 - `profile/layout_pack.py`, at each build: takes the sizes the functions have
   in this build, puts them one after another at their lines and fills the

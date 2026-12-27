@@ -102,6 +102,13 @@ typedef struct DspFeVoice {
   bool owes;
   DspFeWalk owed;
 } DspFeVoice;
+/* A voice's room (DspFrontEnd.rooms, set by the host): it may be at up to
+ * `room` bytes after `at`, and from its loop, now at loop_at, up to
+ * loop_room after that; then the host is to look again (moved). (Not in the
+ * voice's record: what lies behind the records would move in the data
+ * cache, which cost Pitfall 0.7 ms a frame.) */
+typedef struct DspFeRoom { uint16_t at, loop_at; uint32_t room, loop_room; } DspFeRoom;
+extern DspFeRoom g_dsp_fe_room[8];
 
 typedef struct DspFrontEnd {
   /* What every call reads, together: on the N64 the front end runs a few
@@ -196,6 +203,12 @@ typedef struct DspFrontEnd {
    * drop within some 4 s (2^17 samples) is the last: no walk through that
    * page until those are over. drops: two bits a page (low, high). */
   uint8_t drops[2][32];
+  /* What a voice may read next has changed by other than going on through
+   * its sample and round its loop, or it has left its room: a key on
+   * latched or taken, another source or directory, a walk made, dropped or
+   * left, a park's end, a voice no longer tracked. Set here; the host
+   * clears it (apu.c, apu_varsFree). rooms: g_dsp_fe_room is set. */
+  bool moved, rooms;
   uint32_t drops_at;
   DspFeEchoFn *on_echo;     /* optional */
   void *ctx;
@@ -217,6 +230,7 @@ static inline void dsp_fe_untrack(DspFrontEnd *fe, int voice) {
   fe->v[voice].pmod = true;
   fe->untracked |= (uint8_t)(1u << voice);
   fe->conflict |= (uint8_t)(1u << voice);
+  fe->moved = true;
 }
 /* A register write at sample fe->now (call dsp_fe_advance first). */
 void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val);

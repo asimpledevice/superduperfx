@@ -233,11 +233,14 @@ void apu_feStore(Apu* apu, uint16_t adr);
 /* SNESRECOMP_SPC_PLAIN (SPCPLAIN=1): the lifted driver's stores to its own
  * variables (g_spc_vars, fixed addresses) as plain memory writes while the
  * checks of apu_spcWriteRam would all say no for every one of them:
- * g_apu_vars_plain == 1. apu_varsStore finds that out once for each watch
- * (docs/n64/DSP_FRONT_END.md, "Plain stores for variables"); 0: not known;
- * 2: no, until the watch is made again. Whatever could change an answer
- * sets it back to 0: the watch's end, a page's store bit or a line of
- * translated code newly set, the front end no longer late or valid.
+ * g_apu_vars_plain == 1 (docs/n64/DSP_FRONT_END.md, "Plain stores for
+ * variables"); 0: not known, and the next such store finds out
+ * (apu_varsStore); 2: no, until the next batch or change. A yes stands for
+ * as long as nothing happens that could end it, over any number of
+ * batches: a voice led elsewhere or out of its room (DspFrontEnd.moved), a
+ * store to a directory entry in use, a still voice's first pitch, the echo
+ * come to a page of variables, newly translated code, a run of translated
+ * code (whose stores say nothing), a voice untracked, a new front end.
  * SNESRECOMP_SPC_PLAIN=2: every plain store asks all the same, and
  * g_apu_vars_bad counts those that should not have been plain. */
 #ifndef SNESRECOMP_SPC_PLAIN
@@ -246,28 +249,39 @@ void apu_feStore(Apu* apu, uint16_t adr);
 #if SNESRECOMP_SPC_PLAIN
 extern uint8_t g_apu_vars_plain;
 extern uint32_t g_apu_vars_bad, g_apu_vars_stat[5];
+extern uint16_t g_apu_vars_dir;       /* with a yes: the directory, */
+extern uint32_t g_apu_vars_entry[8];  /* and which of its entries are in use, a bit each */
+#if SNESRECOMP_SPC_PLAIN == 2         /* (what ended a yes) */
+enum { kVarsVoice, kVarsEntry, kVarsPitch, kVarsEcho, kVarsCode, kVarsRun, kVarsOther, kVarsEnds };
+extern uint32_t g_apu_vars_end[kVarsEnds];
+#define APU_VARS_END(k) (g_apu_vars_end[k] += g_apu_vars_plain == 1)
+#else
+#define APU_VARS_END(k) ((void)0)
+#endif
 void apu_varsStore(Apu* apu, uint16_t adr, uint8_t val);
 void apu_varsCheck(Apu* apu, uint16_t adr);
-/* (ASK: a yes no longer holds. A no does, until the watch is made again:
- * NEW.) */
-#define APU_VARS_ASK() ((void)(g_apu_vars_plain &= 2))
-#define APU_VARS_NEW() ((void)(g_apu_vars_plain = 0))
+/* (NEW: whatever the answer was, it is to be asked again. RETRY: a no is.) */
+#define APU_VARS_NEW(k) ((void)(APU_VARS_END(k), g_apu_vars_plain = 0))
+#define APU_VARS_RETRY() ((void)(g_apu_vars_plain &= 1))
+/* (A store to a directory entry in use leads its voice elsewhere. Planted
+ * error 42: not seen.) */
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 42)
+#define APU_VARS_ENTRY(adr) \
+  do { if (g_apu_vars_plain == 1) { const uint32_t en_ = (uint16_t)((adr) - g_apu_vars_dir); \
+         if (en_ < 0x400u && ((g_apu_vars_entry[en_ >> 7] >> (en_ >> 2 & 31)) & 1)) APU_VARS_NEW(kVarsEntry); } } while (0)
 #else
-#define APU_VARS_ASK() ((void)0)
-#define APU_VARS_NEW() ((void)0)
+#define APU_VARS_ENTRY(adr) ((void)0)
 #endif
-#define APU_FE_WATCH_OLD(apu) ((void)((apu)->feWatchOld = true, APU_VARS_NEW()))
-/* (Not late, with plain stores: a store into a directory entry ends the
- * watch there too, so it must be seen, unless the answer is no already.
- * Planted error 42: it is not.) */
-#if SNESRECOMP_SPC_PLAIN && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 42)
-#define APU_FE_WATCHED_NOW(apu, adr) (g_apu_vars_plain != 2 && !(apu)->feWatchOld && APU_FE_WATCHED(apu, adr))
 #else
-#define APU_FE_WATCHED_NOW(apu, adr) false
+#define APU_VARS_NEW(k) ((void)0)
+#define APU_VARS_RETRY() ((void)0)
+#define APU_VARS_ENTRY(adr) ((void)0)
 #endif
+#define APU_FE_WATCH_OLD(apu) ((void)((apu)->feWatchOld = true))
 #define APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr) \
   do { if ((apu)->feValid && ((apu)->feLag ? (apu)->feWatchOld || APU_FE_WATCHED(apu, adr) \
-                                           : APU_FE_DUE(apu) || APU_FE_WATCHED_NOW(apu, adr))) apu_feStore(apu, adr); } while (0)
+                                           : APU_FE_DUE(apu))) apu_feStore(apu, adr); \
+       APU_VARS_ENTRY(adr); } while (0)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) \
   do { if ((apu)->feValid && ((apu)->feLag ? APU_FE_BEHIND(apu) : APU_FE_DUE(apu))) apu_feCatchUp(apu); } while (0)
 #if SNESRECOMP_ECHO_LOG
@@ -283,6 +297,9 @@ void apu_feEchoLog(Apu* apu, uint16_t adr, int isWrite);
 #define APU_FE_EDGE(apu) ((void)0)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) ((void)0)
 #define APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr) ((void)0)
+#endif
+#ifndef APU_VARS_NEW
+#define APU_VARS_NEW(k) ((void)0)
 #endif
 
 /*

@@ -258,8 +258,22 @@ static inline uint32_t fp_count(void) { uint32_t c; __asm__ volatile("mfc0 %0, $
 #ifndef SNESRECOMP_FE_SKIP
 #define SNESRECOMP_FE_SKIP 0
 #endif
+#ifndef SNESRECOMP_PLANT
+#define SNESRECOMP_PLANT 0
+#endif
+DspFeRoom g_dsp_fe_room[8];
 static void walk_paid(DspFrontEnd *fe, int i);
 static void walk_loop(DspFrontEnd *fe, int i);
+/* (dsp_frontend.h, DspFeRoom) The voice i has looped, or has left its room. */
+static __attribute__((noinline)) void room_new(DspFrontEnd *fe, int i, bool loops) {
+  const uint16_t at = fe->v[i].offset;   /* (after the block) */
+  DspFeRoom *const r = &g_dsp_fe_room[i];
+  if (loops) {
+    if ((uint16_t)(at - 9) != r->loop_at) fe->moved = true;
+    r->at = r->loop_at; r->room = r->loop_room;
+  }
+  if ((uint16_t)(at - r->at) > r->room && SNESRECOMP_PLANT != 48) fe->moved = true;
+}
 static void decode(DspFrontEnd *fe, int i, uint32_t s) {
   DspFeVoice *v = &fe->v[i];
   /* Echo writes of the samples before s are in (this sample's comes after
@@ -312,6 +326,13 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
   if (loops && (v->leaves || (!v->walk && v->state == 4 && !v->stay && fe->may_park))) walk_loop(fe, i);
   v->prev_flags = flags;
   v->offset = (uint16_t)(v->offset + 9);
+  /* (Planted error 48: a voice that leaves its room is not noticed.) */
+  if (fe->rooms) {
+    const uint32_t past = (uint16_t)(v->offset - g_dsp_fe_room[i].at);
+    /* (Back where its room is counted from, as at each loop after the
+     * first: the room is as it was.) */
+    if ((loops && past != 9) || past > g_dsp_fe_room[i].room) room_new(fe, i, loops);
+  }
   v->w.n++;
   if (v->owes) walk_paid(fe, i);   /* (a block with filter 0: nothing is left of the note before) */
 }
@@ -432,6 +453,7 @@ static void walk_make(DspFrontEnd *fe, int i) {
   const uint8_t *ram = fe->aram;
   const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
   enum { kLeg = 4096, kLoop = 4096 };
+  fe->moved = true;
   uint32_t n, far = 0, most = 0, first = 0, last = 0, fresh = 0;
   uint16_t at = v->offset;
   /* The same note again: the walk holds as it is, for a store into it would
@@ -548,6 +570,7 @@ static void voice_unpark(DspFrontEnd *fe, int i, uint32_t from, bool keyon) {
   ghost_now(v, keyon ? from + 1 : from);
   v->t = from;
   v->parked = false;
+  fe->moved = true;
   fe->parked &= (uint8_t)~(1u << i);
   v->pitch = v->gpitch;
   v->gend = UINT32_MAX;
@@ -586,8 +609,10 @@ static void walk_leave(DspFrontEnd *fe, int i) {
     if (v->parked && !walk_ends_by_vars(fe, v)) walk_drop(fe, i);   /* (else it stays: Pitfall gives such voices another source all the time) */
 #endif
     v->vars = SNESRECOMP_FE_SKIP;
+    if (!v->parked || v->key_on) fe->moved = true;   /* (one that stays skipped reads nothing wherever it is led) */
     return;
   }
+  fe->moved = true;
   v->leaves = true;
   if (!v->parked) return;
   ghost_now(v, fe->now);
@@ -680,6 +705,7 @@ static void voice_sample(DspFrontEnd *fe, int i, uint32_t s) {
       v->prev_flags = 0;
       const uint16_t p = (uint16_t)(fe->dir + 4 * v->srcn);
       v->offset = (uint16_t)(fe->aram[p] | fe->aram[(uint16_t)(p + 1)] << 8);
+      fe->moved = true;
       if (fe->on_read) fe->on_read(fe->ctx, i, s, p, 2);
       if (SNESRECOMP_FE_PARK) {
         v->stay = false;
@@ -818,6 +844,7 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
         if (other) {
           fe->v[ch].stay = false;
           if (fe->v[ch].walk || SNESRECOMP_FE_SKIP) walk_leave(fe, ch);
+          else fe->moved = true;
         }
       }
       break;
@@ -856,7 +883,7 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
   switch (adr) {
     case 0x4c:   /* (only the voices whose latch changes are brought current and planned again) */
       for (int i = 0; i < 8; i++)
-        if (fe->v[i].key_on != (((val >> i) & 1) != 0)) VOICE_CHANGE(i, v_->key_on = (val >> i) & 1);
+        if (fe->v[i].key_on != (((val >> i) & 1) != 0)) { VOICE_CHANGE(i, v_->key_on = (val >> i) & 1); fe->moved = true; }
       break;
     case 0x5c:
       for (int i = 0; i < 8; i++)
@@ -877,6 +904,7 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
           if (fe->v[i].walk || fe->v[i].owes || fe->v[i].parked) walk_drop(fe, i);   /* (the back end reads its samples itself from here) */
           VOICE_CHANGE(i, v_->pmod = true);
           fe->untracked |= (uint8_t)(1u << i);
+          fe->moved = true;
         }
       /* Clearing PMON does not resume tracking: the counter is unknown. */
       break;
@@ -884,6 +912,7 @@ void dsp_fe_write(DspFrontEnd *fe, uint8_t adr, uint8_t val) {
       if (fe->dir != (uint16_t)(val << 8)) {
         fe->dir = (uint16_t)(val << 8);
         for (int i = 0; i < 8; i++) if (fe->v[i].walk || SNESRECOMP_FE_SKIP) walk_leave(fe, i);
+        fe->moved = true;
       }
       break;
     case 0x6c:

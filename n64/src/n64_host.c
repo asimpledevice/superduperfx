@@ -915,9 +915,13 @@ static int host_main(void) {
 #if SNESRECOMP_SPC_PLAIN == 2
     if (frame % 60 == 59) {
       uint32_t *const s = g_apu_vars_stat;
-      n64_platform_log("[spcplain] frames to %lu: %lu plain stores, %lu wrong; not plain: %lu no watch possible, %lu it is old, %lu a variable watched; watches found free %lu\n",
+      n64_platform_log("[spcplain] frames to %lu: %lu plain stores, %lu wrong; not plain: %lu no front end, %lu not asked yet, %lu a no; asked and free %lu\n",
                        (unsigned long)frame, (unsigned long)s[0], (unsigned long)g_apu_vars_bad, (unsigned long)s[1],
                        (unsigned long)s[2], (unsigned long)s[3], (unsigned long)s[4]);
+      n64_platform_log("[spcplain]   a yes ended by: voice %lu, entry %lu, pitch %lu, echo %lu, code %lu, translator %lu, other %lu\n",
+                       (unsigned long)g_apu_vars_end[0], (unsigned long)g_apu_vars_end[1], (unsigned long)g_apu_vars_end[2], (unsigned long)g_apu_vars_end[3],
+                       (unsigned long)g_apu_vars_end[4], (unsigned long)g_apu_vars_end[5], (unsigned long)g_apu_vars_end[6]);
+      memset(g_apu_vars_end, 0, sizeof g_apu_vars_end);
       memset(g_apu_vars_stat, 0, sizeof g_apu_vars_stat);
       extern uint16_t g_apu_vars_why[3][256];
       for (int k = 0; k < 3; k++)

@@ -2045,7 +2045,7 @@ static Block *translate(Apu *apu, uint16_t pc, uint8_t p, bool may_flush) {
   s_nblocks++;
   /* New code lines: blocks validated before may store to them. (Lines
    * already marked were part of every validation since.) */
-  if (new_lines) { g_spc_dbt_epoch += 2; APU_VARS_ASK(); }
+  if (new_lines) { g_spc_dbt_epoch += 2; APU_VARS_NEW(kVarsCode); }
   for (uint32_t w = start; w < w_cold; w++) if (!s_code[w]) g_spc_dbt_cat[8]++;
   g_spc_dbt_words[0] += (uint32_t)n; g_spc_dbt_words[1] += w_cold - start; g_spc_dbt_words[2] += s_ncode - w_cold;
   g_spc_dbt_words[3]++;

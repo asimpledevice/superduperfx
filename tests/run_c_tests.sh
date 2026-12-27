@@ -539,18 +539,20 @@ if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 35
 if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 37 was NOT caught"; exit 1; fi
 echo "parked voices: audio split matches lockstep, planted errors caught"
 
-echo "    (the lifted driver's stores to its variables made plain, SNESRECOMP_SPC_PLAIN: with three tables of"
-echo "     variables, in the sample data, in the directory, in the echo's reach; also voices of pitch 0 and"
+echo "    (the lifted driver's stores to its variables made plain, SNESRECOMP_SPC_PLAIN: with four tables of"
+echo "     variables, in the sample data, in the directory, in the echo's reach, past the samples' ends; also voices of pitch 0 and"
 echo "     echo writes on and off. Every plain store asks all the same, and none may be wrong. Planted"
 echo "     errors: 40 the voices not looked at, 41 the echo's pages not looked at, 42 a store into the directory"
-echo "     while the echo writes, 43 a still voice's pitch written)"
+echo "     in use, 43 a still voice's pitch written, 48 a voice that leaves its room, 49 its loop not looked at,"
+echo "     50 the echo come to a page of variables, 51 a key on latched but not taken)"
 python3 - "$OUT" <<'PY'
 import sys
 # (whole 16-byte lines; in the program, sources are at $1000, samples at $2000-$208f and $2c00-$2c8f, the ring at $6000 or $7000, in the other program anywhere from $3000)
 low = list(range(0x0200, 0x0210))
 tables = {1: low + list(range(0x2c00, 0x2c90)) + [a for a in range(0xe000, 0xf000) if a >> 4 & 1],
           2: low + list(range(0x1000, 0x1010)) + list(range(0x2000, 0x2090)),
-          3: low + [a for a in range(0x3000, 0xf000) if a >> 11 & 3 == 0]}
+          3: low + [a for a in range(0x3000, 0xf000) if a >> 11 & 3 == 0],
+          4: low + list(range(0x2300, 0x2340))}   # (a store may take a sample's end away: its voice runs on, to here)
 for k, t in tables.items():
     t.sort()
     pages = [0] * 32
@@ -569,28 +571,29 @@ for prog in 0 1; do
   p=PLAIN_PROG$prog
   "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_SETTLE=1 ${!p} -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
       "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/plain_ref$prog" &
-  for t in 1 2 3; do plain_build plain_$prog$t $prog $t & done
+  for t in 1 2 3 4; do plain_build plain_$prog$t $prog $t & done
 done
 wait
-for x in "40 1" "41 3" "42 1" "43 1"; do set -- $x; plain_build plain_plant$1 1 $2 -DSNESRECOMP_PLANT=$1 & done
+for x in "40 1" "41 3" "42 1" "43 1" "48 4" "49 1" "50 3" "51 1"; do set -- $x; plain_build plain_plant$1 1 $2 -DSNESRECOMP_PLANT=$1 & done
 wait
 for prog in 0 1; do
   "$OUT/plain_ref$prog" 200000 50 > "$OUT/plain_ref$prog.txt" &
-  for t in 1 2 3; do "$OUT/plain_$prog$t" 200000 50 > "$OUT/plain_$prog$t.txt" 2> "$OUT/plain_$prog$t.err" & done
+  for t in 1 2 3 4; do "$OUT/plain_$prog$t" 200000 50 > "$OUT/plain_$prog$t.txt" 2> "$OUT/plain_$prog$t.err" & done
   wait
-  for t in 1 2 3; do
+  for t in 1 2 3 4; do
     cmp "$OUT/plain_ref$prog.txt" "$OUT/plain_$prog$t.txt"
     grep "plain stores" "$OUT/plain_$prog$t.err"
     grep -q "plain stores: [0-9]*, 0 of them wrong" "$OUT/plain_$prog$t.err"
   done
 done
-for t in 1 2 3; do grep -q "plain stores: [1-9][0-9][0-9][0-9]" "$OUT/plain_1$t.err"; done   # (the second program makes many; the first next to none)
-for plant in 40 41 42 43; do
-  "$OUT/plain_plant$plant" 200000 50 > "$OUT/plain_plant$plant.txt" 2>/dev/null &
+for t in 1 2 3 4; do grep -q "plain stores: [1-9][0-9][0-9][0-9]" "$OUT/plain_1$t.err"; done   # (the second program makes many; the first next to none)
+for plant in 40 41 42 43 48 49 50 51; do
+  "$OUT/plain_plant$plant" 200000 50 > "$OUT/plain_plant$plant.txt" 2> "$OUT/plain_plant$plant.err" &
 done
 wait
-for plant in 40 41 42 43; do
-  if cmp -s "$OUT/plain_ref1.txt" "$OUT/plain_plant$plant.txt"; then echo "planted error $plant was NOT caught"; exit 1; fi
+for plant in 40 41 42 43 48 49 50 51; do
+  # (seen in the output, or by the check at each plain store)
+  if cmp -s "$OUT/plain_ref1.txt" "$OUT/plain_plant$plant.txt" && grep -q "stores: [0-9]*, 0 of them wrong" "$OUT/plain_plant$plant.err"; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
 echo "plain stores: audio split matches lockstep, planted errors caught"
 

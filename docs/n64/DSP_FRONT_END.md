@@ -650,59 +650,108 @@ otherwise it is made as before and then asks. Exact: the flag is 1 only
 while every one of those variables is out of reach of all that reads sound
 RAM later than the store:
 
-- **the voices**: no line that holds a variable is in the watch (what any
-  voice may read during the batch, from where the front end stands, at the
-  highest pitch);
-- **the echo**: no page of theirs is one the S-DSP's echo writes in the
-  batch;
-- **the SPC700 translator**: no translated code stands in those lines.
+- **the voices**: none can come to a variable, below;
+- **the echo**: no page of theirs is one the S-DSP's echo writes;
+- **the SPC700 translator**: no translated code stands there.
 
-The question is asked once for each watch, not for each store. Whatever may
-change the answer sets the flag back: the watch's end (a new batch, a voice
-keyed on, a source or directory change), a page newly the echo's, newly
-translated code, a front end that must be built again.
+### The driver owns its variables (2026-12-26)
 
-These had to change for it to be worth anything:
+As first built, the question was asked again with every new watch: at least
+once a batch, and whenever the front end's watch ended for a reason of its
+own. In Pitfall 63% of the stores were plain and a yes served 30 of them, so
+asking cost about what the plain stores gained. Two causes: a walk marks the
+whole page of its directory entry, and Pitfall keeps 13 of its 135 variables
+on the page of its directory ($0226-$0243, the directory at $0200); and any
+move of the echo's position ended a yes, wherever the echo was.
 
-- The watch now stands while the front end is **not** late too (it is not
-  while the echo is on), for this question alone. Without that Pitfall's
-  stores were plain 35% of the time.
-- **Backing off**: where the answer keeps being no, it is asked at every
-  second watch, then every fourth, up to every sixteenth.
-- The translator's check is by the bytes its code was made from, not by the
-  line (`SPC_DBT_LIVE_BYTES`): variables share lines with code.
-- A **still voice** (pitch 0, no pitch write waiting) is left out of the
-  watch: it reads nothing until its pitch is written, and that write ends
-  the watch. A voice the game has not used yet stands at address 0, which is
-  where the driver keeps its variables; one such voice kept all of SMW's
-  stores from being plain (0% -> 99%).
+Now the variables are the driver's, and what may read them has to say so. A
+yes stands, over any number of batches, until one of these happens
+(`APU_VARS_NEW`, apu.h):
+
+| | Where |
+|---|---|
+| a voice is led elsewhere: a key on latched or taken, another source or directory, a walk made, dropped or left, a park's end | `DspFrontEnd.moved` |
+| a voice leaves its **room**, below | the same |
+| a store to a directory entry in use (by the entry's four bytes) | `APU_VARS_ENTRY` |
+| a still voice is given a pitch | `apu_cpuWrite` |
+| the echo comes to a page that holds variables | `apu_streamSetSlow` |
+| code newly translated; a run of translated code, whose stores say nothing | `spc_dbt.c`, `apu_native.inc` |
+| a voice no longer tracked, a new front end, an upload past the SPC700 | |
+
+**Room.** A voice reads forward from where it is, and otherwise jumps only to
+its loop. So from an address the next variable **ahead** (over the end of
+sound RAM) is all that matters. With samples above the variables, as is
+usual, the room is most of sound RAM. The answer (`apu_varsFree`) looks up
+the room from the voice's place, from its loop, and from its start if a key
+on is latched, less what a voice can read in one batch at the highest pitch
+(the front end may be that far behind the store). The front end compares two
+numbers at each block and says when a voice is out of its room or its loop
+is not where it was looked up.
+
+A **still voice** (pitch 0) and a **skipped** one read nothing and are left
+out; what sets them going is in the table. A no is asked again at the next
+batch or change.
+
+**Why the variables stay where they are.** Sound RAM is ordinary memory to
+the CPU: a store to an array of their own would cost the same. It is the
+asking that costs. Moving them would let the compiler keep them in
+registers, but needs a proof of what each computed address of a driver may
+reach (Pitfall has `$0237+X`), and copies at each hand-over to the SPC700.
+Not measured; possible on top of this.
+
+Fixed on the way: a still voice whose high pitch byte had bit 6 set (which
+is not part of the pitch) was not seen to move when its pitch came by a
+second write to that register.
 
 Checks. `SPCPLAIN=2` makes the plain store and asks all the same, counting
 those that should not have been plain, with the reasons by page
 (`[spcplain]`). `tests/audio/echo_in_place_test.c` runs random programs that
 store to variables under voices, echo and directory changes against the
-lockstep reference: some 534,000 plain stores, none wrong, and four planted
-errors (40-43: the voices, the echo, a directory store and a still voice
-that moves, each not looked at) are caught. A first version of the test
-missed two of the four: it never moved a loop by a single directory store.
+lockstep reference, with four tables of variables: 1.1 million plain stores,
+none wrong. Eight planted errors are caught, in the output or by the check at
+each store: the voices (40), the echo's pages (41), a store to a directory
+entry (42), a still voice's pitch (43), a voice out of its room (48), its
+loop (49), the echo coming to a page of variables (50) and a latched key on
+(51), each not looked at.
 In ares with `SPCPLAIN=2`, no store wrong in any of the three games, and the
-state equal to the reference at every frame compared (Pitfall 1,085 with
-$0053 left out, Joe & Mac 2 642, SMW 534).
+state equal to the reference at every frame compared (Pitfall 831 with $0053
+left out, Joe & Mac 2 533, SMW 376). In play:
 
-Run stage in play, the lifted driver without and with it (separate builds of
-one layout; the driver's data pinned in both):
+| | Stores a frame | Plain, first form | Plain, now | Asked a frame, first form | now |
+|---|---:|---:|---:|---:|---:|
+| SMW | 536 | 98.8% | 99.9% | 3.2 | 0.5 |
+| Joe & Mac 2 | 471 | 98.7% | 100.0% | 3.1 | 0.2 |
+| Pitfall | 396 | 63.4% | 91.9% | 8.0 | 9.0 |
 
-| | Without | With | | Windows faster |
-|---|---:|---:|---:|---|
-| SMW | 24.30 ms | 21.43 | -11.8% | 11 of 11 |
-| Joe & Mac 2 | 15.10 | 12.04 | -20.2% | 12 of 12 |
-| Pitfall | 18.57 | 18.52 | -0.3% | 14 of 19 |
+(First form: the answers that were yes; now: all.) Run stage in play, ares,
+same frames:
 
-More than the bound measured above (-5% to -8%), so a good part of it in the
-first two is placement. In Pitfall it gains next to nothing: 63% of its
-stores were plain in frames 780-3600; for the rest, a voice could still read
-page 2, where some of its variables are, or the watch had not been made
-again yet.
+| | Plain stores off | First form (2026-12-25) | Now | against the first form | Windows faster |
+|---|---:|---:|---:|---:|---|
+| SMW | 25.31 ms | 23.27 | 23.38 | +0.5% | 7 of 25 |
+| Joe & Mac 2 | 14.90 | 13.10 | 13.09 | -0.1% | 29 of 42 |
+| Pitfall | 17.93 | 17.75 | 17.31 | -2.5% | 16 of 16 |
+
+"Off" and "now" are this code and its layout; the first form has its own.
+The off column of SMW and Pitfall is not a fair bound of the gain to a tenth
+of a millisecond: two builds that behave the same differed by up to 1.1 ms a
+frame in Pitfall by where the link put one function.
+
+What it took besides the rule, each found by a trace or a counter:
+
+- Fields added to the voices' records moved what lies behind them in the data
+  cache: Pitfall +0.7 ms, with plain stores or without. They are a table of
+  their own (`g_dsp_fe_room`).
+- The question used to make the watch anew, and the driver's other stores
+  lived on that. Without it they brought the front end up to date up to 8
+  times before making it: 1,525 runs in 60 frames of SMW for 1,143, for the
+  same blocks. With plain stores `SNESRECOMP_FE_WATCH_AFTER` is 1.
+- The rest was instruction-cache placement: functions had grown out of their
+  places. `icache_pos.txt` was made again from traces of this code (lifted
+  driver: three games in play and starting, Pitfall loading; the older traces
+  for the translator). Simulated misses in play: SMW -1.6%, Joe & Mac 2
+  -1.0%, Pitfall -18.2%; for the translator, SMW starting +6.3%, the others
+  between -11.7% and +2.4%. The translator was not timed with it.
 
 Two placement traps on the way, both of which looked like the plain stores
 being slow in Pitfall (+4% in play, +23% in its longest loading screens):

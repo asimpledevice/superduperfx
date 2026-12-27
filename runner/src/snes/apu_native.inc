@@ -969,7 +969,7 @@ void spc_dbt_fe(Apu *apu) {
   /* A voice is untracked (the front end may just have found it so): every
    * store goes in the ledger, which translated code leaves to the slow
    * path. The exact test keeps these bits while it lasts. */
-  if (apu->fe.untracked) { memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog); APU_VARS_ASK(); }
+  if (apu->fe.untracked) { memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog); APU_VARS_NEW(kVarsOther); }
 #endif
 }
 void spc_dbt_slow_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
@@ -1108,7 +1108,7 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #endif
       const uint32_t ran = spc_dbt_run(apu, limit);
 #if SNESRECOMP_DSP_STREAM
-      APU_FE_WATCH_OLD(apu); apu->feAsked = 0;   /* (its stores may have moved where a voice reads next, and do not say so) */
+      APU_VARS_NEW(kVarsRun); APU_FE_WATCH_OLD(apu); apu->feAsked = 0;   /* (its stores may have moved where a voice reads next, and do not say so) */
 #endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
       why_tried = ran ? (g_spc_dbt_exit_o ? 5 : -1) :

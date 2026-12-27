@@ -453,9 +453,9 @@ SPC_LIFTED := $(if $(SPCHLE),$(if $(SPCIR),1))
 FESKIP ?= $(if $(SPC_LIFTED),$(FEVARS),0)
 N64_CFLAGS += -DSNESRECOMP_FE_SKIP=$(FESKIP)
 # SPCPLAIN=1 (with SPCDRV=1, SPCIR= and FEVARS=1): the lifted driver stores
-# to its own variables with a plain memory write while no voice and no echo
-# can read one of them before the front end next looks (exact; "Plain stores
-# for variables", docs/n64/DSP_FRONT_END.md). 0: every store asks, the
+# to its own variables with a plain memory write for as long as no voice and
+# no echo can come to one of them (exact; "The driver owns its variables",
+# docs/n64/DSP_FRONT_END.md). 0: every store asks, the
 # reference. 2: plain, and each asks all the same (a check).
 SPCPLAIN ?= $(if $(SPC_LIFTED),$(FEVARS),0)
 N64_CFLAGS += -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN)
