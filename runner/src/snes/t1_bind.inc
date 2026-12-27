@@ -275,7 +275,6 @@ extern const unsigned t1_ntable;
  * taken branch, 2 a failed guard, 3 the budget, 4 the event); [9..13] runs
  * by instructions run: none, 1-4, 5-16, 17-64, more */
 T1_DATA uint32_t g_t1_stats[14];
-static T1_DATA bool s_t1_running;
 enum { kT1Memo = 64 };
 typedef struct { uint32_t key, at; } T1Memo;   /* (at: the entry, ~0 none) */
 /* The table search's answer for a recent key, an entry or none: the table
@@ -448,7 +447,7 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     /* (room: the steps left before the lean loop's stuck-run cap. Near it,
      * as jit816_run, the interpreter takes the steps one at a time, so the
      * cap falls where it does without Tier 1.) */
-    if (!t1_ntable || s_t1_running || room <= (long)kJitRunMax + 2 * kJitMaxInsns || !cpu_wram_store_plain() || !g_snes->cart || cart_has_sa1(g_snes->cart)) return 0;
+    if (room <= (long)kJitRunMax + 2 * kJitMaxInsns || !cpu_wram_store_plain()) return 0;
     const uint32_t kw = T1_KEY(pc24);
     T1Memo *const mo = T1_MEMO(kw);
     uint32_t lo;
@@ -464,6 +463,7 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
 #if SNESRECOMP_T1_CACHE
         if (lo == ~0u && (lo = t1c_find(kw)) != ~0u) lo |= 0x80000000u;   /* (a left-out function's key: its place in the pack's table) */
 #endif
+        if (!g_snes->cart || cart_has_sa1(g_snes->cart)) lo = ~0u;   /* (no Tier 1 with an SA-1. The cartridge does not change, so the memo keeps this answer too) */
         mo->key = kw; mo->at = lo;
     }
     if (lo == ~0u) {
@@ -489,7 +489,6 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     T1Cpu C;
     C.pc = (uint16_t)pc24; C.insns = 0; C.cycles = 0; C.depth = 0; C.last = pc24;
     C.budget = room / 128 - 2 < 512 ? (int32_t)(room / 128 - 2) : 512;   /* (transfers; a region runs 128 instructions at most) */
-    s_t1_running = true;
     /* (the C has each access's time itself: the interpreter's sum of them,
      * cleared before its next step, has no reader) */
     const int timing = s_interp_bus_timing_active;
@@ -504,7 +503,6 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
 #endif
     t1_clk_out();   /* (main's clock: the instructions' time) */
     s_interp_bus_timing_active = timing;
-    s_t1_running = false;
     if (!C.insns) return 0;
     in->pc = C.pc;
     g_jit816_prev = C.last;
