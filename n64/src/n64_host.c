@@ -855,10 +855,7 @@ static int host_main(void) {
       (void)tcat_enter(TCAT_OTHER);
       for (int k = 0; k < TCAT_N; k++) { s_tc_sum[k] += g_tcat_acc[k]; g_tcat_acc[k] = 0; }
       s_tc_it += g_tcat_iters; s_tc_op += g_tcat_ops; g_tcat_iters = g_tcat_ops = 0;
-      { extern unsigned long long g_interp_bridge_bounces; static unsigned long long s_b0;
-        if (frame >= 360 && s_tc_frames == 59)
-          n64_platform_log("[tcat] bounces into compiled bodies: %lu per frame\n",
-                           (unsigned long)((g_interp_bridge_bounces - s_b0) / 60));
+      {
 #if defined(SNESRECOMP_JIT816) && SNESRECOMP_JIT816
           if (frame >= 360 && s_tc_frames == 59) { extern uint32_t g_jit816_stats[8], g_jit816_nested;
             { extern uint32_t g_jit816_cls_n[26], g_jit816_cls_w[26];
@@ -998,7 +995,7 @@ static int host_main(void) {
               g_jit816_ended[best] = 0;
             } }
 #endif
-        if (s_tc_frames == 59 || frame < 360) s_b0 = g_interp_bridge_bounces; }
+      }
       if (frame >= 360 && ++s_tc_frames == 60) {
         n64_platform_log("[tcat] frame %lu, per frame: interp %lu us, compiled %lu us, spc %lu us, io %lu us, "
                          "beam %lu us, other %lu us; opcodes %lu us (%lu ops, %lu loop iterations)\n", (unsigned long)frame,
@@ -1543,9 +1540,7 @@ static int host_main(void) {
 #endif
 #if SNESRECOMP_BLUE_THREAD
     if (frame % 60 == 59) {
-      n64_platform_log("[blue] %lu pauses, %lu resumed, %lu unwound, %lu yields\n",
-                       (unsigned long)g_blue_pauses, (unsigned long)g_blue_resumes,
-                       (unsigned long)g_blue_unwinds, (unsigned long)g_blue_yields);
+      n64_platform_log("[blue] %lu yields\n", (unsigned long)g_blue_yields);
     }
 #endif
 #if defined(N64_RSPDSP) && !defined(N64_STATE_HASH)

@@ -64,7 +64,7 @@ int t1c_function(FILE *f, const char *name, const LiftRegion *const *reg, const 
  * 51 a computed jump takes its first known target without comparing,
  * 91 no event test after a general access, 92 a goto into a region that
  * may fail before its first instruction does not store the last pc,
- * 93 no return-limit test, 94 no call records, 95 N and Z stored from a
+ * 93 no return-limit test, (94 gone), 95 N and Z stored from a
  * result at the other width, 96 the last pc of a call or return is the
  * instruction's own, 97 OPT_IPA_FLAGS drops stores at an exit with the
  * event test (which may return instead of going on), 98 OPT_IPA_FLAGS

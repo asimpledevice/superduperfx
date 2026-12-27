@@ -9,11 +9,11 @@
  *   - namespaced to Interp816 / interp816_ so it coexists with the legacy
  *     `Cpu` debug shadow (runner/src/snes/cpu.{c,h}) without symbol clashes;
  *   - memory access goes through a caller-supplied callback bus, so the
- *     production adapter can point it at the AOT cpu_read8 / cpu_write8 HLE
- *     bus — one memory map, zero divergence (see docs/MULTI_TIER.md);
+ *     production adapter can point it at the runtime's bus (cpu_read8 /
+ *     cpu_write8);
  *   - the snesrecomp debug instrumentation (pc_hist / DumpCpuHistory / the
  *     top-of-doOpcode assert tripwire) was stripped;
- *   - BRK can retain the fallback tier's historical marker behavior or use
+ *   - BRK can retain a historical marker behavior or use
  *     architectural 65816 vectoring for coprocessors such as SA-1.
  */
 #ifndef INTERP816_H
@@ -36,7 +36,7 @@ typedef void    (*Interp816WriteHandler)(void *mem, uint32_t adr, uint8_t val);
  * runner's audio thread) can observe — on silicon the two bus cycles are
  * 6-8 master clocks apart, inside ONE SPC cycle, i.e. atomic. A handler may
  * claim a (adrl, adrh) pair and perform it through a width-preserving path
- * (the AOT bus's ReadRegWord/WriteRegWord protections); return false to fall
+ * (ReadRegWord/WriteRegWord); return false to fall
  * back to the two byte accesses (the handler MUST NOT have performed any
  * access in that case). `reversed` mirrors interp816_writeWord (RMW
  * write-back order, high byte first). */

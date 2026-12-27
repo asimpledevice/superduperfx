@@ -116,15 +116,6 @@ echo "=== DMA / HDMA ==="
 "$OUT/hdma_timing_test"
 
 echo "=== interpreter and bridge ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
-    -D_POSIX_C_SOURCE=200809L -I "$ROOT/runner/src/snes" \
-    "$ROOT/tests/interp816/tier2_capture_test.c" \
-    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
-    -o "$OUT/tier2_capture_test"
-(cd "$OUT" && ./tier2_capture_test disabled)
-(cd "$OUT" && ./tier2_capture_test lifecycle)
-(cd "$OUT" && ./tier2_capture_test)
-
 "$CC" -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 \
     -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/interp816/interp816_test.c" \
@@ -133,11 +124,10 @@ echo "=== interpreter and bridge ==="
 "$OUT/interp816_test"
 
 "$CC" -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 \
-    -D_POSIX_C_SOURCE=200809L -DSNESRECOMP_TIER2_TEST=1 \
+    -D_POSIX_C_SOURCE=200809L \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/interp816/bridge_test.c" \
     "$ROOT/runner/src/snes/interp816.c" \
-    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
     "$ROOT/runner/src/snes/interp_bridge.c" \
     "$ROOT/runner/src/snes/cx4.c" \
     -lm -o "$OUT/bridge_test"
@@ -228,7 +218,6 @@ echo "=== SA-1 CPU, mapping and peripherals ==="
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/sa1/sa1_test.c" \
     "$ROOT/runner/src/snes/sa1.c" \
-    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
     "$ROOT/runner/src/snes/interp816.c" \
     -o "$OUT/sa1_test"
 "$OUT/sa1_test"
@@ -238,7 +227,6 @@ echo "=== SA-1 CPU, mapping and peripherals ==="
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/sa1/sa1_test.c" \
     "$ROOT/runner/src/snes/sa1.c" \
-    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
     "$ROOT/runner/src/snes/interp816.c" \
     -o "$OUT/sa1_test_native"
 "$OUT/sa1_test_native"
@@ -246,7 +234,6 @@ echo "=== SA-1 CPU, mapping and peripherals ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/sa1/timer_span_test.c" \
-    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
     "$ROOT/runner/src/snes/interp816.c" \
     -o "$OUT/sa1_timer_span_test"
 "$OUT/sa1_timer_span_test"
@@ -275,10 +262,10 @@ echo "=== Super Multitap protocol ==="
     -o "$OUT/multitap_test"
 "$OUT/multitap_test"
 
-echo "=== runtime dispatch ==="
+echo "=== CPU bus and open bus ==="
 "$CC" -std=c11 -Wall -Wextra -ffunction-sections -fdata-sections \
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
-    "$ROOT/tests/runtime_dispatch/known_lle_entry_test.c" \
+    "$ROOT/tests/runtime_dispatch/cpu_bus_test.c" \
     "$ROOT/runner/src/cpu_state.c" \
     "$ROOT/runner/src/snes/cart.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
@@ -286,19 +273,9 @@ echo "=== runtime dispatch ==="
     "$ROOT/runner/src/snes/dsp1.c" \
     "$ROOT/runner/src/snes/dsp1_hle.c" \
     "$ROOT/runner/src/snes/sa1.c" \
-    "$ROOT/runner/src/sha256.c" "$ROOT/runner/src/snes/tier2_capture.c" \
     "$ROOT/runner/src/snes/interp816.c" \
-    $GC_SECTIONS_LINKER -lm -o "$OUT/known_lle_entry_test"
-"$OUT/known_lle_entry_test"
-
-echo "=== production diagnostic gates ==="
-"$CC" -std=c11 -Wall -Wextra -Werror \
-    -ffunction-sections -fdata-sections \
-    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
-    "$ROOT/tests/runtime_dispatch/diagnostic_gates_test.c" \
-    "$ROOT/runner/src/common_cpu_infra.c" \
-    $GC_SECTIONS_LINKER -o "$OUT/diagnostic_gates_test"
-"$OUT/diagnostic_gates_test"
+    $GC_SECTIONS_LINKER -lm -o "$OUT/cpu_bus_test"
+"$OUT/cpu_bus_test"
 
 echo "=== APU guest-time pacing ==="
 "$CC" -std=c11 -Wall -Wextra -Werror \
@@ -661,15 +638,6 @@ echo "=== Super FX state and presentation isolation ==="
     -o "$OUT/superfx_state_test"
 "$OUT/superfx_state_test"
 
-echo "=== program module registry ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
-    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
-    "$ROOT/tests/program_module/program_module_test.c" \
-    "$ROOT/runner/src/program_module.c" \
-    "$ROOT/runner/src/sha256.c" \
-    -o "$OUT/program_module_test"
-"$OUT/program_module_test"
-
 echo "=== ROM patch (IPS/BPS) ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src" \
@@ -678,20 +646,6 @@ echo "=== ROM patch (IPS/BPS) ==="
     "$ROOT/runner/src/crc32.c" \
     -o "$OUT/rom_patch_test"
 "$OUT/rom_patch_test"
-
-echo "=== content variants + selector ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
-    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" -I "$ROOT/third_party" \
-    "$ROOT/tests/content_variant/content_variant_test.c" \
-    "$ROOT/runner/src/content_variant.c" \
-    "$ROOT/runner/src/variant_selector.c" \
-    "$ROOT/runner/src/program_module.c" \
-    "$ROOT/runner/src/rom_patch.c" \
-    "$ROOT/runner/src/crc32.c" \
-    "$ROOT/runner/src/sha256.c" \
-    "$ROOT/runner/src/snes_overlay_draw.c" \
-    -o "$OUT/content_variant_test"
-(cd "$OUT" && "$OUT/content_variant_test")
 
 echo "=== Super FX PC hooks ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \

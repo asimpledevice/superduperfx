@@ -18,16 +18,16 @@ RUNNER_SRCS = \
 	common_cpu_infra.c common_rtl.c widescreen.c recomp_hw.c framedump.c \
 	state_dump.c host_paths.c rom_image_verify.c rom_identity.c sha1.c \
 	crc32.c snapshot_guard.c sha256.c snes_overlay_draw.c snes_runahead.c \
-	snes_rewind.c cpu_state.c program_module.c rom_patch.c \
+	snes_rewind.c cpu_state.c rom_patch.c \
 	generic_frame_driver.c beam_frame_driver.c beam_frame_driver_state.c blue_thread.c \
-	content_variant.c variant_selector.c cpu_trace.c audio_trace.c \
+	cpu_trace.c audio_trace.c \
 	ppu_dma_trace.c execution_mode.c mod_audio.c host_mesh.c cpu_fast_map.c \
 	host_mesh_builder.c guarded_patch.c util.c \
 	snes/apu.c snes/cart.c snes/cpu.c snes/dma.c snes/dsp.c snes/dsp_frontend.c snes/dsp1.c \
 	snes/dsp1_hle.c snes/joypad.c snes/audio_shadow.c snes/dsp_shadow.c \
 	snes/color_lut.c snes/ppu.c snes/hd_jobs.c snes/ppu_legacy.c snes/sa1.c \
 	snes/sdd1.c snes/ws_shadow.c snes/snes.c snes/snes_other.c snes/spc.c \
-	snes/superfx.c snes/interp816.c snes/interp816_main.c snes/tier2_capture.c snes/interp_bridge.c \
+	snes/superfx.c snes/interp816.c snes/interp816_main.c snes/interp_bridge.c \
 	snes/cx4.c
 
 HOST_SRCS = n64_host.c n64_save.c n64_platform.c n64_compat.c n64_stubs.c n64_ppu_desc.c \
@@ -749,7 +749,7 @@ $(BUILD_DIR)/runner/snes/interp816.o: N64_CFLAGS += -fno-function-sections
 endif
 N64_CFLAGS += -DSNESRECOMP_FAST_READ_MAP=1 -DSNESRECOMP_QUIESCENT_BACKEDGE=1 \
 	-DSNESRECOMP_LAZY_BEAM=1 -DSNESRECOMP_REVERSE_DEBUG=0 -DSNESRECOMP_INTERP_EDGE_TRACE=0 \
-	-DSNESRECOMP_WRAM_POLL_QUIESCENT=1 -DSNESRECOMP_PARK_TO_VBLANK=1 -DSNESRECOMP_TAIL_FRAMES_KEEP=1 -DSNESRECOMP_WAIT_REPLAY=1 -DSNESRECOMP_BRIDGE_SCRATCH=1 \
+	-DSNESRECOMP_WRAM_POLL_QUIESCENT=1 -DSNESRECOMP_PARK_TO_VBLANK=1 -DSNESRECOMP_WAIT_REPLAY=1 -DSNESRECOMP_BRIDGE_SCRATCH=1 \
 	-DSNESRECOMP_FRAME_FINGERPRINTS=0 -DSNESRECOMP_PPU_DMA_HISTORY=0 -DSNESRECOMP_INTERP_DIAG=0 \
 	-DSNESRECOMP_BLUE_THREAD=$(BLUE) \
 	-DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_AUDIO_TRACE_HOOKS=0 \

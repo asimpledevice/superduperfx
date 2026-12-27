@@ -347,117 +347,6 @@ void cpu_trace_phantom_arm_smc_set(void);
  * second-line safety net. */
 void cpu_trace_phantom_arm_unresolvable_goto_set(void);
 
-/* ── Unresolved-cross-fn-goto runtime trap ─────────────────────────────────
- *
- * Replaces the historical silent `return RECOMP_RETURN_NORMAL; /\*
- * unresolvable cross-fn goto *\/` fallback. Emitted by codegen at every
- * site where the decoder couldn't resolve a goto target inside cfg's
- * import range.
- *
- * Keying: (gen function name + source pc24 + target label) — NOT just
- * the source PC. Two gen variants of the same asm function share
- * source PCs but have different bodies; a previous coarser trap fired
- * on healthy sibling-variant block hits and gave a misleading "live"
- * reading. Always pass `func_name` (the variant-mangled gen function
- * name like "SprXXX_Generic_SpriteLockedPath_018B03_M1X1") so the
- * captured snapshot identifies WHICH C body executed the goto.
- *
- * On hit: captures full register snapshot + recomp stack + 64-deep
- * block-PC history into g_unresolved_goto_hits. Loud stderr line.
- * In debug/Oracle builds calls abort() so the failure is unmistakable;
- * in Release the trap returns RECOMP_RETURN_NORMAL so the program
- * keeps running (matches historical silent behaviour) — but the
- * captured state is still queryable via TCP.
- *
- * Slot capacity is small (per-site) — repeats at the same site bump
- * .repeat_count instead of allocating new slots.
- */
-#define UNRESOLVED_GOTO_TRAP_MAX 32
-
-typedef struct UnresolvedGotoHit {
-    uint8_t  captured;
-    uint32_t source_pc24;
-    uint32_t target_pc24;       /* 0 if target is a label-only reference */
-    char     func_name[64];
-    char     target_label[48];
-    int      first_frame;
-    uint64_t first_block_idx;
-    int      repeat_count;
-    /* Snapshot at first hit: */
-    uint16_t A, X, Y, S, D;
-    uint8_t  DB, PB, P, m_flag, x_flag, e_flag;
-    int      stack_depth;
-    char     stack[16][64];
-    int      block_history_depth;
-    uint32_t block_history[64];
-} UnresolvedGotoHit;
-
-extern UnresolvedGotoHit g_unresolved_goto_hits[UNRESOLVED_GOTO_TRAP_MAX];
-extern int g_unresolved_goto_hit_count;
-
-/* Called from generated code at every unresolved-cross-fn-goto site.
- * Returns RECOMP_RETURN_NORMAL after recording the hit, so codegen
- * can chain it as `return cpu_trace_unresolved_goto_trap(...);`
- * preserving the C ABI. In Oracle/debug builds aborts after capture.
- * `func_name` and `target_label` MUST be string literals or globally
- * stable (we strncpy the bytes). */
-RecompReturn cpu_trace_unresolved_goto_trap(
-    CpuState *cpu, uint32_t source_pc24, uint32_t target_pc24,
-    const char *func_name, const char *target_label);
-
-/* ── Unresolved-stub runtime trap ─────────────────────────────────────
- *
- * Replaces the historical silent stub body
- *   `(void)cpu; return RECOMP_RETURN_NORMAL;`
- * emitted into src/gen/unresolved_stubs_v2.c for Call targets that
- * resolve to a ROM bank not in the cfg set. These targets are
- * typically data decoded as code (garbled JSL operands from a phantom
- * function) — but a silent normal-return hides any case where one
- * actually fires at runtime.
- *
- * Keying: stub function name (e.g. "bank_24_222F_M1X1"). One slot
- * per unique stub; repeats bump .repeat_count.
- *
- * On hit: register snapshot + recomp stack + 64-deep block-PC
- * history + loud stderr line. Returns RECOMP_RETURN_NORMAL so the
- * program keeps running (matches historical silent behaviour). */
-#define UNRESOLVED_STUB_TRAP_MAX 32
-
-typedef struct UnresolvedStubHit {
-    uint8_t  captured;
-    uint32_t target_pc24;       /* bank<<16 | addr — encoded from name */
-    char     func_name[64];
-    int      first_frame;
-    uint64_t first_block_idx;
-    int      repeat_count;
-    /* Snapshot at first hit: */
-    uint16_t A, X, Y, S, D;
-    uint8_t  DB, PB, P, m_flag, x_flag, e_flag;
-    int      stack_depth;
-    char     stack[16][64];
-    int      block_history_depth;
-    uint32_t block_history[64];
-} UnresolvedStubHit;
-
-extern UnresolvedStubHit g_unresolved_stub_hits[UNRESOLVED_STUB_TRAP_MAX];
-extern int g_unresolved_stub_hit_count;
-
-/* Called from generated stub bodies in unresolved_stubs_v2.c. Returns
- * RECOMP_RETURN_NORMAL after recording the hit so caller continues.
- * `func_name` MUST be a string literal or globally stable (strncpy'd). */
-RecompReturn cpu_trace_unresolved_stub_trap(
-    CpuState *cpu, uint32_t target_pc24, const char *func_name);
-
-/* Out-of-range dispatch value in a cfg-resolved `indirect_dispatch`
- * site. Generated code calls this when the runtime index/pointer does
- * not match the cfg-declared target set. This is ALWAYS a real bug:
- * either the cfg target set is incomplete or the runtime state is
- * corrupt. Returns RECOMP_RETURN_NORMAL after capturing a single
- * stderr line + reusing the UnresolvedStubHit slot table for inspection
- * via the existing `unresolved_stub_get` TCP command. */
-RecompReturn cpu_trace_dispatch_oob(
-    CpuState *cpu, uint32_t site_pc24, uint32_t value);
-
 /* Called by RomPtr-invalid + cart_readLorom-out-of-range + any other
  * "off-the-rails" softfail. Deduplicates by (tag, high-16-of-hint)
  * bucket; emits a single-line stderr summary on first-hit per bucket.
@@ -758,13 +647,6 @@ void boundary_audit_record_entry(const char *name);
  * depth). Pairs with the matching entry via the per-call entry_seq
  * stack maintained inline. */
 void boundary_audit_record_exit(const char *name);
-/* Tag the NEXT boundary EXIT with a non-NORMAL kind. Codegen emits
- * `cpu_trace_mark_nlr_exit(BD_EXIT_KIND_NLR_PRIMARY)` from the Return
- * op when pending_skip != 0, and `cpu_trace_mark_nlr_exit(
- * BD_EXIT_KIND_SKIP_PROPAGATION)` from JSR/JSL callsites that
- * propagate SKIP_N upward. The flag is consumed (and reset to
- * NORMAL) by the next boundary_audit_record_exit. */
-void cpu_trace_mark_nlr_exit(uint8_t kind);
 #endif
 
 /* ── DB→<value> one-shot tripwire ──────────────────────────────────────
@@ -900,9 +782,6 @@ typedef struct StackDriftTripwire {
  * hits update the counter only. This is the canonical observability
  * surface for decoder M/X soundness gaps — query it any time with
  * `mx_claim_get_all` and triage by hit count or first-seen frame.
- *
- * See docs/ABSTRACT_INTERPRETATION_GAPS.md for the underlying soundness
- * model.
  */
 #define MX_CLAIM_TRIP_FUNC_LEN 64
 #define MX_CLAIM_TRIP_STACK_DEPTH 16
@@ -1061,7 +940,6 @@ static inline int cpu_trace_mx_async_check(CpuState *c, uint32_t p) {
 static inline uint64_t boundary_audit_init(void) { return 0; }
 static inline void boundary_audit_record_entry(const char *n) { (void)n; }
 static inline void boundary_audit_record_exit(const char *n) { (void)n; }
-static inline void cpu_trace_mark_nlr_exit(uint8_t k) { (void)k; }
 #endif
 
 /* ── NLR diagnostic counters (non-rotating) ────────────────────────────
@@ -1349,22 +1227,6 @@ static inline void cpu_trace_phantom_arm(uint32_t p, const char *l)         { (v
 static inline void cpu_trace_phantom_disarm_all(void)                       { }
 static inline void cpu_trace_phantom_arm_smc_set(void)                      { }
 static inline void cpu_trace_phantom_arm_unresolvable_goto_set(void)        { }
-static inline RecompReturn cpu_trace_unresolved_goto_trap(
-    CpuState *c, uint32_t s, uint32_t t, const char *fn, const char *lbl) {
-    (void)c; (void)s; (void)t; (void)fn; (void)lbl;
-    return RECOMP_RETURN_NORMAL;
-}
-static inline RecompReturn cpu_trace_unresolved_stub_trap(
-    CpuState *c, uint32_t t, const char *fn) {
-    (void)c; (void)t; (void)fn;
-    return RECOMP_RETURN_NORMAL;
-}
-static inline RecompReturn cpu_trace_dispatch_oob(
-    CpuState *c, uint32_t s, uint32_t v) {
-    (void)c; (void)s; (void)v;
-    return RECOMP_RETURN_NORMAL;
-}
-
 /* Init + boundary-audit stubs — direct callers in main.c and
  * common_cpu_infra.c rely on these compiling away in Production. */
 static inline uint64_t cpu_trace_init(void) { return 0; }
@@ -1376,7 +1238,6 @@ static inline int  cpu_trace_offrails_count(void) { return 0; }
 
 /* NLR (non-local-return) hooks — gen code emits these unconditionally
  * at function exits and JSR sites; need no-op stubs in Production. */
-static inline void cpu_trace_mark_nlr_exit(uint8_t kind) { (void)kind; }
 static inline void cpu_trace_nlr_site_exec(CpuState *c, uint32_t p, const char *n) {
     (void)c; (void)p; (void)n;
 }

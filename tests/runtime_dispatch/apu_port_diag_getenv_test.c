@@ -16,7 +16,6 @@ int g_interp_apu_driving;
 int snes_frame_counter;
 uint8 g_memsel;
 int g_recomp_stack_top;
-uint16_t g_cpu_entry_s[64];
 
 static uint8_t g_ram[0x10000];
 static const char *g_mode;
@@ -98,66 +97,6 @@ uint8_t sdd1_read(Sdd1 *sdd1, uint16_t addr) {
     return 0;
 }
 int interp816_runOpcode(Interp816 *cpu) { (void)cpu; return 0; }
-int cpu_take_tailcall_return_context(uint16_t *entry_s, uint8_t *hrv) {
-    (void)entry_s;
-    (void)hrv;
-    return 0;
-}
-int cpu_dispatch_has_entry(CpuState *cpu, uint32 pc24) {
-    (void)cpu;
-    (void)pc24;
-    return 0;
-}
-RecompReturn cpu_dispatch_pc_paired(CpuState *cpu, uint32 pc24,
-                                    uint8 frame_size) {
-    (void)pc24;
-    cpu_set_S((uint16)(cpu_S() + frame_size));
-    return RECOMP_RETURN_NORMAL;
-}
-uint8 cpu_dispatch_inline_arg_bytes(uint32 pc24) {
-    (void)pc24;
-    return 0;
-}
-void cpu_interrupt_context_enter(void) {}
-void cpu_interrupt_context_leave(void) {}
-int cpu_interrupt_context_active(void) { return 0; }
-void wlog_scope_enter(const char *tag) { (void)tag; }
-void wlog_scope_exit(void) {}
-int cpu_resolve_post_return_skip(uint16_t post_s) {
-    (void)post_s;
-    return 0;
-}
-int cpu_resolve_callee_post_return_skip(uint16_t post_s, int callee_tail) {
-    (void)post_s; (void)callee_tail;
-    return 0;
-}
-RecompReturn cpu_unresolved_abandon_balanced(CpuState *cpu, uint32 site_pc24,
-                                             uint16 entry_s, uint8 hrv) {
-    (void)site_pc24;
-    cpu_set_S((uint16)(entry_s + hrv));
-    return RECOMP_RETURN_NORMAL;
-}
-int tier2_capture_enabled(void) { return 0; }
-const char *tier2_capture_manifest_path(const char *rom_title) {
-    (void)rom_title;
-    return NULL;
-}
-int tier2_capture_append_discovery(const char *rom_title,
-                                   uint32_t site_pc24,
-                                   uint32_t target_pc24,
-                                   const char *entry_mx,
-                                   const char *site_kind,
-                                   int outcome,
-                                   int32_t frame) {
-    (void)rom_title;
-    (void)site_pc24;
-    (void)target_pc24;
-    (void)entry_mx;
-    (void)site_kind;
-    (void)outcome;
-    (void)frame;
-    return 1;
-}
 
 static int mode_is_apu_port(const char *mode) {
     const char *dash = strrchr(mode, '-');

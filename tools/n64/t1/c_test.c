@@ -104,8 +104,6 @@ int t1_host_due(void) { return 0; }
 uint32_t t1_host_latch;
 void t1_host_word(uint32_t lo, uint32_t hi) { (void)lo; (void)hi; }
 int t1_host_back(uint32_t t, uint16_t a, uint16_t x, uint16_t y) { (void)t; (void)a; (void)x; (void)y; return 1; }
-void t1_host_call(uint32_t s, int lng, uint32_t ret, uint32_t tgt) { (void)s; (void)lng; (void)ret; (void)tgt; }
-void t1_host_ret(uint32_t s, int lng) { (void)s; (void)lng; }
 int t1_host_ret_stop(uint32_t s, int lng) { (void)s; (void)lng; return 0; }
 uint8_t t1_host_rdr(uint32_t a) { return rd(g_cm, a); }
 

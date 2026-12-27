@@ -271,7 +271,6 @@ static uint64_t rtl_apu_guest_cycle(void) {
 // SlowROM games (e.g. SMW) never set it and run all code from $00-$3F (speed is
 // memsel-independent there), so this stays 0 and the emitted charge is constant.
 uint8_t g_memsel = 0;
-uint8_t g_code_speed[2] = {8, 8};   /* see cpu_state.h */
 
 // Axis-7 determinism: diagnostic per-frame WRAM fingerprint ring. FNV-1a of
 // the full 128 KiB g_ram each frame, keyed by frame number. Trace and co-sim
@@ -673,17 +672,9 @@ bool RtlRunFrame(uint32 inputs) {
   g_apu_frame_start_master = g_master_cycles;
   g_apu_frame_time_valid = true;
   rtl_apu_clock_begin(&g_apu_frame_clock, g_master_cycles);
-  WatchdogFrameStart();
-  // Watchdog guard: WatchdogCheck() (called per-block in v2 gen) longjmps
-  // here when a frame exceeds 5s, so an infinite loop in recompiled code
-  // doesn't freeze the runtime indefinitely. Without this setjmp the
-  // longjmp would dereference an uninitialized jmp_buf and crash.
-  if (setjmp(g_watchdog_jmp) == 0) {
-    g_rtl_game_info->run_frame();
-    apu_dspFrameSync(g_snes->apu);
-  }
-  // If g_watchdog_tripped is set, frame was abandoned mid-execution;
-  // continue to the next frame so the user can interrupt cleanly.
+  g_recomp_stack_top = 0;
+  g_rtl_game_info->run_frame();
+  apu_dspFrameSync(g_snes->apu);
   if (g_framedump_callback)
     g_framedump_callback(snes_frame_counter, g_ram);
   {
@@ -721,7 +712,6 @@ bool RtlRunFrame(uint32 inputs) {
     interp_bridge_flush_apu_pending();
   }
   snes_frame_counter++;
-  Tier2CoverageTick(snes_frame_counter);
   /* Every runner client gets the same guest-frame/APU coupling. Presentation
    * code may opt into fast-forward PCM recovery separately, but cannot omit
    * the emulation clock.
@@ -1091,7 +1081,6 @@ static void rtl_mmio_shadow_resync_get(uint8 *memsel, uint8 *hdmaen,
 static void rtl_mmio_shadow_resync_set(uint8 memsel, uint8 hdmaen,
                                        uint8 apu_driving) {
   g_memsel = memsel;
-  g_code_speed[1] = memsel ? 6 : 8;
   g_snesrecomp_last_hdmaen = hdmaen;
   g_interp_apu_driving = apu_driving ? 1 : 0;
 }
@@ -1163,7 +1152,7 @@ bool RtlGuestScopeRun(RtlGuestScopeCallback callback, void *context,
    * would serialize the world recursively, reset host audio, and invalidate
    * presentation caches on every neighboring-area tick. */
   if (!callback || !budget || !g_snes || !s_guest_main_thread || s_guest_scope_active ||
-      g_recomp_stack_top || cpu_interrupt_context_active() ||
+      g_recomp_stack_top ||
       !interp_bridge_guest_scope_idle()) return false;
   MemorySli memory = {{&memory_sli_func}, NULL, 0, 0, true, false};
   RtlApuLock();
@@ -1186,9 +1175,6 @@ bool RtlGuestScopeRun(RtlGuestScopeCallback callback, void *context,
   Dma dma = *g_snes->dma;
   *ppu = *g_ppu;
   const bool speculative = g_rtl_speculative_frame;
-  CpuTailcallContextSave tailcall;
-  cpu_tailcall_context_save(&tailcall);
-  extern const char *g_last_recomp_func;
   const char *last_function = g_last_recomp_func;
   volatile bool ok = false;
   if (!memory.error) {
@@ -1202,7 +1188,6 @@ bool RtlGuestScopeRun(RtlGuestScopeCallback callback, void *context,
     interp_bridge_guest_scope_unwind();
     cpu_guest_scope_unwind();
     g_last_recomp_func = last_function;
-    cpu_tailcall_context_restore(&tailcall);
     g_rtl_speculative_frame = speculative;
     memory.position = 0; memory.is_save = false; memory.error = false;
     snes_saveload(g_snes, &memory.base);
@@ -1584,7 +1569,6 @@ void WriteReg(uint16 reg, uint8 value) {
     }
     if (reg == 0x420D) {
       g_memsel = (uint8_t)(value & 1);  /* FastROM select; paces $80-FF code */
-      g_code_speed[1] = g_memsel ? 6 : 8;
     }
     recomp_write_internal_reg(reg, value);
   } else if (reg >= 0x4300 && reg < 0x4380) {
@@ -1649,8 +1633,7 @@ uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
   if (reg >= 0x2000 && reg < 0x2008) {
     return !s_guest_scope_active && msu1_enabled() ? msu1_read(reg) : open_bus;
   }
-  if (reg == 0x2137 ||
-      (reg == 0x4212 && g_snes && g_snes->cpuReadClocked))
+  if (reg == 0x2137)
     snes_sync_master_clock(g_snes, g_master_cycles);
   if (reg >= 0x3000 && reg < 0x3300 && g_snes->cart->type == CART_SUPERFX) {
     cart_sync_coprocessors(g_snes->cart, g_master_cycles);

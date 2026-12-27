@@ -1,22 +1,10 @@
-/* The Blue thread: the 65816 on its own host stack (opt-in for now:
- * SNESRECOMP_BLUE_THREAD=1). Green, the frame driver and the rest of the CPU
- * work, runs on the main stack.
+/* The Blue thread: the 65816 on its own host stack. Green, the frame driver
+ * and the rest of the CPU work, runs on the main stack.
  *
- * The frame driver runs the guest program through
- * blue_run_until_quiescent instead of interp_bridge_run_until_quiescent.
- * The run executes on a second host stack, so when generated code reaches the
- * scheduler's master-clock deadline it can PAUSE there (switch back to the
- * driver) instead of unwinding every native frame: the driver delivers its
- * interrupt as before, and the next run at the same PC continues the paused
- * native code where it stopped, rather than interpreting the rest of the
- * routine and its callers.
- *
- * To the driver a pause looks exactly like a deadline unwind: the run returns
- * the same value with the same resume PC, APU flush and beam catch-up, and
- * the bridge's nesting state and the generated-code shadow stack are back at
- * their run-start values while the driver runs. A run at any other PC or S
- * (reset, state load, an interrupt handler that rewrote its return address)
- * first unwinds the paused code the ordinary way. */
+ * The frame driver runs the guest program through blue_run_until_quiescent
+ * instead of interp_bridge_run_until_quiescent: the same run, on a second
+ * host stack, so the guest can yield in the middle of it (blue_yield) for
+ * Green's work while it waits for the sound chip's RSP task. */
 #ifndef SNESRECOMP_BLUE_THREAD_H
 #define SNESRECOMP_BLUE_THREAD_H
 
@@ -34,11 +22,8 @@
 /* Drop-in for interp_bridge_run_until_quiescent in a frame driver. */
 int blue_run_until_quiescent(CpuState *cpu, uint32_t entry_pc24);
 
-/* Called on the Blue thread at a deadline (interp_bridge.c). Returns 1 when
- * the driver resumed this PC (continue), 0 when it wants the unwind. Only
- * valid while blue_is_current(). */
+/* Whether the caller runs on the Blue thread. */
 int blue_is_current(void);
-int blue_pause(uint32_t resume_pc24, uint16_t resume_s);
 
 /* Yield (Blue, at a safe point, when the run flags ask for a switch): Green
  * clears RUN_FLAG_WANT_GREEN, runs its service and switches back; the
@@ -57,8 +42,8 @@ static inline int blue_green_should_return(void) { return (run_flags() & RUN_FLA
  * before the first run. */
 void blue_set_stack(void *lo, void *top);
 
-/* Pauses, resumes, unwound pauses and yields so far (diagnostics). */
-extern uint32_t g_blue_pauses, g_blue_resumes, g_blue_unwinds, g_blue_yields;
+/* Yields so far (diagnostics). */
+extern uint32_t g_blue_yields;
 #else
 #include "snes/interp_bridge.h"
 static inline int blue_run_until_quiescent(CpuState *cpu, uint32_t entry_pc24) {

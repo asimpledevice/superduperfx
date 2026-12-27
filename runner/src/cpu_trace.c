@@ -97,63 +97,6 @@ typedef struct ActiveCall {
 static ActiveCall s_active[BOUNDARY_ACTIVE_DEPTH];
 static int        s_active_top = 0;
 
-/* Pending NLR exit-kind flag — set by codegen via
- * cpu_trace_mark_nlr_exit() right before a SKIP-propagation return,
- * consumed (and reset) by boundary_audit_record_exit. Lets the
- * stack-drift tripwire ignore intentional NLR-cascade imbalances. */
-static uint8_t s_pending_exit_kind = BD_EXIT_KIND_NORMAL;
-
-void cpu_trace_mark_nlr_exit(uint8_t kind) {
-    /* DIAGNOSTIC (SNESRECOMP_TRAP_NLR=<substr of function name>): print each
-     * non-local-return exit taken by a matching generated function, with the
-     * live guest S. A generated body that propagates a callee's non-NORMAL
-     * return (`return _r - 1`) exits WITHOUT running its own epilogue, so any
-     * prologue pushes it made (PHB/PHK/PLB, PHA...) are left on the stack.
-     * That is correct for a genuine guest non-local return and a silent leak
-     * otherwise — this is how you tell which one you have. Env-gated. */
-    {
-        static const char *s_trap_nlr = (const char *)-1;
-        if (s_trap_nlr == (const char *)-1) s_trap_nlr = getenv("SNESRECOMP_TRAP_NLR");
-        int _nlr_hit = 0;
-        if (s_trap_nlr && *s_trap_nlr && g_last_recomp_func) {
-            /* comma-separated substring list, so one run can watch a whole
-             * call chain and the ordering between its exits is readable. */
-            const char *p = s_trap_nlr;
-            while (*p && !_nlr_hit) {
-                const char *c = strchr(p, ',');
-                size_t n = c ? (size_t)(c - p) : strlen(p);
-                if (n) {
-                    char buf[64];
-                    if (n >= sizeof buf) n = sizeof buf - 1;
-                    memcpy(buf, p, n); buf[n] = 0;
-                    if (strstr(g_last_recomp_func, buf)) _nlr_hit = 1;
-                }
-                p = c ? c + 1 : p + strlen(p);
-            }
-        }
-        if (_nlr_hit) {
-            extern CpuState g_cpu;
-            extern int snes_frame_counter;
-            extern uint16_t g_cpu_entry_s[];
-            extern int g_recomp_stack_top;
-            uint16_t es = (g_recomp_stack_top >= 1)
-                ? g_cpu_entry_s[g_recomp_stack_top - 1] : 0;
-            fprintf(stderr,
-                "[trap-nlr] f%d func=%s kind=%u S=$%04X entry_s=$%04X delta=%d\n",
-                snes_frame_counter, g_last_recomp_func, (unsigned)kind,
-                (unsigned)cpu_S(), (unsigned)es,
-                (int)(int16_t)((uint16_t)cpu_S() - es));
-            /* The exit kind alone does not say whether the unwind depth is
-             * right — that depends on which live frame the return is aimed
-             * at. Dump the real frame array, marking any slot whose entry S
-             * matches the guest S this exit leaves behind. */
-            recomp_dump_frame_array(stderr, (uint16_t)cpu_S());
-            fflush(stderr);
-        }
-    }
-    s_pending_exit_kind = kind;
-}
-
 uint64_t boundary_audit_init(void) {
     uint64_t cap = BOUNDARY_RING_DEFAULT_ENTRIES;
     const char *env = getenv("SNESRECOMP_BOUNDARY_RING_ENTRIES");
@@ -250,8 +193,7 @@ void boundary_audit_record_exit(const char *name) {
     be->kind = BD_EXIT;
     be->stack_depth = (uint8_t)(g_recomp_stack_top > 255 ? 255 : g_recomp_stack_top);
     /* Consume + reset the pending NLR exit-kind flag. */
-    be->exit_kind = s_pending_exit_kind;
-    s_pending_exit_kind = BD_EXIT_KIND_NORMAL;
+    be->exit_kind = BD_EXIT_KIND_NORMAL;
     be->pad[0] = be->pad[1] = 0;
     if (name) {
         strncpy(be->name, name, BOUNDARY_NAME_LEN - 1);
@@ -1318,9 +1260,6 @@ void cpu_trace_block(CpuState *cpu, uint32_t pc24) {
     }
     if (g_freeze_capture) return;
     capture(cpu, pc24, CPU_TR_BLOCK, 0, 0);
-#if SNESRECOMP_TRACE
-    dbg_oam_block_trace(cpu, pc24);  /* task #7 PC-range block path trace */
-#endif
     phantom_check(cpu, pc24);
     cpu_trace_block_watch_check(cpu, pc24);
 #if SNESRECOMP_REVERSE_DEBUG
@@ -1396,7 +1335,7 @@ void cpu_trace_func_entry(CpuState *cpu, uint32_t pc24, const char *name) {
      * decoder's static (M, X) claim — encoded in the function name's
      * trailing `_M{m}X{x}` suffix — against the runtime cpu->m_flag /
      * x_flag. Mismatch trips with a full snapshot and stops further
-     * checks. See docs/ABSTRACT_INTERPRETATION_GAPS.md. */
+     * checks. */
     cpu_trace_mx_claim_check(cpu, pc24, name);
 
     if (!g_cpu_trace_ring || g_cpu_trace_capacity == 0) return;
@@ -1648,194 +1587,6 @@ void cpu_trace_phantom_arm_smc_set(void) {
     fprintf(stderr,
             "[cpu_trace] phantom-PC trap armed for %d SMC-phantom sites\n",
             g_phantom_trap_armed_count);
-}
-
-/* ── Unresolved-cross-fn-goto trap ───────────────────────────────────
- *
- * Emitted in-line by codegen at every site where decoder couldn't
- * resolve a goto target. Keys on (gen function name + source pc24 +
- * target label) so sibling variants sharing source PCs are
- * disambiguated — unlike the coarser block-PC phantom trap, this
- * fires only when the SPECIFIC C body containing the unresolved goto
- * actually executes.
- */
-UnresolvedGotoHit g_unresolved_goto_hits[UNRESOLVED_GOTO_TRAP_MAX] = {0};
-int g_unresolved_goto_hit_count = 0;
-
-RecompReturn cpu_trace_unresolved_goto_trap(
-    CpuState *cpu, uint32_t source_pc24, uint32_t target_pc24,
-    const char *func_name, const char *target_label)
-{
-    /* Find or allocate a slot keyed by (func_name, source_pc24). Same
-     * gen function calling the same goto-source site reuses the slot;
-     * different variants (M0X1 vs M1X1 of the same asm function) get
-     * SEPARATE slots because their func_name differs. */
-    int hit_idx = -1;
-    for (int i = 0; i < g_unresolved_goto_hit_count; i++) {
-        UnresolvedGotoHit *h = &g_unresolved_goto_hits[i];
-        if (!h->captured) continue;
-        if (h->source_pc24 == source_pc24
-            && strncmp(h->func_name, func_name ? func_name : "",
-                       sizeof(h->func_name)) == 0)
-        {
-            h->repeat_count++;
-            return RECOMP_RETURN_NORMAL;
-        }
-    }
-    if (g_unresolved_goto_hit_count < UNRESOLVED_GOTO_TRAP_MAX) {
-        hit_idx = g_unresolved_goto_hit_count++;
-    } else {
-        /* Slots exhausted — still loud-log so we know this happened. */
-        fprintf(stderr,
-                "[UNRESOLVED-GOTO TRAP - slots full] source=$%06X "
-                "target=$%06X func='%s' label='%s'\n",
-                source_pc24, target_pc24,
-                func_name ? func_name : "?",
-                target_label ? target_label : "?");
-        return RECOMP_RETURN_NORMAL;
-    }
-    UnresolvedGotoHit *h = &g_unresolved_goto_hits[hit_idx];
-    memset(h, 0, sizeof(*h));
-    h->captured = 1;
-    h->source_pc24 = source_pc24;
-    h->target_pc24 = target_pc24;
-    h->repeat_count = 1;
-    if (func_name) {
-        strncpy(h->func_name, func_name, sizeof(h->func_name) - 1);
-    }
-    if (target_label) {
-        strncpy(h->target_label, target_label, sizeof(h->target_label) - 1);
-    }
-    extern int snes_frame_counter;
-    h->first_frame = snes_frame_counter;
-    h->first_block_idx = g_cpu_trace_idx;
-    if (cpu) {
-        h->A = cpu_A(); h->X = cpu_X(); h->Y = cpu_Y();
-        h->S = cpu_S(); h->D = cpu_D();
-        h->DB = cpu_DB(); h->PB = cpu_PB(); h->P = cpu_P();
-        h->m_flag = cpu_m_flag(); h->x_flag = cpu_x_flag();
-        h->e_flag = cpu_emulation();
-    }
-    int depth = g_recomp_stack_top;
-    if (depth > 16) depth = 16;
-    int skip = g_recomp_stack_top - depth;
-    h->stack_depth = depth;
-    for (int i = 0; i < depth; i++) {
-        const char *p = g_recomp_stack[skip + i];
-        if (p) strncpy(h->stack[i], p, sizeof(h->stack[i]) - 1);
-    }
-    h->block_history_depth = phantom_collect_block_history(h->block_history, 64);
-    /* Loud diagnostic — codegen used to silently return here. */
-    fprintf(stderr,
-            "[UNRESOLVED-GOTO TRAP HIT] func='%s' source=$%06X "
-            "target=$%06X label='%s' frame=%d S=$%04X PB=$%02X DB=$%02X "
-            "m=%d x=%d  stack_top=%s\n",
-            h->func_name, source_pc24, target_pc24,
-            h->target_label, h->first_frame, h->S, h->PB, h->DB,
-            h->m_flag, h->x_flag,
-            depth > 0 ? h->stack[depth - 1] : "<empty>");
-    return RECOMP_RETURN_NORMAL;
-}
-
-/* ── Unresolved-stub trap ────────────────────────────────────────────
- *
- * Stub bodies in src/gen/unresolved_stubs_v2.c chain into this. A
- * fire means a generated function actually called a target whose
- * bank wasn't in the cfg set — i.e. either real code reaches data
- * decoded as code (recompiler bug) or a phantom variant got executed.
- */
-UnresolvedStubHit g_unresolved_stub_hits[UNRESOLVED_STUB_TRAP_MAX] = {0};
-int g_unresolved_stub_hit_count = 0;
-
-RecompReturn cpu_trace_unresolved_stub_trap(
-    CpuState *cpu, uint32_t target_pc24, const char *func_name)
-{
-    int hit_idx = -1;
-    for (int i = 0; i < g_unresolved_stub_hit_count; i++) {
-        UnresolvedStubHit *h = &g_unresolved_stub_hits[i];
-        if (!h->captured) continue;
-        if (h->target_pc24 == target_pc24
-            && strncmp(h->func_name, func_name ? func_name : "",
-                       sizeof(h->func_name)) == 0)
-        {
-            h->repeat_count++;
-            return RECOMP_RETURN_NORMAL;
-        }
-    }
-    if (g_unresolved_stub_hit_count < UNRESOLVED_STUB_TRAP_MAX) {
-        hit_idx = g_unresolved_stub_hit_count++;
-    } else {
-        static int s_slots_full_reported;
-        if (!s_slots_full_reported) {
-            s_slots_full_reported = 1;
-            fprintf(stderr,
-                    "[UNRESOLVED-STUB TRAP - slots full; further hits suppressed] "
-                    "target=$%06X func='%s'\n",
-                    target_pc24, func_name ? func_name : "?");
-        }
-        return RECOMP_RETURN_NORMAL;
-    }
-    UnresolvedStubHit *h = &g_unresolved_stub_hits[hit_idx];
-    memset(h, 0, sizeof(*h));
-    h->captured = 1;
-    h->target_pc24 = target_pc24;
-    h->repeat_count = 1;
-    if (func_name) {
-        strncpy(h->func_name, func_name, sizeof(h->func_name) - 1);
-    }
-    extern int snes_frame_counter;
-    h->first_frame = snes_frame_counter;
-    h->first_block_idx = g_cpu_trace_idx;
-    if (cpu) {
-        h->A = cpu_A(); h->X = cpu_X(); h->Y = cpu_Y();
-        h->S = cpu_S(); h->D = cpu_D();
-        h->DB = cpu_DB(); h->PB = cpu_PB(); h->P = cpu_P();
-        h->m_flag = cpu_m_flag(); h->x_flag = cpu_x_flag();
-        h->e_flag = cpu_emulation();
-    }
-    int depth = g_recomp_stack_top;
-    if (depth > 16) depth = 16;
-    int skip = g_recomp_stack_top - depth;
-    h->stack_depth = depth;
-    for (int i = 0; i < depth; i++) {
-        const char *p = g_recomp_stack[skip + i];
-        if (p) strncpy(h->stack[i], p, sizeof(h->stack[i]) - 1);
-    }
-    h->block_history_depth = phantom_collect_block_history(h->block_history, 64);
-    fprintf(stderr,
-            "[UNRESOLVED-STUB TRAP HIT] func='%s' target=$%06X "
-            "frame=%d S=$%04X PB=$%02X DB=$%02X m=%d x=%d stack_top=%s\n",
-            h->func_name, target_pc24, h->first_frame, h->S,
-            h->PB, h->DB, h->m_flag, h->x_flag,
-            depth > 0 ? h->stack[depth - 1] : "<empty>");
-    return RECOMP_RETURN_NORMAL;
-}
-
-/* ── Indirect-dispatch OOB trap ──────────────────────────────────────
- *
- * Generated code calls this when a runtime index register exceeds the
- * cfg-declared `count` at an `indirect_dispatch` site. Reuses the
- * UnresolvedStubHit slot table so existing inspection commands
- * (`unresolved_stub_get`) surface the hit without adding a parallel
- * data structure. `func_name` is synthesised from the site PC.
- *
- * Returns RECOMP_RETURN_NORMAL so the caller (the dispatcher's switch
- * default arm) returns cleanly — the misindexed call is suppressed
- * but the runtime doesn't crash. A hit is ALWAYS a real bug to chase
- * (cfg count too small, runtime register corruption, etc.); the
- * stderr line tags it loudly.
- */
-RecompReturn cpu_trace_dispatch_oob(
-    CpuState *cpu, uint32_t site_pc24, uint32_t value)
-{
-    char name[64];
-    snprintf(name, sizeof(name), "dispatch_oob_$%06X[%06X]",
-             (unsigned)(site_pc24 & 0xFFFFFFu),
-             (unsigned)(value & 0xFFFFFFu));
-    /* Delegate to the unresolved-stub path for slot accounting +
-     * stderr emission. target_pc24 carries the full miss value; the
-     * synthesized name carries the dispatch site. */
-    return cpu_trace_unresolved_stub_trap(cpu, value & 0xFFFFFFu, name);
 }
 
 void cpu_trace_phantom_arm_unresolvable_goto_set(void) {
@@ -2419,8 +2170,7 @@ void cpu_trace_arm_default_watches(void) {
      * specific hunt wants the snapshot — but prefer ring queries. */
     /* Auto-arm static M/X claim verifier — catches decoder-soundness
      * gaps at function entry, BEFORE stack drift cascades into visible
-     * symptoms. Trips on first variant-suffix mismatch. See
-     * docs/ABSTRACT_INTERPRETATION_GAPS.md for the model. */
+     * symptoms. Trips on first variant-suffix mismatch. */
     cpu_trace_arm_mx_claim_check();
     fprintf(stderr, "[cpu_trace] static M/X claim verifier armed\n");
     /* Auto-arm async m_flag/x_flag write tripwire — catches the class

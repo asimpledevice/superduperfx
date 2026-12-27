@@ -1,6 +1,5 @@
 /*
- * interp_bridge.c — interp816 <-> AOT bridge. See interp_bridge.h and
- * docs/MULTI_TIER.md.
+ * interp_bridge.c — runs the guest 65816. See interp_bridge.h.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +11,6 @@
 #include "cpu_fast_map.h"
 #include "cpu_plain_rom_read.h"
 #include "interp816.h"
-#include "tier2_capture.h"
 #include "snes.h"   /* Snes, apuCatchupCycles, snes_catchupApu */
 #include "apu.h"
 #include "superfx.h"
@@ -21,20 +19,14 @@
 #include "sdd1.h"
 #include "debug_server.h"
 #include "common_rtl.h"
-#include "common_cpu_infra.h"  /* cpu_take_tailcall_return_context — swallow a stale
-                                * tail-armed context on the LLE yield unwind */
+#include "common_cpu_infra.h"
 #include "ppu_dma_trace.h"      /* ppudma_note_interrupt — per-frame tally */
 
-/* Guest-time-anchored APU (Rockman X JP gate #3 / audio pacing): the interp
- * tier advances the SPC per interpreted opcode by guest master cycles, exactly
- * like the faithful reference (cosim/ref_driver.c). Cold-boot handshakes that
- * poll an APU port ($2140 == $AABB) can only complete once the SPC has actually
- * run; the recomp's compiled steady-state paces the SPC on APU-port touches +
- * the wall-clock audio thread, but interpreted boot code hits neither before the
- * poll, so the SPC stayed frozen (co-sim: A outPorts=0000 vs B outPorts=AABB).
- * Scoped to the interp tier — the compiled path never enters here. */
+/* Guest-time-anchored APU: the SPC advances by the guest master cycles of
+ * the opcodes run here. Cold-boot handshakes that poll an APU port
+ * ($2140 == $AABB) can only complete once the SPC has actually run. */
 extern Snes *g_snes;
-extern uint64_t g_apu_last_sync_master;   /* common_rtl.c — keep synced so a bounce's accurate-mode delta excludes interp opcodes */
+extern uint64_t g_apu_last_sync_master;   /* common_rtl.c */
 extern int g_interp_apu_driving;          /* common_rtl.c — suppresses the per-touch synthetic catch-up while set */
 void RtlApuLock(void);                    /* real mutex in the windowed runner (audio thread also cycles the SPC); no-op in headless/cosim */
 void RtlApuUnlock(void);
@@ -47,15 +39,11 @@ void RtlApuUnlock(void);
  * master cycles locally and convert at (a) any APU-port bus access — BEFORE
  * the access, so every port read/write still sees the SPC exactly as current
  * as the per-opcode scheme gave it, (b) every ~4096 master cycles (~190 SPC
- * cycles, well under one output sample quantum), (c) every bridge exit and
- * AOT bounce. Game-thread only (like the interp itself); nesting shares the
+ * cycles, well under one output sample quantum), (c) every bridge exit. Game-thread only (like the interp itself); nesting shares the
  * accumulator safely because flushing early is always correct. */
 static uint64_t s_apu_pending_master = 0;
-/* Master-cycle threshold below which the pre-AOT-bounce flush is skipped (see
- * the bounce site). 4096 (~1 output sample of SPC time) matches the periodic
- * batch-flush threshold. Env override SNESRECOMP_LLE_APU_FLUSH_THRESH is a
- * diagnostic lever: 0 restores the old flush-EVERY-bounce behavior. Cached
- * once. */
+/* (SNESRECOMP_LLE_APU_FLUSH_THRESH) master cycles of owed SPC time at which
+ * the run loop catches the SPC up; 0: at every step.*/
 /* Build options for the bridge's SPC catch-up (both off/unchanged by default):
  * SNESRECOMP_LLE_APU_GUEST_TARGET=1 catches up to guest time only (see
  * bridge_apu_flush); SNESRECOMP_LLE_APU_PROGRESS_FLUSH=0 then drops the
@@ -67,17 +55,6 @@ static uint64_t s_apu_pending_master = 0;
 #endif
 #ifndef SNESRECOMP_LLE_APU_PROGRESS_FLUSH
 #define SNESRECOMP_LLE_APU_PROGRESS_FLUSH 1
-#endif
-/* 1: an interrupt handler that has a compiled body is entered compiled (see
- * _interp_run_core); 0: its own instructions are interpreted, the reference. */
-#ifndef SNESRECOMP_INTERRUPT_AOT_ENTRY
-#define SNESRECOMP_INTERRUPT_AOT_ENTRY 0
-#endif
-/* 1: the interpreter's call records (tail_frames) survive helpers that pull
- * their own return address and compiled bodies that hand control back, so a
- * jump to a compiled routine still runs it compiled; 0: the reference. */
-#ifndef SNESRECOMP_TAIL_FRAMES_KEEP
-#define SNESRECOMP_TAIL_FRAMES_KEEP 0
 #endif
 /* 1: the stable-wait detector counts a repeat from the matching visit that
  * has counted furthest (see the detector); 0: from the oldest in its ring. */
@@ -254,7 +231,7 @@ SDFX_HOT_INLINE bool bridge_apu_guest_time_ready(void) {
 #else
 #define BRIDGE_APU_FLUSH_DUE(thresh) (s_apu_pending_master >= (thresh))
 #endif
-static uint64_t bridge_bounce_flush_thresh(void) {
+static uint64_t bridge_apu_flush_thresh(void) {
     static int64_t s_t = -1;
     if (s_t < 0) {
         const char *e = getenv("SNESRECOMP_LLE_APU_FLUSH_THRESH");
@@ -380,8 +357,7 @@ static int bridge_apu_port_diag_enabled(void) {
 
 /* ── memory bus shim ───────────────────────────────────────────────────────
  * The interpreter's `mem` is the CpuState*; route every access through the
- * same AOT HLE bus the compiled code uses, so the interpreter sees identical
- * WRAM / MMIO / SRAM / ROM. One memory map, zero divergence. */
+ * runtime's one bus (cpu_read8 ... in cpu_state.c). */
 uint64_t g_interp_bridge_write_epoch;
 static uint64_t s_interp_continuous_read_epoch;
 /* Like s_interp_continuous_read_epoch, except that a declared poll's reads
@@ -416,8 +392,7 @@ void interp_bridge_reset_dynamic_cache(void) {
  * the remaining internal cycles at 6 master clocks is both more faithful and
  * less tier-divergent than the old blanket `cpu_cycles * 8` estimate. */
 static unsigned bridge_region_speed(uint32_t adr) {
-    /* Single C implementation shared with the AOT paced accessors
-     * (cpu_state.c cpu_region_speed) so both tiers price transfers
+    /* The one implementation (cpu_state.h), so every tier prices transfers
      * identically. */
     return (unsigned)cpu_region_speed_inline(adr);
 }
@@ -806,9 +781,7 @@ static uint8_t bridge_peek8(CpuState *cpu, uint32_t adr) {
  *
  * These four sites sit on the interpreter's memory bus and in its step loop,
  * so an uncached getenv is a linear scan of the whole environment per guest
- * memory access. That is invisible in a mostly-AOT port and expensive in one
- * that runs mostly interpreted: profiling Endless Duel (whose compiled tier is
- * 31 bank-$00 entries, so effectively all execution is LLE) put getenv at 2.1%
+ * memory access. Profiling Endless Duel, all of it interpreted, put getenv at 2.1%
  * of frame time, ahead of the SPC and the DSP. Every other env read in this
  * file already caches in a static; these did not.
  *
@@ -898,7 +871,7 @@ static __attribute__((noinline)) void bridge_reg_write(CpuState *cpu, uint32_t a
 #endif
 /* Word bus (interp816 read_word/write_word): claim a CONTIGUOUS pair that
  * lands in the HW-register window and perform it through the same
- * width-preserving AOT bus the compiled code uses (cpu_read16/cpu_write16 →
+ * width-preserving bus (cpu_read16/cpu_write16 →
  * ReadRegWord/WriteRegWord). Root cause this closes: a guest 16-bit store to
  * $2140 (kick lo, data hi) executed as two byte writes releases the APU lock
  * between the bytes, so the audio thread can run the SPC hundreds of samples
@@ -909,7 +882,7 @@ static __attribute__((noinline)) void bridge_reg_write(CpuState *cpu, uint32_t a
  * order restores that atomicity; ReadRegWord's snapshot likewise fixes torn
  * 16-bit $2140 polls. Non-HW / wrapping / RMW-reversed pairs fall back to the
  * exact byte-pair behavior. */
-__attribute__((used))   /* (kept under its name for the Tier 1 units linked to it: t1_bind.inc, T1_KEPT; t1_ok's reference keeps it through the link) */
+__attribute__((used))   /* (kept under its name for the Tier 1 units linked to it: t1_bind.inc, T1_KEPT; t1c_open's reference keeps it through the link) */
 static int bridge_hw_word(uint32_t adrl, uint32_t adrh) {
     if (adrh != adrl + 1) return 0;               /* contiguous, no wrap */
     uint16_t a = (uint16_t)(adrl & 0xFFFF);
@@ -1089,27 +1062,14 @@ void interp_bridge_pre_opcode_redirect(uint32_t pc24) {
     s_pre_opcode_redirect_valid = 1;
 }
 
-/* BRK bridge seam. The bounce is via explicit JSR/JSL interception below, not
- * via planted BRKs, so an interpreted BRK is treated as a no-op continue.
- * (Production hardening may route an unexpected BRK to a contained stop.) */
+/* An interpreted BRK takes its vector: nothing is planted on one. */
 int interp816_opcode_hook(uint32_t addr) { (void)addr; return 0; }
 
-/* ── Fiber-free LLE yield unwind (docs/LLE_SCHEDULER.md) ───────────────────
- * The guest yield primitives of a cooperative scheduler are coroutine
- * switches: they consume the caller's return frame and BRA back into the
- * scheduler loop without ever returning. A compiled task body bounced from
- * the scheduler frame that reaches one cannot host-return through the
- * paired-call chain. The game's LLE-aware yield stub arms this pending
- * unwind instead and returns the LLE sentinel; every emitted callsite
- * propagates it (`return _r - 1`) until the scheduler frame's bounce site
- * consumes it and resumes INTERPRETING at the primitive's real ROM entry —
- * the interpreter then executes the actual coroutine switch byte-exact.
- * Nested non-scheduler bridge frames (tier-2 gap runs) end on the unwind and
- * their tier helpers re-emit the sentinel, so the unwind crosses interleaved
- * compiled/interpreted frames of any depth.
- *
- * s_lle_sched_depth counts scheduler-mode (yield_pc != 0) frames on the host
- * stack; >0 is the "LLE context" the stubs test to pick unwind over fibers. */
+/* ── Scheduler frames and the yield unwind ─────────────────────────────────
+ * s_lle_sched_depth counts scheduler-mode (yield_pc != 0) runs on the host
+ * stack. A nested run (an interrupt handler's) that reaches a hardware wait
+ * or the scheduler's own block point arms an unwind: it ends, and the PC to
+ * resume at is handed outward. */
 static int      s_lle_sched_depth   = 0;
 /* The yield contract (PC + handshake flag) of the innermost SCHEDULER frame on
  * the host stack. A NESTED gap frame runs with yield_pc == 0 and so has no
@@ -1123,18 +1083,9 @@ static uint8_t  s_sched_yield_flag_value = 0;
 static int      s_lle_unwind_active = 0;
 static uint32_t s_lle_unwind_pc24   = 0;
 static int      s_lle_unwind_owner_depth = 0;
-/* Why a pending unwind was raised. A yield primitive (vblank wait, task
- * switch) wants the interpreter to resume at the primitive's ROM entry and
- * carry on. A master-deadline expiry wants the opposite: the host asked for
- * a time bound, so control has to leave the bridge entirely, or the host can
- * never re-arm and the bound fires forever on every subsequent bounce. Both
- * arrive through the same interp_bridge_lle_yield_unwind() sentinel, so the
- * cause has to be recorded where it is known. */
-static int      s_lle_unwind_is_deadline = 0;
-static int      s_lle_next_unwind_is_deadline = 0;
 static uint32_t s_lle_resume_pc24   = 0;
 /* SNESRECOMP_INTERP_DIAG=0 compiles out the run loop's env-gated
- * diagnostics (traces, watches, the pc hook, tier-2 coverage capture), for
+ * diagnostics (traces, watches, the pc hook), for
  * builds that never arm them (the N64). They only observe, so execution is
  * identical either way; with 1 (default) they stay switchable at run time. */
 #ifndef SNESRECOMP_INTERP_DIAG
@@ -1144,169 +1095,33 @@ static int      s_interp_pctrace    = 0;
 static int      s_lle_wai_yield     = 0;
 static int      s_lle_quiescent_yield = 0;
 static uint64_t s_lle_master_deadline = 0;
-/* Depth of nested interpreter runs and the run that owns the current paired
- * AOT bounce. A rewritten/non-local return from that AOT root must resume the
- * owning interpreter's guest call chain. */
+/* Depth of nested interpreter runs. */
 static int      s_interp_bridge_depth = 0;
-static int      s_interp_bounce_owner_depth = 0;
-/* Count of AOT bodies entered through the paired ABI. Exposed so a host
- * can tell a genuinely-compiled run from one that quietly interpreted
- * everything -- without it, a wall-clock tier comparison is unreadable. */
-unsigned long long g_interp_bridge_bounces = 0;
-/* Opcodes the bridge INTERPRETED. Together with the bounce count this says
- * how much of a run the AOT tier is actually carrying. */
+/* Opcodes the bridge interpreted. */
 unsigned long long g_interp_bridge_steps = 0;
 
-/* Optional host coverage hooks. Both are NULL by default and cost one
- * predictable branch when unset.
- *
- * A host that drives the guest through run_loop cannot see executed PCs the
- * way a per-opcode host can, so any executed-PC bitmap it keeps is empty --
- * which silently invalidates every coverage tool built on one.
- *
- * The two hooks are deliberately NOT interchangeable:
- *
- *   pc_hook     fires once per INTERPRETED opcode, with the architectural PC
- *               and the live widths. Exact.
- *   bounce_hook fires once per compiled body ENTERED, with its entry PC and
- *               entry widths. This is an entry, not an extent: a compiled body
- *               executes an unknown number of opcodes without reporting them.
- *
- * A host must not treat a bounce as coverage of the body interior. Manifest
- * min_pc24/max_pc24 will not fill that gap either -- those bounds swallow
- * nested routines and stop short of a truncated one, so expanding them
- * manufactures coverage that was never executed. Report entered variants
- * separately and join them by key instead. */
+/* Optional host hook (NULL by default): called once per interpreted opcode
+ * with its PC and the live widths. */
 void (*g_interp_bridge_pc_hook)(uint32_t pc24, int m_flag, int x_flag) = 0;
-void (*g_interp_bridge_bounce_hook)(uint32_t pc24, int m_flag, int x_flag) = 0;
-/* Architectural stack boundary of the currently active interpreter frame.
- * A rewritten AOT return that has already popped above this boundary belongs
- * to a compiled ancestor, not to this interpreter's guest call chain. */
-static uint16_t s_interp_owner_exit_s = 0;
-static int      s_interp_owner_exit_valid = 0;
-/* ...but a SCHEDULER / whole-program frame (yield_pc != 0) has no such
- * boundary. It entered at whatever S the previous frame yielded from --
- * typically deep inside a wait-for-vblank routine -- and its guest program
- * legitimately runs and returns ABOVE that S on every frame. Its s_exit is a
- * resume point, not a compiled-ancestor boundary, so "S crossed above the
- * watermark" proves nothing there. The RTS return-past-entry watermark was
- * already disabled for yield_pc mode for exactly this reason; these three
- * owner-crossing tests were not, which is the bug.
- *
- * Super Metroid, pressing Start at the title: FileSelectMenu_0_FadeOutConfigGfx
- * ($81:944E) reaches WaitForNMI through a JSR, so the frame resumes at
- * S=$1FEC; LoadInitialMenuTiles then JSLs SetupDmaTransfer ($80:91A9) at
- * S=$1FF0, whose compiled body rewrites its return (+8 inline bytes). The
- * rewrite was read as a compiled ancestor's, run in a nested tier frame, and
- * surfaced as SKIP_1 that abandoned the live scheduler frame -- the next host
- * frame then injected NMI at a stale PC over a half-unwound stack and ran
- * garbage into InvalidInterrupt_Crash ($80:8573). */
-static int      s_interp_owner_is_scheduler = 0;
 
-/* Has a post-return S crossed above the owning interpreter frame's exit
- * watermark, into a compiled ancestor? Never true for a scheduler owner.
- * One predicate, three call sites: they must agree, and when they were
- * spelled out separately they did not. */
-static int interp_owner_crossed(uint16_t post_s) {
-    if (!s_interp_owner_exit_valid || s_interp_owner_is_scheduler)
-        return 0;
-    const uint16_t d = (uint16_t)(post_s - s_interp_owner_exit_s);
-    return d != 0 && d < 0x8000u;
-}
-/* Recomp-stack depth immediately before any interpreter frame bounces into a
- * paired AOT root. A rewritten return in that root belongs directly to the
- * interpreter; one reached below that root belongs to a compiled ancestor
- * and must first finish/skip that ancestor in the ordinary nested tier path.
- * Saved/restored around each bounce because bridge runs nest. */
-static int      s_interp_bounce_recomp_base = -1;
-/* PC of the opcode the interpreter is executing, published immediately before
- * it executes; 0 while compiled code runs (cleared at every bounce into an
- * AOT body and when a bridge frame returns to its compiled caller). Write-site
- * attribution reads it: the WRAM-watch recorder (cpu_trace.c), the address
- * write-log (cpu_state.c) and the off-rails report (common_rtl.c). Compiled
- * code keeps no per-instruction PC, so 0 there means "attribute to the block",
- * never a stale interpreter PC. Always published -- one store per step, next
- * to the step ring's -- so attribution never depends on what was armed. */
+/* PC of the opcode the interpreter is executing, published before it
+ * executes; 0 between runs. Write-site attribution reads it: the WRAM-watch
+ * recorder (cpu_trace.c), the address write-log (cpu_state.c) and the
+ * off-rails report (common_rtl.c). */
 uint32_t g_interp_wlog_pc24 = 0;
-static uint32_t s_lle_bounce_exclusions[16];
-static size_t   s_lle_bounce_exclusion_count;
 
 bool interp_bridge_guest_scope_idle(void) {
     return !s_interp_bridge_depth && !s_lle_sched_depth &&
-           !s_interp_bounce_owner_depth && !s_lle_unwind_active;
+           !s_lle_unwind_active;
 }
 void interp_bridge_guest_scope_unwind(void) {
     s_interp_bridge_depth = s_lle_sched_depth = 0;
-    s_interp_bounce_owner_depth = 0;
-    s_interp_bounce_recomp_base = -1;
-    s_interp_owner_exit_s = 0;
-    s_interp_owner_exit_valid = s_interp_owner_is_scheduler = 0;
     s_sched_yield_pc = s_sched_yield_flag_addr = s_sched_yield_flag_value = 0;
     s_lle_unwind_active = s_lle_unwind_owner_depth = 0;
     s_lle_unwind_pc24 = 0;
-    s_lle_unwind_is_deadline = s_lle_next_unwind_is_deadline = 0;
     g_interp_wlog_pc24 = 0;
 }
 
-/* Debug lever (SNESRECOMP_LLE_INTERP_TARGET_FILE): a file of hex PC24s, one per
- * line, each forced to the byte interpreter instead of its AOT body. Unbounded
- * (unlike the 16-slot programmatic list) so a whole seeded root set can be
- * disabled at once for structural-vs-execution bisection, editable between runs
- * with no rebuild. Sorted for bsearch; masked to 24 bits. */
-static uint32_t *s_interp_file_targets;
-static size_t    s_interp_file_count;
-static int interp_file_target_cmp(const void *a, const void *b) {
-    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
-    return (x > y) - (x < y);
-}
-/* Lazy-load the SNESRECOMP_LLE_INTERP_TARGET_FILE set (idempotent). Shared by
- * the interp->AOT bounce gate and the AOT body-entry guard (rtl_aot_node_denied),
- * so the set is populated no matter which fires first. */
-static void ensure_interp_file_targets_loaded(void) {
-    static int s_loaded;
-    if (s_loaded) return;
-    s_loaded = 1;
-    const char *fp = getenv("SNESRECOMP_LLE_INTERP_TARGET_FILE");
-    if (!fp || !*fp) return;
-    FILE *f = fopen(fp, "r");
-    if (!f) return;
-    size_t cap = 256, n = 0;
-    uint32_t *arr = (uint32_t *)malloc(cap * sizeof *arr);
-    char line[64];
-    while (arr && fgets(line, sizeof line, f)) {
-        char *end = NULL;
-        unsigned long pc = strtoul(line, &end, 16);
-        if (end == line) continue;
-        if (n == cap) {
-            cap *= 2;
-            uint32_t *g = (uint32_t *)realloc(arr, cap * sizeof *arr);
-            if (!g) break;
-            arr = g;
-        }
-        arr[n++] = (uint32_t)(pc & 0xFFFFFFu);
-    }
-    fclose(f);
-    if (arr && n) {
-        qsort(arr, n, sizeof *arr, interp_file_target_cmp);
-        s_interp_file_targets = arr;
-        s_interp_file_count = n;
-    } else {
-        free(arr);
-    }
-}
-
-/* AOT body-entry guard: generated variant bodies (when emitted with the
- * SNESRECOMP_EMIT_AOT_DENY_GATE codegen flag) call this at the prologue and
- * tier down to the interpreter if their PC is in the deny set. Unlike the
- * interp->AOT bounce gate, this fires for EVERY entry path (direct call, tail,
- * dispatch, alias), so a subset can be soundly disabled for bisection. */
-int rtl_aot_node_denied(uint32 pc24) {
-    ensure_interp_file_targets_loaded();
-    if (!s_interp_file_count) return 0;
-    uint32_t key = (uint32_t)pc24 & 0xFFFFFFu;
-    return bsearch(&key, s_interp_file_targets, s_interp_file_count,
-                   sizeof key, interp_file_target_cmp) != NULL;
-}
 
 /* ── Always-on LLE resume-PC ring ──────────────────────────────────────
  * There is ONE resume PC (s_lle_resume_pc24) and one pending unwind PC
@@ -1408,34 +1223,30 @@ static void lle_resume_set(uint32_t pc24, int site, uint16_t sp) {
 }
 
 /* Arm a yield unwind that an outer frame consumes (resumes at pc24). */
-static void lle_unwind_arm(uint32_t pc24, int owner_depth, int is_deadline,
+static void lle_unwind_arm(uint32_t pc24, int owner_depth,
                            int site, uint16_t sp) {
     resume_ring_note(site, INTERP_RESUME_KIND_UNWIND_ARM,
                      s_lle_unwind_active ? s_lle_unwind_pc24 : 0, pc24, sp);
     s_lle_unwind_active = 1;
     s_lle_unwind_pc24 = pc24 & 0xFFFFFFu;
     s_lle_unwind_owner_depth = owner_depth;
-    s_lle_unwind_is_deadline = is_deadline;
 }
 
-int interp_bridge_in_lle_scheduler(void) { return s_lle_sched_depth > 0; }
-/* A hardware wait can be reached inside an AOT body's nested fallback, not
- * just in the outer scheduler. Preserve the guest continuation and hand it
- * outward through the existing paired-call unwind until the host can run. */
+/* A hardware wait can be reached in a nested run, not just in the outer
+ * scheduler: hand the guest continuation outward until the host can run. */
 static int bridge_cooperative_yield(CpuState *cpu, const Interp816 *in,
                                     uint32_t pc24, uint32_t yield_pc,
                                     int site) {
     if (yield_pc) {
         lle_resume_set(pc24, site, BINP_R(sp));
     } else {
-        lle_unwind_arm(pc24, s_interp_bridge_depth - 1, 0, site, BINP_R(sp));
+        lle_unwind_arm(pc24, s_interp_bridge_depth - 1, site, BINP_R(sp));
     }
     sync_interp_to_cpu(in, cpu);
     bridge_apu_flush(cpu);
     return 1;
 }
 uint32 interp_bridge_lle_resume_pc(void) { return s_lle_resume_pc24; }
-int interp_bridge_lle_unwind_pending(void) { return s_lle_unwind_active; }
 void interp_bridge_set_lle_resume_pc(uint32_t pc) {
     lle_resume_set(pc, INTERP_RESUME_SITE_EXTERNAL, 0);
 }
@@ -1541,323 +1352,6 @@ void interp_bridge_set_master_deadline(uint64_t master_clock) {
     s_lle_master_deadline = master_clock;
 }
 
-int interp_bridge_lle_master_deadline_reached(const CpuState *cpu) {
-    /* SNESRECOMP_DEADLINE_DIAG=1: report why the bound is not firing.
-     *
-     * Every generated block polls this, so a host that arms a deadline and
-     * still hangs cannot tell whether the deadline was never reached or one of
-     * the two depth guards is zero -- the guards are file-static and invisible
-     * from outside. Rate-limited to a handful of lines. */
-    if (cpu && s_lle_master_deadline != 0 &&
-        g_master_cycles >= s_lle_master_deadline &&
-        !(s_lle_sched_depth > 0 && s_interp_bounce_owner_depth > 0)) {
-        static int diag_n = -1;
-        if (diag_n < 0) diag_n = getenv("SNESRECOMP_DEADLINE_DIAG") ? 0 : 1000;
-        if (diag_n < 8) {
-            diag_n++;
-            fprintf(stderr,
-                    "[deadline_diag] past deadline but suppressed: "
-                    "sched_depth=%d bounce_owner_depth=%d master=%llu "
-                    "deadline=%llu\n",
-                    s_lle_sched_depth, s_interp_bounce_owner_depth,
-                    (unsigned long long)g_master_cycles,
-                    (unsigned long long)s_lle_master_deadline);
-        }
-    }
-    const int reached =
-        cpu && s_lle_sched_depth > 0 && s_interp_bounce_owner_depth > 0 &&
-        s_lle_master_deadline != 0 &&
-        g_master_cycles >= s_lle_master_deadline;
-    if (reached) {
-        s_lle_next_unwind_is_deadline = 1;
-        static int fired = -1;
-        if (fired < 0) fired = getenv("SNESRECOMP_DEADLINE_DIAG") ? 0 : 1000;
-        if (fired < 4) {
-            fired++;
-            fprintf(stderr, "[deadline_diag] FIRED master=%llu deadline=%llu "
-                    "sched=%d bounce=%d S=%04X X=%04X Y=%04X "
-                    "DB=%02X D=%04X PB=%02X m=%u x=%u\n",
-                    (unsigned long long)g_master_cycles,
-                    (unsigned long long)s_lle_master_deadline,
-                    s_lle_sched_depth, s_interp_bounce_owner_depth,
-                    (unsigned)cpu_S(), (unsigned)cpu_X(), (unsigned)cpu_Y(),
-                    (unsigned)cpu_DB(), (unsigned)cpu_D(), (unsigned)cpu_PB(),
-                    (unsigned)cpu_m_flag(), (unsigned)cpu_x_flag());
-        }
-    }
-    return reached;
-}
-
-/* ── the Blue thread (blue_thread.c) ─────────────────────────────────────── */
-
-/* The bridge's host nesting state: which interpreter/scheduler frames and
- * paired bounces are live on the host stack. A paused Blue thread keeps its
- * own while the driver runs interrupts on the run-start state. */
-typedef struct {
-    int sched_depth, unwind_active, unwind_owner_depth, unwind_is_deadline;
-    int next_unwind_is_deadline, bridge_depth, bounce_owner_depth;
-    int owner_exit_valid, owner_is_scheduler, bounce_recomp_base;
-    int apu_driving, idle_poll_now, bus_timing_active;
-    uint32_t sched_yield_pc, unwind_pc24, wlog_pc24;
-    uint16_t sched_flag_addr, owner_exit_s;
-    uint8_t sched_flag_value;
-} InterpBridgeNest;
-
-size_t interp_bridge_nest_size(void) { return sizeof(InterpBridgeNest); }
-
-void interp_bridge_nest_save(void *out) {
-    InterpBridgeNest *n = (InterpBridgeNest *)out;
-    n->sched_depth = s_lle_sched_depth;
-    n->unwind_active = s_lle_unwind_active;
-    n->unwind_owner_depth = s_lle_unwind_owner_depth;
-    n->unwind_is_deadline = s_lle_unwind_is_deadline;
-    n->next_unwind_is_deadline = s_lle_next_unwind_is_deadline;
-    n->bridge_depth = s_interp_bridge_depth;
-    n->bounce_owner_depth = s_interp_bounce_owner_depth;
-    n->owner_exit_valid = s_interp_owner_exit_valid;
-    n->owner_is_scheduler = s_interp_owner_is_scheduler;
-    n->bounce_recomp_base = s_interp_bounce_recomp_base;
-    n->apu_driving = g_interp_apu_driving;
-    n->idle_poll_now = s_idle_poll_now;
-    n->bus_timing_active = s_interp_bus_timing_active;
-    n->sched_yield_pc = s_sched_yield_pc;
-    n->unwind_pc24 = s_lle_unwind_pc24;
-    n->wlog_pc24 = g_interp_wlog_pc24;
-    n->sched_flag_addr = s_sched_yield_flag_addr;
-    n->owner_exit_s = s_interp_owner_exit_s;
-    n->sched_flag_value = s_sched_yield_flag_value;
-}
-
-void interp_bridge_nest_load(const void *in) {
-    const InterpBridgeNest *n = (const InterpBridgeNest *)in;
-    s_lle_sched_depth = n->sched_depth;
-    s_lle_unwind_active = n->unwind_active;
-    s_lle_unwind_owner_depth = n->unwind_owner_depth;
-    s_lle_unwind_is_deadline = n->unwind_is_deadline;
-    s_lle_next_unwind_is_deadline = n->next_unwind_is_deadline;
-    s_interp_bridge_depth = n->bridge_depth;
-    s_interp_bounce_owner_depth = n->bounce_owner_depth;
-    s_interp_owner_exit_valid = n->owner_exit_valid;
-    s_interp_owner_is_scheduler = n->owner_is_scheduler;
-    s_interp_bounce_recomp_base = n->bounce_recomp_base;
-    g_interp_apu_driving = n->apu_driving;
-    s_idle_poll_now = n->idle_poll_now;
-    s_interp_bus_timing_active = n->bus_timing_active;
-    s_sched_yield_pc = n->sched_yield_pc;
-    s_lle_unwind_pc24 = n->unwind_pc24;
-    g_interp_wlog_pc24 = n->wlog_pc24;
-    s_sched_yield_flag_addr = n->sched_flag_addr;
-    s_interp_owner_exit_s = n->owner_exit_s;
-    s_sched_yield_flag_value = n->sched_flag_value;
-}
-
-/* Generated code's deadline check (every block and function entry). Without
- * a Blue thread this is interp_bridge_lle_master_deadline_reached: 1 sends the
- * code down its yield-unwind path. On a Blue thread the code pauses here
- * instead, leaving what the unwind would leave for the driver (the resume
- * PC, the APU flush, a current beam), and continues (0) when the driver
- * resumes this PC. */
-int interp_bridge_lle_deadline_pause(CpuState *cpu, uint32_t resume_pc24) {
-#if SNESRECOMP_BLUE_THREAD
-    /* A block entry is Blue's safe point: honour a switch request (Red's
-     * doorbell sets the run flag) by yielding to Green, which runs its
-     * service and hands the CPU straight back (blue_thread.h). */
-    if (__builtin_expect(run_flags() & RUN_FLAG_WANT_GREEN, 0) && blue_is_current()) blue_yield();
-#endif
-    if (!interp_bridge_lle_master_deadline_reached(cpu)) return 0;
-#if SNESRECOMP_BLUE_THREAD
-    if (blue_is_current()) {
-        s_lle_next_unwind_is_deadline = 0;
-        lle_resume_set(resume_pc24 & 0xFFFFFFu, INTERP_RESUME_SITE_DEADLINE_UNWIND, cpu_S());
-        bridge_apu_flush(cpu);
-        bridge_beam_catchup(cpu);
-        if (blue_pause(resume_pc24 & 0xFFFFFFu, cpu_S())) {
-            /* As a fresh run would: the driver moved the beam and may have
-             * changed the cartridge mapping. */
-#if SNESRECOMP_LAZY_BEAM
-            s_beam_next_event = 0;
-            BRIDGE_LEAN_EVENT_RESET();
-#endif
-            cpu_fast_map_validate();
-            return 0;
-        }
-        s_lle_next_unwind_is_deadline = 1;   /* the driver wants the unwind */
-    }
-#endif
-    return 1;
-}
-
-RecompReturn interp_bridge_lle_yield_unwind(CpuState *cpu, uint32 resume_pc24) {
-    /* DIAGNOSTIC (SNESRECOMP_TRAP_YIELD=<lo>-<hi> hex pc24 range): print every
-     * LLE yield unwind whose resume PC falls in the range, with the live guest
-     * S and the function that yielded. A yield mid-body returns the unwind
-     * sentinel, which every caller propagates as `return _r - 1` — so a yield
-     * deep in a call chain makes each ancestor exit without its epilogue. This
-     * names the originating block. Env-gated, zero cost when unset. */
-    {
-        static int s_ty_init = 0;
-        static unsigned long s_ty_lo = 0, s_ty_hi = 0;
-        if (!s_ty_init) {
-            s_ty_init = 1;
-            const char *e = getenv("SNESRECOMP_TRAP_YIELD");
-            if (!e || sscanf(e, "%lx-%lx", &s_ty_lo, &s_ty_hi) != 2) {
-                s_ty_lo = 1; s_ty_hi = 0;   /* empty range = disabled */
-            }
-        }
-        if (s_ty_lo <= s_ty_hi &&
-            (unsigned long)(resume_pc24 & 0xFFFFFFu) >= s_ty_lo &&
-            (unsigned long)(resume_pc24 & 0xFFFFFFu) <= s_ty_hi) {
-            extern int snes_frame_counter;
-            extern const char *g_last_recomp_func;
-            fprintf(stderr,
-                "[trap-yield] f%d resume=$%06X S=$%04X func=%s deadline=%d depth=%d\n",
-                snes_frame_counter, (unsigned)(resume_pc24 & 0xFFFFFFu),
-                (unsigned)cpu_S(),
-                g_last_recomp_func ? g_last_recomp_func : "?",
-                (int)s_lle_next_unwind_is_deadline,
-                (int)s_interp_bounce_owner_depth);
-            fflush(stderr);
-        }
-    }
-    (void)cpu;
-    /* A JMP-reached primitive (task-die / scheduler-dispatch) arrives via a
-     * gen tail-call that armed a tailcall return context for a callee that
-     * never takes it (the hle wrapper has no prologue). Swallow it here so
-     * the NEXT emitted function entered (the next bounce) can't adopt a
-     * stale _entry_s/_hrv. */
-    cpu_take_tailcall_return_context(NULL, NULL);
-    lle_unwind_arm(resume_pc24, s_interp_bounce_owner_depth,
-                   s_lle_next_unwind_is_deadline,
-                   INTERP_RESUME_SITE_YIELD_PRIMITIVE, cpu ? cpu_S() : 0);
-    s_lle_next_unwind_is_deadline = 0;
-    return (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE;
-}
-
-int interp_bridge_has_direct_paired_bounce(void) {
-    if (s_interp_bounce_owner_depth <= 0)
-        return 0;
-    if (s_interp_bounce_recomp_base < 0 ||
-        g_recomp_stack_top <= s_interp_bounce_recomp_base + 1)
-        return 1;
-
-    /* A generated root may reach its terminal return through one or more
-     * architectural tail transfers. Those transfers add host frames, but
-     * every callee inherits the root's _entry_s watermark; semantically they
-     * are still the direct paired bounce owned by the active interpreter.
-     *
-     * A real nested JSR/JSL has a lower entry S and therefore fails this
-     * test. Its rewritten return continues to use the compiled-ancestor
-     * SKIP path, while a pure tail chain is handed back to the interpreter. */
-    const int base = s_interp_bounce_recomp_base;
-    const uint16_t root_entry_s = g_cpu_entry_s[base];
-    for (int i = base + 1; i < g_recomp_stack_top; i++) {
-        if (g_cpu_entry_s[i] != root_entry_s)
-            return 0;
-    }
-    return 1;
-}
-
-int interp_bridge_return_targets_owner(uint16 ret_s, uint16 post_s) {
-    if (s_interp_bounce_owner_depth <= 0 ||
-        s_interp_bounce_recomp_base < 0 ||
-        !s_interp_owner_exit_valid)
-        return 0;
-
-    const int base = s_interp_bounce_recomp_base;
-    if (base >= g_recomp_stack_top)
-        return 0;
-
-    /* A generated child can manually discard enough guest-stack data that its
-     * final RTS/RTL returns past the generated bounce root and into a caller
-     * that is currently being interpreted. That caller has no entry in
-     * g_cpu_entry_s[], so the ordinary compiled-ancestor lookup cannot name
-     * it. The real continuation is the PC just popped by the return; the
-     * caller uses this predicate to arm the existing LLE unwind sentinel and
-     * hand that PC back to the owning interpreter.
-     *
-     * Require both boundaries:
-     *   1. ret_s is shallower than the generated bounce root, proving that the
-     *      popped frame is not owned by any frame in this bounce; and
-     *   2. post_s has not crossed above the interpreter run's exit watermark,
-     *      proving the continuation still belongs to this interpreter rather
-     *      than to a compiled ancestor outside it.
-     *
-     * The 65816 stack grows downward; a small positive unsigned delta means
-     * "shallower", while zero/large deltas remain at or below the watermark. */
-    const uint16 root_delta = (uint16)(ret_s - g_cpu_entry_s[base]);
-    if (root_delta == 0 || root_delta >= 0x8000u)
-        return 0;
-
-    return !interp_owner_crossed(post_s);
-}
-
-void interp_bridge_set_lle_bounce_exclusions(const uint32 *targets,
-                                              size_t count) {
-    if (count > sizeof(s_lle_bounce_exclusions) /
-                    sizeof(s_lle_bounce_exclusions[0]))
-        count = sizeof(s_lle_bounce_exclusions) /
-                sizeof(s_lle_bounce_exclusions[0]);
-    s_lle_bounce_exclusion_count = count;
-    for (size_t i = 0; i < count; i++)
-        s_lle_bounce_exclusions[i] = targets[i] & 0xFFFFFFu;
-}
-
-/* Yield-mode bounce switch. Env SNESRECOMP_LLE_BOUNCE overrides; the build
- * default comes from SNESRECOMP_LLE_BOUNCE_DEFAULT so an immature variant
- * can ship interpret-everything while its cfg is enriched (Rockman X JP:
- * its auto-discovered compiled bodies have never passed a fixes pass, and
- * the bounced-vs-interpreted differential splits wholesale at cp2 — bounce
- * stays off there until the tier-2 loop matures the cfg). Rich validated
- * cfgs default ON — compiled task bodies are the point. The env is also the
- * co-sim differential lever: bounced (=1) vs interpreted (=0) must be
- * guest-state bit-exact; any persistent split is a recompiler bug. */
-#ifndef SNESRECOMP_LLE_BOUNCE_DEFAULT
-#define SNESRECOMP_LLE_BOUNCE_DEFAULT 1
-#endif
-static int s_scheduler_aot_policy = -1;
-void interp_bridge_set_scheduler_aot_policy(int enabled) {
-    s_scheduler_aot_policy = enabled < 0 ? -1 : enabled != 0;
-}
-static int lle_yield_bounce_enabled(void) {
-    if (s_scheduler_aot_policy >= 0) return s_scheduler_aot_policy;
-    static int v = -1;
-    if (v < 0) {
-        const char *e = getenv("SNESRECOMP_LLE_BOUNCE");
-        v = (e && e[0]) ? (e[0] != '0') : SNESRECOMP_LLE_BOUNCE_DEFAULT;
-    }
-    return v;
-}
-
-/* Target-scoped LLE differential: keep the rich scheduler/AOT bounce enabled
- * globally while forcing one suspect call through the byte interpreter.
- * Value is a hex PC24 (LoROM mirrors compare equal). */
-static int lle_bounce_target_excluded(uint32_t target_pc24) {
-    static int s_init;
-    static uint32_t s_target = 0xFFFFFFFFu;
-    if (!s_init) {
-        const char *v = getenv("SNESRECOMP_LLE_INTERP_TARGET");
-        if (v && *v)
-            s_target = (uint32_t)strtoul(v, NULL, 16) & 0xFFFFFFu;
-        ensure_interp_file_targets_loaded();
-        s_init = 1;
-    }
-    if (s_target != 0xFFFFFFFFu &&
-        (target_pc24 & 0x7FFFFFu) == (s_target & 0x7FFFFFu))
-        return 1;
-    for (size_t i = 0; i < s_lle_bounce_exclusion_count; i++) {
-        if ((target_pc24 & 0x7FFFFFu) ==
-            (s_lle_bounce_exclusions[i] & 0x7FFFFFu))
-            return 1;
-    }
-    if (s_interp_file_count) {
-        uint32_t key = target_pc24 & 0xFFFFFFu;
-        if (bsearch(&key, s_interp_file_targets, s_interp_file_count,
-                    sizeof key, interp_file_target_cmp))
-            return 1;
-    }
-    return 0;
-}
-
 /* Safety cap: a coverage gap must never wedge the host in an unbounded loop.
  * A real self-contained routine is thousands–tens-of-thousands of steps; a
  * bail means the interpreted routine didn't terminate (an infinite loop —
@@ -1933,8 +1427,8 @@ void interp_bridge_dump_recent_steps(int n, FILE *out) {
  * moment the guest spins: 8192 steps of a two-instruction poll leave nothing
  * of the path that reached it, and a bail or halt reports only the spin.
  * This ring records control transfers instead -- a taken branch, a jump, a
- * call, a return, a BRK/COP vector, an interrupt or resume landing, a bounce
- * into compiled code, an entry into the bridge -- and folds a transfer that
+ * call, a return, a BRK/COP vector, an interrupt or resume landing,
+ * an entry into the bridge -- and folds a transfer that
  * repeats one of the last INTERP_EDGE_FOLD records into that record's count.
  * A spin costs one record per distinct transfer in its loop however long it
  * runs, so the arrival stays readable after the fact.
@@ -1956,8 +1450,7 @@ static InterpEdge g_interp_edges[INTERP_EDGE_RING_LEN];
 static uint64_t g_interp_edges_n = 0;
 
 /* 65816 instruction length at M=1/X=1; the eight accumulator immediates grow
- * by one when M=0 and the four index immediates when X=0. Generated from
- * recompiler/snes65816.py's opcode table. */
+ * by one when M=0 and the four index immediates when X=0. */
 static const uint8_t k_interp_op_len[256] = {
     2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 1, 3, 3, 3, 4,  /* 0_ */
     2, 2, 2, 2, 2, 2, 2, 2, 1, 3, 1, 1, 3, 3, 3, 4,  /* 1_ */
@@ -2043,7 +1536,7 @@ int interp_bridge_edge_get(uint64_t seq, InterpEdge *out) {
 const char *interp_bridge_edge_kind_name(int kind) {
     static const char *const names[INTERP_EDGE_KIND_COUNT] = {
         "?", "branch", "jump", "call", "return", "vector", "external",
-        "aot_call", "entry",
+        "entry",
     };
     return (kind > 0 && kind < INTERP_EDGE_KIND_COUNT) ? names[kind] : "?";
 }
@@ -2085,22 +1578,6 @@ static void itrace_install_dump_hook(void)
     g_interp_recent_dump_hook = interp_bridge_dump_recent;
 }
 
-/* Tier-2 coverage table (definitions below, § gap manifest): shared by the
- * tier-down entries AND the in-bridge gap recorders in the core loop. */
-enum { TIER2_KIND_DISPATCH = 0, TIER2_KIND_INDIRECT_GOTO = 1,
-       TIER2_KIND_BANK_MISS = 2,
-       /* In-bridge sightings (recorded as observations — they are observations,
-        * not bounded runs): a JSR/JSL/JSR(abs,X) whose target has no compiled
-        * variant for the live (m,x) (the interp runs it inline), and an
-        * indirect JMP/JML landing with no compiled variant (JMP arrivals are
-        * never bounced). Together these are the cfg-enrichment worklist for
-        * minimal-cfg variants (Rockman X JP): tools/tier2_ingest.py folds
-        * their targets into `func` directives, the next regen compiles them,
-        * and the bridge then bounces instead of interpreting. */
-       TIER2_KIND_CALL_GAP = 3, TIER2_KIND_GOTO_GAP = 4 };
-static void tier2_record(uint32_t site, uint32_t target, uint8_t mx,
-                         uint8_t kind, int clean);
-static uint8_t tier2_entry_mx(const CpuState *cpu);
 
 /* Core: interpret from entry_pc24 until an RTS/RTL leaves cpu->S strictly
  * above `s_exit` (the routine returned to its caller). `s_exit` is the FRAME
@@ -2323,9 +1800,9 @@ static void interp_hist_dump(void) {
     ppu_sec_read(&ev, &ln, &bg, &sp, &cp, &hd);
     long nframes = snes_frame_counter - s_interp_ppu_start_frame;
     if (nframes <= 0) nframes = 1;
-    /* Per-bank LLE coverage: distinct PCs and steps per ROM bank. AOT'd
-     * blocks are not interpreted, so they never appear here; complement
-     * with the VFF/AOT logs when judging candidates. */
+    /* Per-bank LLE coverage: distinct PCs and steps per ROM bank.
+     * Translated blocks (JIT, Tier 1) are not interpreted and never appear
+     * here. */
     unsigned bank_pcs[256] = {0};
     unsigned long long bank_steps[256] = {0};
     for (unsigned i = 0; i < PROFILE_HIST_CAP; i++)
@@ -2525,7 +2002,7 @@ static BRIDGE_COLD int bridge_vff_pc(uint32_t pc_before) {
               /* C2 text-screen vblank spin DB39/DB3E: byte-verified pure
                * (LDA $4212; BMI-BPL), no per-iter work. Added 20260828+
                * per FASE 2b so the spin FF-aligns the beam to the 42-mpq
-               * boundary while the dump (DB43+) runs AOT. Distinguish from
+               * boundary of the dump (DB43+). Distinguish from
                * $CA/$C2:0B51/$C6 which DO carry real work and stay out. */
               || pc_before == 0xC2DB39u || pc_before == 0xC2DB3Eu
               /* FASE 2b step 2 (20260828): title wait $CA:6D13/18 tried
@@ -2720,7 +2197,7 @@ static BRIDGE_COLD int bridge_idle_replay(CpuState *cpu, Interp816 *in,
                 g_open_bus = idle_cost[e].open_bus;
                 if (apu_pending) {
                     s_apu_pending_master += idle_cost[e].master;
-                    if (s_apu_pending_master >= bridge_bounce_flush_thresh()) {
+                    if (s_apu_pending_master >= bridge_apu_flush_thresh()) {
                         g_coprocessor_master_cycles = g_master_cycles;
                         snes_sync_master_clock(g_snes, g_master_cycles);
                         bridge_apu_flush(cpu);
@@ -2981,7 +2458,7 @@ static BRIDGE_COLD int bridge_nested_handoff(CpuState *cpu, Interp816 *in,
         bridge_bus_read(cpu, s_sched_yield_flag_addr);
     const int _blocked = _sched_flag == s_sched_yield_flag_value;
     if (_blocked) {
-        lle_unwind_arm(pc_before, s_interp_bridge_depth - 1, 0,
+        lle_unwind_arm(pc_before, s_interp_bridge_depth - 1,
                        INTERP_RESUME_SITE_NESTED_HANDOFF, BINP_R(sp));
         if (ibrw)
             fprintf(stderr,
@@ -2994,45 +2471,6 @@ static BRIDGE_COLD int bridge_nested_handoff(CpuState *cpu, Interp816 *in,
         return 1;
     }
     return 0;
-}
-
-/* A bounced compiled call returned past this interpreter frame (see the call
- * site): the value the run returns. */
-static BRIDGE_COLD int bridge_nlr_exit(CpuState *cpu, Interp816 *in, uint32_t yield_pc,
-                                       RecompReturn air, uint32_t target, uint32_t pc_before,
-                                       uint16_t sp_pre, uint16_t s_enter) {
-    if (yield_pc) {
-        /* Nothing outside a scheduler frame can consume a
-         * multi-level skip: it IS the outermost guest
-         * program. Reporting the frame complete resumes
-         * the next one at a stale PC over a half-unwound
-         * stack. Bail contained instead, so the host sees
-         * a failed frame rather than a wrong one. */
-        static int s_ynlr_logged = 0;
-        if (s_ynlr_logged < 8) {
-            s_ynlr_logged++;
-            fprintf(stderr, "[interp_bridge] yield-mode NLR "
-                    "exit (non-unwind) _air=%d target=$%06X "
-                    "frame=%d site=$%06X sp_pre=$%04X "
-                    "sp=$%04X s_enter=$%04X - contained bail\n",
-                    (int)air, (unsigned)target,
-                    snes_frame_counter, (unsigned)pc_before,
-                    (unsigned)sp_pre, (unsigned)BINP_R(sp),
-                    (unsigned)s_enter);
-        }
-        sync_interp_to_cpu(in, cpu);
-        bridge_apu_flush(cpu);
-        return 0;
-    }
-    sync_interp_to_cpu(in, cpu);
-    /* A nested non-scheduler tier run belongs to a compiled
-     * caller. Preserve SKIP_N so that caller can unwind the
-     * host frame whose guest epilogue was already consumed.
-     * Top-level scheduler runs retain their contained boolean
-     * completion contract. */
-    if (!yield_pc && s_interp_bridge_depth > 1)
-        return (int)air + 2;
-    return 1;
 }
 
 /* Step cap hit: report the first 32 (see the call site). */
@@ -3175,22 +2613,6 @@ static BRIDGE_COLD int bridge_yield_point(CpuState *cpu, Interp816 *in, uint32_t
     return 0;
 }
 
-/* Stop-PC intercept (see the call site): returns 1 when the run must end. */
-static BRIDGE_COLD int bridge_stop_pc(CpuState *cpu, Interp816 *in, uint32_t pc_before,
-                                      const uint32_t *stop_pcs, int n_stop) {
-    const uint32_t pc_norm = pc_before & 0x7FFFFF;
-    for (int si = 0; si < n_stop; si++) {
-        if ((stop_pcs[si] & 0x7FFFFF) == pc_norm) {
-            sync_interp_to_cpu(in, cpu);
-            bridge_apu_flush(cpu);
-            if (cpu_dispatch_has_entry(cpu, pc_before))
-                cpu_dispatch_pc_paired(cpu, pc_before, 0);
-            return 1;
-        }
-    }
-    return 0;
-}
-
 /* Pre-opcode hooks at this PC (see the call site): returns 1 when a hook
  * redirected execution and decoding must restart at the new PC. */
 static BRIDGE_COLD int bridge_pre_opcode_hooks(CpuState *cpu, Interp816 *in, uint32_t pc_before) {
@@ -3301,9 +2723,6 @@ enum { kBridgeScratchSlots = 4 };
 static BridgeRunScratch s_bridge_scratch[kBridgeScratchSlots];
 #endif
 
-/* A call a run interpreted (see tail_frames in _interp_run_core). */
-typedef struct BridgeTailFrame { uint16_t s_after; uint8_t size; uint32_t ret_pc24; } BridgeTailFrame;
-enum { kBridgeTailFrames = 16 };
 #if SNESRECOMP_INTERP_BURST == 2
 /* The lean loop. As the burst below, with the per-step questions
  * about time -- refresh line crossed, beam event reached, deadline
@@ -3381,9 +2800,7 @@ static inline int bridge_lean_back_ok(const Interp816 *in, uint32_t bpc) {
 #endif
 #if SNESRECOMP_JIT816
 /* JSR (a,X), JMP (a), JMP (a,X) and JML [a] in the lean loop: interpreted
- * there when the target, read ahead without touching the bus, is ROM with
- * no compiled body (what the big loop would do with one is its own to do:
- * run it in place of the call, or under a recorded call's return). */
+ * there when the target, read ahead without touching the bus, is ROM. */
 #ifndef SNESRECOMP_LEAN_INDIRECT
 #define SNESRECOMP_LEAN_INDIRECT 1
 #endif
@@ -3414,10 +2831,7 @@ typedef struct BridgeLeanArgs {
     int auto_quiescent;
     long steps, step_cap;
     uint64_t apu_flush_thresh, progress_write_epoch, progress_dynamic_epoch;
-    uint32_t *out_landing;
     uint32_t ret_limit;   /* a return leaving S above this ends the run (0xFFFFFFFF: none) */
-    BridgeTailFrame *tail_frames;   /* the run's call records, kept by translated calls and returns too */
-    int *tail_n;
 } BridgeLeanArgs;
 static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *in, BridgeLeanArgs *a) {
     long steps = a->steps;
@@ -3520,7 +2934,6 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             /* (set for each run: a run nested in a settle -- an interrupt
              * handler's -- has its own) */
             s_jit_ret_limit = a->ret_limit;
-            s_jit_tail = a->tail_frames; s_jit_tail_n = a->tail_n;
 #if SNESRECOMP_TIER1
             /* (t1_run is not inlined, and jit816_run is as without Tier 1: the
              * lean loop, whose place in the caches is pinned, grows by a call
@@ -3607,11 +3020,8 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
         }
 #if SNESRECOMP_JIT816
         if (ind_target != 0xFFFFFFFFu && pg[bpc & 0x1FFFu] == 0xFC) {
-            /* A call: its record, as the big loop makes it, and the loop
-             * goes on at the target (not a loop head). */
+            /* A call: the loop goes on at the target (not a loop head). */
             const uint32_t landed = ((uint32_t)BINP_R(k) << 16) | in->pc;
-            s_jit_tail = a->tail_frames; s_jit_tail_n = a->tail_n;
-            jit_tail_call(BINP_R(sp), cpu_dispatch_inline_arg_bytes(landed) ? 0 : 2, (bpc + 3u) & 0xFFFFFFu);
             last = (landed & 0xFF0000u) | ((landed - 1u) & 0xFFFFu);
         }
     lean_after_step:
@@ -3698,8 +3108,6 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             }
             steps = 0;
         }
-        if (steps == 0 && a->out_landing)
-            *a->out_landing = ((uint32_t)BINP_R(k) << 16) | in->pc;
         if (presettled == 2) presettled = 1;   /* (no step was made: the last address stays) */
         else prev = last;
     }
@@ -3712,12 +3120,8 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
 #endif
 
 static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
-                                 uint16_t s_exit, uint32_t *out_landing,
-                                 uint32_t *out_return_pc,
-                                 uint32_t yield_pc, uint16_t yield_flag_addr,
+                                 uint16_t s_exit, uint32_t yield_pc, uint16_t yield_flag_addr,
                                  uint8_t yield_flag_value,
-                                 int reset_cap_on_bounce,
-                                 const uint32_t *stop_pcs, int n_stop,
                                  int stop_on_rti, BridgeRunScratch *const sc) {
     const int auto_quiescent = yield_pc == 0xFFFFFFFEu;
     cpu_fast_map_validate();
@@ -3730,12 +3134,11 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
     const int has_coprocessor = g_snes && g_snes->cart &&
         (g_snes->cart->superfx || g_snes->cart->cx4 || g_snes->cart->dsp1 ||
          g_snes->cart->sdd1 || g_snes->cart->sa1);
-    const uint64_t apu_flush_thresh = bridge_bounce_flush_thresh();
+    const uint64_t apu_flush_thresh = bridge_apu_flush_thresh();
     /* The per-step APU batching test below is always true without an SA-1
      * (the absolute timeline is only used for SA-1 or mapped extended frames). */
     const int apu_batch_always = !(g_snes && cart_has_sa1(g_snes->cart));
-    /* Local interpreter context → nesting (an AOT bounce that itself traps and
-     * re-enters the bridge) gets its own frame; no shared mutable interp. */
+    /* The interpreter context is local to the run. */
     Interp816 in;
     memset(&in, 0, sizeof in);
     in.mem = cpu;
@@ -3755,8 +3158,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
     const uint16_t s_enter = s_exit;
 
     /* Focused bridge trace: SNESRECOMP_IBRWATCH="lo-hi" (hex pc24). When the
-     * bridge entry_pc24 is in range, log every call/ret with sp + the AOT-bounce
-     * return value, to localize a tail-dispatch over-pop step by step.
+     * bridge entry_pc24 is in range, log every call/ret with sp.
      * SNESRECOMP_IBRWATCH_FRAME optionally restricts it to one host frame. */
     const int _ibrw = bridge_ibrwatch_enter(cpu, entry_pc24, s_exit);
 
@@ -3767,9 +3169,8 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
     ITraceEnt head[8];
     ITraceEnt *const ring = sc->ring;
     long itn = 0;
-    /* Edge-ring cursor: the opcode last executed by THIS frame and where it
-     * falls through to. A nested frame keeps its own, so a bounce never
-     * looks like a transfer in the frame that made it. */
+    /* Edge-ring cursor: the opcode last executed by this run and where it
+     * falls through to. */
     uint32_t edge_from = 0, edge_expect = entry_pc24 & 0xFFFFFFu;
     uint8_t edge_op = 0;
     interp_edge_note(0, entry_pc24, INTERP_EDGE_ENTRY, 0, (uint16_t)cpu_S());
@@ -3852,21 +3253,13 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         const char *_e = getenv("SNESRECOMP_NO_POLLGATE");
         s_poll_gate = (_e && _e[0] && _e[0] != '0') ? 0 : 1;
     }
-    /* Calls this run interpreted, innermost last: S after the return frame
-     * was pushed, its size (0: not usable, e.g. inline arguments) and the
-     * return PC. A jump that lands on a compiled routine while S is exactly
-     * where the innermost call left it runs that routine compiled under the
-     * call's return contract (tail jump). Cleared whenever the stack is not
-     * balanced the way these entries say. */
-    BridgeTailFrame tail_frames[kBridgeTailFrames];
-    int tail_n = 0;
 #if SNESRECOMP_INTERP_BURST
     /* (See the burst at the end of the loop.) Only where the big loop does
      * nothing per step that the burst leaves out: the sparse detector, no
      * scheduler yield PC, stop PCs, hooks, declared polls, coprocessor,
      * traces; and not in the banks with per-PC special cases. */
     const int burst_ok =
-        (auto_quiescent ? q_sparse : !yield_pc) && !s_sched_yield_pc && !n_stop &&
+        (auto_quiescent ? q_sparse : !yield_pc) && !s_sched_yield_pc &&
         !s_pre_opcode_hook_count && !s_idle_poll_count && !has_coprocessor && !trace &&
         !_ibrw && !wlog_state_sync && g_snes && ((entry_pc24 >> 16) & 0xFFu) < 0xC0u;
 #endif
@@ -3879,64 +3272,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
     int wr_port = 0;
 #endif
     long wr_first = 0;
-#endif
-#if SNESRECOMP_INTERRUPT_AOT_ENTRY
-    /* An interrupt handler with a compiled body for the live (m,x) runs
-     * compiled from its first instruction: its RTI pops the interrupt frame
-     * and host-returns, which is this run's exit (stop_on_rti). Without this
-     * the handler's own instructions are interpreted and only the routines it
-     * calls run compiled. Same bookkeeping as the call bounce in the loop. */
-    if (stop_on_rti && cpu_dispatch_has_entry(cpu, entry_pc24) &&
-        !lle_bounce_target_excluded(entry_pc24)) {
-        sync_interp_to_cpu(&in, cpu);          /* PB = the vector's bank */
-        if (s_apu_pending_master >= bridge_bounce_flush_thresh())
-            bridge_apu_flush(cpu);
-        const int _apu_drv = g_interp_apu_driving;
-        g_interp_apu_driving = 0;
-        const int _saved_bounce_base = s_interp_bounce_recomp_base;
-        const int _saved_bounce_owner = s_interp_bounce_owner_depth;
-        s_interp_bounce_recomp_base = g_recomp_stack_top;
-        s_interp_bounce_owner_depth = s_interp_bridge_depth;
-        g_interp_bridge_bounces++;
-        if (g_interp_bridge_bounce_hook)
-            g_interp_bridge_bounce_hook(entry_pc24 & 0xFFFFFFu,
-                                        cpu_m_flag() ? 1 : 0, cpu_x_flag() ? 1 : 0);
-        s_lle_next_unwind_is_deadline = 0;
-        interp_edge_note(0, entry_pc24, INTERP_EDGE_AOT_CALL, 0, (uint16_t)cpu_S());
-        g_interp_wlog_pc24 = 0;
-        const RecompReturn _air = cpu_dispatch_pc_paired(cpu, entry_pc24, 0);
-        s_interp_bounce_owner_depth = _saved_bounce_owner;
-        s_interp_bounce_recomp_base = _saved_bounce_base;
-        g_interp_apu_driving = _apu_drv;
-        sync_cpu_to_interp(cpu, &in);
-        if (_air == RECOMP_RETURN_NORMAL) {    /* the handler's RTI */
-            bridge_apu_flush(cpu);
-            return 1;
-        }
-        if (s_lle_unwind_active && !s_lle_unwind_is_deadline &&
-            s_lle_unwind_owner_depth == s_interp_bridge_depth) {
-            /* The body handed a continuation back (a yield primitive or a
-             * rewritten return): interpret from there to the RTI. */
-            resume_ring_note(INTERP_RESUME_SITE_YIELD_UNWIND,
-                             INTERP_RESUME_KIND_UNWIND_CONSUME,
-                             entry_pc24, s_lle_unwind_pc24, cpu_S());
-            s_lle_unwind_active = 0;
-            s_lle_unwind_owner_depth = 0;
-            BIN_W(k, (uint8)((s_lle_unwind_pc24 >> 16) & 0xFF));
-            in.pc = (uint16)(s_lle_unwind_pc24 & 0xFFFF);
-            edge_expect = s_lle_unwind_pc24 & 0xFFFFFFu;
-        } else {
-            /* Anything else leaves through the same exit the call bounce
-             * uses for a return it does not own. */
-            if (s_lle_unwind_active) {
-                sync_interp_to_cpu(&in, cpu);
-                bridge_apu_flush(cpu);
-                return 1;
-            }
-            return bridge_nlr_exit(cpu, &in, yield_pc, _air, entry_pc24, entry_pc24,
-                                   BIN_R(sp), s_enter);
-        }
-    }
 #endif
 #ifdef N64_JIT_EXITS
     { extern uint32_t g_big_count[2]; g_big_count[0]++; }
@@ -3957,12 +3292,10 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             n64_state_at_pc();
         }
 #endif
-        /* Settle the DRAM refresh tax owed by clocks generated code charged
-         * after its last per-block settlement: the interpreter settles after
-         * each of its own opcodes, so without this the first interpreted step
-         * after a compiled body samples the deadline and IRQs 40 master
-         * clocks early per owed line. A no-op when the previous step was
-         * interpreted. */
+        /* Settle the DRAM refresh tax owed by clocks charged since the last
+         * settlement (a translated block's): without this the first step
+         * after them samples the deadline and IRQs 40 master clocks early per
+         * owed line. A no-op when the previous step was interpreted. */
         snes_refresh_charge_inline(g_master_cycles);
 #ifdef SNESRECOMP_INTERP_PROFILE
         g_interp_total_steps++;
@@ -4003,8 +3336,8 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     (unsigned)pc_before, bridge_bus_read(cpu, pc_before)); }
 #if SNESRECOMP_REVERSE_DEBUG
         /* The reverse debugger must observe whichever execution tier owns the
-         * next guest instruction. AOT blocks arrive through cpu_trace_block;
-         * interpreted instructions arrive here. Synchronize the live bridge
+         * next guest instruction. Interpreted
+         * instructions arrive here. Synchronize the live bridge
          * registers so breakpoint-time TCP snapshots report the state the
          * interpreter will execute, then accept debugger register edits before
          * continuing. This is compiled out of production builds. */
@@ -4440,28 +3773,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * yield PC. It has no yield contract of its own: the handshake flag is
          * cleared by the NMI the host delivers between scheduler frames, and
          * this frame is below the scheduler on the host stack, so the host
-         * cannot run until it returns. Interpreting the wait loop here spins to
-         * the step cap, and the cap is a BAIL -- interp_tier_dispatch_balanced
-         * then abandons the site with its handler's side effects skipped, which
-         * is silent state corruption rather than a stall.
-         *
-         * Measured (Super Metroid, Ceres entrance, frame 2619, deterministic
-         * from boot with no input): StartGameplay_Async $80:A07B and
-         * InitAndLoadGameData_Async $82:8000 each reach an unresolved dispatch
-         * that opens a nested frame ($80:A0A7 / $82:8063). Inside it a bounce
-         * into the WaitForNMI HLE arms the LLE yield unwind; this frame -- not
-         * the scheduler -- consumed it and resumed interpreting $80:8338, whose
-         * loop at $80:8343 it can never satisfy. 32k steps later: two abandons,
-         * then ppu_read's `assert(0)` on the state they left behind.
-         *
-         * Hand the block OUTWARD instead: arm the unwind at this PC for the
-         * next frame out and end this one. The tier helper re-emits the
-         * sentinel into its compiled caller, every emitted callsite propagates
-         * it, and the frame that owns the yield contract resumes interpreting
-         * here -- where the wait loop is the contract's own block point and is
-         * serviced normally. A frame between here and the scheduler that also
-         * cannot yield re-arms one level further out, so this walks outward to
-         * the scheduler from any depth. */
+         * cannot run until it returns. Interpreting the wait loop here would
+         * spin to the step cap. Hand the block OUTWARD instead: arm the unwind
+         * at this PC for the next frame out and end this one. */
         /* A nested frame on any OTHER interrupt wait -- a stable-value poll
          * that is not the scheduler's own yield PC (Super Metroid's message
          * box waits a frame at $85:813C, reached through a PLM dispatch) --
@@ -4477,13 +3791,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             if (bridge_yield_point(cpu, &in, pc_before, yield_flag_addr, yield_flag_value, steps))
                 return 1;
         }
-        /* Stop-PC intercept (task-resume mode): JMP/BRA arrival at a PC whose
-         * real asm is incompatible with interpretation (fiber-HLE'd machinery
-         * like MMX's task-die $80F8). Run its registered HLE body instead and
-         * treat the task frame as ended. JSR arrivals never get here — they
-         * bounce via the paired-call path below. Compared bank-mirrored. */
-        if (n_stop && bridge_stop_pc(cpu, &in, pc_before, stop_pcs, n_stop))
-            return 1;
         const uint8_t  op = bridge_bus_read(cpu, pc_before);
 #ifdef SNESRECOMP_INTERP_PROFILE
         if ((steps & 8191u) == 0) {
@@ -4564,7 +3871,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         /* Env-gated diagnostic (SNESRECOMP_C2WATCH=1): log every interpreted
          * opcode in the menu-blit range $C2:FC40-$C2:FF00 with the live mode
          * bits and the instruction bytes AS THE RECOMP FETCHES THEM through
-         * the runtime mapping (cpu_read8). Decisive for the C2 AOT: runtime
+         * the runtime mapping (cpu_read8). Shows runtime
          * bytes vs static ROM at addr&0xFFFFF (SDD1 MMC) vs classic LoROM
          * ((bank-0xC0)<<15 | (pc16-0x8000)), and the real entry/mx. Capped
          * at 3000 entries; off by default, zero cost when off. Reads happen
@@ -4620,11 +3927,8 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * JSR (abs,X) (0xFC, 3B). RTS (0x60) / RTL (0x6B) are returns. */
         const uint8_t op_class = k_bridge_op_class[op];
         const int is_call  = op_class & BRIDGE_OP_CALL;
-        const int call_len = (op == 0x22) ? 4 : 3;
         const int is_ret   = op_class & BRIDGE_OP_RET;
 
-        const uint8_t coverage_mx = (uint8_t)((BIN_R(mf) << 1) | BIN_R(xf));
-        const uint8_t coverage_e = BIN_R(e);
         const uint16_t dp_before = BIN_R(dp);
         const uint16_t sp_before = BIN_R(sp);
         s_interp_bus_master=0;
@@ -4633,8 +3937,8 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         /* Optional first-divergence observability: bus callbacks receive only
          * CpuState, while the live interpreter registers normally stay in the
          * local Interp816 struct until a bridge boundary.  Publish the pre-op
-         * state so an address write-log can compare the exact store-site
-         * registers against AOT.  Completely inert unless explicitly armed. */
+         * state so an address write-log can report the exact store-site
+         * registers.  Completely inert unless explicitly armed. */
         g_interp_wlog_pc24 = pc_before & 0xFFFFFFu;
         if (wlog_state_sync)
             sync_interp_to_cpu(&in, cpu);
@@ -4689,22 +3993,16 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * cycles, so the SPC runs continuously during interpreted code (its IPL
          * reaches the $AABB handshake write before the CPU polls it). Mirrors the
          * ref oracle (master = cyc*8 slowROM approx, SPC at the true ratio). Keep
-         * g_apu_last_sync_master current so a later AOT bounce's accurate-mode
-         * catch-up delta excludes what we already advanced here. */
+         * g_apu_last_sync_master current so a later catch-up excludes what we
+         * already advanced here. */
         if (_cyc <= 0) _cyc = 1;
-        if (SNESRECOMP_INTERP_DIAG && g_tier2_capture_active) {
-            tier2_capture_instruction(pc_before, coverage_mx, coverage_e, (unsigned)_cyc);
-            static unsigned checkpoint_opcodes;
-            if (!(++checkpoint_opcodes & 16383u)) Tier2CoverageTick(snes_frame_counter);
-        }
         {
             unsigned _internal = (unsigned)_cyc > s_interp_bus_cycles
                                ? (unsigned)_cyc - s_interp_bus_cycles : 0;
             uint64_t _master = s_interp_bus_master + (uint64_t)_internal * 6u;
             g_interp_bridge_steps++;
             g_master_cycles += _master;
-            /* DRAM refresh tax — shared watermark with the AOT tier's
-             * WatchdogCheck charge; see common_cpu_infra.c. */
+            /* DRAM refresh tax; see common_cpu_infra.c. */
             snes_refresh_charge_inline(g_master_cycles);
             g_coprocessor_master_cycles = g_master_cycles;
             bridge_beam_after_step(cpu);
@@ -4735,8 +4033,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
 
         /* Env-gated per-instruction cycle watch (SNESRECOMP_CYC_WATCH="lo-hi"
          * hex pc24): log the LLE charge components for each interpreted
-         * opcode in range, to diff against the AOT block charges and isolate
-         * cycle-accounting mismatches (e.g. the C2 blit AOT drift). */
+         * opcode in range, to isolate cycle-accounting mismatches. */
         static int s_cycw = -1;
         static unsigned long s_cycw_lo = 0, s_cycw_hi = 0;
         if (SNESRECOMP_INTERP_DIAG && s_cycw < 0) {
@@ -4798,7 +4095,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         }
 
         /* A host-invoked architectural interrupt handler is paired with the
-         * real interrupt frame pushed by cpu_push_interrupt_frame(). Its RTI
+         * real interrupt frame pushed by cpu_push_interrupt_frame_at(). Its RTI
          * is the host boundary, just as RTS/RTL crossing the entry watermark
          * is for an ordinary subroutine. The interpreter has already popped
          * P/PC/PB here; host control flow deliberately discards guest PC/PB.
@@ -4809,299 +4106,17 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             return 1;
         }
 
-        /* Resolved-landing capture (Phase 2 manifest): the PC reached after
-         * the FIRST opcode. When entered at an indirect JMP/JML (the
-         * unresolved-IndirectGoto tier-down), this is the dynamically resolved
-         * target — the actual entry to record, not the JMP site. For a direct
-         * dispatch target the caller already knows the entry and ignores it. */
-        if (steps == 0 && out_landing)
-            *out_landing = ((uint32_t)BIN_R(k) << 16) | in.pc;
 
-        /* In-bridge goto-gap sighting: an indirect JMP/JML's dynamically
-         * resolved landing with no compiled variant — task entry points and
-         * jump-table targets a minimal cfg hasn't named yet. JMP arrivals are
-         * never bounced (no return-frame contract), so without this record
-         * they leave no trail at all. JMP (abs)=$6C, JMP (abs,X)=$7C,
-         * JML [abs]=$DC. */
-        if (op_class & BRIDGE_OP_JMP_INDIRECT) {
-            const uint32_t landing = ((uint32_t)BIN_R(k) << 16) | in.pc;
-            sync_interp_to_cpu(&in, cpu);   /* live (m,x) for the probe */
-            if (!cpu_dispatch_has_entry(cpu, landing))
-                tier2_record(pc_before, landing, tier2_entry_mx(cpu),
-                             TIER2_KIND_GOTO_GAP, 2);
-        }
-
-        /* Tail jump into a compiled routine: the innermost recorded call
-         * whose frame is the live top of stack, holding exactly that call's
-         * return address (frames above it were consumed, e.g. PLA PLA to
-         * take inline arguments). See tail_frames. */
-        int tail_j = -1;
-        if ((op_class & (BRIDGE_OP_JMP_DIRECT | BRIDGE_OP_JMP_INDIRECT)) && tail_n > 0 &&
-            (uint32_t)BIN_R(sp) + 3u < 0x2000u) {
-            for (int j = tail_n - 1; j >= 0; --j) {
-                if (tail_frames[j].s_after != BIN_R(sp)) continue;
-                const uint8_t fs = tail_frames[j].size;
-                const uint32_t r = tail_frames[j].ret_pc24;
-                const uint16_t pushed = (uint16_t)((r & 0xFFFFu) - 1u);
-                const uint8_t *st = g_ram + BIN_R(sp) + 1u;   /* bank 0 stack page in WRAM */
-                if (fs && st[0] == (uint8_t)pushed && st[1] == (uint8_t)(pushed >> 8) &&
-                    (fs == 2 || st[2] == (uint8_t)(r >> 16)))
-                    tail_j = j;
-                break;
-            }
-        }
-        const int tail_ok = tail_j >= 0;
-        int tail_bounced = 0;
-        if (is_call || tail_ok) {
-            /* The interp just pushed the real hardware return frame (return-1)
-             * and set pc to the target. If the target has a compiled body for
-             * the current (m,x), run it compiled. */
-            sync_interp_to_cpu(&in, cpu);          /* expose (m,x) + frame to AOT */
-            const uint32_t target = ((uint32_t)BIN_R(k) << 16) | in.pc;
-            /* Cooperative-scheduler (yield_pc) mode bounces too (fiber-free
-             * rich-LLE, docs/LLE_SCHEDULER.md): a bounced body that reaches a
-             * yield primitive no longer corrupts the paired-call stack — its
-             * LLE-aware hle stub arms the yield unwind and the sentinel below
-             * brings control back here, where we resume interpreting the real
-             * coroutine switch. SNESRECOMP_LLE_BOUNCE=0 restores the
-             * interpret-everything behavior (A/B differential lever). */
-            const int bounce_ok =
-                (!yield_pc || lle_yield_bounce_enabled()) &&
-                !lle_bounce_target_excluded(target);
-            const int has_body  = cpu_dispatch_has_entry(cpu, target);
-            if (bounce_ok && has_body) {
-                tail_bounced = tail_ok;
-                /* Paired-call ABI: the interp already pushed the return frame, so
-                 * run the target with hrv=frame_size and let its RTS/RTL
-                 * HOST-RETURN to us (frame popped, S restored to pre-call). We
-                 * then resume interpreting at the return address. Using the
-                 * dispatch ABI (cpu_dispatch_pc, hrv=0) instead would re-dispatch
-                 * on the popped return addr — and over-pop whenever that addr is
-                 * itself a registered function entry (e.g. $90:EB55 sub_90EB55
-                 * right after HandleChargingBeamGfxAudio's JSR), the Samus-draw
-                 * +2 leak. frame: JSL(0x22)=3, JSR/JSR(abs,X)=2. */
-                const uint8_t _fs = tail_ok ? tail_frames[tail_j].size : (op == 0x22) ? 3 : 2;
-                uint16_t _sp_pre = BIN_R(sp);
-                /* Compiled body paces its own APU (RtlApuRead/Write); un-suppress
-                 * the per-touch catch-up for its duration, then restore the
-                 * PRE-CALL value (not literal 1 — under the co-sim shared APU
-                 * clock the flag is 0 for the whole bridge run and must stay 0). */
-                /* Optimization (NOT the turbo-wedge fix — that is the raster-IRQ
-                 * decoupling in the game main loop): bring the SPC roughly current
-                 * for the compiled body without taking the APU lock on every
-                 * bounce. Yield-mode rich-LLE bounces fire thousands of times per
-                 * frame (scheduler tick → compiled task body → yield → repeat); an
-                 * unconditional flush here is RtlApuLock + a real snes_catchupApu
-                 * against the audio thread EVERY bounce — redundant lock traffic in
-                 * the same contention class as the fixed per-opcode-lock crawl.
-                 * Flush only once the interp has banked ~one output sample of
-                 * pending SPC time (>= 4096 master, the same threshold the periodic
-                 * batch flush at the accumulate site uses); below that the
-                 * staleness the body sees is < 1 sample and its own first port
-                 * touch (rtl_accumulate_apu_catchup) closes it. Interp APU-port
-                 * accesses still flush unconditionally (bridge_bus_*), so the
-                 * correctness-critical upload/handshake reads stay exact. The
-                 * pending is a static that persists across the bounce, so no SPC
-                 * time is dropped — only deferred to the next real flush. (No-op
-                 * under SNES_COSIM_APU_SHARED: pending never accumulates there, so
-                 * the co-sim gates are unaffected.) */
-                if (s_apu_pending_master >= bridge_bounce_flush_thresh())
-                    bridge_apu_flush(cpu);
-                int _apu_drv = g_interp_apu_driving;
-                g_interp_apu_driving = 0;
-                int _saved_bounce_base = s_interp_bounce_recomp_base;
-                int _saved_bounce_owner = s_interp_bounce_owner_depth;
-                s_interp_bounce_recomp_base = g_recomp_stack_top;
-                s_interp_bounce_owner_depth = s_interp_bridge_depth;
-                g_interp_bridge_bounces++;
-                if (g_interp_bridge_bounce_hook)
-                    g_interp_bridge_bounce_hook(target & 0xFFFFFFu,
-                                                cpu_m_flag() ? 1 : 0,
-                                                cpu_x_flag() ? 1 : 0);
-                s_lle_next_unwind_is_deadline = 0;
-                interp_edge_note(pc_before, target, INTERP_EDGE_AOT_CALL, op,
-                                 (uint16_t)_sp_pre);
-                g_interp_wlog_pc24 = 0;
-                RecompReturn _air = cpu_dispatch_pc_paired(cpu, target, _fs);
-                /* A non-NORMAL return: the records are re-established below
-                 * where the callee's frame is known to be still on the stack
-                 * (the yield unwind this frame consumes), dropped otherwise. */
-                const int _tail_keep = tail_ok ? tail_j + 1 : tail_n;
-                if (_air != RECOMP_RETURN_NORMAL) tail_n = 0;   /* stack no longer as recorded */
-                s_interp_bounce_owner_depth = _saved_bounce_owner;
-                s_interp_bounce_recomp_base = _saved_bounce_base;
-                g_interp_apu_driving = _apu_drv;
-                sync_cpu_to_interp(cpu, &in);
-                if (_ibrw)
-                    fprintf(stderr, "[ibr] call op=$%02X pc=$%06X -> $%06X "
-                            "sp_pre=$%04X aot_ret=%d sp_post=$%04X\n",
-                            op, (unsigned)pc_before, (unsigned)target,
-                            (unsigned)_sp_pre, (int)_air, (unsigned)BIN_R(sp));
-                const uint32_t ret = tail_ok ? tail_frames[tail_j].ret_pc24 :
-                    (pc_before + (uint32_t)call_len +
-                     (uint32_t)cpu_dispatch_inline_arg_bytes(target)) & 0xFFFFFF;
-                edge_expect = ret;
-                if (_air != RECOMP_RETURN_NORMAL) {
-                    if (s_lle_unwind_active) {
-                        if (s_lle_unwind_is_deadline) {
-                            /* A deadline returns to the scheduler host, not
-                             * the immediate bounce owner. Clearing it in a
-                             * nested gap lets its compiled caller continue
-                             * with inner guest frames still on the stack.
-                             * Preserve the sentinel through every gap; only
-                             * the scheduler publishes the suspended PC. */
-                            if (yield_pc) {
-                                lle_resume_set(s_lle_unwind_pc24,
-                                               INTERP_RESUME_SITE_DEADLINE_UNWIND,
-                                               BIN_R(sp));
-                                s_lle_unwind_active = 0;
-                                s_lle_unwind_owner_depth = 0;
-                                s_lle_unwind_is_deadline = 0;
-                            }
-                            sync_interp_to_cpu(&in, cpu);
-                            bridge_apu_flush(cpu);
-                            return 1;
-                        }
-                        if (s_lle_unwind_owner_depth == s_interp_bridge_depth) {
-                            if (getenv("SNESRECOMP_YIELD_STACK_DIAG") &&
-                                snes_frame_counter >= 5390) {
-                                fprintf(stderr,
-                                        "[yield_stack] frame=%d bounce=$%06X "
-                                        "sp_pre=$%04X sp_unwind=$%04X "
-                                        "resume=$%06X\n",
-                                        snes_frame_counter, (unsigned)target,
-                                        (unsigned)_sp_pre, (unsigned)BIN_R(sp),
-                                        (unsigned)s_lle_unwind_pc24);
-                            }
-                            /* Fiber-free yield: the bounced body reached a
-                             * yield primitive; its stub unwound the host
-                             * stack to here. Consume the request and resume
-                             * interpreting at the primitive's REAL ROM entry
-                             * — cpu is exactly as the compiled callsite left
-                             * it (JSR frame pushed for JSR-reached
-                             * primitives), so the interpreted coroutine
-                             * switch runs byte-exact. */
-                            resume_ring_note(INTERP_RESUME_SITE_YIELD_UNWIND,
-                                             INTERP_RESUME_KIND_UNWIND_CONSUME,
-                                             pc_before, s_lle_unwind_pc24,
-                                             cpu_S());
-                            s_lle_unwind_active = 0;
-                            s_lle_unwind_owner_depth = 0;
-                            s_lle_unwind_is_deadline = 0;
-                            sync_cpu_to_interp(cpu, &in);
-                            BIN_W(k, (uint8)((s_lle_unwind_pc24 >> 16) & 0xFF));
-                            in.pc = (uint16)(s_lle_unwind_pc24 & 0xFFFF);
-                            interp_edge_note(pc_before, s_lle_unwind_pc24,
-                                             INTERP_EDGE_EXTERNAL, op, BIN_R(sp));
-                            edge_expect = s_lle_unwind_pc24 & 0xFFFFFFu;
-#if SNESRECOMP_TAIL_FRAMES_KEEP
-                            /* The compiled body handed control back from
-                             * inside the call: its return frame is still on
-                             * the stack, with the frames recorded before it.
-                             * Keep them, and record this call's own, so a
-                             * later jump to a compiled routine can still run
-                             * it under that return (each record is checked
-                             * against S and the stack bytes when used). */
-                            tail_n = _tail_keep;
-                            if (!tail_ok && is_call && BIN_R(sp) <= _sp_pre) {
-                                while (tail_n > 0 && tail_frames[tail_n - 1].s_after <= _sp_pre)
-                                    tail_n--;
-                                if (tail_n == (int)(sizeof tail_frames / sizeof tail_frames[0])) {
-                                    memmove(&tail_frames[0], &tail_frames[1],
-                                            sizeof tail_frames - sizeof tail_frames[0]);
-                                    tail_n--;
-                                }
-                                tail_frames[tail_n].s_after = _sp_pre;
-                                tail_frames[tail_n].size =
-                                    cpu_dispatch_inline_arg_bytes(target) ? 0 : _fs;
-                                tail_frames[tail_n].ret_pc24 =
-                                    (pc_before + (uint32_t)call_len) & 0xFFFFFF;
-                                tail_n++;
-                            }
-#endif
-                            if (_ibrw)
-                                fprintf(stderr, "[ibr] yield-unwind -> $%06X "
-                                        "sp=$%04X yield_pc=$%06X sched=%d "
-                                        "depth=%d\n",
-                                        (unsigned)s_lle_unwind_pc24,
-                                        (unsigned)BIN_R(sp),
-                                        (unsigned)yield_pc,
-                                        s_lle_sched_depth,
-                                        s_interp_bridge_depth);
-                            continue;
-                        }
-                        /* Nested non-scheduler frame during an active yield
-                         * unwind: end this frame; the tier helper that owns
-                         * it re-emits the sentinel into its compiled caller
-                         * so the unwind keeps propagating. */
-                        sync_interp_to_cpu(&in, cpu);
-                        return 1;
-                    }
-                    /* SKIP_1 normally means the bounced AOT root's guest
-                     * return frame was already consumed. When S remains at or
-                     * below this interpreter's entry watermark, the
-                     * interpreter is that root's caller: consume the single
-                     * host-frame skip and resume at the post-call
-                     * continuation. This is the mixed-tier equivalent of a
-                     * generated caller receiving SKIP_1 and returning NORMAL
-                     * after skipping its body.
-                     *
-                     * SKIP_2+, or even SKIP_1 after S crossed above this
-                     * interpreter's watermark, belongs to an ancestor outside
-                     * this interpreter frame. Preserve that non-local return
-                     * instead of resuming at ret. */
-                    const int _skip_crossed_owner =
-                        interp_owner_crossed(BIN_R(sp));
-                    if (_air != RECOMP_RETURN_SKIP_1 ||
-                        _skip_crossed_owner) {
-                        return bridge_nlr_exit(cpu, &in, yield_pc, _air, target, pc_before,
-                                               _sp_pre, s_enter);
-                    }
-                }
-                BIN_W(k, (uint8)((ret >> 16) & 0xFF));
-                in.pc = (uint16)(ret & 0xFFFF);
-                if (tail_ok) tail_n = tail_j;   /* that call (and any inside it) has returned */
-                /* Resume-task mode: a successful bounce is forward progress
-                 * (incl. a bounced yield that just slept a frame on its fiber);
-                 * the cap should only catch interp-side wedges, not bound the
-                 * resumed task's lifetime. */
-                if (reset_cap_on_bounce) steps = 0;
-            } else if (is_call) {
-                /* Interpreted call: record its frame for tail jumps. */
-#if SNESRECOMP_TAIL_FRAMES_KEEP
-                /* Records at or below this frame's position are of frames the
-                 * stack has since unwound past (a helper that pulls its own
-                 * return address never reaches the RTS that would pop its
-                 * record). Left in, sixteen of them push out the record of
-                 * the frame a later tail jump needs. */
-                while (tail_n > 0 && tail_frames[tail_n - 1].s_after <= BIN_R(sp))
-                    tail_n--;
-#endif
-                if (tail_n == (int)(sizeof tail_frames / sizeof tail_frames[0])) {
-                    memmove(&tail_frames[0], &tail_frames[1], sizeof tail_frames - sizeof tail_frames[0]);
-                    tail_n--;
-                }
-                tail_frames[tail_n].s_after = BIN_R(sp);
-                tail_frames[tail_n].size = cpu_dispatch_inline_arg_bytes(target) ? 0
-                                           : (op == 0x22) ? 3 : 2;
-                tail_frames[tail_n].ret_pc24 = (pc_before + (uint32_t)call_len) & 0xFFFFFF;
-                tail_n++;
-                /* No compiled variant for the live (m,x) → keep interpreting
-                 * into the target (coverage-gap path). Recorded independent
-                 * of bounce POLICY (a bounce-off harvest soak must still see
-                 * gaps) but only for genuine gaps — never for targets that
-                 * have a body and merely weren't bounced. */
-                if (!has_body)
-                    tier2_record(pc_before, target, tier2_entry_mx(cpu),
-                                 TIER2_KIND_CALL_GAP, 2);
-                if (_ibrw)
-                    fprintf(stderr, "[ibr] call op=$%02X pc=$%06X -> $%06X "
-                            "(interp into target) sp=$%04X\n",
-                            op, (unsigned)pc_before, (unsigned)target, (unsigned)BIN_R(sp));
-            }
-            /* A jump that was not run compiled carries on through the rest
-             * of the step like any other instruction. */
-            if (is_call || tail_bounced) continue;
+        /* The registers a jump through a pointer or a call leaves, where the
+         * host's hooks and reports read them. */
+        if (op_class & (BRIDGE_OP_JMP_INDIRECT | BRIDGE_OP_CALL))
+            sync_interp_to_cpu(&in, cpu);
+        if (is_call) {   /* (the return frame is pushed; interpreting goes on in the target) */
+            if (_ibrw)
+                fprintf(stderr, "[ibr] call op=$%02X pc=$%06X -> $%06X sp=$%04X\n",
+                        op, (unsigned)pc_before,
+                        (unsigned)(((uint32_t)BIN_R(k) << 16) | in.pc), (unsigned)BIN_R(sp));
+            continue;
         }
 
         /* Host-invoked interrupt handlers (stop_on_rti) must NOT use the
@@ -5111,13 +4126,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * the handler mid-flight — leaving re-entrancy guards stuck (Metal
          * Warriors: TSB $12=#$8000, never TRB) and DMA queues unserviced.
          * Interrupt runs exit only on the architectural RTI below. */
-        if (is_ret) {   /* pop the matching interpreted call, or forget them all */
-            if (tail_n > 0 && tail_frames[tail_n - 1].s_after == sp_before &&
-                tail_frames[tail_n - 1].size == (op == 0x6B ? 3 : 2))
-                tail_n--;
-            else
-                tail_n = 0;
-        }
         if (is_ret && !yield_pc && !stop_on_rti) {
             if (_ibrw)
                 fprintf(stderr, "[ibr] ret  op=$%02X pc=$%06X sp=$%04X "
@@ -5126,8 +4134,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                         (unsigned)s_enter, (int)((uint16_t)BIN_R(sp) > s_enter));
             if ((uint16_t)BIN_R(sp) > s_enter) {
                 /* The interpreted routine returned past its entry depth. */
-                if (out_return_pc)
-                    *out_return_pc = ((uint32_t)BIN_R(k) << 16) | in.pc;
                 sync_interp_to_cpu(&in, cpu);
                 bridge_apu_flush(cpu);
                 return 1;
@@ -5145,8 +4151,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * detector away from loop heads, call and tail-jump handling, the
          * diagnostics), which is most of the loop's size.
          *
-         * This is also the contract a translated block has to meet; the
-         * interpreter core stands in for generated code here. */
+         * This is also the contract a translated block has to meet. */
 #if SNESRECOMP_INTERP_BURST == 2
         if (burst_ok && apu_batch_always && SNESRECOMP_LAZY_BEAM
 #if SNESRECOMP_WAIT_REPLAY
@@ -5159,9 +4164,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             la.apu_flush_thresh = apu_flush_thresh;
             la.progress_write_epoch = progress_write_epoch;
             la.progress_dynamic_epoch = progress_dynamic_epoch;
-            la.out_landing = out_landing;
             la.ret_limit = (yield_pc || stop_on_rti) ? 0xFFFFFFFFu : (uint32_t)s_enter;
-            la.tail_frames = tail_frames; la.tail_n = &tail_n;
             { const uint32_t tcat_ln = tcat_enter(TCAT_LEAN);
               bridge_lean_run(cpu, &in, &la);
               tcat_leave(tcat_ln); }
@@ -5255,8 +4258,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     bridge_apu_flush(cpu);
                     steps = 0;
                 }
-                if (steps == 0 && out_landing)
-                    *out_landing = ((uint32_t)BIN_R(k) << 16) | in.pc;
                 prev = bpc;
             }
         }
@@ -5302,37 +4303,24 @@ idle_replay_step_cap:
 /* (BridgeRunScratch) A run with its arrays on the stack: the default, and the
  * fallback when every slot is taken. */
 static __attribute__((noinline)) int bridge_run_core_stack(
-    CpuState *cpu, uint32_t entry_pc24, uint16_t s_exit, uint32_t *out_landing,
-    uint32_t *out_return_pc, uint32_t yield_pc, uint16_t yield_flag_addr,
-    uint8_t yield_flag_value, int reset_cap_on_bounce, const uint32_t *stop_pcs, int n_stop,
-    int stop_on_rti) {
+    CpuState *cpu, uint32_t entry_pc24, uint16_t s_exit, uint32_t yield_pc, uint16_t yield_flag_addr,
+    uint8_t yield_flag_value, int stop_on_rti) {
     BridgeRunScratch local;
-    return _interp_run_core(cpu, entry_pc24, s_exit, out_landing, out_return_pc, yield_pc,
-                            yield_flag_addr, yield_flag_value, reset_cap_on_bounce, stop_pcs,
-                            n_stop, stop_on_rti, &local);
+    return _interp_run_core(cpu, entry_pc24, s_exit, yield_pc,
+                            yield_flag_addr, yield_flag_value, stop_on_rti, &local);
 }
 
 /* ── interpreter attribution scope ────────────────────────────────────────
  *
  * Every bridge run pushes a synthesized name (interp@$XXXXXX, the entry PC)
- * onto the recomp call stack and installs it as g_last_recomp_func for the
- * run's duration. The debug server's write rings (VramTraceEntry.func/stack,
- * OamWriteEntry.func) copy those at write time, so without this an
- * interpreted write is attributed to the stale enclosing AOT frame — or, in
- * a whole-program-LLE port, to nothing at all. The entry PC is the useful
- * identity: it is the exact guest continuation being interpreted, which may
- * be inside a function. This scope is not a compiled return target. Nested
- * calls that bounce to compiled
- * bodies push their own names over this one, so only still-interpreted
- * depth stays attributed to the bridge entry.
+ * onto the diagnostic run stack and installs it as g_last_recomp_func for the
+ * run's duration, so that write logs can name the run that made a write.
  *
  * Names are interned in a fixed open-addressed table: RecompStackPush keeps
  * the pointer, not a copy, so it must outlive the run. On table overflow a
  * shared static name is returned rather than evicting — attribution degrades
  * to "some interpreted code", never to a dangling pointer.
  */
-extern const char *g_last_recomp_func; /* common_cpu_infra.c */
-
 #ifndef INTERP_SCOPE_NAMES
 #define INTERP_SCOPE_NAMES 4096u /* power of two; ~1400 tier sites seen in MMX */
 #endif
@@ -5363,12 +4351,8 @@ static const char *interp_scope_name(uint32_t pc24) {
  * save/restore) so rtl_accumulate_apu_catchup skips the per-touch synthetic
  * estimate — the core advances the SPC per opcode instead. */
 static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
-                                 uint16_t s_exit, uint32_t *out_landing,
-                                 uint32_t *out_return_pc,
-                                 uint32_t yield_pc, uint16_t yield_flag_addr,
+                                 uint16_t s_exit, uint32_t yield_pc, uint16_t yield_flag_addr,
                                  uint8_t yield_flag_value,
-                                 int reset_cap_on_bounce,
-                                 const uint32_t *stop_pcs, int n_stop,
                                  int stop_on_rti) {
     int _saved = g_interp_apu_driving;
     g_interp_apu_driving = 1;
@@ -5381,20 +4365,13 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
         s_sched_yield_flag_addr  = yield_flag_addr;
         s_sched_yield_flag_value = yield_flag_value;
     }
-    const uint16_t _saved_owner_exit_s = s_interp_owner_exit_s;
-    const int _saved_owner_exit_valid = s_interp_owner_exit_valid;
-    const int _saved_owner_is_scheduler = s_interp_owner_is_scheduler;
-    s_interp_owner_exit_s = s_exit;
-    s_interp_owner_exit_valid = 1;
-    s_interp_owner_is_scheduler = yield_pc != 0;
     s_interp_bridge_depth++;
     /* Attribution scope (see interp_scope_name above). Saved/restored rather
-     * than assumed clean: a bounce chain re-enters this wrapper with an AOT
-     * name installed, and that name must come back on our exit. */
+     * than assumed clean: runs nest. */
     const char *_saved_func = g_last_recomp_func;
     const char *_scope_name = interp_scope_name(entry_pc24);
     g_last_recomp_func = _scope_name;
-    RecompStackPushInterpreter(_scope_name);
+    RecompStackPush(_scope_name);
 #ifdef N64_INTERP_REPORT
     extern uint32_t snesrecomp_apu_ticks(void);
     const uint32_t rep_t0 = snesrecomp_apu_ticks();
@@ -5409,14 +4386,12 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
 #endif
         if (sc) {
             sc->in_use = 1;
-            _r = _interp_run_core(cpu, entry_pc24, s_exit, out_landing, out_return_pc, yield_pc,
-                                  yield_flag_addr, yield_flag_value, reset_cap_on_bounce,
-                                  stop_pcs, n_stop, stop_on_rti, sc);
+            _r = _interp_run_core(cpu, entry_pc24, s_exit, yield_pc,
+                                  yield_flag_addr, yield_flag_value, stop_on_rti, sc);
             sc->in_use = 0;
         } else {
-            _r = bridge_run_core_stack(cpu, entry_pc24, s_exit, out_landing, out_return_pc,
-                                       yield_pc, yield_flag_addr, yield_flag_value,
-                                       reset_cap_on_bounce, stop_pcs, n_stop, stop_on_rti);
+            _r = bridge_run_core_stack(cpu, entry_pc24, s_exit, yield_pc, yield_flag_addr, yield_flag_value,
+                                       stop_on_rti);
         }
     }
     tcat_leave(tcat_prev);
@@ -5437,26 +4412,20 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
     s_rep_calls++;
 #endif
     bridge_beam_catchup(cpu);  /* lazy beam: hand back a beam that is current */
-    g_interp_wlog_pc24 = 0;  /* control returns to compiled code */
+    g_interp_wlog_pc24 = 0;
     RecompStackPop();
     g_last_recomp_func = _saved_func;
     s_interp_bridge_depth--;
-    s_interp_owner_exit_s = _saved_owner_exit_s;
-    s_interp_owner_exit_valid = _saved_owner_exit_valid;
-    s_interp_owner_is_scheduler = _saved_owner_is_scheduler;
     s_sched_yield_pc         = _saved_sched_yield_pc;
     s_sched_yield_flag_addr  = _saved_sched_flag_addr;
     s_sched_yield_flag_value = _saved_sched_flag_value;
     if (yield_pc) {
         s_lle_sched_depth--;
-        /* A pending yield unwind must have been consumed by this frame's
-         * bounce site; anything still armed here would mis-fire on a later
-         * unrelated non-NORMAL return. Contained: clear + log. */
+        /* A yield unwind still armed here has no frame left to consume it.
+         * Contained: clear + log. */
         if (s_lle_unwind_active) {
             s_lle_unwind_active = 0;
             s_lle_unwind_owner_depth = 0;
-            s_lle_unwind_is_deadline = 0;
-            s_lle_next_unwind_is_deadline = 0;
             fprintf(stderr, "[interp_bridge] stale LLE yield unwind cleared "
                     "at scheduler exit (pc=$%06X)\n",
                     (unsigned)s_lle_unwind_pc24);
@@ -5469,40 +4438,14 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
 /* Public entry: exit watermark = the current stack depth (the routine is
  * entered balanced at cpu->S). */
 int interp_bridge_run(CpuState *cpu, uint32_t entry_pc24) {
-    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), NULL, NULL,
-                                 0, 0, 0, 0, NULL, 0, 0);
-}
-
-/* Save-state task resume: interpret a suspended task from its recorded yield
- * return address (an arbitrary mid-function guest PC) with a caller-supplied
- * base-stack watermark. Calls bounce to compiled bodies via the paired ABI —
- * including the yield HLEs, which suspend the hosting fiber exactly like the
- * compiled path. Returns 1 when the task's top-level RTS unwinds past
- * task_base_s (task finished), 0 on a step-cap wedge bail. The cap resets on
- * every successful bounce, so it bounds interp-side wedges, not task life. */
-int interp_bridge_resume_task(CpuState *cpu, uint32_t resume_pc24,
-                              uint16_t task_base_s,
-                              const uint32_t *stop_pcs, int n_stop) {
-    return interp_bridge_run_ex2(cpu, resume_pc24, task_base_s, NULL, NULL,
-                                 0, 0, 0, 1, stop_pcs, n_stop, 0);
-}
-
-/* Faithful LLE of an infinite cooperative-scheduler loop: run the real guest
- * scheduler under interp816 from entry_pc24, dispatching its tasks (which bounce
- * to compiled bodies via the paired ABI), and yield after one frame's slot walk
- * — when the loop reaches yield_pc (its vblank-wait spin) with the flag at
- * flag_addr cleared. Replaces a hand-written C scheduler HLE with the actual
- * ROM code. Returns 1 on clean yield, 0 on step-cap bail. */
-int interp_bridge_run_scheduler(CpuState *cpu, uint32_t entry_pc24,
-                                uint32_t yield_pc, uint16_t flag_addr) {
-    return interp_bridge_run_loop(cpu, entry_pc24, yield_pc, flag_addr, 0);
+    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), 0, 0, 0, 0);
 }
 
 int interp_bridge_run_loop(CpuState *cpu, uint32_t entry_pc24,
                            uint32_t yield_pc, uint16_t flag_addr,
                            uint8_t flag_value) {
-    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), NULL, NULL, yield_pc,
-                                 flag_addr, flag_value, 0, NULL, 0, 0);
+    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), yield_pc,
+                                 flag_addr, flag_value, 0);
 }
 
 #ifdef SNESRECOMP_INTERP_PROFILE
@@ -5513,13 +4456,11 @@ int interp_bridge_run_until_quiescent(CpuState *cpu, uint32_t entry_pc24) {
 #ifdef SNESRECOMP_INTERP_PROFILE
     { clock_t _t0 = clock();
       bridgeq_prof_calls++;
-      int _r = interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), NULL, NULL,
-                                     0xFFFFFFFEu, 0, 0, 0, NULL, 0, 0);
+      int _r = interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), 0xFFFFFFFEu, 0, 0, 0);
       bridgeq_prof_ms += 1000.0 * ((double)(clock() - _t0)) / CLOCKS_PER_SEC;
       return _r; }
 #endif
-    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), NULL, NULL,
-                                 0xFFFFFFFEu, 0, 0, 0, NULL, 0, 0);
+    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), 0xFFFFFFFEu, 0, 0, 0);
 }
 
 int interp_bridge_run_interrupt(CpuState *cpu, uint32_t entry_pc24) {
@@ -5527,659 +4468,7 @@ int interp_bridge_run_interrupt(CpuState *cpu, uint32_t entry_pc24) {
      * runs an architectural interrupt handler through, so counting here
      * cannot miss a delivery the way a per-host hook would. */
     ppudma_note_interrupt(g_snes && g_snes->inNmi);
-    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), NULL, NULL,
-                                 0, 0, 0, 0, NULL, 0, 1);
-}
-
-/* ── tier-down entry (called from generated indirect-dispatch defaults) ───── */
-
-extern int snes_frame_counter;
-
-static long s_tier_hits = 0;
-long interp_tier_hit_count(void) { return s_tier_hits; }
-
-/* Aggregate tier-2 coverage stats for the interp_stats TCP command. */
-void interp_tier2_stats(int *sites, unsigned long long *clean,
-                        unsigned long long *bail);
-
-/* Count each coverage-gap tier-down. The value is exposed through structured
- * coverage manifests and tests; runtime execution does not print per-hit
- * diagnostics. */
-static void interp_tier_note(uint32_t target_pc24) {
-    (void)target_pc24;
-    ++s_tier_hits;
-}
-
-/* Optional bounded coverage observations. Completion is evidence about this
- * invocation, never proof that an address is a function or safe to compile.
- * Counters are cumulative within an identity-bound capture session. */
-typedef struct {
-    uint32_t site_pc24;
-    uint32_t target_pc24;
-    uint8_t  mx;    /* ((m_flag&1)<<1)|(x_flag&1): 0=M0X0 1=M0X1 2=M1X0 3=M1X1 */
-    uint8_t  kind;  /* TIER2_KIND_* */
-    uint64_t clean_hits; /* completed bounded invocations only */
-    uint64_t observed_hits, yielded_hits, pending_hits, sequence;
-    unsigned journaled_outcomes;
-    const char *fallback_reason;
-    uint64_t bail_hits;
-    int32_t  first_frame;
-    int32_t  last_frame;
-} Tier2CovSite;
-static Tier2CovSite *g_tier2_cov;
-static int          g_tier2_cov_count;
-static int          g_tier2_cov_capacity;
-static uint64_t     g_tier2_cov_overflow;
-static uint64_t     g_tier2_journal_failures;
-static uint32_t *g_tier2_lookup; /* 2x maximum tuple count, allocated only when enabled */
-static void tier2_emit_row(FILE *f, const Tier2CovSite *s);
-static void tier2_journal_row(Tier2CovSite *s);
-static int tier2_outcome(int ok) {
-    return (s_lle_unwind_active || s_lle_wai_yield) ? 3 : (ok ? 1 : 0);
-}
-
-void interp_tier2_stats(int *sites, unsigned long long *clean,
-                        unsigned long long *bail) {
-    unsigned long long c = 0, b = 0;
-    for (int i = 0; i < g_tier2_cov_count; i++) {
-        c += g_tier2_cov[i].clean_hits;
-        b += g_tier2_cov[i].bail_hits;
-    }
-    if (sites) *sites = g_tier2_cov_count;
-    if (clean) *clean = c;
-    if (bail)  *bail  = b;
-}
-
-static const char *tier2_mx_str(uint8_t mx);
-static const char *tier2_kind_str(uint8_t k);
-
-/* ── RAM-resident routine discovery (static-coverage burn-down) ────────────
- * A tier-2 target in a RAM bank ($7E/$7F) is code the game built/copied into
- * RAM at runtime — it is not in ROM, so the static analyzer never sees it and
- * it can only run via the interpreter. We snapshot every such routine here so
- * an offline pass can declare it per-game and AOT-compile the *actual bytes*
- * (faithful literal recompilation of RAM code, guarded by a runtime byte-match;
- * NOT a semantic HLE reimplementation). Deduped by entry PC.
- *
- * Faithfulness gate: on the first sightings we re-hash the live bytes; any
- * change flags the routine `nondeterministic` — meaning a snapshot is NOT safe
- * to hardcode and it must stay on the interpreter. A deterministic routine
- * (e.g. SMW OAMResetRoutine, an unrolled OAM clear built from constants) is
- * safe to promote. Always-on and bounded; an overflow counter never lies. */
-#define RAM_ROUTINE_MAX      64
-#define RAM_ROUTINE_SNAP     512   /* bytes captured from the entry PC */
-#define RAM_ROUTINE_VERIFY   64    /* first N sightings, then every 256 hits */
-typedef struct {
-    uint32_t entry_pc24;
-    uint32_t first_caller;      /* site of the first dispatch we saw */
-    uint8_t  mx;                /* entry (m,x) at first sighting */
-    uint8_t  nondeterministic;  /* live bytes changed between sightings */
-    uint16_t likely_len;        /* entry..first RTL/RTS/RTI (<=SNAP); 0 = none */
-    uint32_t hash;              /* FNV-1a over [entry, likely_len) */
-    uint64_t hits;
-    int32_t  first_frame;
-    uint8_t  snap[RAM_ROUTINE_SNAP];
-} RamRoutine;
-static RamRoutine g_ram_routines[RAM_ROUTINE_MAX];
-static int        g_ram_routine_count;
-static uint64_t   g_ram_routine_overflow;
-
-static uint32_t ram_routine_hash(const uint8_t *b, uint32_t n) {
-    uint32_t h = 2166136261u;
-    for (uint32_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
-    return h;
-}
-
-/* Preserve the full bounded snapshot. Offline decoding, with its entry mode,
- * establishes extent; a return-shaped operand must never truncate code. */
-static void ram_routine_snapshot(uint32_t entry, uint8_t *snap,
-                                 uint16_t *likely_len) {
-    extern CpuState g_cpu;
-    uint8_t  bank = (uint8_t)((entry >> 16) & 0xFF);
-    uint16_t addr = (uint16_t)(entry & 0xFFFF);
-    uint16_t term = 0; /* extent deliberately unknown until decoded offline */
-    for (uint32_t i = 0; i < RAM_ROUTINE_SNAP; i++) {
-        uint8_t v = cpu_read8(&g_cpu, bank, (uint16_t)(addr + i));
-        snap[i] = v;
-        /* Return opcode bytes in operands are not instruction boundaries. */
-    }
-    *likely_len = term;
-}
-
-/* Record a RAM-bank dispatch target. No-op for ROM targets. Called from the
- * tier-2 recorder chokepoint so it dedups with the gap table. */
-static void ram_routine_note(uint32_t target, uint32_t site, uint8_t mx) {
-    extern int snes_frame_counter;
-    uint8_t bank = (uint8_t)(target >> 16);
-    /* A numeric target above $7E:0000 is not necessarily RAM: SA-1 LoROM
-     * maps ordinary cartridge ROM into $C0-$FF. Only the dedicated $7E/$7F
-     * WRAM banks satisfy this recorder's contract. */
-    if (bank != 0x7E && bank != 0x7F) return;
-    int i;
-    for (i = 0; i < g_ram_routine_count; i++)
-        if (g_ram_routines[i].entry_pc24 == target && g_ram_routines[i].mx == mx) break;
-    if (i == g_ram_routine_count) {
-        if (i >= RAM_ROUTINE_MAX) { g_ram_routine_overflow++; return; }
-        g_ram_routine_count++;
-        RamRoutine *r = &g_ram_routines[i];
-        r->entry_pc24       = target;
-        r->first_caller     = site;
-        r->mx               = mx;
-        r->nondeterministic = 0;
-        r->hits             = 0;
-        r->first_frame      = snes_frame_counter;
-        ram_routine_snapshot(target, r->snap, &r->likely_len);
-        r->hash = ram_routine_hash(r->snap,
-                    r->likely_len ? r->likely_len : RAM_ROUTINE_SNAP);
-    } else {
-        RamRoutine *r = &g_ram_routines[i];
-        /* Bounded determinism re-check: enough to catch a routine that varies,
-         * without re-hashing 512 bytes on every hit of a hot path. */
-        if (!r->nondeterministic && (r->hits < RAM_ROUTINE_VERIFY || !(r->hits & 255u))) {
-            uint8_t  cur[RAM_ROUTINE_SNAP];
-            uint16_t ll;
-            ram_routine_snapshot(target, cur, &ll);
-            uint32_t h = ram_routine_hash(cur, ll ? ll : RAM_ROUTINE_SNAP);
-            if (h != r->hash || ll != r->likely_len) r->nondeterministic = 1;
-        }
-    }
-    g_ram_routines[i].hits++;
-}
-
-extern const char *rtl_game_title(void);
-
-/* Find or add a tuple and journal its first sighting. outcome is -1 when the
- * target has not run yet, 0 for a contained bail, and 1 for a clean return. */
-static int tier2_discover(uint32_t site, uint32_t target, uint8_t mx,
-                          uint8_t kind, int outcome) {
-    if (!tier2_capture_enabled()) return -1;
-    /* Preserve guest addresses. Mapper-aware aliases are an offline view. */
-    if (!g_tier2_lookup) {
-        g_tier2_lookup = (uint32_t *)calloc(131072, sizeof(uint32_t));
-        if (!g_tier2_lookup) { g_tier2_cov_overflow++; return -1; }
-    }
-    uint32_t h = (site ^ (target * 2654435761u) ^
-                  ((uint32_t)mx << 8) ^ kind) & 131071u;
-    int i;
-    for (;;) {
-        if (!g_tier2_lookup[h]) { i = g_tier2_cov_count; break; }
-        i = (int)g_tier2_lookup[h] - 1;
-        if (g_tier2_cov[i].site_pc24 == site &&
-            g_tier2_cov[i].target_pc24 == target &&
-            g_tier2_cov[i].mx == mx && g_tier2_cov[i].kind == kind) break;
-        h = (h + 1) & 131071u;
-    }
-    {
-        if (i == g_tier2_cov_count) {
-            if (i == g_tier2_cov_capacity) {
-                if (g_tier2_cov_capacity >= 65536) { g_tier2_cov_overflow++; return -1; }
-                int next = g_tier2_cov_capacity ? g_tier2_cov_capacity * 2 : 256;
-                Tier2CovSite *grown = (Tier2CovSite *)realloc(
-                    g_tier2_cov, (size_t)next * sizeof(*g_tier2_cov));
-                if (!grown) { g_tier2_cov_overflow++; return -1; }
-                g_tier2_cov = grown;
-                g_tier2_cov_capacity = next;
-            }
-            g_tier2_cov_count++;
-            memset(&g_tier2_cov[i], 0, sizeof g_tier2_cov[i]);
-            g_tier2_cov[i].site_pc24   = site;
-            g_tier2_cov[i].target_pc24 = target;
-            g_tier2_cov[i].mx          = mx;
-            g_tier2_cov[i].kind        = kind;
-            g_tier2_cov[i].fallback_reason = tier2_capture_entry_reason(target, mx);
-            g_tier2_cov[i].clean_hits  = 0;
-            g_tier2_cov[i].bail_hits   = 0;
-            g_tier2_cov[i].first_frame = snes_frame_counter;
-            g_tier2_cov[i].last_frame  = snes_frame_counter;
-
-        }
-        g_tier2_lookup[h] = (uint32_t)(i + 1);
-    }
-    if (outcome < 0) {
-        g_tier2_cov[i].pending_hits++;
-        g_tier2_cov[i].sequence = tier2_capture_next_sequence();
-        if (!(g_tier2_cov[i].journaled_outcomes & 1u)) {
-            g_tier2_cov[i].journaled_outcomes |= 1u;
-            tier2_journal_row(&g_tier2_cov[i]);
-        }
-    }
-    return i;
-}
-
-/* Gap tuples remain in a growable structured set for manifest consumers. The
- * first sighting is buffered before target execution. Periodic flush bounds
- * crash loss without putting file I/O on every transfer. */
-static void tier2_record(uint32_t site, uint32_t target, uint8_t mx,
-                         uint8_t kind, int clean) {
-    int i = tier2_discover(site, target, mx, kind, clean ? 1 : 0);
-    if (i < 0) return;
-    Tier2CovSite *row = &g_tier2_cov[i];
-    if (clean == 2) row->observed_hits++;
-    else {
-        if (row->pending_hits) row->pending_hits--;
-        if (clean == 3) row->yielded_hits++;
-        else if (clean) row->clean_hits++;
-        else row->bail_hits++;
-    }
-    row->sequence = tier2_capture_next_sequence();
-    g_tier2_cov[i].last_frame = snes_frame_counter;
-    /* RAM-bank targets are runtime-built code the static pass can't see; snapshot
-     * them for the offline AOT-declaration pass. No-op for ROM targets. */
-    ram_routine_note(target, site, mx);
-    unsigned flag = 1u << (clean + 1);
-    if (!(row->journaled_outcomes & flag)) {
-        row->journaled_outcomes |= flag;
-        tier2_journal_row(row);
-    }
-}
-
-#ifdef SNESRECOMP_TIER2_TEST
-void Tier2CoverageTestRecord(uint32_t site, uint32_t target, uint8_t mx,
-                             uint8_t kind, int clean) {
-    tier2_record(site, target, mx, kind, clean);
-}
-#endif
-
-static uint8_t tier2_entry_mx(const CpuState *cpu) {
-    return (uint8_t)(((cpu_emulation() & 1) << 2) | ((cpu_m_flag() & 1) << 1) | (cpu_x_flag() & 1));
-}
-
-static int interp_run_propagated_return(int result, RecompReturn *out) {
-    if (result <= 1) return 0;
-    if (out) *out = (RecompReturn)(result - 2);
-    return 1;
-}
-
-RecompReturn interp_tier_dispatch(CpuState *cpu, uint32_t target_pc24) {
-    interp_tier_note(target_pc24);
-    const uint8_t mx = tier2_entry_mx(cpu);
-    tier2_discover(target_pc24 & 0xFFFFFF, target_pc24 & 0xFFFFFF, mx,
-                   TIER2_KIND_DISPATCH, -1);
-    /* Interpret the routine the static pass couldn't resolve. It shares cpu's
-     * stack, so its RTS/RTL pops the inherited caller frame and the bridge
-     * exits past entry; control then unwinds to the dispatcher's caller, same
-     * as an AOT tail-dispatch would. (Bail -> still NORMAL: contained, the
-     * caller continues; a wedged gap is a bug to surface, not to hang on.) */
-    int ok = interp_bridge_run(cpu, target_pc24 & 0xFFFFFF);
-    /* No site PC at this absolute-indirect default entry; record site==target
-     * so the worklist still names the discovered entry. */
-    tier2_record(target_pc24 & 0xFFFFFF, target_pc24 & 0xFFFFFF, mx,
-                 TIER2_KIND_DISPATCH, tier2_outcome(ok));
-    if (s_lle_unwind_active)   /* yield unwound through this nested frame */
-        return (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE;
-    RecompReturn propagated;
-    if (interp_run_propagated_return(ok, &propagated))
-        return propagated;
-    return RECOMP_RETURN_NORMAL;
-}
-
-RecompReturn interp_tier_dispatch_interrupt(CpuState *cpu,
-                                            uint32_t target_pc24) {
-    cpu_interrupt_context_enter();
-    interp_tier_note(target_pc24);
-    const uint8_t mx = tier2_entry_mx(cpu);
-    tier2_discover(target_pc24 & 0xFFFFFF, target_pc24 & 0xFFFFFF, mx,
-                   TIER2_KIND_DISPATCH, -1);
-    int ok = interp_bridge_run_ex2(
-        cpu, target_pc24 & 0xFFFFFF, cpu_S(), NULL, NULL,
-        0, 0, 0, 0, NULL, 0, 1);
-    tier2_record(target_pc24 & 0xFFFFFF, target_pc24 & 0xFFFFFF, mx,
-                 TIER2_KIND_DISPATCH, tier2_outcome(ok));
-    RecompReturn result = s_lle_unwind_active
-        ? (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE
-        : RECOMP_RETURN_NORMAL;
-    (void)interp_run_propagated_return(ok, &result);
-    cpu_interrupt_context_leave();
-    return result;
-}
-
-RecompReturn interp_tier_dispatch_tail(CpuState *cpu, uint32_t target_pc24,
-                                       uint32_t site_pc24, uint16_t entry_s,
-                                       uint8_t hrv) {
-    return interp_tier_dispatch_tail_ex(cpu, target_pc24, site_pc24,
-                                       entry_s, hrv, false);
-}
-
-RecompReturn interp_tier_dispatch_tail_ex(CpuState *cpu, uint32_t target_pc24,
-    uint32_t site_pc24, uint16_t entry_s, uint8_t hrv, bool from_indirect) {
-    /* This tail transfer abandons every compiled guest frame beneath the AOT
-     * root that the active interpreter bounced into.  Starting a new nested
-     * interpreter here leaves those host frames live; if the guest continuation
-     * loops back through another compiled call (DKC2's sprite dispatcher is one
-     * example), each iteration recursively nests another AOT/LLE pair until the
-     * host stack overflows.  Use the existing arbitrary-depth control-transfer
-     * sentinel to unwind to the owning interpreter and resume there at the tail
-     * target.  The guest S/register state is untouched, and ordinary top-level
-     * AOT tail fallbacks retain the balanced nested-interpreter path below. */
-    if (s_interp_bounce_owner_depth > 0)
-        return interp_bridge_lle_yield_unwind(cpu, target_pc24);
-    /* A subroutine called inside NMI/IRQ still returns with RTS/RTL. Let an
-     * owning interpreter resume first; a nested interrupt interpreter would
-     * consume its continuation and RTI before returning to a live AOT caller.
-     * Only a tail with no paired subroutine return frame is an interrupt root. */
-    if (cpu_interrupt_context_active() && hrv == 0)
-        return interp_tier_dispatch_interrupt(cpu, target_pc24);
-    return interp_tier_dispatch_balanced(cpu, target_pc24, site_pc24,
-                                            entry_s, hrv, from_indirect);
-}
-
-/* Upgrade of an unresolved tail-dispatch site (one that would otherwise call
- * cpu_unresolved_abandon_balanced): run the target instead of dropping it. On
- * a clean return the routine's RTS/RTL has balanced the stack; on a bail fall
- * back to the stack-safe abandon so we are never worse than the drop path. */
-/* callee_tail < 0: the caller's frame is on top (the routine is interpreted
- * in its place); otherwise the routine's own frame was popped and a return
- * past it resolves as if it were still on top (cpu_resolve_callee_post_return_skip). */
-static RecompReturn dispatch_balanced_core(CpuState *cpu, uint32_t target_pc24,
-    uint32_t site_pc24, uint16_t entry_s, uint8_t hrv, bool from_indirect,
-    int callee_tail) {
-    interp_tier_note(target_pc24);
-    const uint8_t mx = tier2_entry_mx(cpu);
-    const uint8_t kind = from_indirect ? TIER2_KIND_INDIRECT_GOTO
-                                      : TIER2_KIND_DISPATCH;
-    /* Capture the live guest jump PC, not the canonical generated mirror. */
-    if (from_indirect) site_pc24 = target_pc24;
-    if (kind == TIER2_KIND_DISPATCH)
-        tier2_discover(site_pc24 & 0xFFFFFF, target_pc24 & 0xFFFFFF, mx,
-                       kind, -1);
-    uint32_t landing = target_pc24 & 0xFFFFFF;
-    /* Write-log scope: capture the interp's write sequence for a targeted node
-     * so it can be first-divergence-diffed against the AOT body. Gated to the
-     * function under investigation; a leaf runs exactly its own writes here. */
-    static int wlog_target_init = 0;
-    static uint32_t wlog_target_pc24 = 0xBB8CB5u;
-    if (!wlog_target_init) {
-        const char *wlog_target_env = getenv("SNESRECOMP_WLOG_INTERP_TARGET");
-        if (wlog_target_env && *wlog_target_env)
-            wlog_target_pc24 = (uint32_t)strtoul(
-                wlog_target_env, NULL, 16) & 0xFFFFFFu;
-        wlog_target_init = 1;
-    }
-    const int wlog_this = (
-        (target_pc24 & 0xFFFFFFu) == wlog_target_pc24);
-    if (wlog_this) wlog_scope_enter("interp:scoped_target");
-    /* Unwind watermark is the enclosing function's entry_s (NOT the current S:
-     * a PEA+JMP idiom may have pushed a return below entry). Exit when the
-     * function RTS/RTLs past entry_s. */
-    int ok = interp_bridge_run_ex2(cpu, target_pc24 & 0xFFFFFF, entry_s,
-                                   &landing, NULL, 0, 0, 0, 0, NULL, 0, 0);
-    if (wlog_this) wlog_scope_exit();
-    /* For an indirect goto the recorded target is where the JMP actually
-     * resolved (the dynamically computed entry); for a dispatch default the
-     * passed target already IS the entry. */
-    uint32_t rec_target = (kind == TIER2_KIND_INDIRECT_GOTO)
-                          ? (landing & 0xFFFFFF) : (target_pc24 & 0xFFFFFF);
-    tier2_record(site_pc24 & 0xFFFFFF, rec_target, mx, kind, tier2_outcome(ok));
-    if (s_lle_unwind_active)   /* yield unwound through this nested frame */
-        return (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE;
-    RecompReturn propagated;
-    if (interp_run_propagated_return(ok, &propagated))
-        return propagated;
-    if (ok) {
-        /* A shared suffix may perform a guest non-local return (for example,
-         * PLA; PLA; RTS) after an AOT function tails into LLE past its static
-         * ownership boundary.  The interpreter has then consumed not only
-         * this function's return frame, but one or more compiled ancestors'
-         * frames as well.  Resuming the immediate C caller would execute code
-         * that the guest already returned past.
-         *
-         * The generated RTS path resolves the same condition from its
-         * pre-RTS S.  A completed interpreter run exposes post-RTS S instead,
-         * so use the post-return resolver to translate that architectural
-         * stack position into the existing SKIP_N host-unwind contract.  A
-         * normal tail return cannot match an ancestor's post-return S and
-         * remains NORMAL. */
-        const uint16_t expected_post_s = (uint16_t)(entry_s + hrv);
-        if (cpu_S() != expected_post_s) {
-            int skip = callee_tail < 0
-                ? cpu_resolve_post_return_skip(cpu_S())
-                : cpu_resolve_callee_post_return_skip(cpu_S(), callee_tail);
-            if (skip > 0)
-                return (RecompReturn)skip;
-        }
-        return RECOMP_RETURN_NORMAL;
-    }
-    return cpu_unresolved_abandon_balanced(cpu, site_pc24, entry_s, hrv);
-}
-
-RecompReturn interp_tier_dispatch_balanced(CpuState *cpu, uint32_t target_pc24,
-    uint32_t site_pc24, uint16_t entry_s, uint8_t hrv, bool from_indirect) {
-    return dispatch_balanced_core(cpu, target_pc24, site_pc24, entry_s, hrv,
-                                  from_indirect, -1);
-}
-
-RecompReturn interp_tier_dispatch_routine(CpuState *cpu, uint32_t target_pc24,
-    uint32_t site_pc24, uint16_t entry_s, uint8_t hrv, int tail_entered) {
-    return dispatch_balanced_core(cpu, target_pc24, site_pc24, entry_s, hrv,
-                                  false, tail_entered ? 1 : 0);
-}
-
-RecompReturn interp_tier_dispatch_popped_return(CpuState *cpu,
-                                                uint32_t target_pc24,
-                                                uint32_t site_pc24,
-                                                uint16_t miss_restore_s) {
-    target_pc24 &= 0xFFFFFFu;
-    site_pc24 &= 0xFFFFFFu;
-    interp_tier_note(target_pc24);
-    const uint8_t mx = tier2_entry_mx(cpu);
-    tier2_discover(site_pc24, target_pc24, mx, TIER2_KIND_DISPATCH, -1);
-
-    /* cpu_dispatch_pc_from is entered after the previous compiled routine has
-     * already popped the RTS/RTL that selected target_pc24.  The target thus
-     * inherits the next guest return frame.  Starting from the current S and
-     * stopping when its RTS/RTL moves above it exactly matches an hrv=0 AOT
-     * tail dispatch; using the enclosing routine's entry_s would conflate two
-     * distinct stack frames. */
-    const uint16_t target_entry_s = cpu_S();
-    uint32_t landing = target_pc24;
-    int ok = interp_bridge_run_ex2(cpu, target_pc24, target_entry_s, &landing,
-                                   NULL, 0, 0, 0, 0, NULL, 0, 0);
-    tier2_record(site_pc24, target_pc24, mx, TIER2_KIND_DISPATCH, tier2_outcome(ok));
-    if (s_lle_unwind_active)
-        return (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE;
-    RecompReturn propagated;
-    if (interp_run_propagated_return(ok, &propagated))
-        return propagated;
-    if (!ok)
-        cpu_set_S(miss_restore_s);
-    return RECOMP_RETURN_NORMAL;
-}
-
-RecompReturn interp_tier_dispatch_rewritten_return(CpuState *cpu,
-                                                    uint32_t target_pc24,
-                                                    uint32_t site_pc24) {
-    target_pc24 &= 0xFFFFFFu;
-    site_pc24 &= 0xFFFFFFu;
-
-    /* A paired AOT body bounced from an LLE interpreter frame has no compiled
-     * guest caller to skip.  If that body deliberately rewrites and pops its
-     * return frame (inline arguments are the common case), hand the rewritten
-     * continuation back to the already-active interpreter.  The existing LLE
-     * unwind sentinel crosses any compiled frames nested inside the bounce;
-     * the owning scheduler bridge consumes it and resumes byte interpretation
-     * at target_pc24 with the post-return S/register state intact.
-     *
-     * Interpreting the continuation in a new nested tier frame would run until
-     * the interpreted caller itself returned, then manufacture SKIP_N for a
-     * host caller that does not exist.  In Super Metroid that abandoned the
-     * live scheduler after SpawnHardcodedPlm skipped its four inline bytes and
-     * immediately corrupted S.  This branch is context/ABI based, not tied to
-     * that function or address. */
-    if (interp_bridge_has_direct_paired_bounce()) {
-        /* If S crossed above this interpreter's entry watermark, the rewrite
-         * landed in a compiled ancestor. Let the nested tier below consume
-         * that ancestor continuation and return the matching SKIP_N. */
-        const int crossed_into_compiled_ancestor =
-            s_interp_bounce_recomp_base > 0 &&
-            interp_owner_crossed(cpu_S());
-        if (!crossed_into_compiled_ancestor)
-            return interp_bridge_lle_yield_unwind(cpu, target_pc24);
-    }
-
-    interp_tier_note(target_pc24);
-    const uint8_t mx = tier2_entry_mx(cpu);
-    tier2_discover(site_pc24, target_pc24, mx, TIER2_KIND_DISPATCH, -1);
-    const uint16_t post_pop_s = cpu_S();
-    uint32_t landing = target_pc24;
-    int ok = interp_bridge_run_ex2(cpu, target_pc24, post_pop_s, &landing,
-                                   NULL, 0, 0, 0, 0, NULL, 0, 0);
-    tier2_record(site_pc24, target_pc24, mx, TIER2_KIND_DISPATCH, tier2_outcome(ok));
-    if (s_lle_unwind_active)
-        return (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE;
-    RecompReturn propagated;
-    if (interp_run_propagated_return(ok, &propagated))
-        return propagated;
-    if (!ok) {
-        cpu_set_S(post_pop_s);
-        return RECOMP_RETURN_NORMAL;
-    }
-
-    /* Starting at an internal return PC means the interpreter ran inside the
-     * paired host caller.  It exits only after an RTS/RTL moves S above the
-     * entry watermark, so at least that immediate caller has already returned
-     * in guest control flow.  Propagate SKIP_N instead of resuming its C body
-     * and executing the epilogue twice.  The stack model normally identifies
-     * the exact (possibly deeper) ancestor; SKIP_1 is the conservative minimum
-     * for this dedicated rewritten-return path. */
-    int skip = cpu_resolve_post_return_skip(cpu_S());
-    if (skip < 1) skip = 1;
-    return (RecompReturn)skip;
-}
-
-/* Interpreter-tier fallback for a runtime-pointer JSR (abs,X) call whose
- * loaded target has no AOT body for the live (m,x). cpu_dispatch_call_pc has
- * ALREADY pushed the 2-byte JSR return frame, so:
- *   - watermark = current S (post-push): the target's own RTS pops that
- *     frame and lifts S strictly above the watermark, exiting the bridge.
- *   - post_call = S + frame_size: balanced S after the frame is consumed.
- * On a normal clean return the target's RTS already left S == post_call. A
- * clean return past post_call is a guest non-local return (for example, a
- * 16-bit PLA followed by RTL consumes this JSR frame and an outer JSL frame);
- * translate that post-return S into the existing SKIP_N host-unwind contract.
- * On a bail (step cap) restore post_call ourselves so the unconsumed frame is
- * discarded and the caller still falls through balanced. Recorded in the
- * tier-2 gap manifest (kind=dispatch) for the worklist. */
-RecompReturn interp_tier_run_call_frame(CpuState *cpu, uint32_t target_pc24,
-                                        uint32_t source_pc24,
-                                        uint8_t frame_size,
-                                        uint32_t *return_pc24) {
-    target_pc24 &= 0xFFFFFF;
-    source_pc24 &= 0xFFFFFF;
-    interp_tier_note(target_pc24);
-    const uint8_t mx = tier2_entry_mx(cpu);
-    tier2_discover(source_pc24, target_pc24, mx, TIER2_KIND_DISPATCH, -1);
-    const uint16_t watermark = cpu_S();
-    const uint16_t post_call = (uint16_t)(cpu_S() + frame_size);
-    uint32_t landing = target_pc24;
-    int ok = interp_bridge_run_ex2(cpu, target_pc24, watermark, &landing,
-                                   return_pc24, 0, 0, 0, 0, NULL, 0, 0);
-    tier2_record(source_pc24, target_pc24, mx, TIER2_KIND_DISPATCH, tier2_outcome(ok));
-    if (s_lle_unwind_active)   /* yield unwound through this nested frame */
-        return (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE;
-    RecompReturn propagated;
-    if (interp_run_propagated_return(ok, &propagated))
-        return propagated;
-    if (!ok) {
-        cpu_set_S(post_call);  /* bail: discard the unconsumed JSR frame */
-        return RECOMP_RETURN_NORMAL;
-    }
-    if (cpu_S() != post_call) {
-        int skip = cpu_resolve_post_return_skip(cpu_S());
-        if (skip < 1) skip = 1;
-        return (RecompReturn)skip;
-    }
-    return RECOMP_RETURN_NORMAL;
-}
-
-RecompReturn interp_tier_run_call(CpuState *cpu, uint32_t target_pc24,
-                                  uint32_t source_pc24) {
-    return interp_tier_run_call_frame(cpu, target_pc24, source_pc24, 2, NULL);
-}
-
-/* Phase-4 bank-miss tier-down (opt-in). The generated stub for an untranslated
- * cross-ROM-bank function calls this instead of the no-op trap; we run the
- * real bytes at addr_pc24 (site == target == the function entry). On a bail
- * fall back to the same stack-safe abandon the no-op stub used, so it is never
- * worse than the drop path. Recorded distinctly as kind=bank_miss. */
-RecompReturn interp_tier_dispatch_bank_miss(CpuState *cpu, uint32_t addr_pc24,
-                                             uint16_t entry_s, uint8_t hrv) {
-    addr_pc24 &= 0xFFFFFF;
-    interp_tier_note(addr_pc24);
-    const uint8_t mx = tier2_entry_mx(cpu);
-    tier2_discover(addr_pc24, addr_pc24, mx, TIER2_KIND_BANK_MISS, -1);
-    uint32_t landing = addr_pc24;
-    int ok = interp_bridge_run_ex2(cpu, addr_pc24, entry_s, &landing, NULL,
-                                   0, 0, 0, 0, NULL, 0, 0);
-    tier2_record(addr_pc24, addr_pc24, mx, TIER2_KIND_BANK_MISS, tier2_outcome(ok));
-    if (s_lle_unwind_active)   /* yield unwound through this nested frame */
-        return (RecompReturn)RECOMP_RETURN_LLE_UNWIND_BASE;
-    RecompReturn propagated;
-    if (interp_run_propagated_return(ok, &propagated))
-        return propagated;
-    if (ok)
-        return RECOMP_RETURN_NORMAL;
-    return cpu_unresolved_abandon_balanced(cpu, addr_pc24, entry_s, hrv);
-}
-
-/* ── manifest serializers ──────────────────────────────────────────────────*/
-
-static const char *tier2_mx_str(uint8_t mx) {
-    switch (mx & 3) {
-        case 0:  return "M0X0";
-        case 1:  return "M0X1";
-        case 2:  return "M1X0";
-        default: return "M1X1";
-    }
-}
-static const char *tier2_kind_str(uint8_t k) {
-    switch (k) {
-        case TIER2_KIND_INDIRECT_GOTO: return "indirect_goto";
-        case TIER2_KIND_BANK_MISS:     return "bank_miss";
-        case TIER2_KIND_CALL_GAP:      return "call_gap";
-        case TIER2_KIND_GOTO_GAP:      return "goto_gap";
-        default:                       return "indirect_dispatch";
-    }
-}
-
-static int tier2_verbose(void) {
-    static int checked;
-    static int verbose;
-    if (!checked) {
-        const char *value = getenv("SNESRECOMP_TIER2_VERBOSE");
-        verbose = value && *value && *value != '0';
-        checked = 1;
-    }
-    return verbose;
-}
-
-/* Each row is a cumulative snapshot. Sequence orders journal/checkpoint copies. */
-static void tier2_emit_row(FILE *f, const Tier2CovSite *s) {
-    fprintf(f, "{\"site_pc24\":\"0x%06X\",\"target_pc24\":\"0x%06X\","
-        "\"entry_mx\":\"%s\",\"emulation\":%u,\"site_kind\":\"%s\","
-        "\"fallback_reason\":\"%s\","
-        "\"observed_hits\":%llu,\"completed_hits\":%llu,\"yielded_hits\":%llu,"
-        "\"pending_hits\":%llu,\"bail_hits\":%llu,\"sequence\":%llu,"
-        "\"first_frame\":%d,\"last_frame\":%d}",
-        s->site_pc24, s->target_pc24, tier2_mx_str(s->mx), (s->mx >> 2) & 1,
-        tier2_kind_str(s->kind), s->fallback_reason, (unsigned long long)s->observed_hits,
-        (unsigned long long)s->clean_hits, (unsigned long long)s->yielded_hits,
-        (unsigned long long)s->pending_hits, (unsigned long long)s->bail_hits,
-        (unsigned long long)s->sequence, s->first_frame, s->last_frame);
-}
-static void tier2_journal_row(Tier2CovSite *s) {
-    FILE *f = tier2_capture_journal(rtl_game_title());
-    if (!f) { g_tier2_journal_failures++; return; }
-    tier2_capture_write_header(f, rtl_game_title(), 1);
-    fputs("\"row\":", f);
-    tier2_emit_row(f, s);
-    fputs("}\n", f);
-    if (ferror(f)) g_tier2_journal_failures++;
-}
-static void tier2_emit_discoveries(FILE *f, const char *indent) {
-    for (int i = 0; i < g_tier2_cov_count; ++i) {
-        fprintf(f, "%s%s", i ? ",\n" : "\n", indent);
-        tier2_emit_row(f, &g_tier2_cov[i]);
-    }
+    return interp_bridge_run_ex2(cpu, entry_pc24, cpu_S(), 0, 0, 0, 1);
 }
 
 void InterpExecutionShareGet(InterpExecutionShare *out) {
@@ -6199,106 +4488,4 @@ void InterpExecutionShareDumpJson(FILE *f) {
             s.frame, (unsigned long long)s.interp_insns,
             (unsigned long long)s.interp_cycles,
             (unsigned long long)s.master_cycles);
-}
-
-void Tier2CoverageDumpJson(FILE *f) {
-    fprintf(f, "  \"tier2_coverage\": {\n"
-               "    \"total_tier_hits\": %ld,\n"
-               "    \"distinct_sites\": %d,\n"
-               "    \"overflowed_tuples\": %llu,\n"
-               "    \"journal_write_failures\": %llu,\n"
-               "    \"discoveries\": [",
-            interp_tier_hit_count(), g_tier2_cov_count,
-            (unsigned long long)g_tier2_cov_overflow,
-            (unsigned long long)(g_tier2_journal_failures + tier2_capture_journal_failed()));
-    tier2_emit_discoveries(f, "      ");
-    fprintf(f, "\n    ]\n  },\n");
-}
-
-/* Emit the discovered RAM-resident routines (runtime-built/copied code the
- * static analyzer can't see). `bytes` is the hex-encoded snapshot up to the
- * likely terminator; the offline pass decodes it, confirms determinism, and
- * declares it per-game for AOT. */
-static void ram_routines_emit(FILE *f, const char *indent) {
-    for (int i = 0; i < g_ram_routine_count; i++) {
-        RamRoutine *r = &g_ram_routines[i];
-        uint32_t n = r->likely_len ? r->likely_len : RAM_ROUTINE_SNAP;
-        fprintf(f,
-            "%s%s{\"entry_pc24\":\"0x%06X\",\"likely_len\":%u,"
-            "\"terminated\":%s,\"hash\":\"0x%08X\",\"hits\":%llu,"
-            "\"first_frame\":%d,\"first_caller\":\"0x%06X\",\"entry_mx\":\"%s\","
-            "\"emulation\":%u,\"nondeterministic\":%s,\"bytes\":\"",
-            (i ? ",\n" : "\n"), indent,
-            r->entry_pc24, (unsigned)n, r->likely_len ? "true" : "false",
-            r->hash, (unsigned long long)r->hits, r->first_frame,
-            r->first_caller, tier2_mx_str(r->mx),
-            (r->mx >> 2) & 1, r->nondeterministic ? "true" : "false");
-        for (uint32_t b = 0; b < n; b++) fprintf(f, "%02X", r->snap[b]);
-        fprintf(f, "\"}");
-    }
-}
-
-void Tier2CoverageWriteManifest(const char *path, const char *rom_title) {
-    if (!tier2_capture_enabled() || !path || !*path) return;
-    char temp[1100];
-    if (snprintf(temp, sizeof temp, "%s.tmp", path) >= (int)sizeof temp) return;
-    FILE *f = fopen(temp, "w");
-    if (!f) {
-        fprintf(stderr, "[coverage] cannot write checkpoint: %s\n", temp);
-        return;
-    }
-    tier2_capture_next_sequence();
-    tier2_capture_write_header(f, rom_title, 0);
-    fprintf(f, "\"total_tier_hits\":%ld,\"distinct_sites\":%d,"
-        "\"overflowed_tuples\":%llu,\"journal_write_failures\":%llu,\"discoveries\":[",
-        interp_tier_hit_count(), g_tier2_cov_count,
-        (unsigned long long)g_tier2_cov_overflow,
-        (unsigned long long)(g_tier2_journal_failures + tier2_capture_journal_failed()));
-    tier2_emit_discoveries(f, "  ");
-    fprintf(f, "],\"ram_routines_overflow\":%llu,\"ram_routines\":[",
-            (unsigned long long)g_ram_routine_overflow);
-    ram_routines_emit(f, "  ");
-    fputs("],", f);
-    tier2_capture_write_costs(f);
-    fputs("\"checkpoint_complete\":true}\n", f);
-    int failed = ferror(f);
-    if (fclose(f)) failed = 1;
-    if (failed || !tier2_capture_replace(temp, path))
-        fprintf(stderr, "[coverage] checkpoint failed; previous export retained: %s\n", path);
-    tier2_capture_flush();
-}
-
-/* Wall-clock checkpoint every five seconds and journal flush every second.
- * Also called by the interpreter so a stalled guest still exports evidence. */
-void Tier2CoverageTick(int frame) {
-    (void)frame;
-    static time_t flushed, checkpointed;
-    if (!g_tier2_capture_active) return;
-    time_t now = time(NULL);
-    if (!checkpointed) checkpointed = now;
-    if (now != flushed) { tier2_capture_flush(); flushed = now; }
-    if (now - checkpointed >= 5) {
-        Tier2CoverageWriteDefaultManifest(rtl_game_title());
-        checkpointed = now;
-    }
-}
-
-void Tier2CoverageReset(void) {
-    if (tier2_capture_has_identity()) Tier2CoverageWriteDefaultManifest(rtl_game_title());
-    free(g_tier2_cov);
-    free(g_tier2_lookup); g_tier2_lookup = NULL;
-    g_tier2_cov = NULL;
-    g_tier2_cov_count = g_tier2_cov_capacity = 0;
-    g_tier2_cov_overflow = g_tier2_journal_failures = 0;
-    g_ram_routine_count = 0;
-    g_ram_routine_overflow = 0;
-    s_tier_hits = 0;
-}
-
-void Tier2CoverageWriteDefaultManifest(const char *rom_title) {
-    if (!tier2_capture_enabled() || !tier2_capture_has_identity()) return;
-    const char *path = tier2_capture_manifest_path(rom_title);
-    Tier2CoverageWriteManifest(path, rom_title);
-    if (tier2_verbose())
-        fprintf(stderr, "[tier2] per-run coverage manifest: %s\n", path);
 }

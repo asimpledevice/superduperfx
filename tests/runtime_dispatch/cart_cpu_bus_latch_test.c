@@ -19,10 +19,6 @@ int g_sram_size;
 uint64_t g_main_cpu_cycles_estimate;
 uint64_t g_apu_pace_cycles_estimate;
 Snes *g_snes;
-const RamRoutineGuard g_ram_routine_guards[] = {{0}};
-const unsigned g_ram_routine_guard_count = 0;
-const DispatchEntry g_dispatch_table[] = {{0}};
-const unsigned g_dispatch_table_count = 0;
 
 static int g_note_calls;
 static uint8_t *g_mapped_rom;
@@ -31,8 +27,6 @@ static uint32_t g_expected_latch;
 static int g_expect_slow_path_latch;
 static int g_cart_read_calls;
 static int g_cart_write_calls;
-static int g_expected_read_clocked;
-static int g_register_reads;
 
 static void check_int(const char *what, int got, int want) {
     if (got != want) {
@@ -52,9 +46,6 @@ static void check_u32(const char *what, uint32_t got, uint32_t want) {
 uint8 ReadReg(uint16 reg) { (void)reg; return 0; }
 uint16 ReadRegWord(uint16 reg) { (void)reg; return 0; }
 uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
-    check_int("register read clock scope", g_snes->cpuReadClocked,
-              g_expected_read_clocked);
-    g_register_reads++;
     (void)reg;
     return open_bus;
 }
@@ -130,24 +121,6 @@ void cpu_trace_wram_write_check(CpuState *cpu, uint8 bank, uint16 addr,
                                 int width) {
     (void)cpu; (void)bank; (void)addr; (void)off;
     (void)old_value; (void)new_value; (void)width;
-}
-RecompReturn interp_tier_dispatch_popped_return(
-    CpuState *cpu, uint32 target_pc24, uint32 site_pc24,
-    uint16 miss_restore_s) {
-    (void)cpu; (void)target_pc24; (void)site_pc24; (void)miss_restore_s;
-    return RECOMP_RETURN_NORMAL;
-}
-RecompReturn interp_tier_run_call(CpuState *cpu, uint32 target_pc24,
-                                  uint32 source_pc24) {
-    (void)cpu; (void)target_pc24; (void)source_pc24;
-    return RECOMP_RETURN_NORMAL;
-}
-RecompReturn interp_tier_run_call_frame(CpuState *cpu, uint32 target_pc24,
-                                        uint32 source_pc24, uint8 frame_size,
-                                        uint32 *return_pc24) {
-    (void)cpu; (void)target_pc24; (void)source_pc24;
-    (void)frame_size; (void)return_pc24;
-    return RECOMP_RETURN_NORMAL;
 }
 
 static void reset_cpu(CpuState *cpu) {
@@ -268,27 +241,6 @@ static void exercise_plain_rom(void) {
     check_int("absent cart unclaimed", cpu_read8_plain_rom(&cpu, 0x80, 0x8000, &value), 0);
 }
 
-static void exercise_clocked_register_reads(void) {
-    Snes snes = {0};
-    Cart cart = {0};
-    CpuState cpu;
-    reset_cpu(&cpu);
-    g_snes = &snes; snes.cart = &cart;
-    g_expected_read_clocked = 1; g_register_reads = 0;
-    cpu_read8_paced(&cpu, 0x00, 0x4212);
-    check_int("paced byte restores raw scope", snes.cpuReadClocked, 0);
-    cpu_read16_paced(&cpu, 0x80, 0x4211);
-    check_int("paced word restores raw scope", snes.cpuReadClocked, 0);
-    check_int("paced byte/word bus clocks", g_master_cycles, 18);
-    snes_set_cpu_read_clocked(&snes, true);
-    cpu_read8_paced(&cpu, 0x00, 0x4212);
-    check_int("paced read preserves enclosing scope", snes.cpuReadClocked, 1);
-    snes_set_cpu_read_clocked(&snes, false);
-    g_expected_read_clocked = 0;
-    cpu_read8(&cpu, 0x00, 0x4212);
-    check_int("real register byte reads", g_register_reads, 5);
-}
-
 int main(void) {
     exercise_non_sa1();
 
@@ -297,7 +249,6 @@ int main(void) {
     g_cart_write_calls = 0;
     exercise_sa1();
     exercise_plain_rom();
-    exercise_clocked_register_reads();
 
     if (g_failures) return 1;
     puts("cart_cpu_bus_latch_test: PASS");

@@ -18,10 +18,6 @@ uint64_t g_main_cpu_cycles_estimate;
 uint64_t g_apu_pace_cycles_estimate;
 Snes *g_snes;
 uint8 g_ram[0x20000];   /* WRAM (common_rtl.c in the runtime) */
-const RamRoutineGuard g_ram_routine_guards[] = {{0}};
-const unsigned g_ram_routine_guard_count = 0;
-const DispatchEntry g_dispatch_table[] = {{0}};
-const unsigned g_dispatch_table_count = 0;
 
 static const char *g_mode;
 static int g_wlog_addr_getenv_calls;
@@ -95,24 +91,6 @@ void cpu_trace_wram_write_check(CpuState *cpu, uint8 bank, uint16 addr,
                                 int width) {
     (void)cpu; (void)bank; (void)addr; (void)off;
     (void)old_value; (void)new_value; (void)width;
-}
-RecompReturn interp_tier_dispatch_popped_return(
-    CpuState *cpu, uint32 target_pc24, uint32 site_pc24,
-    uint16 miss_restore_s) {
-    (void)cpu; (void)target_pc24; (void)site_pc24; (void)miss_restore_s;
-    return RECOMP_RETURN_NORMAL;
-}
-RecompReturn interp_tier_run_call(CpuState *cpu, uint32 target_pc24,
-                                  uint32 source_pc24) {
-    (void)cpu; (void)target_pc24; (void)source_pc24;
-    return RECOMP_RETURN_NORMAL;
-}
-RecompReturn interp_tier_run_call_frame(CpuState *cpu, uint32 target_pc24,
-                                        uint32 source_pc24, uint8 frame_size,
-                                        uint32 *return_pc24) {
-    (void)cpu; (void)target_pc24; (void)source_pc24;
-    (void)frame_size; (void)return_pc24;
-    return RECOMP_RETURN_NORMAL;
 }
 
 static int valid_mode(const char *mode) {

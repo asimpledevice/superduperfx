@@ -2,13 +2,11 @@
 
 Directed-opcode harness that proves the vendored LakeSnes-derived 65816 core
 (`runner/src/snes/interp816.{c,h}`) is semantically intact after the rename +
-de-cruft vendoring. This is the Phase-0 gate for the interpreter-fallback tier
-described in `docs/MULTI_TIER.md`.
+de-cruft vendoring.
 
-It is a standalone C harness (the rest of `tests/` is the Python regen suite),
-built with gcc over a flat-RAM bus — no game, no ROM, no full runner.
-(2026-12-13: `tests/run_c_tests.sh` also builds and runs these harnesses,
-with the other C tests.)
+Built with gcc over a flat-RAM bus: no game, no ROM, no full runner.
+`tests/run_c_tests.sh` also builds and runs these harnesses, with the other C
+tests.
 
 ## Run
 
@@ -16,31 +14,16 @@ with the other C tests.)
 tests/interp816/run.sh        # builds + runs both harnesses
 ```
 
-(Build via WSL on Windows; validation only — not part of the game build.)
-
 ## Coverage
 
-**`interp816_test.c` (Phase 0 — core, 17 checks):** 8-bit `LDA` + Z/N flags; the
+**`interp816_test.c` (the core, 17 checks):** 8-bit `LDA` + Z/N flags; the
 emulation→native `CLC;XCE` + `REP #$30` width switch to 16-bit; 16-bit
 `LDA`/`STA` absolute store+reload via the bus; 8-bit `INX` wrap; binary and
 **decimal** `ADC`; `PHA`/`PLA`; `TAX`; `XBA`; a taken `BNE`.
 
-**`bridge_test.c` (Phase 1 — interp↔AOT bridge contract, 12 checks; scenarios
-S1-S20 by 2026-12-13, see the file):** with a
-fake bus + a single fake "compiled" entry (mutates A, models its RTS):
-- S1 — JSR into a compiled entry is **bounced** (`cpu_dispatch_pc`), the
-  compiled body runs, register state syncs both ways, the stack stays balanced,
-  and interpretation resumes at the return address;
-- S2 — a pure interpreted routine exits balanced with no bounce;
-- S3 — a JSR to a **non**-compiled target is interpreted through; the nested
-  RTS returns to caller level without prematurely exiting; the final RTS exits
-  balanced.
-
-## Not yet covered (Phase 1b)
-
-(Done: the bridge is the interpreter tier that every N64 build links
-(`n64/Makefile`). Kept as history.)
-
-Wiring the bridge to a real production trap site (`dispatch_oob` / bank-miss) in
-the game build, and on-hardware playtest. That step needs the full runner + a
-ROM and is validated by the project owner.
+**`bridge_test.c` (the bridge):** runs `interp_bridge.c` over the flat bus and
+fakes for the rest of the runtime: calls and returns, wait loops that yield,
+opcode hooks and redirection, step budgets, the edge and resume rings,
+declared idle polls (`docs/IDLE_POLL.md`), the quiescent detector and the
+DRAM refresh tax. The scenarios are numbered in the file; the missing
+numbers tested calls into the removed recompiler's code.

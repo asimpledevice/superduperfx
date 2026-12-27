@@ -41,7 +41,6 @@ typedef struct RtlEnhancedRendererFrame {
 typedef RtlEnhancedRenderResult RtlEnhancedRenderFrameFunc(
     RtlEnhancedRendererFrame *frame);
 
-void WatchdogCheck(void);
 void snes_refresh_charge(void);   /* DRAM refresh tax; see common_cpu_infra.c */
 /* Inline form of snes_refresh_charge for per-instruction callers: the
  * common case (no line boundary crossed since the last charge) only updates
@@ -75,68 +74,14 @@ void snes_refresh_exempt(void);   /* mark a master-clock teleport (park, load) *
  * same code for a different number of master cycles. See common_cpu_infra.c. */
 void snes_refresh_state_get(uint64_t *phase, uint64_t *charged_upto);
 void snes_refresh_state_set(uint64_t phase, uint64_t charged_upto);
-void WatchdogFrameStart(void);
-void RecompStackPush(const char *name, uint32 hrv);   /* hrv: the function's frame size argument */
-/* Attribution only: an interpreter run is not a compiled guest caller and
- * cannot be selected as a SKIP_N return target. */
-void RecompStackPushInterpreter(const char *name);
-void RecompStackPop(void);
-/* Pop for an LLE yield unwind: the frame is unfinished, so no balance figure
- * is recorded. See common_cpu_infra.c. */
-void RecompStackPopYield(void);
-/* Optional stack-balance auditor (see common_cpu_infra.c): reports stack
- * movement beyond consumption of the caller's materialized JSR/JSL frame when
- * SNESRECOMP_STACK_BALANCE_DIAGNOSTICS is enabled. */
-void RecompStackBalDumpStderr(int topn);
-void RecompStackBalDumpJson(FILE *f);
-/* Always-on unresolved-abandon hit table (see cpu_unresolved_abandon_balanced
- * in cpu_state.h): one JSON object per distinct unresolved dispatch/stub/goto
- * site that actually fired this run — the authorization worklist, ordered by
- * first hit. Emits a trailing comma like the other dump_*_json sections. */
-void CpuUnresolvedAbandonDumpJson(FILE *f);
-/* Always-on dispatch ring (see cpu_state.c): the last DISPATCH_LOG_CAP runtime
- * indirect dispatches (cpu_dispatch_pc_from / cpu_dispatch_call_pc). `found:0`
- * entries ran on the interpreter tier — the AOT-promotion worklist. Trailing
- * comma like the other dump_*_json sections. */
-void CpuDispatchLogDumpJson(FILE *f);
-/* Per-frame 65816 entry-S tracking for return-to-ancestor RTS resolution
- * (see common_cpu_infra.c). The emitted function prologue records
- * _entry_s into g_cpu_entry_s[g_recomp_stack_top-1]. */
+/* Diagnostics: the name of the running interpreter entry (common_cpu_infra.c). */
+extern const char *g_last_recomp_func;
 extern int g_recomp_stack_top;
-extern uint16_t g_cpu_entry_s[];
-int cpu_resolve_ancestor_skip(uint16_t ret_s);
-/* DIAGNOSTIC: dump the live recomp frame array (name, entry S, hrv per slot)
- * to `out`, highlighting any slot whose entry S equals `mark` (0 = none). */
-void recomp_dump_frame_array(FILE *out, uint16_t mark);
-int cpu_resolve_post_return_skip(uint16_t post_s);
-int cpu_resolve_callee_post_return_skip(uint16_t post_s, int callee_tail);
-int cpu_top_frame_tail_entered(void);
-typedef struct CpuTailcallContextSave {
-  uint8_t valid;
-  uint16_t entry_s;
-  uint8_t hrv;
-} CpuTailcallContextSave;
-void cpu_tailcall_inherit_return_context(uint16_t entry_s, uint8_t hrv);
-int cpu_take_tailcall_return_context(uint16_t *entry_s, uint8_t *hrv);
-void cpu_tailcall_context_save(CpuTailcallContextSave *out);
-/* Save/load the generated-code call-chain state (the Blue thread). */
-size_t recomp_nest_state_size(void);
-void recomp_nest_state_save(void *out);
-void recomp_nest_state_load(const void *in);
-void cpu_tailcall_context_restore(const CpuTailcallContextSave *in);
-/* Architectural interrupt handlers may cross AOT/LLE boundaries before their
- * terminal RTI.  Keep that host-boundary context independent of any one
- * generated function so an LLE tail can stop on RTI instead of interpreting
- * the placeholder return PC from cpu_push_interrupt_frame(). */
-void cpu_interrupt_context_enter(void);
-void cpu_interrupt_context_leave(void);
-int cpu_interrupt_context_active(void);
+void RecompStackPush(const char *name);
+void RecompStackPop(void);
 /* Discard host frames after an isolated guest budget abort. Caller must have
  * entered the scope with no guest/interrupt frames on its own host stack. */
 void cpu_guest_scope_unwind(void);
-#include <setjmp.h>
-extern jmp_buf g_watchdog_jmp;
-extern int g_watchdog_tripped;
 
 struct SaveLoadInfo;
 
@@ -175,10 +120,6 @@ typedef struct RtlGameInfo {
    * keep, and from the desktop host's on_reset, which fires after every state
    * jump (loads, rewind), not only a reset. */
   void (*hardware_reset)(void);
-  /* Developer-only promotion telemetry. When false (the default), normal
-   * release runs do not create tier2_*.json/jsonl artifacts. Developers can
-   * still opt in at launch with SNESRECOMP_TIER2_CAPTURE=1. */
-  int tier2_capture;
   /* Zero uses the framework minimum. A title can reject formats which
    * predate required coprocessor or execution-state data before loading. */
   uint32_t minimum_state_version;

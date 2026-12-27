@@ -7,13 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "common_cpu_infra.h"
 #include "fpu_slots.h"
 #include "snes/interp_bridge.h"
 
 #if SNESRECOMP_BLUE_THREAD
 
-uint32_t g_blue_pauses, g_blue_resumes, g_blue_unwinds, g_blue_yields;
+uint32_t g_blue_yields;
 
 #ifndef BLUE_STACK_SIZE
 #define BLUE_STACK_SIZE (256 * 1024)
@@ -155,7 +154,7 @@ static void ctx_init(void *stack_lo, void *stack_top) {
   thread_park_init(top - 64 /* argument space */, (uintptr_t)blue_trampoline);
 }
 static inline void switch_to_blue(void) { thread_park_swap(); }
-/* (Time categories: while the guest is paused the driver's time is its own.) */
+/* (Time categories: while the guest waits the driver's time is its own.) */
 static inline void switch_to_green(void) {
   const uint32_t prev = tcat_enter(TCAT_OTHER);
   thread_park_swap();
@@ -163,22 +162,16 @@ static inline void switch_to_green(void) {
 }
 
 
-/* ---- Runs and pauses ----------------------------------------------------- */
+/* ---- Runs ---------------------------------------------------------------- */
 
-enum { GF_IDLE, GF_PAUSED };
-static int s_ready, s_state, s_on_blue, s_done, s_resume, s_result, s_yield;
+static int s_ready, s_on_blue, s_result, s_yield;
 static void (*s_green_service)(void);
 static CpuState *s_cpu;
-static uint32_t s_entry_pc24, s_paused_pc24;
-static uint16_t s_paused_s;
-/* Nesting state: as the driver had it when the run started (restored for the
- * driver while paused), and as the paused code had it. */
-static void *s_base_bridge, *s_base_recomp, *s_paused_bridge, *s_paused_recomp;
+static uint32_t s_entry_pc24;
 
 static void blue_main(void) {
   for (;;) {
     s_result = interp_bridge_run_until_quiescent(s_cpu, s_entry_pc24);
-    s_done = 1;
     switch_to_green();
   }
 }
@@ -191,36 +184,13 @@ void blue_set_stack(void *lo, void *top) {
 
 static void ensure_ready(void) {
   if (s_ready) return;
-  s_base_bridge = malloc(interp_bridge_nest_size());
-  s_paused_bridge = malloc(interp_bridge_nest_size());
-  s_base_recomp = malloc(recomp_nest_state_size());
-  s_paused_recomp = malloc(recomp_nest_state_size());
   if (!s_stack_lo) {
     s_stack_lo = malloc(BLUE_STACK_SIZE);
     s_stack_top = (char *)s_stack_lo + BLUE_STACK_SIZE;
   }
-  if (!s_base_bridge || !s_paused_bridge || !s_base_recomp || !s_paused_recomp || !s_stack_lo)
-    abort();
+  if (!s_stack_lo) abort();
   ctx_init(s_stack_lo, s_stack_top);
   s_ready = 1;
-}
-
-/* Run the Blue thread until it finishes its run or pauses. A yield comes
- * back here too: Green serves and switches straight back. */
-static int enter_blue(void) {
-  s_done = 0;
-  for (;;) {
-    s_on_blue = 1;
-    switch_to_blue();
-    s_on_blue = 0;
-    if (!s_yield) break;
-    s_yield = 0;
-    run_flags_clear(RUN_FLAG_WANT_GREEN);
-    if (s_green_service) s_green_service();
-    run_flags_clear(RUN_FLAG_WANT_BLUE);   /* Blue runs now */
-  }
-  s_state = s_done ? GF_IDLE : GF_PAUSED;
-  return s_result;
 }
 
 void blue_set_green_service(void (*service)(void)) { s_green_service = service; }
@@ -233,39 +203,23 @@ void blue_yield(void) {
 
 int blue_is_current(void) { return s_on_blue; }
 
-int blue_pause(uint32_t resume_pc24, uint16_t resume_s) {
-  g_blue_pauses++;
-  interp_bridge_nest_save(s_paused_bridge);
-  recomp_nest_state_save(s_paused_recomp);
-  interp_bridge_nest_load(s_base_bridge);
-  recomp_nest_state_load(s_base_recomp);
-  s_paused_pc24 = resume_pc24;
-  s_paused_s = resume_s;
-  s_result = 1;   /* what a deadline unwind returns from the run */
-  switch_to_green();
-  return s_resume;
-}
-
+/* Run the Blue thread until it finishes its run. A yield comes back here
+ * too: Green serves and switches straight back. */
 int blue_run_until_quiescent(CpuState *cpu, uint32_t entry_pc24) {
   ensure_ready();
-  if (s_state == GF_PAUSED) {
-    s_resume = (entry_pc24 & 0xFFFFFFu) == s_paused_pc24 && cpu == s_cpu && cpu_S() == s_paused_s;
-    interp_bridge_nest_load(s_paused_bridge);
-    recomp_nest_state_load(s_paused_recomp);
-    if (s_resume) {
-      g_blue_resumes++;
-      return enter_blue();
-    }
-    /* Somewhere else: let the paused code unwind as it would have, then
-     * start the requested run. */
-    g_blue_unwinds++;
-    while (s_state == GF_PAUSED) (void)enter_blue();
-  }
   s_cpu = cpu;
   s_entry_pc24 = entry_pc24;
-  interp_bridge_nest_save(s_base_bridge);
-  recomp_nest_state_save(s_base_recomp);
-  return enter_blue();
+  for (;;) {
+    s_on_blue = 1;
+    switch_to_blue();
+    s_on_blue = 0;
+    if (!s_yield) break;
+    s_yield = 0;
+    run_flags_clear(RUN_FLAG_WANT_GREEN);
+    if (s_green_service) s_green_service();
+    run_flags_clear(RUN_FLAG_WANT_BLUE);   /* Blue runs now */
+  }
+  return s_result;
 }
 
 #endif

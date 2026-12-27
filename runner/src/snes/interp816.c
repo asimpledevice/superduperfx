@@ -8,8 +8,7 @@
  * snesrecomp adaptation: Interp816 / interp816_ namespace; caller-supplied
  * callback memory bus (no direct snes_cpuRead/Write); debug instrumentation
  * (pc_hist / DumpCpuHistory / top-of-doOpcode assert) stripped; BRK can use
- * historical fallback-tier marker behavior or architectural vectoring. See
- * docs/MULTI_TIER.md.
+ * a historical marker behavior or architectural vectoring.
  */
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1

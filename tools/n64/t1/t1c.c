@@ -647,7 +647,7 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
     const LiftOp *lastsync = NULL;
     /* a return (RTS, RTL) ends the region: where its instruction begins, the
      * test translated code makes before it does anything (the run's return
-     * limit, T1_RET_STOP), and the call records' (T1_RET) */
+     * limit, T1_RET_STOP) */
     uint32_t ret_at = ~0u;
     const LiftOp *jo = r->n >= 2 && r->op[r->n - 2].op == LO_JUMP ? &r->op[r->n - 2] : NULL;
     if (jo && (jo->f & kLiftOpRet)) {
@@ -672,7 +672,6 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
             fprintf(f, " cpu->pc = 0x%04x; cpu->insns += %u;%s cpu->last = 0x%06xu;%s return 0; }\n",
                     rpc & 0xffff, syncs, cycs, rpc, budget ? " cpu->budget = budget;" : "");
         }
-        fprintf(f, "  T1_RET(%s, %u);\n", sx, lng);
       }
       switch (o->op) {
         case LO_NOP: break;
@@ -722,12 +721,6 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
           break;
         case LO_SYNC: {
           syncs++;
-          if ((o->f & kLiftOpCall) && g_t1c_plant != 94) {   /* an inlined call: its record */
-            const bool lng = o->f & kLiftOpLong;
-            fprintf(f, "  T1_CALL(v%u, %u, 0x%06xu, 0x%06xu);\n", r->snap[o->c].r[LR_S], lng,
-                    (unsigned)(((r->insn_pc[syncs - 1] & 0xff0000u) | ((r->insn_pc[syncs - 1] + (lng ? 4u : 3u)) & 0xffffu))),
-                    (unsigned)((uint32_t)r->pb << 16 | (o->k & 0xffff)));
-          }
           /* An instruction that made a general access ends: if the event
            * fell due in it, leave here (how 4), as translated code does. */
           if (g_t1c_master) fprintf(f, "  t1_left -= (int64_t)t1_mc; t1_mc = 0;\n");
@@ -767,12 +760,6 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
           put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs, key, n, budget, 0, o, gen, lastsync);
           break;
         case LO_JUMP:
-          if ((o->f & kLiftOpCall) && g_t1c_plant != 94) {   /* the call's record (as the big loop makes it) */
-            const bool lng = o->f & kLiftOpLong;
-            const uint32_t at = r->insn_pc[syncs];
-            fprintf(f, "  T1_CALL(v%u, %u, 0x%06xu, v%u);\n", r->snap[o->c].r[LR_S], lng,
-                    (unsigned)((at & 0xff0000u) | ((at + (lng ? 4u : 3u)) & 0xffffu)), o->a);
-          }
           fprintf(f, "  ");
           put_exit(f, reg, ri, &r->snap[o->c], exit_pc24(r, &key[ri], o), 0, syncs + 1, key, n, budget, o->a, o, gen, lastsync);
           i = r->n;   /* (what follows is never reached) */

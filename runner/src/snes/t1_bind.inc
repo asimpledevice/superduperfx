@@ -229,10 +229,8 @@ T1_REG_WR(t1_rw, 1, 0) T1_REG_WR(t1_rw_q, 1, 1) T1_REG_WR(t1_rw_p, 2, 0) T1_REG_
 /* the event: due when the time translated code counts down to is reached
  * (0: due), tested after an instruction that made a general access */
 #define T1_DUE() ((int64_t)((SNESRECOMP_JIT_LAZY_REFRESH ? s_jit_event : s_lean_event) - g_master_cycles) <= 0)
-/* the run's return limit and call records (the big loop's tail frames) */
+/* the run's return limit */
 #define T1_RET_STOP(s, lng) ((((uint32_t)(s) + 2u + (lng)) & 0xffffu) > s_jit_ret_limit)
-#define T1_CALL(s, lng, ret, tgt) jit_tail_call((s), cpu_dispatch_inline_arg_bytes(tgt) ? 0u : ((lng) ? 3u : 2u), (ret))
-#define T1_RET(s, lng) jit_tail_ret((s), (lng) ? 3u : 2u)
 
 /* A transfer that is not forward goes on only as translated code's chaining
  * lets it (jit_emit_chain, SNESRECOMP_JIT_CHAIN_BACK; bridge_lean_back_ok's
@@ -278,7 +276,6 @@ extern const unsigned t1_ntable;
  * by instructions run: none, 1-4, 5-16, 17-64, more */
 T1_DATA uint32_t g_t1_stats[14];
 static T1_DATA bool s_t1_running;
-static T1_DATA int8_t s_t1_ok = -1;   /* (-1: not yet known) */
 enum { kT1Memo = 64 };
 typedef struct { uint32_t key, at; } T1Memo;   /* (at: the entry, ~0 none) */
 /* The table search's answer for a recent key, an entry or none: the table
@@ -293,21 +290,6 @@ static inline __attribute__((always_inline)) bool t1_no(uint32_t pc24) {
     const uint32_t kw = T1_KEY(pc24);
     const T1Memo *const mo = T1_MEMO(kw);
     return mo->key == kw && mo->at == ~0u;
-}
-/* Tier 1 enters and transfers to its keys freely, but translated code takes
- * no transfer to a target with a compiled body (jit_xfer_ok: the big loop
- * runs that body instead). With any key that has one, Tier 1 stays off. */
-static T1_FN bool t1_ok(CpuState *cpu) {
-    if (s_t1_ok < 0) {
-        s_t1_ok = 1;
-        /* (bridge_hw_word: the left-out code's units call it, and where the
-         * program inlined its every call, only a reference from live code
-         * keeps it in the link) */
-        __asm__ volatile("" : : "r"(&bridge_hw_word));
-        for (uint32_t i = 0; i < t1_ntable; i++)
-            if (cpu_dispatch_has_entry(cpu, t1_table[i].key & 0xffffffu)) { s_t1_ok = 0; break; }
-    }
-    return s_t1_ok;
 }
 /* SNESRECOMP_T1_CACHE (n64 T1CACHE, in KB; 0: none): the code cache for the
  * functions T1KEEP left out (owner decision 2026-12-14; docs/n64/TIER1_C.md,
@@ -350,6 +332,10 @@ static T1_DATA struct {
 #define T1C_LEN(u) ((s_t1c.units[u].bytes + 31u) & ~31u)   /* (whole I-cache lines) */
 
 static T1_FN __attribute__((noinline, cold)) bool t1c_open(void) {
+    /* (bridge_hw_word: the left-out code's units call it, and where the
+     * program inlined its every call, only a reference from live code keeps
+     * it in the link) */
+    __asm__ volatile("" : : "r"(&bridge_hw_word));
     s_t1c.on = 0;
     s_t1c.pi = n64_platform_rom_file("rom:/t1c.pack");
     if (!s_t1c.pi) return false;
@@ -462,7 +448,7 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     /* (room: the steps left before the lean loop's stuck-run cap. Near it,
      * as jit816_run, the interpreter takes the steps one at a time, so the
      * cap falls where it does without Tier 1.) */
-    if (!t1_ntable || s_t1_running || room <= (long)kJitRunMax + 2 * kJitMaxInsns || !t1_ok(cpu) || !cpu_wram_store_plain() || !g_snes->cart || cart_has_sa1(g_snes->cart)) return 0;
+    if (!t1_ntable || s_t1_running || room <= (long)kJitRunMax + 2 * kJitMaxInsns || !cpu_wram_store_plain() || !g_snes->cart || cart_has_sa1(g_snes->cart)) return 0;
     const uint32_t kw = T1_KEY(pc24);
     T1Memo *const mo = T1_MEMO(kw);
     uint32_t lo;

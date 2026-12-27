@@ -5,9 +5,7 @@
  *                  field did); returns nothing, so it cannot be used as a
  *                  value
  *
- * Generated code (the v2 emitter writes these calls; see
- * recompiler/v2/emitter_helpers.assign) and the runtime use these instead of
- * the fields. Included from cpu_state.h only.
+ * The runtime uses these instead of the fields. Included from cpu_state.h only.
  *
  * SNESRECOMP_CPU_REGS_FPU=1 (n64 CPUFPU=1): A, X, Y, S, D, DB, PB, E and the
  * status flags live in reserved FPU registers (fpu_slots.h) as GCC global

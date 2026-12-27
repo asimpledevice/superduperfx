@@ -30,8 +30,7 @@
  * its target; for a return stopped by the return limit, that return; else
  * the instruction run last. Half the tests have a return limit (a little
  * above the start's S): C must stop before a return that leaves S above
- * it, and never run one. The call records C makes (T1_CALL, T1_RET) must
- * be the ones the reference's calls and returns make, in order.
+ * it, and never run one.
  * T1_NOTIME=1: C without cycle counts (the HLE draft's); cycles are then
  * not compared. T1_MASTER=1: C with main's clock (t1c.h, g_t1c_master): the
  * master clocks, each access priced by a model of the region speeds (fast
@@ -142,18 +141,8 @@ uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
 void t1_host_wr(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
 void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
 int t1_host_due(void) { return g_due; }
-/* the call records and the return limit */
-typedef struct { uint8_t ret, lng; uint32_t s, rpc, tgt; } Rec;
-enum { MAXRECS = 1 << 16 };
-static Rec g_recs[MAXRECS]; static uint32_t g_nrecs, g_ret_limit = 0xffffffffu; static int g_stopped;
-void t1_host_call(uint32_t sa, int lng, uint32_t ret, uint32_t tgt) {
-  if (g_nrecs < MAXRECS) { Rec r = { 0, (uint8_t)lng, sa & 0xffff, ret & 0xffffff, tgt & 0xffffff }; g_recs[g_nrecs] = r; }
-  g_nrecs++;
-}
-void t1_host_ret(uint32_t sb, int lng) {
-  if (g_nrecs < MAXRECS) { Rec r = { 1, (uint8_t)lng, sb & 0xffff, 0, 0 }; g_recs[g_nrecs] = r; }
-  g_nrecs++;
-}
+/* the return limit */
+static uint32_t g_ret_limit = 0xffffffffu; static int g_stopped;
 int t1_host_ret_stop(uint32_t sb, int lng) {
   const int st = ((sb + 2u + (lng ? 1u : 0u)) & 0xffffu) > g_ret_limit;
   if (st) g_stopped = 1;
@@ -272,7 +261,7 @@ int main(int argc, char **argv) {
   static int32_t c_left[MAXREC]; static uint8_t c_how[MAXREC];   /* (T1_MASTER) */
   static uint32_t c_nb[MAXREC], c_nb0[MAXREC];   /* (the progress rule's asks each call made: [c_nb0, c_nb)) */
   long nmaster_ev = 0;
-  long nrecs_checked = 0, nstops = 0, nlatch = 0, nback = 0, nword = 0;
+  long nstops = 0, nlatch = 0, nback = 0, nword = 0;
   const int dbg = getenv("T1_DEBUG") != NULL;   /* (the first C call after which the state differs) */
   static Interp816 dbg_st[MAXREC]; static uint32_t dbg_e[MAXREC];
   const size_t nrpc = (size_t)ninsns + ((size_t)budget0 + 64) * kLiftMaxInsns * 4;
@@ -306,7 +295,7 @@ int main(int argc, char **argv) {
     uint32_t done = 0, cyc = 0, ndue = 0, nl = 0, nc = 0;
     g_ret_limit = (rnd() & 1) ? 0xffffffffu : (uint32_t)((st.sp + rnd() % 8u) & 0xffffu);
     if (getenv("T1_NOLIMIT")) g_ret_limit = 0xffffffffu;
-    g_nrecs = 0; g_nback = 0;
+    g_nback = 0;
     g_memsel = (int)(rnd() & 1); g_clk = 0;
     while (done < ninsns) {
       int e = -1;
@@ -409,21 +398,12 @@ int main(int argc, char **argv) {
       if (!why[0] && last_pc[i] != want)
         snprintf(why, sizeof why, "last pc %06x after %u instructions, reference %06x", last_pc[i], d, want);
     }
-    /* the instructions C ran: no return past the limit; the call records */
-    uint32_t er = 0;
+    /* the instructions C ran: no return past the limit */
     for (uint32_t c = 0; !why[0] && c < nc; c++)
       for (uint32_t i = c_lo[c]; !why[0] && i < c_hi[c] && i < nrpc; i++) {
         const uint8_t op = OPC(rpc[i]);
-        if (!IS_CALL(op) && !IS_RET(op)) continue;
         if (IS_RET(op) && CROSSES(i)) { snprintf(why, sizeof why, "C ran the return at %06x (instruction %u) past the limit %x", rpc[i], i, g_ret_limit); break; }
-        Rec w = { (uint8_t)IS_RET(op), (uint8_t)(op == 0x22 || op == 0x6b), IS_RET(op) ? rsp[i] : rsp[i + 1], 0, 0 };
-        if (!w.ret) { w.rpc = (rpc[i] & 0xff0000u) | ((rpc[i] + (op == 0x22 ? 4u : 3u)) & 0xffffu); w.tgt = rpc[i + 1]; }
-        const Rec *g = er < g_nrecs && er < MAXRECS ? &g_recs[er] : NULL;
-        if (!g || g->ret != w.ret || g->lng != w.lng || g->s != w.s || g->rpc != w.rpc || g->tgt != w.tgt)
-          snprintf(why, sizeof why, "call record %u (instruction %u at %06x): %s", er, i, rpc[i], g ? "differs" : "missing");
-        er++;
       }
-    if (!why[0] && er != g_nrecs) snprintf(why, sizeof why, "call records: %u made, %u expected", g_nrecs, er);
     /* the progress rule: asked at each transfer C makes that is not forward
      * (a call or return is), in order; C goes on after a yes, and stops
      * right after the transfer at a no */
@@ -474,7 +454,6 @@ int main(int argc, char **argv) {
                  (unsigned long long)(rmc[c_hi[c]] - base), (unsigned long long)L);
       nmaster_ev += gone;
     }
-    nrecs_checked += er;
     nlast += nl;
     if (why[0]) {
       if (fails < 5) fprintf(stderr, "FAIL test %d (start %06x st %u, %u insns): %s\n", t, k & 0xffffff, k >> 24, done, why);
@@ -482,7 +461,7 @@ int main(int argc, char **argv) {
     }
   }
   if (g_t1c_master) printf("main's clock: C calls that used up their time %ld\n", nmaster_ev);
-  printf("tests %d, instructions in C %ld (%.1f%%), interpreted %ld, C calls %ld (end %ld exit %ld guard %ld budget %ld event %ld other %ld), last pcs checked %ld, call records %ld, return-limit stops %ld, latches %ld, transfers back %ld, word accesses %ld, failures %ld\n",
-         ntests, in_c, 100.0 * in_c / (double)(in_c + in_interp), in_interp, calls, hows[0], hows[1], hows[2], hows[3], hows[4], hows[5], nlast, nrecs_checked, nstops, nlatch, nback, nword, fails);
+  printf("tests %d, instructions in C %ld (%.1f%%), interpreted %ld, C calls %ld (end %ld exit %ld guard %ld budget %ld event %ld other %ld), last pcs checked %ld, return-limit stops %ld, latches %ld, transfers back %ld, word accesses %ld, failures %ld\n",
+         ntests, in_c, 100.0 * in_c / (double)(in_c + in_interp), in_interp, calls, hows[0], hows[1], hows[2], hows[3], hows[4], hows[5], nlast, nstops, nlatch, nback, nword, fails);
   return fails ? 1 : 0;
 }
