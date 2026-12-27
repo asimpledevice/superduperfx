@@ -1065,24 +1065,9 @@ void interp_bridge_pre_opcode_redirect(uint32_t pc24) {
 /* An interpreted BRK takes its vector: nothing is planted on one. */
 int interp816_opcode_hook(uint32_t addr) { (void)addr; return 0; }
 
-/* ── Scheduler frames and the yield unwind ─────────────────────────────────
- * s_lle_sched_depth counts scheduler-mode (yield_pc != 0) runs on the host
- * stack. A nested run (an interrupt handler's) that reaches a hardware wait
- * or the scheduler's own block point arms an unwind: it ends, and the PC to
- * resume at is handed outward. */
+/* Scheduler-mode (yield_pc != 0) runs on the host stack. Runs do not nest:
+ * the frame drivers start one when the last has ended. */
 static int      s_lle_sched_depth   = 0;
-/* The yield contract (PC + handshake flag) of the innermost SCHEDULER frame on
- * the host stack. A NESTED gap frame runs with yield_pc == 0 and so has no
- * contract of its own, but it can still walk into the program's cooperative
- * block point -- and there it must hand the block outward rather than spin on
- * a flag only the scheduler frame can clear. Saved/restored per scheduler
- * frame in interp_bridge_run_ex2. */
-static uint32_t s_sched_yield_pc         = 0;
-static uint16_t s_sched_yield_flag_addr  = 0;
-static uint8_t  s_sched_yield_flag_value = 0;
-static int      s_lle_unwind_active = 0;
-static uint32_t s_lle_unwind_pc24   = 0;
-static int      s_lle_unwind_owner_depth = 0;
 static uint32_t s_lle_resume_pc24   = 0;
 /* SNESRECOMP_INTERP_DIAG=0 compiles out the run loop's env-gated
  * diagnostics (traces, watches, the pc hook), for
@@ -1095,7 +1080,7 @@ static int      s_interp_pctrace    = 0;
 static int      s_lle_wai_yield     = 0;
 static int      s_lle_quiescent_yield = 0;
 static uint64_t s_lle_master_deadline = 0;
-/* Depth of nested interpreter runs. */
+/* Interpreter runs on the host stack (0 or 1). */
 static int      s_interp_bridge_depth = 0;
 /* Opcodes the bridge interpreted. */
 unsigned long long g_interp_bridge_steps = 0;
@@ -1111,21 +1096,16 @@ void (*g_interp_bridge_pc_hook)(uint32_t pc24, int m_flag, int x_flag) = 0;
 uint32_t g_interp_wlog_pc24 = 0;
 
 bool interp_bridge_guest_scope_idle(void) {
-    return !s_interp_bridge_depth && !s_lle_sched_depth &&
-           !s_lle_unwind_active;
+    return !s_interp_bridge_depth && !s_lle_sched_depth;
 }
 void interp_bridge_guest_scope_unwind(void) {
     s_interp_bridge_depth = s_lle_sched_depth = 0;
-    s_sched_yield_pc = s_sched_yield_flag_addr = s_sched_yield_flag_value = 0;
-    s_lle_unwind_active = s_lle_unwind_owner_depth = 0;
-    s_lle_unwind_pc24 = 0;
     g_interp_wlog_pc24 = 0;
 }
 
 
 /* ── Always-on LLE resume-PC ring ──────────────────────────────────────
- * There is ONE resume PC (s_lle_resume_pc24) and one pending unwind PC
- * (s_lle_unwind_pc24), and more than a dozen sites that write them. When a
+ * There is ONE resume PC (s_lle_resume_pc24), and several sites write it. When a
  * poll deep inside a routine yields, the PC it records can be overwritten by
  * a later yield on the way out (the scheduler's own WaitForNMI, say), and the
  * guest then resumes somewhere that never finishes the abandoned routine --
@@ -1133,7 +1113,7 @@ void interp_bridge_guest_scope_unwind(void) {
  * never recorded" from "it was recorded and then clobbered" needs the history
  * of every assignment, old -> new, with the site that made it.
  *
- * Every write goes through lle_resume_set()/lle_unwind_arm() and lands here,
+ * Every write goes through lle_resume_set() and lands here,
  * continuously, in every build: a late observer reads it backward (debug
  * server `resume_ring`, or the interp dump at a halt/trap) instead of
  * deciding before the run which assignments to print. */
@@ -1149,7 +1129,6 @@ static const char *const k_resume_site_names[INTERP_RESUME_SITE_COUNT] = {
     [INTERP_RESUME_SITE_QUIESCENT]       = "quiescent",
     [INTERP_RESUME_SITE_STABLE_POLL]     = "stable_poll",
     [INTERP_RESUME_SITE_JOYPAD_WAIT]     = "joypad_wait",
-    [INTERP_RESUME_SITE_NESTED_HANDOFF]  = "nested_handoff",
     [INTERP_RESUME_SITE_YIELD_FLAG]      = "yield_flag",
     [INTERP_RESUME_SITE_WAI]             = "wai",
     [INTERP_RESUME_SITE_DEADLINE_UNWIND] = "deadline_unwind",
@@ -1222,26 +1201,10 @@ static void lle_resume_set(uint32_t pc24, int site, uint16_t sp) {
     s_lle_resume_pc24 = pc24;
 }
 
-/* Arm a yield unwind that an outer frame consumes (resumes at pc24). */
-static void lle_unwind_arm(uint32_t pc24, int owner_depth,
-                           int site, uint16_t sp) {
-    resume_ring_note(site, INTERP_RESUME_KIND_UNWIND_ARM,
-                     s_lle_unwind_active ? s_lle_unwind_pc24 : 0, pc24, sp);
-    s_lle_unwind_active = 1;
-    s_lle_unwind_pc24 = pc24 & 0xFFFFFFu;
-    s_lle_unwind_owner_depth = owner_depth;
-}
-
-/* A hardware wait can be reached in a nested run, not just in the outer
- * scheduler: hand the guest continuation outward until the host can run. */
+/* The guest waits for hardware: the run ends, to resume at pc24. */
 static int bridge_cooperative_yield(CpuState *cpu, const Interp816 *in,
-                                    uint32_t pc24, uint32_t yield_pc,
-                                    int site) {
-    if (yield_pc) {
-        lle_resume_set(pc24, site, BINP_R(sp));
-    } else {
-        lle_unwind_arm(pc24, s_interp_bridge_depth - 1, site, BINP_R(sp));
-    }
+                                    uint32_t pc24, int site) {
+    lle_resume_set(pc24, site, BINP_R(sp));
     sync_interp_to_cpu(in, cpu);
     bridge_apu_flush(cpu);
     return 1;
@@ -1871,7 +1834,7 @@ static const uint8_t k_bridge_op_class[256] = {
 };
 
 /* _interp_run_core's rare paths -- diagnostics, title-specific fast paths,
- * idle-poll replay, nested hand-offs -- live in these out-of-line functions, so
+ * idle-poll replay -- live in these out-of-line functions, so
  * its per-instruction loop is compact: the N64 build keeps that loop in the
  * I-cache (docs/n64/BRINGUP_NOTES.md, "Interpreter kernel"). GCC also places
  * cold functions in .text.unlikely.* sections. */
@@ -2416,8 +2379,7 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
  * returns 1 with *ret set when the run must end with that value. */
 static BRIDGE_COLD int bridge_stable_poll(CpuState *cpu, Interp816 *in, uint32_t pc_before,
                                           long steps, BridgePollHead *poll_heads,
-                                          unsigned *poll_head_next, uint32_t yield_pc,
-                                          int *ret) {
+                                          unsigned *poll_head_next, int *ret) {
     BridgePollHead now;
     memset(&now, 0, sizeof now);
     now.pc = pc_before; now.a = BINP_R(a); now.x = BINP_R(x); now.y = BINP_R(y);
@@ -2441,35 +2403,12 @@ static BRIDGE_COLD int bridge_stable_poll(CpuState *cpu, Interp816 *in, uint32_t
         slot->xf == now.xf && slot->e == now.e &&
         slot->write_epoch == now.write_epoch &&
         slot->volatile_read_epoch == now.volatile_read_epoch) {
-        *ret = bridge_cooperative_yield(cpu, in, pc_before, yield_pc,
+        *ret = bridge_cooperative_yield(cpu, in, pc_before,
                                         INTERP_RESUME_SITE_STABLE_POLL);
         return 1;
     }
     if (!slot) slot = &poll_heads[(*poll_head_next)++ & 3];
     *slot = now;
-    return 0;
-}
-
-/* A nested frame reached the scheduler's yield PC (see the call site):
- * returns 1 when the block was handed outward and the run must end. */
-static BRIDGE_COLD int bridge_nested_handoff(CpuState *cpu, Interp816 *in,
-                                             uint32_t pc_before, int ibrw) {
-    const uint8_t _sched_flag =
-        bridge_bus_read(cpu, s_sched_yield_flag_addr);
-    const int _blocked = _sched_flag == s_sched_yield_flag_value;
-    if (_blocked) {
-        lle_unwind_arm(pc_before, s_interp_bridge_depth - 1,
-                       INTERP_RESUME_SITE_NESTED_HANDOFF, BINP_R(sp));
-        if (ibrw)
-            fprintf(stderr,
-                    "[ibr] nested yield hand-off -> $%06X sp=$%04X "
-                    "flag=$%02X owner_depth=%d\n",
-                    (unsigned)s_lle_unwind_pc24, (unsigned)BINP_R(sp),
-                    _sched_flag, s_interp_bridge_depth - 1);
-        sync_interp_to_cpu(in, cpu);
-        bridge_apu_flush(cpu);
-        return 1;
-    }
     return 0;
 }
 
@@ -2534,7 +2473,7 @@ static BRIDGE_COLD void bridge_cap_diag(CpuState *cpu, const Interp816 *in) {
 /* Canonical automatic-joypad wait at its final taken BEQ (see the call site):
  * returns 1 with *ret set when the run yields. */
 static BRIDGE_COLD int bridge_joypad_wait(CpuState *cpu, Interp816 *in, uint32_t pc_before,
-                                          uint32_t yield_pc, int *ret) {
+                                          int *ret) {
     if (!(bridge_peek8(cpu, pc_before - 8) == 0xAD &&
           bridge_peek8(cpu, pc_before - 7) == 0x18 &&
           bridge_peek8(cpu, pc_before - 6) == 0x42 &&
@@ -2548,7 +2487,7 @@ static BRIDGE_COLD int bridge_joypad_wait(CpuState *cpu, Interp816 *in, uint32_t
     if (_rel < 0) {
         const uint32_t resume = (pc_before & 0xFF0000u) |
             (uint16_t)(pc_before + 2 + _rel);
-        *ret = bridge_cooperative_yield(cpu, in, resume, yield_pc,
+        *ret = bridge_cooperative_yield(cpu, in, resume,
                                         INTERP_RESUME_SITE_JOYPAD_WAIT);
         return 1;
     }
@@ -3259,7 +3198,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
      * scheduler yield PC, stop PCs, hooks, declared polls, coprocessor,
      * traces; and not in the banks with per-PC special cases. */
     const int burst_ok =
-        (auto_quiescent ? q_sparse : !yield_pc) && !s_sched_yield_pc &&
+        (auto_quiescent ? q_sparse : !yield_pc) &&
         !s_pre_opcode_hook_count && !s_idle_poll_count && !has_coprocessor && !trace &&
         !_ibrw && !wlog_state_sync && g_snes && ((entry_pc24 >> 16) & 0xFFu) < 0xC0u;
 #endif
@@ -3707,11 +3646,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * loop back in bank $00 while yield_pc is given as $80:80A1, so an exact
          * compare never matches — the interp spins the vblank wait to the step
          * cap and bails (JP boot froze here at Task0 state=3). */
-        const int _cooperative_poll = s_poll_gate &&
-            ((yield_pc && !auto_quiescent) ||
-             (!yield_pc && s_lle_sched_depth > 0 &&
-              s_sched_yield_pc && s_sched_yield_pc != 0xFFFFFFFEu &&
-              s_interp_bridge_depth > 1));
+        const int _cooperative_poll = s_poll_gate && yield_pc && !auto_quiescent;
         const uint8_t _poll_op =
             _cooperative_poll
                 ? bridge_peek8(cpu, pc_before) : 0;
@@ -3727,12 +3662,9 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * flag; BPL`, `LDA dp; AND #mask; BNE`, an indexed or long read ...),
          * so it needs no opcode pattern and no game address.
          *
-         * In a frame that owns a yield contract the scheduler resumes here
-         * after delivering the interrupt. A NESTED frame (no contract of its
-         * own) can never see the interrupt -- the host is below it on the
-         * stack -- so bridge_cooperative_yield hands the block outward to the
-         * frame that can. Resuming at the loop head is exact: it is the PC
-         * whose state just repeated.
+         * The scheduler resumes here after delivering the interrupt.
+         * Resuming at the loop head is exact: it is the PC whose state just
+         * repeated.
          *
          * MMIO and coprocessor reads (s_interp_volatile_read_epoch) and any
          * write (g_interp_bridge_write_epoch) disqualify a lap, so device
@@ -3745,7 +3677,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             (uint16_t)((uint16_t)edge_from - (uint16_t)pc_before) <= 64u) {
             int _sp_ret;
             if (bridge_stable_poll(cpu, &in, pc_before, steps, poll_heads,
-                                   &poll_head_next, yield_pc, &_sp_ret))
+                                   &poll_head_next, &_sp_ret))
                 return _sp_ret;
         }
         /* Canonical automatic-joypad wait used by synchronous message boxes:
@@ -3766,25 +3698,8 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
          * the backward target so $4212/$4218/$4219 are sampled again. */
         if (_cooperative_poll && _poll_op == 0xF0 && BIN_R(z)) {
             int _jw_ret;
-            if (bridge_joypad_wait(cpu, &in, pc_before, yield_pc, &_jw_ret))
+            if (bridge_joypad_wait(cpu, &in, pc_before, &_jw_ret))
                 return _jw_ret;
-        }
-        /* A NESTED frame (yield_pc == 0) standing on the active scheduler's
-         * yield PC. It has no yield contract of its own: the handshake flag is
-         * cleared by the NMI the host delivers between scheduler frames, and
-         * this frame is below the scheduler on the host stack, so the host
-         * cannot run until it returns. Interpreting the wait loop here would
-         * spin to the step cap. Hand the block OUTWARD instead: arm the unwind
-         * at this PC for the next frame out and end this one. */
-        /* A nested frame on any OTHER interrupt wait -- a stable-value poll
-         * that is not the scheduler's own yield PC (Super Metroid's message
-         * box waits a frame at $85:813C, reached through a PLM dispatch) --
-         * is the same block point, and the stable-poll detector above hands
-         * it outward through the same unwind. */
-        if (!yield_pc && s_lle_sched_depth > 0 && s_sched_yield_pc &&
-            s_interp_bridge_depth > 1 &&
-            (pc_before & 0x7FFFFF) == (s_sched_yield_pc & 0x7FFFFF)) {
-            if (bridge_nested_handoff(cpu, &in, pc_before, _ibrw)) return 1;
         }
         if (yield_pc && !auto_quiescent &&
             (pc_before & 0x7FFFFF) == (yield_pc & 0x7FFFFF)) {
@@ -4357,14 +4272,6 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
     int _saved = g_interp_apu_driving;
     g_interp_apu_driving = 1;
     if (yield_pc) s_lle_sched_depth++;
-    const uint32_t _saved_sched_yield_pc    = s_sched_yield_pc;
-    const uint16_t _saved_sched_flag_addr   = s_sched_yield_flag_addr;
-    const uint8_t  _saved_sched_flag_value  = s_sched_yield_flag_value;
-    if (yield_pc && yield_pc != 0xFFFFFFFEu) {
-        s_sched_yield_pc         = yield_pc;
-        s_sched_yield_flag_addr  = yield_flag_addr;
-        s_sched_yield_flag_value = yield_flag_value;
-    }
     s_interp_bridge_depth++;
     /* Attribution scope (see interp_scope_name above). Saved/restored rather
      * than assumed clean: runs nest. */
@@ -4416,20 +4323,8 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
     RecompStackPop();
     g_last_recomp_func = _saved_func;
     s_interp_bridge_depth--;
-    s_sched_yield_pc         = _saved_sched_yield_pc;
-    s_sched_yield_flag_addr  = _saved_sched_flag_addr;
-    s_sched_yield_flag_value = _saved_sched_flag_value;
     if (yield_pc) {
         s_lle_sched_depth--;
-        /* A yield unwind still armed here has no frame left to consume it.
-         * Contained: clear + log. */
-        if (s_lle_unwind_active) {
-            s_lle_unwind_active = 0;
-            s_lle_unwind_owner_depth = 0;
-            fprintf(stderr, "[interp_bridge] stale LLE yield unwind cleared "
-                    "at scheduler exit (pc=$%06X)\n",
-                    (unsigned)s_lle_unwind_pc24);
-        }
     }
     g_interp_apu_driving = _saved;
     return _r;

@@ -65,7 +65,6 @@ enum {
     INTERP_RESUME_SITE_QUIESCENT,       /* stable CPU/memory state cycle      */
     INTERP_RESUME_SITE_STABLE_POLL,     /* stable-state poll (interrupt wait) */
     INTERP_RESUME_SITE_JOYPAD_WAIT,     /* auto-joypad $4212 wait             */
-    INTERP_RESUME_SITE_NESTED_HANDOFF,  /* nested frame on scheduler's wait   */
     INTERP_RESUME_SITE_YIELD_FLAG,      /* scheduler yield flag matched       */
     INTERP_RESUME_SITE_WAI,
     INTERP_RESUME_SITE_DEADLINE_UNWIND, /* scheduler publishes deadline unwind */
