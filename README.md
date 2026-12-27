@@ -117,6 +117,39 @@ The build options and their defaults are listed, with a comment each, in
 [`docs/n64/BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) covers the
 toolchain and the first options.
 
+### Starting on a new machine or in a new session
+
+1. **Get the ROMs from the owner** and keep them outside the repository. The
+   first 16 digits of their SHA-1, which name their code records, are
+   `6b47bb75d16514b6` (Super Mario World), `14d4911403854bf0` (Joe & Mac 2)
+   and `b8e36f4afdfc0040` (Pitfall), all USA versions.
+2. **If the owner also gives you the saved code records**
+   (`superduperfx-coverage.tar.gz`), unpack them into the build's cache, and
+   the 15-minute search is skipped:
+
+   ```bash
+   mkdir -p ~/.cache/superduperfx
+   tar -C ~/.cache/superduperfx -xzf superduperfx-coverage.tar.gz
+   ```
+
+   A full build then takes about 2 to 8 minutes on four cores.
+   Without them, the first build of each game makes its own. Two searches
+   seldom find exactly the same code, so compare timings only between builds
+   made from the same record. The records are made from the ROMs: never
+   commit them.
+3. **Check that ares starts.** It is built for the CPU it was compiled on; if
+   it stops with "illegal instruction", rebuild it as in
+   [`TESTING.md`](docs/n64/TESTING.md), section 1.
+4. **Keep build output, logs and traces outside the repository.** Most of
+   them are made from the ROMs.
+5. **Work on a branch of your own** when another session is also changing the
+   code, and move `main` only when the owner says so.
+
+When measuring, compare the same frames of both runs, on all three games.
+Moving code in the instruction cache alone can change a frame by about 1 ms,
+so a small difference is not yet a result
+([`MEASURING.md`](docs/n64/MEASURING.md)).
+
 ## Testing
 
 ```bash

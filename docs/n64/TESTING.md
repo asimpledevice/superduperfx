@@ -4,11 +4,9 @@ How to get the emulator, build the N64 host, and run each check: host-side
 differential tests, state hashes and timing in ares. For the reasoning
 behind particular checks, see the design documents. This page is the how-to.
 
-The same page is on `main` and `hle-draft`. The HLE draft (`HLEDRAFT`),
-Tier 1 (`TIER1`, `T1COV`), the coverage explorer (`tools/n64/coverage`) and
-the lifter and Tier 1 tests (`tools/n64/lift`, `tools/n64/t1`) exist only on
-`hle-draft` and branches made from it; on `main`, leave those flags out of
-the examples. Everything else applies to both.
+This page is for `main` (updated 2026-12-27), where Tier 1, the coverage
+explorer and their tests now are, and Tier 1 is on by default. The HLE draft
+(`HLEDRAFT=1`) is only on the `hle-draft` branch, kept for reference.
 
 **What never goes in the repository** (PolyForm Noncommercial; see
 AGENTS.md):
@@ -61,6 +59,21 @@ cmake -S ares -B ares/build -G Ninja -DARES_CORES=n64 -DCMAKE_BUILD_TYPE=Release
 cmake --build ares/build -j4
 ```
 
+**"Illegal instruction" when ares starts.** ares is compiled for the exact
+CPU it is built on (`-march=native`), so it can stop working when a cloud
+session moves to another machine (2026-12-26). Build it portable instead:
+
+```bash
+cmake -S ares -B ares/build-portable -G Ninja -DARES_CORES=n64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/opt/sdl3 -DARES_BUILD_LOCAL=OFF -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3
+```
+
+```bash
+cmake --build ares/build-portable -j4
+```
+
+Then set `ARES=.../ares/build-portable/rundir/bin/ares`. The emulated times
+do not depend on it: 240 frames were equal to the microsecond.
+
 Headless runs need `xvfb`, `x11-utils` and `imagemagick`. ares draws the
 RDP with Vulkan, so `mesa-vulkan-drivers` (lavapipe) is needed as well.
 
@@ -109,12 +122,14 @@ From `n64/`, with `N64_INST=/opt/libdragon` and `/opt/libdragon/bin` on
 `PATH`:
 
 ```bash
-make -j4 ROM=/path/to/game.sfc HLEDRAFT=1 ROMPAGING=1
+make -j4 ROM=/path/to/game.sfc
 ```
 
 The three test games are built from the ROM alone: no game configuration
-and no generated code. Their 65816 code runs through the interpreter and
-the JIT. A build with recompiled code (`GEN_DIR`, `GEN_INC`, and
+and no generated code supplied. The first build of a game searches its code
+for 15 minutes (`T1COVSECS`) and keeps the record in
+`~/.cache/superduperfx/coverage` (`T1COVCACHE`); `T1COV=DIR` names a record
+to use instead. Compare builds made from the same record. A build with recompiled code (`GEN_DIR`, `GEN_INC`, and
 `CODECACHE=1` for SMW) needs the game's analysis config, which is kept with
 the game's port and not in this repository (SMW's came from
 SuperMarioWorldRecomp; `BRINGUP_NOTES.md`, "Measurement 1"). Every other
@@ -122,9 +137,10 @@ option and its default is listed with a comment in `n64/Makefile`.
 
 | Option | Meaning |
 |---|---|
-| `HLEDRAFT=1` | the HLE draft (`HLE_DRAFT.md`) |
-| `ROMPAGING=1` | the ROM in 8 KB pages; used for JM2 and Pitfall, not SMW (SMW's ROM is loaded whole) |
-| `TIER1=1 T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
+| `ROMPAGING=1` | the ROM in 8 KB pages; the default with Tier 1 |
+| `T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
+| `SPCDRV=0` | the SPC700 translator in place of the lifted sound driver, for comparison (`SPC_LIFT_IR.md`) |
+| `SPCPLAIN=2` | check mode: each plain store of the sound driver is checked, wrong ones counted (`[spcplain]`; `DSP_FRONT_END.md`) |
 | `T1OPT=0xff` | Tier 1 passes (bits, `t1opt.h`) |
 | `T1KEEP=990` | Tier 1 functions written, in thousandths of the region entries |
 | `EXTRA_CFLAGS=...` | defines for measurement and checks (below) |
@@ -152,7 +168,7 @@ several builds can run at once (`BUILD_DIR=` cannot be used for that: it
 breaks the RSP objects). It then runs the result in ares:
 
 ```bash
-ARES=/path/to/ares n64/profile/build_run.sh game.sfc OUTDIR "HLEDRAFT=1 ROMPAGING=1 TIER1=1 T1COV=DIR" "-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1" 81 40
+ARES=/path/to/ares n64/profile/build_run.sh game.sfc OUTDIR "T1COV=DIR" "-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1" 81 40
 ```
 
 It writes `OUTDIR/build.log`, `game.z64`, `game.map` and the ares logs.
