@@ -16,7 +16,9 @@ ares does not time the RDP.
 
 The defaults of 2026-12-01 to 12-04 (hash, `DMABULK`, `BEAMSPARSE`,
 `PORTKEEP`, the JIT options, `SPCDBT`, `SPCPORT`, `RSPDSP_STREAM`, `SCENE`)
-have been measured only in ares. A new ROM set of the three games is the
+have been measured only in ares. So have those since: Tier 1 with its code
+cache, the lifted sound driver with `FEDEFER`, `FEPARK`, `FESKIP` and
+`SPCPLAIN`, `LAYOUT` and the 64 KB stacks. A new ROM set of the three games is the
 first step for most of these.
 
 - Whole-frame time of the default build, per game, against ares's console
@@ -105,6 +107,10 @@ through with the date and the answer once decided.
   -5.3%, -7.6%, -6.9% of the run stage. Build it?~~ 2026-12-25, decided:
   yes. Done the same day (`SPCPLAIN=1`, the default with the lifted driver;
   same document, "Plain stores for variables").
+- ~~The driver owns its variables (same document), with a new
+  `icache_pos.txt`: run stage in play SMW +0.5%, Joe & Mac 2 -0.1%, Pitfall
+  -2.5% against the form of 2026-12-25. Take it with SMW's 0.5%?~~
+  2026-12-27, decided: yes.
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;

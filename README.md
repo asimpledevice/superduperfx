@@ -19,17 +19,43 @@ Pitfall: The Mayan Adventure. Builds are checked in the
 [ares](https://github.com/ares-emulator/ares) emulator and on real hardware
 (EverDrive 64).
 
-- **Exact build** (`main`; the default build): every game's state matches
-  an interpret-only reference build frame by frame. Latest times in ares
-  (2026-12-04, plain builds, run + PPU + present, in play): Super Mario
-  World 46 ms a frame, Joe & Mac 2 31 ms, Pitfall 32 to 42 ms. A
-  full-speed NTSC frame is 16.7 ms.
+- **Exact build** (`main`; the default build): the emulated timing is kept,
+  and every game's state is checked frame by frame against a reference
+  build (one accepted difference: a byte of Pitfall's sound RAM). No test
+  game runs at full speed yet: a full-speed NTSC frame is 16.7 ms.
 - **The HLE draft** (the `hle-draft` branch, `HLEDRAFT=1`; kept for
   reference, not developed further): game logic runs as one step a frame and
   sound-port traffic is handled as messages, without the emulated timing.
   Its notes are in `docs/n64/HLE_DRAFT.md` on that branch. What it taught
   that stays exact, such as 65816 routines lifted to C (`TIER1=1`), is on
   `main` ([`BACKPORT.md`](docs/n64/BACKPORT.md)).
+
+Average frame times in play, 2026-12-26, in ares with its console-calibrated
+clock (not yet repeated on the EverDrive; ares does not time the RDP):
+
+| | CPU emulation | Drawing | Display | Whole frame |
+|---|---:|---:|---:|---:|
+| Super Mario World | 23.4 ms | 5.1 | 3.9 | **32.3 ms** |
+| Joe & Mac 2 | 13.1 ms | 6.2 | 10.4 | **29.7 ms** |
+| Pitfall | 17.3 ms | 4.1 | 2.8 | **24.1 ms** |
+
+What changed most in December 2026:
+
+- **65816 routines as C** (Tier 1): the build finds the game's code itself,
+  lifts it to C and loads it through a code cache
+  ([`TIER1_C.md`](docs/n64/TIER1_C.md)).
+- **The sound driver as C**, with cycle counting, in place of the SPC700
+  translator, which stays for comparison and for drivers that cannot be
+  lifted ([`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md)).
+- **A cheaper S-DSP front end**: it runs late, silent voices are parked, and
+  the driver's stores to its own variables are plain memory writes while
+  nothing can read them ([`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md)).
+- **A code layout made by each build**, which keeps the runtime's hot
+  functions at fixed places in the instruction cache.
+
+The lifted driver with its plain stores and the build's layout took the whole
+frame from 36.8 to 32.3 ms in Super Mario World, 31.5 to 29.7 in Joe & Mac 2
+and 27.1 to 24.1 in Pitfall (same frames, against the translator).
 
 The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 
@@ -38,6 +64,10 @@ The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 - **Recompiler** (`recompiler/`, `recompiler-rs/`, `tools/`): analyzes a ROM
   and emits C for its code. Code it cannot place statically runs through an
   exact interpreter at run time.
+- **Tier 1** (`tools/n64/`): for a plain LoROM game, an explorer runs the ROM
+  on your PC to find its 65816 code, which is lifted to C; the game's sound
+  driver is lifted the same way. What was not found, or cannot be lifted,
+  runs through the translators and the interpreter.
 - **Runtime** (`runner/src/`): the SNES hardware model the generated code runs
   against: memory map, PPU, APU, DMA, coprocessors (Super FX, SA-1, Cx4, DSP-1,
   S-DD1), and the interpreter.
@@ -59,12 +89,14 @@ export N64_INST=/opt/libdragon
 Build the N64 ROM for a game from its ROM alone (from the repository root):
 
 ```bash
-make -C n64 ROM=<your .sfc>                 # Super Mario World
-make -C n64 ROM=<your .sfc> ROMPAGING=1     # Joe & Mac 2, Pitfall
+make -C n64 ROM=<your .sfc>
 ```
 
-This is how the three test games are built: their 65816 code runs through
-the interpreter and the JIT, with no game configuration. The first build
+This is how the three test games are built, with no game configuration. For
+a plain LoROM game (no coprocessor) the first build looks for the game's code
+for 15 minutes (`T1COVSECS=900`) and keeps what it found in
+`~/.cache/superduperfx/coverage`, outside the repository, for later builds.
+Other cartridges run through the interpreter and the JIT. The first build
 also builds libdragon and the project's newlib (a few minutes; newlib's
 source is downloaded once from sourceware.org).
 
@@ -118,10 +150,12 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`WORKLOG_2026-11.md`](docs/n64/WORKLOG_2026-11.md) | the old TODO: measurements and decisions, 2026-11-13 to 12-01 |
 | [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |
 | [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core, translator first; the steps since 2026-12-01 |
+| [`TIER1_C.md`](docs/n64/TIER1_C.md) | 65816 routines as C (Tier 1), the code cache, and their numbers on `main` |
+| [`COVERAGE_RECOVERY.md`](docs/n64/COVERAGE_RECOVERY.md) | how the build finds a game's code: the coverage explorer |
 | [`PRETRANSLATE.md`](docs/n64/PRETRANSLATE.md) | translating during recompilation |
 | [`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md) | the PPU on the RSP and RDP |
 | [`RED_DESIGN.md`](docs/n64/RED_DESIGN.md) | the APU on the RSP and the CPU/RSP communication model |
-| [`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md) | the S-DSP front end on the CPU ("earless DSP"): what it costs, parked voices, and the plan for the rest |
+| [`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md) | the S-DSP front end on the CPU ("earless DSP"): what it costs, running late, parked voices, plain stores |
 | [`BACKPORT.md`](docs/n64/BACKPORT.md) | what came from `hle-draft` to `main` (2026-12-16), with its numbers |
 | [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT`) |
 | [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the sound driver as C, the first form (a trial); how games deliver it |
