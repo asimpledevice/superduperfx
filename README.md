@@ -39,6 +39,9 @@ clock (not yet repeated on the EverDrive; ares does not time the RDP):
 | Joe & Mac 2 | 13.1 ms | 6.2 | 10.4 | **29.7 ms** |
 | Pitfall | 17.3 ms | 4.1 | 2.8 | **24.1 ms** |
 
+CPU emulation by part (the game's code, sound, the rest) is in
+[`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md), section 10.
+
 What changed most in December 2026:
 
 - **65816 routines as C** (Tier 1): the build finds the game's code itself,

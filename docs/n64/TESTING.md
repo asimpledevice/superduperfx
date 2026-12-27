@@ -192,7 +192,10 @@ n64/profile/map_colour.py REF/game.map NEW/game.map
 This counts the common symbols at the same 16 KB position.
 
 **Where the time goes.** Build with `-DN64_TIME_CATS` and read the
-`[tcat]` lines in `isviewer.log`. They start at frame 360. Run long enough
+`[tcat]` lines in `isviewer.log`. They start at frame 360. `opcodes`, at
+the line's end, is the game's own 65816 code, and `[tcat2]` has the lean
+loop and wait replay: both are categories too, and without them the line
+does not add up. Run long enough
 for both builds to reach the same windows.
 
 **Native profile host.** `n64/profile/build.sh` builds the N64 host's

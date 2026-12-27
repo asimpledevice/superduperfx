@@ -1131,3 +1131,33 @@ of free space in small steps apart from block-making.
   state and must be in that set.
 - Hardware: every number here is from ares. The miss cost is measured on
   hardware (52 cycles); the miss counts are not.
+
+## 10. Where the CPU emulation time goes (2026-12-26)
+
+The default options (commit `7afcf49`), `-DN64_TIME_CATS`, ares with the
+console clock, milliseconds a frame, averages of the 60-frame windows in
+play (SMW frames 540-1980, 25 windows; Joe & Mac 2 540-3000, 42; Pitfall
+840-1740, 16):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| The game's 65816 code | 14.6 | 5.0 | 6.2 |
+| Sound (SPC driver, front end, catch-up) | 4.8 | 5.3 | 7.1 |
+| The loops around the code (lean loop, big loop, wait replay) | 1.9 | 1.3 | 1.9 |
+| Registers and DMA | 1.2 | 0.9 | 1.2 |
+| Beam | 0.4 | 0.3 | 0.3 |
+| Not in a category | 0.4 | 0.4 | 0.6 |
+| **Run stage** | **23.4** | **13.1** | **17.3** |
+| Drawing | 5.1 | 6.2 | 4.1 |
+| Display | 3.9 | 10.4 | 2.8 |
+| **Whole frame** | **32.3** | **29.7** | **24.1** |
+
+The categories (`runner/src/time_cats.h`) are exclusive: a register access
+or the sound's catch-up made by the game's code is in its own row. "The
+game's code" (`opcodes` in the log) is Tier 1's C, the JIT's blocks and
+interpreted opcodes together, with their memory accesses and cache misses;
+how it divides among these is not measured here. All categories together
+come to 0.7 to 1.3% more than the whole frame.
+
+The game's code varies most: 7.4 to 25.1 ms a window in SMW, 2.2 to 14.6 in
+Joe & Mac 2, 4.5 to 10.3 in Pitfall.
