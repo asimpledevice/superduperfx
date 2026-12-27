@@ -10,7 +10,7 @@ import pytest
 
 
 def test_plain_rom_read_bus_contract():
-    repo = Path(__file__).resolve().parents[2]
+    repo = Path(__file__).resolve().parents[1]
     compiler = 'C:/msys64/mingw64/bin/gcc.exe' if os.name == 'nt' else shutil.which('cc')
     if not compiler or not Path(compiler).is_file():
         pytest.skip('C compiler unavailable')

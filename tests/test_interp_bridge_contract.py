@@ -21,7 +21,7 @@ import tempfile
 
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[1]
 RUN_SH = REPO / 'tests' / 'interp816' / 'run.sh'
 
 

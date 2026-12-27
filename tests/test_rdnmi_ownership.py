@@ -1,16 +1,16 @@
 """Actual core RDNMI ownership with a ROM-free non-idempotent guest loop."""
 import os
+import shutil
 import subprocess
 
 import pytest
 
 import pathlib
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[1]
 
 
 def test_host_rdnmi_ownership_preserves_core_defaults_and_irq(tmp_path):
-    import test_hle_func_seam as seam
-    compiler = seam._compiler()
+    compiler = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc")
     if not compiler:
         pytest.skip("C compiler required")
     source = r'''

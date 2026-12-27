@@ -1,5 +1,5 @@
 """Datasheet pinning tests for the Axis-2 cycle cost model
-(recompiler/snes_cycles.py).
+(tools/snes_cycles.py).
 
 Every assertion here is a number traceable to the provenance sources cited in
 snes_cycles.py (undisbeliever 65816 opcode table + fullsnes/nesdev speed map).
@@ -14,7 +14,7 @@ import pathlib
 import sys
 
 _REPO = pathlib.Path(__file__).resolve().parent.parent
-for _p in (str(_REPO / 'recompiler'), str(_REPO)):
+for _p in (str(_REPO / 'tools'), str(_REPO)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -254,7 +254,7 @@ def test_block_static_cycles():
 
 def test_generated_header_matches_authority():
     """The checked-in snes_cycles.h must be regenerated from the authority;
-    if this fails, run: python recompiler/snes_cycles.py --emit-c
+    if this fails, run: python tools/snes_cycles.py --emit-c
     runner/src/snes/snes_cycles.h"""
     hdr = _REPO / 'runner' / 'src' / 'snes' / 'snes_cycles.h'
     if not hdr.exists():

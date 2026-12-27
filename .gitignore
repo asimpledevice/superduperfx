@@ -36,9 +36,6 @@ snesref_audio.wav
 snesref_trace.jsonl
 _refprune_snap_*.json
 
-# cpu_diff harness generated/built artifacts
-tests/cpu_diff/gen_ops.c
-
 # ── Cx4: the snes9x reference, DELIBERATELY UNTRACKED ─────────────────────
 # The SHIPPING Cx4 (runner/src/snes/cx4.c) is an instruction-level HG51B S169
 # core ported from ares, which is ISC-licensed — permissive, notice-only — so it
