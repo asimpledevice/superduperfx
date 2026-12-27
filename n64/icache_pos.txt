@@ -2,6 +2,9 @@
 # (0-511), for profile/layout_pack.py. Found by profile/icsim/icopt from
 # traces of Super Mario World, Joe & Mac 2 and Pitfall, with the sound driver
 # as C and with the translator, in play, at the start and in a loading screen.
+# (rtl_apu_port_observers_read and snes_advance_beam: placed 2026-12-27 on
+# traces of a start, play and a loading screen: ReadRegOpenBus, shorter
+# since the old recompiler went, had come to share lines with the first.)
 @end 228
 .text.PpuBeginDrawing 193
 .text.PpuDecodeOamX 293
@@ -382,7 +385,7 @@
 .text.rtl_apu_extended_frame_timing 195
 .text.rtl_apu_frame_timeline_active 423
 .text.rtl_apu_guest_cycle_at.constprop.0 207
-.text.rtl_apu_port_observers_read 484
+.text.rtl_apu_port_observers_read 187
 .text.rtl_apu_ports_peek 348
 .text.rtl_render_wait 212
 .text.rtl_snes_charge_master_cycles 279
@@ -391,6 +394,7 @@
 .text.scene_draw_bg 41
 .text.scene_tlut 276
 .text.si_interrupt 259
+.text.snes_advance_beam 334
 .text.snes_advance_master_cycles 187
 .text.snes_beam_frame_driver_run_frame 225
 .text.snes_catchupApu 215
