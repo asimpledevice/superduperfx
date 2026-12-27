@@ -864,7 +864,7 @@ ICACHE_POS ?= icache_pos.txt
 ifeq ($(LAYOUT),1)
 FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
 $(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py
-	@python3 profile/layout_pack.py $(ICACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a $(OBJS)
+	@python3 profile/layout_pack.py $(ICACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a --member-lib $(SDFX_NEWLIB_LIBDIR)/libc.a $(OBJS)
 else
 FUNC_ORDER = icache_order.ld
 endif

@@ -1362,3 +1362,46 @@ with `start` lines from `icache_pos.txt`, and run
 
 then check each game in ares: the simulator sees instruction misses only.
 
+
+## The sound driver's place, and new positions (2026-12-27)
+
+**The sound driver was filler.** `layout_pack.py` filled the gaps between
+placed functions with any function that had no place, and that included the
+game's sound driver as C, 90-140 KB that runs all the time. So its functions
+lay somewhere else in every build, and two builds could differ by 0.5 ms a
+frame in Joe & Mac 2's quiet scenes for that alone. It also spoiled the
+search: the positions were found for a driver that then moved. Now
+`spc_hle_driver.o:*` in `icache_pos.txt` keeps the driver together, at a fixed
+line, in whatever build and game. `memset` (newlib, a member without a section
+of its own name) can be placed too; it fell on `ppu_runLineState`.
+
+**New positions,** by `icopt` from traces of the build with the driver fixed:
+11 windows in the search, 5 only looked at. The simulated miss rate is lower
+than the build before in all 16. In ares, all three
+games, against the build before (`4f7b8c3`), 60-frame windows:
+
+| | Run stage after frame 480 | Frame | Largest gain | Slower windows |
+|---|---|---|---|---|
+| SMW | -3.5% | -2.3% | start: 233.2 to 199.9 ms | none above 0.4 ms |
+| Joe & Mac 2 | -0.8% | -0.5% | loading: 152.9 to 139.3 ms | six, by 0.3 to 0.5 ms |
+| Pitfall | -10.2% | -8.4% | loading: 104.7 to 60.6 ms | none above 0.4 ms |
+
+State: no frame differs (SMW 207 frames compared, Joe & Mac 2 278, Pitfall
+113).
+
+**Which windows are traced matters.** A first search without Joe & Mac 2's
+first two windows made them 33 and 8 ms slower: during the sound upload every
+write goes `bridge_lean_run`, `bridge_bus_write`, `bridge_apu_flush`,
+`apu_runCycles_native`, and no other traced window does that, so it had put them on
+each other. Trace a start, a sound upload, a loading screen, a quiet scene and
+play of every game.
+
+**Tried and not kept: the call graph in place of traces.** A penalty in the
+search for each function lying on one it calls (931 calls, two strengths), and
+for chains of calls up to six deep (7,432 pairs, less for each step, three
+strengths).
+With that upload window left out, all of them still gave it 12 to 31 times its
+misses: the graph says who can call whom, not which loop runs.
+
+`profile/window_cmp.py` and the profilers name windows differently: "1020" in
+the log is frames 960-1020, `ARES_ICPROF_FROM=1020` begins at 1020.

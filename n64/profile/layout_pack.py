@@ -16,7 +16,11 @@ and the gaps cost next to no RAM.
 icache_pos.txt: lines "SECTION LINE" (0-511, in 32-byte lines from an address
 that is 0 modulo 16 KB; SECTION as in the object, "FILE.o:SECTION" where
 several objects have one of the name). A section the build does not have is
-left out. "@end LINE": where what follows begins (Tier 1's code, then the
+left out. "libc_a-memset.o:.text" is a library's member that has no section of
+its own name (given by --member-lib). "FILE.o:* LINE": the object's functions that
+have no line of their own, one after another from that line, each on a cache
+line (the game's sound driver: its functions' names are the game's, and as
+fillers they would lie somewhere else in every build). "@end LINE": where what follows begins (Tier 1's code, then the
 rest), which the positions were found with.
 """
 import argparse
@@ -63,6 +67,33 @@ def library(path, objdump, have):
     return secs
 
 
+def members(path, objdump, wanted):
+    """{"MEMBER.o:.text": (size, align, pattern)} of the wanted members of a library."""
+    out = subprocess.run([objdump, "-h", path], capture_output=True, text=True, check=True).stdout
+    secs, obj = {}, None
+    for l in out.splitlines():
+        m = re.match(r"(\S+\.o):\s+file format", l)
+        if m:
+            obj = m[1]
+            continue
+        m = re.match(r"\s*\d+ \.text\s+([0-9a-f]+)\s+\S+\s+\S+\s+\S+\s+2\*\*(\d+)", l)
+        key = "%s:.text" % obj
+        if m and int(m[1], 16) and key in wanted:
+            secs[key] = (int(m[1], 16), 1 << int(m[2]), "*%s:%s(.text)" % (path.split("/")[-1], obj))
+    return secs
+
+
+def block(path, objdump, taken):
+    """[(offset, pattern)] and the size of an object's functions laid out together, in its order."""
+    out = subprocess.run([objdump, "-h", path], capture_output=True, text=True, check=True).stdout
+    name, at, l = path.split("/")[-1], 0, []
+    for m in re.finditer(r"^\s*\d+ (\.text\.\S+)\s+([0-9a-f]+)\s", out, re.M):
+        if int(m[2], 16) and m[1] not in taken and "%s:%s" % (name, m[1]) not in taken:
+            l.append((at, "*%s(%s)" % (name, m[1])))
+            at += (int(m[2], 16) + 31) & ~31
+    return l, at
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pos")
@@ -70,6 +101,7 @@ def main():
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--more", action="append", default=[], help="another file of positions (the game's own functions)")
     ap.add_argument("--lib", action="append", default=[], help="a library (libdragon.a)")
+    ap.add_argument("--member-lib", action="append", default=[], help="a library whose members are placed by name (libc.a)")
     ap.add_argument("--objdump", default="mips64-elf-objdump")
     ap.add_argument("--text", type=lambda s: int(s, 0), default=0x80000400, help="address of .text (n64.ld)")
     ap.add_argument("--base", type=lambda s: int(s, 0), default=0x80004000, help="address of the first placed function (after .boot)")
@@ -79,18 +111,30 @@ def main():
     lib = {}
     for path in a.lib:
         lib.update(library(path, a.objdump, {k.split(":")[-1] for k in secs}))
+    wanted = {l.split()[0] for p in [a.pos] + a.more for l in open(p) if l.split()}
+    for path in a.member_lib:
+        lib.update(members(path, a.objdump, wanted))
     secs.update(lib)
-    pos, end = {}, None
+    pos, end, blocks, parts = {}, None, {}, {}
     for path in [a.pos] + a.more:
         for l in open(path):
             p = l.split("#")[0].split()
             if len(p) >= 2 and p[0] == "@end":
                 end = int(p[1]) * 32
+            elif len(p) >= 2 and p[0].endswith(".o:*"):
+                blocks.update({o: int(p[1]) * 32 for o in a.objs if o.split("/")[-1] == p[0][:-2]})
             elif len(p) >= 2 and p[0] in secs:
                 pos[p[0]] = int(p[1]) * 32
             elif len(p) >= 2 and any(k.endswith(".o:" + p[0]) for k in secs):
                 print("layout: warning: several objects have %s, so it has no place (%s)"
                       % (p[0], ", ".join(k.split(":")[0] for k in secs if k.endswith(".o:" + p[0]))), file=sys.stderr)
+    for o, x in blocks.items():
+        parts[o], size = block(o, a.objdump, pos)
+        for _, pat in parts[o]:      # (no fillers)
+            sec = pat[pat.index("(") + 1:-1]
+            secs.pop(sec if sec in secs else "%s:%s" % (o.split("/")[-1], sec), None)
+        if size:
+            secs[o], pos[o] = (size, 32, None), x
     hot = sorted((x, k) for k, x in pos.items())
     # Fillers by size, largest first out: any function that is not hot.
     # (Tier 1's code has a place of its own: tier1_order.ld.)
@@ -123,7 +167,7 @@ def main():
         if k is None:
             entries.append((to - a.text, None))
             break
-        entries.append((to - a.text, secs[k][2]))
+        entries += [(to - a.text + o, pat) for o, pat in parts.get(k, [(0, secs[k][2])])]
         at = to + secs[k][0]
         hot_bytes += secs[k][0]
     with open(a.out, "w") as f:
