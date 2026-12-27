@@ -2421,13 +2421,14 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
     }
   }
 
-  for (int i = 0; i < usable; i++) {
-    uint64_t pos = s_render_phase + (uint64_t)i * ratio;
-    uint32_t idx = (uint32_t)(pos >> 32);
-    int64_t frac = (int64_t)(pos & 0xFFFFFFFFu);
-    int16 l0, r0, l1, r1;
-    dsp_peek(dsp, idx, &l0, &r0);
-    dsp_peek(dsp, idx + 1, &l1, &r1);
+  const DspRing ring = dsp_ring(dsp);
+  uint64_t pos = s_render_phase;
+  for (int i = 0; i < usable; i++, pos += ratio) {
+    const uint32_t at = ring.first + (uint32_t)(pos >> 32);
+    const int64_t frac = (int64_t)(pos & 0xFFFFFFFFu);
+    const int16_t *const p0 = ring.samples + (at & ring.mask) * ring.stride;
+    const int16_t *const p1 = ring.samples + ((at + 1) & ring.mask) * ring.stride;
+    const int16 l0 = p0[0], r0 = p0[1], l1 = p1[0], r1 = p1[1];
     int16 l = (int16)(l0 + (((int64_t)(l1 - l0) * frac) >> 32));
     int16 r = (int16)(r0 + (((int64_t)(r1 - r0) * frac) >> 32));
     /* Fade in out of a starvation episode so the recovery edge is not a step.

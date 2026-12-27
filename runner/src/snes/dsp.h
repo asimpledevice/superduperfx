@@ -181,6 +181,15 @@ void dsp_write(Dsp* dsp, uint8_t adr, uint8_t val);
  */
 uint32_t dsp_available(const Dsp* dsp);
 void dsp_peek(const Dsp* dsp, uint32_t offset, int16_t* l, int16_t* r);
+/* The same samples for a loop over many of them: the one at `offset` is
+ * samples[((first + offset) & mask) * stride], L then R. */
+typedef struct { const int16_t *samples; uint32_t first, mask, stride; } DspRing;
+static inline DspRing dsp_ring(const Dsp *dsp) {
+#if SNESRECOMP_DSP_STREAM
+  if (dsp->outRing) return (DspRing){dsp->outRing, dsp->sampleRead, dsp->outMask, 4u};
+#endif
+  return (DspRing){dsp->sampleBuffer, dsp->sampleRead, DSP_SAMPLE_RING - 1u, 2u};
+}
 void dsp_advance(Dsp* dsp, uint32_t natives);
 /* Exact-consume block read at the native rate: copies `frames` natives 1:1 and
  * retires exactly `frames`. Returns the count actually copied (< frames when
