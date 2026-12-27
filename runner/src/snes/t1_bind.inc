@@ -490,6 +490,10 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     C.pc = (uint16_t)pc24; C.insns = 0; C.cycles = 0; C.depth = 0; C.last = pc24;
     C.budget = room / 128 - 2 < 512 ? (int32_t)(room / 128 - 2) : 512;   /* (transfers; a region runs 128 instructions at most) */
     s_t1_running = true;
+    /* (the C has each access's time itself: the interpreter's sum of them,
+     * cleared before its next step, has no reader) */
+    const int timing = s_interp_bus_timing_active;
+    s_interp_bus_timing_active = 0;
     t1_clk_in();   /* (main's clock: the time before the event) */
 #ifdef N64_T1_REPORT
     { const int how = fn(&C, entry);
@@ -499,6 +503,7 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     (void)fn(&C, entry);
 #endif
     t1_clk_out();   /* (main's clock: the instructions' time) */
+    s_interp_bus_timing_active = timing;
     s_t1_running = false;
     if (!C.insns) return 0;
     in->pc = C.pc;
