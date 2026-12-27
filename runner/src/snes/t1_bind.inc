@@ -274,7 +274,12 @@ extern const unsigned t1_ntable;
  * found; [4..8] runs by how they left (t1_abi.h: 0 a region's end, 1 a
  * taken branch, 2 a failed guard, 3 the budget, 4 the event); [9..13] runs
  * by instructions run: none, 1-4, 5-16, 17-64, more */
+#ifdef N64_T1_REPORT
 T1_DATA uint32_t g_t1_stats[14];
+#define T1_STAT(x) (x)   /* (what only the report reads) */
+#else
+#define T1_STAT(x) ((void)0)
+#endif
 enum { kT1Memo = 64 };
 typedef struct { uint32_t key, at; } T1Memo;   /* (at: the entry, ~0 none) */
 /* The table search's answer for a recent key, an entry or none: the table
@@ -307,7 +312,9 @@ static inline __attribute__((always_inline)) bool t1_no(uint32_t pc24) {
 #endif
 /* loads, keys asked while their unit was not there, units dropped, runs,
  * instructions */
+#ifdef N64_T1_REPORT
 T1_DATA uint32_t g_t1c_stats[5];
+#endif
 #if SNESRECOMP_T1_CACHE
 typedef struct { uint32_t key, loc; } T1cKey;   /* (loc: unit << 21 | entry << 15 | the function's word in the unit) */
 typedef struct { uint32_t data, bytes, relocs, nrelocs; } T1cUnit;
@@ -379,14 +386,14 @@ static T1_FN void t1c_poll(bool wait) {
         w[r[i]] = (w[r[i]] & 0xfc000000u) | ((w[r[i]] + add) & 0x03ffffffu);
     n64_platform_code_ready(w, T1C_LEN(u));
     s_t1c.at[u] = s_t1c.load_at;
-    g_t1c_stats[0]++;
+    T1_STAT(g_t1c_stats[0]++);
 }
 static T1_FN void t1c_load(uint32_t u) {
     const uint32_t len = T1C_LEN(u);
     if (s_t1c.head + len > s_t1c.size) s_t1c.head = 0;
     uint8_t *const lo = s_t1c.ring + s_t1c.head, *const hi = lo + len;
     for (uint32_t v = 0; v < s_t1c.nunits; v++)
-        if (s_t1c.at[v] && s_t1c.at[v] < hi && s_t1c.at[v] + T1C_LEN(v) > lo) { s_t1c.at[v] = NULL; g_t1c_stats[2]++; }
+        if (s_t1c.at[v] && s_t1c.at[v] < hi && s_t1c.at[v] + T1C_LEN(v) > lo) { s_t1c.at[v] = NULL; T1_STAT(g_t1c_stats[2]++); }
     n64_platform_rom_read_begin(lo, s_t1c.pi + s_t1c.units[u].data, len);
     s_t1c.loading = (int32_t)u; s_t1c.load_at = lo; s_t1c.head += len;
 }
@@ -396,7 +403,7 @@ static T1_FN __attribute__((noinline)) T1Fn t1c_fn(uint32_t i, int *entry) {
     const uint32_t loc = s_t1c.keys[i].loc, u = loc >> 21;
     if (s_t1c.loading >= 0) t1c_poll(false);
     if (!s_t1c.at[u]) {
-        g_t1c_stats[1]++;
+        T1_STAT(g_t1c_stats[1]++);
         if (s_t1c.loading < 0) t1c_load(u);
         if (!SNESRECOMP_T1_CACHE_WAIT) return NULL;
         t1c_poll(true);
@@ -409,7 +416,9 @@ static T1_FN __attribute__((noinline)) T1Fn t1c_fn(uint32_t i, int *entry) {
 
 /* (T1FAR) how far calls went: found in the kept table, found in the code
  * cache, their unit away, no function */
+#ifdef N64_T1_REPORT
 T1_DATA uint32_t g_t1_far[4];
+#endif
 static T1_FN T1_KEPT T1Fn t1_far(uint32_t kw, int *entry) {
     T1Memo *const mo = T1_MEMO(kw);
     uint32_t lo;
@@ -423,18 +432,18 @@ static T1_FN T1_KEPT T1Fn t1_far(uint32_t kw, int *entry) {
 #endif
         mo->key = kw; mo->at = lo;
     }
-    if (lo == ~0u) { g_t1_far[3]++; return NULL; }
+    if (lo == ~0u) { T1_STAT(g_t1_far[3]++); return NULL; }
 #if SNESRECOMP_T1_CACHE
     if (lo & 0x80000000u) {
         const uint32_t loc = s_t1c.keys[lo & 0x7fffffffu].loc, u = loc >> 21;
         if (s_t1c.loading >= 0) t1c_poll(false);   /* (an arrival drops nothing: what it overwrites was dropped when it began) */
-        if (!s_t1c.at[u]) { g_t1_far[2]++; return NULL; }
-        g_t1_far[1]++;
+        if (!s_t1c.at[u]) { T1_STAT(g_t1_far[2]++); return NULL; }
+        T1_STAT(g_t1_far[1]++);
         *entry = (int)(loc >> 15 & 63u);
         return (T1Fn)(void *)(s_t1c.at[u] + ((loc & 0x7fffu) << 2));
     }
 #endif
-    g_t1_far[0]++;
+    T1_STAT(g_t1_far[0]++);
     *entry = t1_table[lo].entry;
     return t1_table[lo].fn;
 }
@@ -506,10 +515,10 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
     if (!C.insns) return 0;
     in->pc = C.pc;
     g_jit816_prev = C.last;
+#ifdef N64_T1_REPORT
 #if SNESRECOMP_T1_CACHE
     if (lo & 0x80000000u) { g_t1c_stats[3]++; g_t1c_stats[4] += C.insns; }
 #endif
-#ifdef N64_T1_REPORT
     g_t1_stats[0]++; g_t1_stats[1] += C.insns;
 #endif
     return C.insns;

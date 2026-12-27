@@ -289,6 +289,10 @@ void audio_trace_on_cpu_port_read(uint8_t port, uint8_t val);
 #define audio_trace_on_spc_port_read(port, val) ((void)0)
 #define audio_trace_on_spc_port_write(port, val) ((void)0)
 #define audio_trace_on_cpu_port_read(port, val) ((void)0)
+#define audio_trace_set_producer(producer) ((void)0)
+#define audio_trace_on_guest_sync(frame_boundary, cycles) ((void)(cycles))
+#define audio_trace_on_consume(read_idx, count, avail) ((void)(read_idx))
+#define audio_trace_on_pace(consumer_active, baseline) ((void)0)
 #endif
 
 /* Authoritative native-sample clocks (produced = samples the DSP has
