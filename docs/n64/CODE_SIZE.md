@@ -288,6 +288,24 @@ Pitfall 660 (121 against 117), 720 (147 against 141), 1860 (102 against 99)
 and 1920 (158 against 151); Joe & Mac 2's 1080 (25.6 against 18.3). Tier 1 on
 `main` would gain from the same skip; not built there.
 
+**Where the run stage goes now** (`5aa54ff`, samples over 60 frames from the
+profiler's frame 1020, some 1 ms apart, one run a game, grouped by function
+name; ms a frame; Joe & Mac 2's falls in its slow window):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| The interpreter: handlers and its C | 6.2 | 8.0 | 3.4 |
+| The loops around it, and the event clock | 2.3 | 7.1 | 1.7 |
+| Reference interpreter and the general bus | 1.7 | 5.3 | 1.9 |
+| Beam, registers, DMA, HDMA | 2.1 | 0.9 | 3.3 |
+| Sound: the lifted driver and the S-DSP front end | 4.4 | 4.2 | 5.6 |
+| The rest | 1.0 | 0.7 | 1.0 |
+| **Run stage** | **17.7** | **26.1** | **16.9** |
+
+In Joe & Mac 2's window the second and third rows are 12.4 ms: the lean loop
+runs many instructions itself, one at a time. Why has not been traced; an
+earlier count shows only some 34 ways out a frame.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
