@@ -183,6 +183,9 @@ through with the date and the answer once decided.
 - Code in RAM, and fills and copies as one entry, in the compact interpreter
   ([CODE_SIZE.md](CODE_SIZE.md), section 4; designs, not built). Build them,
   and take loop work up again (put off 2026-12-11)?
+- Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
+  ideas, not built): which first, and whether what a session shows may
+  rearrange the handlers, and be kept in the save memory?
 - ~~`PORTQ=1` ([CODE_SIZE.md](CODE_SIZE.md), section 4): a
   write to a sound port only waits in the queue. Exact on the three games'
   state. With `COMPACT=1`: Joe & Mac 2's loading 9 and 10 ms a frame shorter

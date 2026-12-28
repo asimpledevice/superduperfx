@@ -490,11 +490,10 @@ and lists. By what they could give:
    1,200 to 4,800, waits left out, pairs side by side in the code and at most
    as often as the rarer half): a game's 16 most frequent pairs start at 14%
    (SMW), 35% (Joe & Mac 2) and 21% (Pitfall) of its instructions; the same
-   pairs on another game, 0 to 10%. So one set for all games gives little,
-   and only the build can choose. It is a choice by profile, but only of
-   speed, and of a fixed number of bytes: a joined handler has to push
-   another out of the first 16 KB. Shares by loop depth instead of counts
-   would need no run; not tried.
+   pairs on another game, 0 to 10%. So one set for all games gives little.
+   Who chooses, and from what: below. A joined handler has to push another
+   out of the first 16 KB. The order alone may give little on these three:
+   today's was made from them, and 150 handlers in 8 KB are 99% of play.
 2. **Where control can come in.** Any instruction can be entered now, so each
    entry has the clocks of the rest of its run, and its own key. With the
    places known (branch targets, returns), only those need them, and an entry
@@ -510,6 +509,68 @@ and lists. By what they could give:
 Little or nothing: lists made ahead (0 to 200 made a second in play, and they
 go in RAM either way), D and the data bank (in a list's key already), dead
 flags (N and Z are one register's move).
+
+**Who learns it: the build, or the game as it is played?** (Owner, 2026-12-28:
+the build's run mostly sees loading, menus and an attract sequence; could a
+save file keep what the interpreter learns?) Two kinds of knowledge:
+
+- *Maps* (where code is, where it can be entered, what a loop does) hold
+  wherever they were found. The explorer is good at these: 67% of SMW's code
+  ran and 93% with what follows from it, against its disassembly.
+- *Weights* (what is used most) depend on what was played.
+
+Weights, tested on the host: 14,400 frames of menu presses, in windows of 10
+s from 20 s on, waits left out; the share of instructions that a set chosen
+in advance covers (pairs: starts one). Mean of the windows:
+
+| Chosen from | SMW, 16 pairs / 60 handlers | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| the window itself (the best there is) | 16 / 74% | 38 / 90% | 28 / 93% |
+| the 10 s before it | 15 / 71 | 37 / 90 | 26 / 92 |
+| all of the session before it | 13 / 67 | 36 / 89 | 21 / 87 |
+| a run without input (attract) | 13 / 68 | 27 / 86 | 24 / 89 |
+| that run's first 20 s | 9 / 60 | 31 / 79 | 15 / 82 |
+| loops in the code, no counts | 1 / 49 | 9 / 75 | 2 / 73 |
+
+Not real play: menu presses, whose windows are much alike, which flatters the
+two session rows; just after a change of scene those fall to 0 to 28% (SMW).
+Loop depth is no substitute for counts. The attract run is better than feared,
+the session better still.
+
+So: the build's choice to start with, then what the session shows. Counting
+can be a look at the current handler from a timer, some 1,000 a second. The
+handlers are in RAM, so they could be copied in a new order at a change of
+scene; they branch to shared code by distance, so the copy has to mend those.
+Joined handlers would come from a pool made at build time. It changes no
+result, only speed, but runs are then harder to compare: measuring needs a
+fixed order. A save file (the cartridge ROM cannot be written; the save
+memory can) would only spare the first 10 s or so of learning: a few hundred
+bytes, apart from the game's own save, with the build's number and a checksum,
+each value checked. `SAVE=1` has never run yet. After the rest, if at all.
+
+**Other things the build could note down** (ideas; what they aim at, from the
+samples of frames 1020-1080):
+
+- *What unpacking gives.* A routine that turns ROM bytes into WRAM bytes gives
+  the same each time. The build could keep results it saw: which routine,
+  which inputs, the bytes, registers and clocks. In cartridge space, not
+  in the cache. For loading, where most of a frame's work is such loops
+  (Pitfall 660 and 720: 75 and 84 ms). Hard: an interrupt can fall inside and
+  see the half-made result, the inputs have to be all known, and data the
+  build's run did not load (56% of Pitfall's ROM was never read) goes the
+  usual way.
+- *Rows of register writes.* Beam, registers, DMA and HDMA are 2.1, 0.9 and
+  3.3 ms. Where straight code writes several registers in a row, their times
+  are known from the first: one look at the beam for all. A list's maker can
+  see these too.
+- *The data bank after `PLB`.* The context is looked up each time
+  (`c8_ctx_of` 0.23 ms in SMW, and 131 to 141 data-cache misses a frame in
+  `c8h_plb` in SMW and Joe & Mac 2). The explorer has the bank seen at each
+  place (`facts.bin`): a guess, checked by one comparison. The entry could
+  also remember its last answer, with no build.
+- *Where returns and jump tables go* (`sites.txt`): `c8_look`, 0.1 ms in SMW.
+- Graphics turned into N64 tiles ahead: little in play (the tile cache's
+  sync is 0.07 ms in SMW).
 
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
