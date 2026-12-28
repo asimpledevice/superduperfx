@@ -234,6 +234,24 @@ SDFX_HOT_INLINE bool bridge_apu_guest_time_ready(void) {
 #else
 #define BRIDGE_APU_FLUSH_DUE(thresh) (s_apu_pending_master >= (thresh))
 #endif
+/* 1: with guest time, a write to a sound port is only put in the APU's queue
+ * with the SPC cycle it lands at (apu_schedulePortWrite); the SPC meets it
+ * there whenever it is next caught up, which a port read, the frame's end
+ * and the interval above see to. 0: the SPC is caught up before and after
+ * each write (the reference). A write that finds the queue nearly full, or
+ * an observer of the ports registered, is made the old way. */
+#ifndef SNESRECOMP_APU_WRITE_QUEUED
+#define SNESRECOMP_APU_WRITE_QUEUED 0
+#endif
+static int bridge_apu_write_queued(void) {
+#if SNESRECOMP_APU_WRITE_QUEUED
+    extern int rtl_apu_ports_peek(uint8_t out[4]);   /* common_rtl.c */
+    return bridge_apu_guest_time_ready() && rtl_apu_ports_peek(NULL) &&
+           apu_portQueueDepth(g_snes->apu) < APU_PORT_QUEUE_LEN - 8u;
+#else
+    return 0;
+#endif
+}
 static uint64_t bridge_apu_flush_thresh(void) {
     static int64_t s_t = -1;
     if (s_t < 0) {
@@ -826,7 +844,8 @@ static inline __attribute__((always_inline)) void bridge_bus_write_body(void *me
         if(reports++<131072) fprintf(stderr,"[apu_port] write $%04X=%02X master=%llu\n",
           (unsigned)(uint16_t)adr,val,(unsigned long long)g_master_cycles);
     }
-    if (is_apu_port) bridge_apu_flush(cpu);
+    const int apu_sync = is_apu_port && !bridge_apu_write_queued();
+    if (apu_sync) bridge_apu_flush(cpu);
     if (known) cpu_write8_hwreg(cpu, (uint8)((adr >> 16) & 0xFF), (uint16)(adr & 0xFFFF), val);
     else cpu_write8(cpu, (uint8)((adr >> 16) & 0xFF), (uint16)(adr & 0xFFFF), val);
     /* Re-sync the SPC after the port write so it can see the new data.
@@ -834,7 +853,7 @@ static inline __attribute__((always_inline)) void bridge_bus_write_body(void *me
      * again would be a no-op.  Instead advance the SPC directly so the
      * IPL loop can read the just-written port value (Star Ocean SPC700
      * upload handshake: writes to $2140-$2143, polls $2140 for $6B). */
-    if (is_apu_port && g_snes && g_snes->apu) {
+    if (apu_sync && g_snes && g_snes->apu) {
         RtlApuLock();
         rtl_sync_apu_to_cpu_locked();
         RtlApuUnlock();
@@ -950,11 +969,12 @@ static bool bridge_bus_write_word(void *mem, uint32_t adrl, uint32_t adrh,
         if(reports++<131072) fprintf(stderr,"[apu_port] writew $%04X=%04X master=%llu\n",
           (unsigned)(uint16_t)adrl,val,(unsigned long long)g_master_cycles);
     }
-    if (is_apu_port) bridge_apu_flush(cpu);
+    const int apu_sync = is_apu_port && !bridge_apu_write_queued();
+    if (apu_sync) bridge_apu_flush(cpu);
     cpu_write16(cpu, (uint8)((adrl >> 16) & 0xFF), (uint16)(adrl & 0xFFFF), val);
     /* Re-sync SPC after port write so it can see the new data (same as
      * bridge_bus_write byte path). */
-    if (is_apu_port && g_snes && g_snes->apu) {
+    if (apu_sync && g_snes && g_snes->apu) {
         RtlApuLock();
         rtl_sync_apu_to_cpu_locked();
         RtlApuUnlock();
