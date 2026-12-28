@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "spc.h"
+#include "machine_static.h"
 #include "apu.h"
 #include "apu_dsp_watch.h"
 
@@ -104,14 +105,16 @@ static inline void spc_write(Spc* spc, uint16_t adr, uint8_t val) {
   apu_cpuWrite(spc->apu, adr, val);
 }
 
+MACHINE_STATIC(Spc, machine_spc)
+
 Spc* spc_init(Apu* apu) {
-  Spc* spc = calloc(1, sizeof(Spc));  /* zero padding: saveload/co-sim hash determinism */
+  Spc* spc = machine_spc_new();
   spc->apu = apu;
   return spc;
 }
 
 void spc_free(Spc* spc) {
-  free(spc);
+  machine_spc_delete(spc);
 }
 
 void spc_reset(Spc* spc) {

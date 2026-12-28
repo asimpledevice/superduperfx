@@ -32,8 +32,8 @@ import sys
 CACHE = 0x4000
 
 
-def sections(objs, objdump):
-    """{key: (size, align, pattern)} of the .text.* sections."""
+def sections(objs, objdump, kind=".text"):
+    """{key: (size, align, pattern)} of the .text.* sections (or another kind's)."""
     out = subprocess.run([objdump, "-h"] + objs, capture_output=True, text=True, check=True).stdout
     found, obj = {}, None
     for l in out.splitlines():
@@ -41,7 +41,7 @@ def sections(objs, objdump):
         if m:
             obj = m[1]
             continue
-        m = re.match(r"\s*\d+ (\.text\.\S+)\s+([0-9a-f]+)\s+\S+\s+\S+\s+\S+\s+2\*\*(\d+)", l)
+        m = re.match(r"\s*\d+ (%s\.\S+)\s+([0-9a-f]+)\s+\S+\s+\S+\s+\S+\s+2\*\*(\d+)" % re.escape(kind), l)
         if m and int(m[2], 16):
             found.setdefault(m[1], []).append((obj, int(m[2], 16), 1 << int(m[3])))
     secs = {}
@@ -55,11 +55,11 @@ def sections(objs, objdump):
     return {k: v for k, v in secs.items() if v}
 
 
-def library(path, objdump, have):
+def library(path, objdump, have, kind=".text"):
     """The same of a library, by name only: which of its members are linked
     is not known, so these are placed where hot and never fill a gap."""
     secs = {}
-    for k, (size, align, pat) in sections([path], objdump).items():
+    for k, (size, align, pat) in sections([path], objdump, kind).items():
         name = k.split(":")[-1]
         if name not in have:
             old = secs.get(name, (0, 1))

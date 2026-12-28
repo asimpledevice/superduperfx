@@ -9,6 +9,7 @@
 
 #include "../time_cats.h"
 #include "apu.h"
+#include "machine_static.h"
 #include "snes.h"
 #include "spc.h"
 #include "dsp.h"
@@ -47,8 +48,10 @@ static const uint8_t bootRom[0x40] = {
   0xf6, 0xda, 0x00, 0xba, 0xf4, 0xc4, 0xf4, 0xdd, 0x5d, 0xd0, 0xdb, 0x1f, 0x00, 0x00, 0xc0, 0xff
 };
 
+MACHINE_STATIC(Apu, machine_apu)
+
 Apu* apu_init(void) {
-  Apu* apu = calloc(1, sizeof(Apu));  /* zero padding: saveload/co-sim hash determinism */
+  Apu* apu = machine_apu_new();
   apu->spc = spc_init(apu);
   apu->dsp = dsp_init(apu->ram);
   apu_clearPortQueue(apu);
@@ -58,7 +61,7 @@ Apu* apu_init(void) {
 void apu_free(Apu* apu) {
   spc_free(apu->spc);
   dsp_free(apu->dsp);
-  free(apu);
+  machine_apu_delete(apu);
 }
 
 void apu_reset(Apu* apu) {

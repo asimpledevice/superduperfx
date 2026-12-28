@@ -11,6 +11,8 @@
  *   start NAME LINE           where to begin (otherwise where the first trace
  *                             that has the function had it)
  *   fix NAME                  not moved
+ *   data                      the data cache instead (16-byte lines, 8 KB): traces
+ *                             as dcache_sim.c's, units variables. Before the traces
  *   rounds N | seed N         (seed: the order of the functions, shuffled)
  * OUT: lines "name line". */
 #include <pthread.h>
@@ -18,7 +20,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define LINES (1u << 18)
+#define LINES (1u << 19)
+static int g_shift = 5;   /* a line's bytes, log 2 */
+#define PHYS(a) ((a) & 0x7fffffu)
 #define MAXU 8192
 #define MAXT 32
 typedef struct { uint32_t set_or_off; int16_t unit; } Acc;   /* unit -1: fixed code, its set; else the line in the unit */
@@ -39,21 +43,21 @@ static void load(Trace *t) {
   FILE *u = fopen(t->units, "r"), *f = fopen(t->file, "rb");
   if (!u || !f) { fprintf(stderr, "icopt: %s or %s\n", t->units, t->file); exit(1); }
   int16_t *un = malloc(LINES * 2); uint32_t *first = malloc(MAXU * 4); memset(un, 0xff, LINES * 2);
-  unsigned lo, hi; char s[256];
+  unsigned lo, hi; char s[256]; const int sh = g_shift;
   while (fscanf(u, "%x %x %255s", &lo, &hi, s) == 3) {
     const int k = find(s, 1);
-    first[k] = lo >> 5;
-    const int n = (int)(((hi - 1) >> 5) - (lo >> 5)) + 1;
+    first[k] = PHYS(lo) >> sh;
+    const int n = (int)((PHYS(hi - 1) >> sh) - (PHYS(lo) >> sh)) + 1;
     if (n > len[k]) len[k] = n;
-    if (pos[k] < 0) pos[k] = (int)((lo >> 5) & 511);
-    for (uint32_t l = lo >> 5; l <= (hi - 1) >> 5; l++) un[l & (LINES - 1)] = (int16_t)k;
+    if (pos[k] < 0) pos[k] = (int)((PHYS(lo) >> sh) & 511);
+    for (uint32_t l = PHYS(lo) >> sh; l <= PHYS(hi - 1) >> sh; l++) un[l & (LINES - 1)] = (int16_t)k;
   }
   fseek(f, 0, SEEK_END); const size_t n = (size_t)ftell(f) / 4; rewind(f);
   uint32_t *w = malloc(n * 4); if (fread(w, 4, n, f) != n) exit(1);
   t->a = malloc(n * sizeof *t->a); t->line = malloc(n * 4); t->uses = calloc(MAXU, 4);
   uint32_t last = ~0u;
   for (size_t i = 0; i < n; i++) {
-    const uint32_t l = (w[i] >> 5) & (LINES - 1);
+    const uint32_t l = PHYS(w[i]) >> sh;
     if (l == last) continue;   /* (the same line again: a hit wherever it is) */
     last = l;
     const int k = un[l];
@@ -118,6 +122,7 @@ int main(int argc, char **argv) {
     if (sscanf(l, "trace %lf %255s %255s", &w, s, s2) == 3) { T[nt].w = w; strcpy(T[nt].file, s); strcpy(T[nt].units, s2); nt++; }
     else if (sscanf(l, "start %255s %d", s, &x) == 2) { strcpy(st[ns].n, s); st[ns++].at = x; }
     else if (sscanf(l, "fix %255s", s) == 1) { strcpy(st[ns].n, s); st[ns++].at = -1; }
+    else if (!strncmp(l, "data", 4)) g_shift = 4;
     else if (sscanf(l, "rounds %d", &x) == 1) rounds = x;
     else if (sscanf(l, "seed %u", &seed) == 1) {}
   }
@@ -130,7 +135,7 @@ int main(int argc, char **argv) {
   report("start");
   int *ord = malloc(nu * sizeof *ord), no = 0;
   srand(seed);
-  for (int k = 0; k < nu; k++) { g_wt[k] = weight_of(k); if (seed) g_wt[k] *= 0.5 + (double)rand() / RAND_MAX; if (g_wt[k] > 0 && !fixed[k] && len[k] <= 512) ord[no++] = k; }
+  for (int k = 0; k < nu; k++) { g_wt[k] = weight_of(k); if (seed) g_wt[k] *= 0.5 + (double)rand() / RAND_MAX; if (g_wt[k] > 0 && !fixed[k] && len[k] <= 8192) ord[no++] = k; }
   qsort(ord, no, sizeof *ord, by_w);
   for (int r = 0; r < rounds; r++) {
     const double was = score();
@@ -146,6 +151,8 @@ int main(int argc, char **argv) {
       pos[k] = at;
       for (int j = 0; j < nt; j++) T[j].now = g_cost[j][at];
     }
+    /* (a unit longer than the cache lies on itself, which eval only estimates: count again) */
+    all(-1); for (int j = 0; j < nt; j++) T[j].now = g_cost[j][0];
     char b[32]; snprintf(b, sizeof b, "round %d", r + 1); report(b);
     if (was - score() < 0.001) break;
   }

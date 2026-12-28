@@ -851,8 +851,9 @@ $(BUILD_DIR)/snesrecomp_interp.elf: $(OBJS)
 
 # ICACHE_ORDER: an ld --section-ordering-file placing hot code and data for
 # the caches. The default joins icache_order.ld (functions, from
-# profile/icache_order.py; runtime code only) and data_order.ld (hot static
-# variables pinned at fixed cache positions, from profile/dcache_order.py).
+# profile/icache_order.py; runtime code only), data_order.ld (small hot static
+# variables pinned at fixed cache positions, from profile/dcache_order.py) and
+# the large ones' order (below).
 # ICACHE_ORDER= (empty) links in the default order.
 ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
 # LAYOUT=1: the functions' part is made for this build, from their cache
@@ -865,10 +866,17 @@ ifeq ($(LAYOUT),1)
 FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
 $(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py
 	@python3 profile/layout_pack.py $(ICACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a --member-lib $(SDFX_NEWLIB_LIBDIR)/libc.a $(OBJS)
+# The large variables and tables the same way, for the data cache
+# (dcache_pos.txt, profile/data_pack.py).
+DCACHE_POS ?= dcache_pos.txt
+DATA_ORDER = $(BUILD_DIR)/data_order.ld
+$(DATA_ORDER): $(DCACHE_POS) $(OBJS) profile/data_pack.py profile/layout_pack.py
+	@python3 profile/data_pack.py $(DCACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a $(OBJS)
 else
 FUNC_ORDER = icache_order.ld
+DATA_ORDER = data_order_big.ld
 endif
-CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(TIER1)),tier1_order.ld) data_order.ld
+CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(TIER1)),tier1_order.ld) data_order.ld $(DATA_ORDER)
 $(BUILD_DIR)/cache_order.ld: $(CACHE_ORDER_PARTS)
 	@mkdir -p $(dir $@)
 	cat $^ > $@

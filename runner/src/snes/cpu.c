@@ -13,19 +13,21 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "cpu.h"
+#include "machine_static.h"
 #include "snes.h"
 #include "../types.h"
 #include "../common_rtl.h"
 #include "variables.h"
 
+MACHINE_STATIC(Cpu, machine_cpu)
+
 Cpu* cpu_init(void) {
-  Cpu* cpu = malloc(sizeof(Cpu));
-  memset(cpu, 0, sizeof(Cpu));
+  Cpu* cpu = machine_cpu_new();
   return cpu;
 }
 
 void cpu_free(Cpu* cpu) {
-  free(cpu);
+  machine_cpu_delete(cpu);
 }
 
 void cpu_reset(Cpu* cpu) {

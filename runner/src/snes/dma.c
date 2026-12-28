@@ -8,6 +8,7 @@
 #include <assert.h>
 
 #include "dma.h"
+#include "machine_static.h"
 #ifndef SNESRECOMP_HDMA_DIRECT
 #define SNESRECOMP_HDMA_DIRECT 1   /* 0: every HDMA byte through dma_transferByte (the reference) */
 #endif
@@ -49,17 +50,19 @@ static const int transferLength[8] = {
 
 static void dma_transferByte(Dma* dma, uint16_t aAdr, uint8_t aBank, uint8_t bAdr, bool fromB, int channel);
 
+MACHINE_STATIC(Dma, machine_dma)
+
 Dma* dma_init(Snes* snes) {
   /* calloc (not malloc): dma_saveload hashes the raw struct region incl.
    * DmaChannel padding bytes; leaving them uninitialized makes save-states
    * (and the co-sim state hash) nondeterministic run-to-run. */
-  Dma* dma = calloc(1, sizeof(Dma));
+  Dma* dma = machine_dma_new();
   dma->snes = snes;
   return dma;
 }
 
 void dma_free(Dma* dma) {
-  free(dma);
+  machine_dma_delete(dma);
 }
 
 void dma_reset(Dma* dma) {

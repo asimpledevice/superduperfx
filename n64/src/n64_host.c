@@ -497,7 +497,7 @@ static uint8_t *load_rom(const char *path, int *size_out) {
  * -1 keeps libdragon's stack. */
 #ifndef N64_STACK_COLOR
 #ifdef N64_RSPDSP
-#define N64_STACK_COLOR 0x1820  /* trace sweep 2026-11-09 (with data_order.ld) */
+#define N64_STACK_COLOR 0x1d70  /* found with dcache_pos.txt, 2026-12-28 */
 #else
 #define N64_STACK_COLOR 0x11e0
 #endif
@@ -512,7 +512,7 @@ static int host_main(void);
  * of the 16-byte cache line). The interpreter's hot locals sit on Blue's
  * stack; see docs/n64 on the 2026-11-19 data-cache profile. */
 #ifndef N64_BLUE_STACK_SHIFT
-#define N64_BLUE_STACK_SHIFT 0
+#define N64_BLUE_STACK_SHIFT (-0x2f0)   /* found with dcache_pos.txt, 2026-12-28 (0: the two on the same lines) */
 #endif
 /* N64_STACK_KB: each stack's size (n64 STACKKB). Measured 2026-12-18
  * (N64_MEM_REPORT, the three games to frame 7,200, Tier 1 at 99% with and

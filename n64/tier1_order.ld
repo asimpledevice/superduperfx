@@ -9,6 +9,7 @@
   . = __t1_text + ALIGN(. - __t1_text, 0x4000);
 }
 .rodata : {
+  . = ALIGN(8192);   /* (so that the tables lie on the same data-cache lines in every build) */
   __t1_rodata = .;
   *(.rodata.tier1)
   . = __t1_rodata + ALIGN(. - __t1_rodata, 0x4000);

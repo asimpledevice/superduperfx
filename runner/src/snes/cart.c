@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "../types.h"
 #include "cart.h"
+#include "machine_static.h"
 #include "snes.h"
 #include "superfx.h"
 #include "cx4.h"
@@ -23,8 +24,10 @@ static void cart_writeHirom(Cart* cart, uint8_t bank, uint16_t adr, uint8_t val)
 static CartRomProvider s_rom_provider;
 static uint8_t *s_external_rom;   /* the host-owned ROM in use, if any */
 
+MACHINE_STATIC(Cart, machine_cart)
+
 Cart* cart_init(Snes* snes) {
-  Cart* cart = calloc(1, sizeof(Cart));  /* zero padding: saveload/co-sim hash determinism */
+  Cart* cart = machine_cart_new();
   cart->snes = snes;
   cart->type = 0;
   cart->rom = NULL;
@@ -42,7 +45,7 @@ void cart_free(Cart* cart) {
   sdd1_destroy(cart->sdd1);
   if (cart->rom != s_external_rom) free(cart->rom);
   free(cart->ram);
-  free(cart);
+  machine_cart_delete(cart);
 }
 
 void cart_reset(Cart* cart) {

@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "dsp.h"
+#include "machine_static.h"
 #include "dsp_shadow.h"
 #include "apu.h"
 #include "../audio_trace.h"
@@ -143,8 +144,10 @@ static void output_voices(Dsp *dsp, int *left, int *right) {
   *left = l; *right = r;
 }
 
+MACHINE_STATIC(Dsp, machine_dsp)
+
 Dsp* dsp_init(uint8_t *ram) {
-  Dsp* dsp = calloc(1, sizeof(Dsp));  /* zero padding: saveload/co-sim hash determinism */
+  Dsp* dsp = machine_dsp_new();
   dsp->apu_ram = ram;
   dsp->shadow = dsp_shadow_create();  // opt-in; NULL/disabled unless env set
   return dsp;
@@ -153,7 +156,7 @@ Dsp* dsp_init(uint8_t *ram) {
 void dsp_free(Dsp* dsp) {
   dsp_shadow_free((DspShadow*)dsp->shadow);
   free(dsp->output_filter);
-  free(dsp);
+  machine_dsp_delete(dsp);
 }
 
 void dsp_reset(Dsp* dsp) {

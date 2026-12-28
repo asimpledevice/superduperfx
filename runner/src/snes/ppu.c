@@ -4,6 +4,7 @@
 #define ppu_write_raw ppu_write
 #endif
 #include "ppu.h"
+#include "machine_static.h"
 #include "hd_jobs_internal.h"
 #include "mode7_hd.h"
 
@@ -96,8 +97,10 @@ static void ppu_regs_replaced(void) {
   for (int i = 0; i < 0x40; i++) g_ppu_reg_stamp[i] = w;
 }
 
+MACHINE_STATIC(Ppu, machine_ppu)
+
 Ppu* ppu_init(void) {
-  Ppu* ppu = calloc(1, sizeof(Ppu));  /* zero padding: saveload/co-sim hash determinism */
+  Ppu* ppu = machine_ppu_new();
   if (ppu)
     ppu->wsOamMotionGraceOn = 1;
   ppu->wsOamMotionLastLine = -1;
@@ -108,7 +111,7 @@ static void ppu_spr_lines_forget(const Ppu *ppu, bool freeing);
 void ppu_free(Ppu* ppu) {
   ppu_spr_lines_forget(ppu, true);
   if (ppu && ppu->hdCapture) SnesHdCaptureDetach(ppu->hdCapture, ppu);
-  free(ppu);
+  machine_ppu_delete(ppu);
 }
 
 void ppu_reset(Ppu* ppu) {

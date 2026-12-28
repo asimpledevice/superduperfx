@@ -1416,3 +1416,41 @@ positions above: every start slower (SMW 60 +15.6%, 240 +16.5%; Pitfall 60
 SMW +0.5%, Joe & Mac 2 -1.2%, Pitfall -0.2%). The clash it was
 for, a hot block on `bridge_reg_read`, had gone with the new positions, and
 77 lines that nothing else may use cost more than the clashes that were left.
+
+## Data at its cache positions (2026-12-28)
+
+**What was wrong.** Of the data-cache misses in traces of 14 windows of the
+three games, 17 to 24% were the runtime's own variables putting each other
+out, and another 11 to 31% variables and the two stacks. Both are ours to
+place. The hand-made order of the large ones left most places to chance, and
+the emulated machine's structures (`Snes`, `Cpu`, `Apu`, `Ppu` ...) came from
+the heap, so where they lay moved whenever the size of `.bss` did.
+
+**Now:** `profile/data_pack.py` does for `.bss` and `.rodata` what
+`layout_pack.py` does for code: each hot variable or table at its line in
+`dcache_pos.txt`, cold ones in the gaps. The machine's structures are statics
+(`runner/src/snes/machine_static.h`; a second machine, as in the tests, still
+comes from the heap), so they have lines too. The positions and the colours
+of the two stacks were found together, by `icopt` with its new `data` line
+(16-byte lines), then again on a trace of the build that came of it.
+`LAYOUT=0` keeps the hand-made order (`data_order_big.ld`). The small
+variables (`.sdata`, `.sbss`) are still in `data_order.ld`, in one run.
+
+In ares, all three games, against the build before (`45d30a6`):
+
+| | Run stage after frame 480 | Frame | Loading and starts, run stage |
+|---|---|---|---|
+| SMW | -4.8% | -5.2% | 60: 199.9 to 192.4 ms |
+| Joe & Mac 2 | -1.0% | -2.1% | 60: 111.2 to 100.7; 180: 139.3 to 129.1 |
+| Pitfall | -4.6% | -4.5% | 720: 179.8 to 168.0; 1920: 194.8 to 182.8 |
+
+One window is slower by more than 0.15 ms: SMW 2040, +0.55 ms in the run
+stage (its frame is 0.65 ms faster).
+
+**Why not the data cache's half for the runtime** (4 KB kept free of the
+game's RAM by mapping it around): on the same traces its best case removed 19
+to 38% of the misses, and the placement 29 to 54% in windows left out of the
+search, with no mapping. The two could be added; not tried.
+
+State: no frame differs (SMW 207 frames compared, Joe & Mac 2 307, Pitfall
+187). The C and Python tests pass.

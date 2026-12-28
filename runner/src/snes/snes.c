@@ -9,6 +9,7 @@
 #include <time.h>
 #include "../time_cats.h"
 #include "snes.h"
+#include "machine_static.h"
 #include "cpu.h"
 #include "apu.h"
 #include "dma.h"
@@ -103,8 +104,10 @@ static void snes_note_direct_wram_write(uint32_t ram_off, uint8_t value,
     s_wram_write_log_hook(ram_off, value, via);
 }
 
+MACHINE_STATIC(Snes, machine_snes)
+
 Snes* snes_init(uint8_t *ram) {
-  Snes* snes = calloc(1, sizeof(Snes));  /* zero padding: saveload/co-sim hash determinism */
+  Snes* snes = machine_snes_new();
     snes->ram = ram;
 
   snes->cpu = cpu_init();
@@ -123,7 +126,7 @@ void snes_free(Snes* snes) {
   dma_free(snes->dma);
   ppu_free(snes->ppu);
   cart_free(snes->cart);
-  free(snes);
+  machine_snes_delete(snes);
 }
 
 /* RTLS v5 and earlier serialized beamMasterLast between vPos and
