@@ -53,12 +53,18 @@ typedef struct { Acc log[MAXLOG]; uint32_t n; uint8_t *ram; uint8_t *fast; uint3
 static Side SC = { .ram = ram_c, .fast = &g_memsel }, SR = { .ram = ram_r, .fast = &memsel_r };
 static uint32_t g_seed;
 static uint32_t mix(uint32_t x) { x ^= g_seed; x *= 0x9E3779B1u; x ^= x >> 15; x *= 0x85EBCA77u; return x ^ x >> 13; }
+/* $4212 by the clock at the instruction's start: three bits, each with a
+ * period of its own; not logged, since a wait's laps can be skipped */
+static uint32_t hv_change(uint32_t bit, int64_t t) { const int64_t p = bit == 7 ? 700 + mix(71) % 6000 : bit == 6 ? 340 + mix(61) % 700 : 200 + mix(1) % 3000, o = t + mix(bit + 99) % 5000; return (uint32_t)(p - o % p); }
+static uint32_t hv_bit(uint32_t bit, int64_t t) { const int64_t p = bit == 7 ? 700 + mix(71) % 6000 : bit == 6 ? 340 + mix(61) % 700 : 200 + mix(1) % 3000, o = t + mix(bit + 99) % 5000; return (uint32_t)(o / p & 1); }
+static bool is_hv(uint32_t a) { return !(a & 0x400000) && (a & 0xffff) == 0x4212; }
 static void logacc(Side *s, uint32_t a, uint32_t v) { if (s->n < MAXLOG) s->log[s->n] = (Acc){ a, v, s->t }; s->n++; }
 static uint8_t rd(void *ctx, uint32_t a) {
   Side *s = ctx; a &= 0xffffff; s->cyc++; s->master += speed(a, *s->fast);
   const int32_t w = wram_off(a), r = rom_off(a);
   if (w >= 0) return s->ram[w];
   if (r >= 0) return g_rom[r];
+  if (is_hv(a)) return (uint8_t)(hv_bit(7, s->t) << 7 | hv_bit(6, s->t) << 6 | hv_bit(0, s->t));
   const uint8_t v = (uint8_t)mix(a * 31 + s->n); logacc(s, a, v | 0x100u); return v;
 }
 static void wr(void *ctx, uint32_t a, uint8_t v) {
@@ -108,6 +114,10 @@ static uint32_t c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y);
 #define C8_BACK(t, a, x, y) (g_backn[g_nback & 0xffff] = n, c8_back(t, a, x, y))   /* (n: the instructions run so far) */
 static uint32_t g_quiet_bad, g_resume_bad; uint32_t g_nback, g_backlog[1 << 16], g_backn[1 << 16]; static uint32_t g_nreg;
 static uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch);
+/* the laps taken at once: from which instruction, how many (laps, instructions) */
+static uint32_t g_nwait, g_waitat[4096], g_waitn[4096]; static uint64_t g_laps;
+#define C8_WAITED(f, k, n) do { g_waitat[g_nwait & 4095] = ((f)->n8 + (uint32_t)((const char *)(f)->ip - (const char *)(f)->seg)) >> 3; g_waitn[g_nwait++ & 4095] = (k) * (n); g_laps += (k); } while (0)
+static uint32_t c8_hv_work(uint32_t mask);
 static uint32_t g_ret_limit;
 #define C8_RET_LIMIT g_ret_limit
 #define C8_IND_OK(pc24, op) c8_ind_ok(pc24, op)
@@ -163,6 +173,11 @@ static void from_interp(Regs *r, const Interp816 *c) {
   *r = (Regs){ c->a, c->x, c->y, c->sp, c->dp, c->pc, c->db, c->k,
                (uint8_t)(c->mf << 5 | c->xf << 4 | c->d << 3 | c->i << 2), c->v, c->c, (c->n ? 0x10000u : 0) | (c->z ? 0 : 1) };
 }
+static uint32_t c8_hv_work(uint32_t mask) {
+  uint32_t t = ~0u;   /* from the read's instruction's start; then from its end, now */
+  for (uint32_t b = 0; b < 8; b++) if (mask >> b & 1 && (b == 0 || b >= 6)) { const uint32_t d = hv_change(b, SC.t); if (d < t) t = d; }
+  const int64_t w = t == ~0u ? 0 : SC.t + t - (g_budget - s_c8_left); return w > 0 ? (uint32_t)w : 0;
+}
 static void c8_step(uint32_t pc24, uint32_t adr, int w) {
   PULL();
   R.pc = (uint16_t)pc24; R.pb = (uint8_t)(pc24 >> 16) == R.pb ? R.pb : 0xEE;   /* (the bank must be right already) */
@@ -172,7 +187,7 @@ static void c8_step(uint32_t pc24, uint32_t adr, int w) {
   s_c8_left -= step(CI, &SC);
   from_interp(&R, CI); PUSH();
   /* (a register named in advance: the one access, and its direction) */
-  if (adr != ~0u && (SC.n != n0 + 1 || SC.log[n0].a != adr || !(SC.log[n0].v >> 8) != !!w)) g_quiet_bad++;
+  if (adr != ~0u && !is_hv(adr) && (SC.n != n0 + 1 || SC.log[n0].a != adr || !(SC.log[n0].v >> 8) != !!w)) g_quiet_bad++;
 }
 
 int main(int argc, char **argv) {
@@ -190,6 +205,8 @@ int main(int argc, char **argv) {
   }
   uint32_t nk = 0, *keys = malloc(sizeof(uint32_t) << 22);
   for (uint32_t a = 0; a < 1u << 24; a++) for (uint32_t m = 0; m < 4; m++) if (g_cov[a] >> m & 1 && rom_off(a) >= 0) keys[nk++] = m << 24 | a;
+  uint32_t nwk = 0, *wkeys = malloc(sizeof(uint32_t) << 12);
+  for (uint32_t i = 0; i < nk && nwk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff; if (keys[i] >> 25 & 1 && (c8_byte(a) == 0xad || c8_byte(a) == 0xaf) && c8_byte(a + 1) == 0x12 && c8_byte(a + 2) == 0x42) wkeys[nwk++] = keys[i]; }
   if (!nk) { fprintf(stderr, "no code in the coverage\n"); return 2; }
   CI = interp816_init(&SC, rd, wr); CR = interp816_init(&SR, rd, wr);
   { uint32_t u; c8_core(0, &u, &u); } c8_flush();
@@ -199,7 +216,8 @@ int main(int argc, char **argv) {
     if (getenv("CP_SAY")) fprintf(stderr, "%d\n", t);
     g_seed = seed0 * 1000003u + (uint32_t)t; uint32_t q = 0;
 #define RND() mix(0x51ED270Bu * ++q)
-    const uint32_t key = keys[RND() % nk];
+    const bool wait = nwk && RND() % 16 == 0;   /* (from a wait on $4212, if the game has one) */
+    const uint32_t key = wait ? wkeys[RND() % nwk] : keys[RND() % nk];
     if (!(t % 64)) for (uint32_t i = 0; i < 0x20000; i += 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
     /* the stack holds returns into the code; pointers of the direct page often reach ROM or WRAM */
     for (uint32_t i = 0x100; i < 0x1f0; i += 2) { const uint32_t v = keys[RND() % nk]; ram_c[i] = (uint8_t)v; ram_c[i + 1] = (uint8_t)(v >> 8); }
@@ -212,12 +230,12 @@ int main(int argc, char **argv) {
     if (RND() & 1) { r0.x &= 0x1ff; r0.y &= 0x1ff; }
     if (r0.mxid & 0x10) { r0.x &= 0xff; r0.y &= 0xff; }
     const uint32_t dk = RND() % 8; r0.d = dk < 5 ? 0 : dk == 5 ? (uint16_t)(RND() & 0x1f00) : dk == 6 ? (uint16_t)(RND() & 0x1fff) : (uint16_t)RND();
-    static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb;
+    static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb; if (wait) r0.db &= 0x80;
     r0.nz = (RND() & 1) << 16 | (RND() & 1); R = r0;
     g_ret_limit = RND() & 3 ? 0xffffffffu : 0x150 + RND() % 0x60;
     g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 300 : 1 + RND() % 6000;
     if (one) g_budget = s_c8_left = 1 + RND() % 40;   /* (CP_ONE=1: an instruction or two, so that a failure names its own) */
-    SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = 0;
+    SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = g_nwait = 0;
     s_port_head_mask = RND() & 3 ? 0 : 1u << (RND() & 31); memcpy(back_r, s_lean_back, sizeof back_r);
     PUSH();
     const uint32_t cx = c8_ctx_of(cpu_mx(), R.d, R.db); if (cx == ~0u) { continue; }
@@ -230,7 +248,7 @@ int main(int argc, char **argv) {
     (void)steps0;
     if (!n) empty++;
     /* the reference: as many instructions */
-    to_interp(CR, &r0); int64_t clk = 0; uint32_t rl = 0, nb = 0; const char *why = NULL;
+    to_interp(CR, &r0); int64_t clk = 0; uint32_t rl = 0, nb = 0, nw = 0; const char *why = NULL;
     if (!n && s_c8_left != g_budget) why = "clock moved in an empty run";
     for (uint32_t j = 0; j < n && !why; j++) {
       const uint32_t pc = (uint32_t)CR->k << 16 | CR->pc; const uint8_t op = c8_byte(pc);
@@ -244,16 +262,18 @@ int main(int argc, char **argv) {
       rl = call ? (np & 0xff0000) | ((np - 1) & 0xffff) : pc;
       /* (a short loop at a run's start need not ask) */
       const bool loop = (op == 0x80 || (op & 0x1f) == 0x10) && !((pc ^ np) & 0xff0000) && pc - np <= kC8Loop && j < 64;
-      if (!call && is_back(pc, np) && clk < g_budget && !(loop && (nb >= g_nback || g_backn[nb & 0xffff] != (uint32_t)j + 1))) { if (nb >= g_nback && j + 1 == n && (s_c8_full || !c8_rom(np))) continue;   /* (no room for the target's list, or it is not ROM: left there, for the lean loop to ask) */
+      while (nw < g_nwait && j >= g_waitat[nw & 4095] + g_waitn[nw & 4095]) nw++;
+      const bool skipped = nw < g_nwait && j >= g_waitat[nw & 4095];
+      if (!skipped && !call && is_back(pc, np) && clk < g_budget && !(loop && (nb >= g_nback || g_backn[nb & 0xffff] != (uint32_t)j + 1))) { if (nb >= g_nback && j + 1 == n && (s_c8_full || !c8_rom(np))) continue;   /* (no room for the target's list, or it is not ROM: left there, for the lean loop to ask) */
         if (nb >= g_nback || g_backlog[nb & 0xffff] != np || g_backn[nb & 0xffff] != (uint32_t)j + 1) { why = "progress rule not asked"; break; } nb++;
-        if (!rule(back_r, np, CR->a, CR->x, CR->y) && j + 1 < n) { why = "went on against the progress rule"; break; } nasked++; }
+        if (!rule(back_r, np, CR->a, CR->x, CR->y) && j + 1 < n && !g_nwait)   /* (laps not run are not in the table) */ { why = "went on against the progress rule"; break; } nasked++; }
     }
     Regs e; from_interp(&e, CR);
     if (!why && n) {
       if (e.a != R.a) why = "A"; else if (e.x != R.x) why = "X"; else if (e.y != R.y) why = "Y"; else if (e.s != R.s) why = "S"; else if (e.d != R.d) why = "D";
       else if (e.db != R.db) why = "DB"; else if (e.pb != R.pb || (to >> 16) != e.pb) why = "PB"; else if (e.pc != (to & 0xffff)) why = "pc"; else if (e.mxid != R.mxid) why = "M/X/D/I";
       else if (e.v != R.v) why = "V"; else if (e.c != R.c) why = "C"; else if ((e.nz >= 0x8000) != (R.nz >= 0x8000)) why = "N"; else if (!(e.nz & 0xffff) != !(R.nz & 0xffff)) why = "Z";
-      else if (clk != g_budget - s_c8_left) why = "clock"; else if (rl != last) why = "last pc"; else if (nb != g_nback) why = "progress rule asked more"; else if (memcmp(back_r, s_lean_back, sizeof back_r)) why = "progress rule's table";
+      else if (clk != g_budget - s_c8_left) why = "clock"; else if (rl != last) why = "last pc"; else if (nb != g_nback) why = "progress rule asked more"; else if (!g_nwait && memcmp(back_r, s_lean_back, sizeof back_r)) why = "progress rule's table";
       else if (SC.epoch != SR.epoch) why = "write count";
       else if (g_memsel != memsel_r) why = "ROM speed"; else if (memcmp(ram_c, ram_r, sizeof ram_r)) why = "WRAM";
       else if (SC.n != SR.n) why = "hardware accesses' number";
@@ -267,8 +287,8 @@ int main(int argc, char **argv) {
     if (why) { if (bad++ < 12 || one) printf("test %d: $%06X op %02X mx %u: %s after %u (A %04x/%04x left %lld clk %lld)\n", t, key & 0xffffff, c8_byte(key & 0xffffff), key >> 24, why, n, R.a, e.a, (long long)s_c8_left, (long long)clk); g_quiet_bad = g_resume_bad = 0; memcpy(ram_r, ram_c, sizeof ram_r); }
   }
   uint32_t ops = 0; for (int i = 0; i < 256; i++) ops += opseen[i];
-  printf("%d tests, %u failures; %llu instructions, %u by single step, %u register accesses direct, %llu loops asked, %u opcodes; %llu runs empty, %llu left at the event; %u lists, %u flushes\n",
-         N, bad, (unsigned long long)insns, g_c8_stats[5], g_nreg, (unsigned long long)nasked, ops, (unsigned long long)empty, (unsigned long long)byleft, g_c8_stats[0], g_c8_stats[2]);
+  printf("%d tests, %u failures; %llu instructions, %u by single step, %u register accesses direct, %llu loops asked, %llu laps of waits skipped, %u opcodes; %llu runs empty, %llu left at the event; %u lists, %u flushes\n",
+         N, bad, (unsigned long long)insns, g_c8_stats[5], g_nreg, (unsigned long long)nasked, (unsigned long long)g_laps, ops, (unsigned long long)empty, (unsigned long long)byleft, g_c8_stats[0], g_c8_stats[2]);
   uint32_t none = 0, all = 0;
   for (int i = 0; i < CH_N; i++) if (s_c8_hx[i]) { all++; if (!g_hit[s_c8_hx[i]]) { none++; printf(" x%d", i); } }
   for (int i = 0; i < CO_N; i++) for (int w = 0; w < 2; w++) for (int m = 0; m < CM_N; m++) if (s_c8_hop[i][w][m]) { all++; if (!g_hit[s_c8_hop[i][w][m]]) { none++; printf(" %d.%d.%d", i, w, m); } }

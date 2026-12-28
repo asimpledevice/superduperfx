@@ -35,13 +35,19 @@ s/if (n0 < 8 /if (n0 < 9999 /
 s/sll   t2, rX, 8/sll   t2, rX, 9/
 s/sw    zero, 4(a2)/sw    t0, 4(a2)/
 s/srlv  t2, t2, t0/move  t2, zero/
-s/v = c8_reg(adr, v, n \* /v = c8_reg(adr, v, 2u * /
+s/fetch = n \* /fetch = 2u * /
 s/(v0 & 0xff00u) | (v & 0xffu)/(v \& 0xffu)/
 s/(i % kC8Slow + 1u) \/ 2u/(i % kC8Slow + 2u) \/ 2u/
 s/if (o == to) s_c8_left -= own;/if (o == to) s_c8_left -= op->clk;/
 s/if (cr) { if (xf) m += CM_XLXC - CM_XLX; cyc++; }//
 s/if (c.dk == 2) cyc++/if (0) cyc++/
 s/return ((from ^ to) & 0xff0000u) || /return /
+s/(w + c - 1u) \/ lap + 1u/(w + c - 1u) \/ lap + 2u/
+s/(s_c8_left + c - 1) \/ lap/(s_c8_left + c - 1) \/ lap + 1/
+s/lap = c + op\[1\].clk + 6u/lap = c + op[1].clk/
+s/k \* (n + 1u);$/k * n;/
+s/mask = c8_byte(bank | ((pc + 1u) \& 0xffffu)); if/mask = 0x80u; if/
+s/on = !(v \& mask \& ~cmask) == (b == 0xf0u)/on = true/
 s/> f->limit) return/> f->limit + 1u) return/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?

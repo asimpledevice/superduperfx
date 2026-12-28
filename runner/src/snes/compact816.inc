@@ -37,6 +37,7 @@
 #define C8_RET_LIMIT s_jit_ret_limit
 #define C8_SET_NZ(v) c8_set_nz(v)
 #define C8_STEP_PC() s_jit_in->pc
+#define C8_WAITED(f, k, n) ((void)0)
 #define C8_FN __attribute__((section(".text.compact")))
 #define C8_STEP_FN __attribute__((section(".text.compact.step")))   /* (beside the handlers) */
 #define C8_BSS
@@ -158,6 +159,22 @@ static C8_STEP_FN __attribute__((noinline)) uint32_t c8_reg(uint32_t k, uint32_t
     JIT_IO_END(jit_io_quiet(adr, (int)wr) && (!(k & C8_REG_WORD) || jit_io_quiet(adr + 1u, (int)wr)));
     s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
     return v;
+}
+/* How long $4212's bits in mask surely stay as they were just read: the least
+ * work (s_c8_left's clocks) after which the beam, walked to that point, can
+ * show another value. The beam stands where that read found it. */
+static C8_FN __attribute__((noinline)) uint32_t c8_hv_work(uint32_t mask) {
+    const Snes *const s = g_snes;
+    const uint32_t h = s->hPos, v = s->vPos;
+    uint32_t t = ~0u, d;
+    if (mask & 0x80u) { d = snes_master_clocks_until_line(s, v >= 225u ? 0u : 225u); if (d < t) t = d; }
+    if (mask & 0x40u) { d = (h < 1024u ? 1024u : 1364u) - h; if (d < t) t = d; }
+    if (mask & 1u) { d = s->autoJoyTimer ? s->autoJoyTimer : snes_master_clocks_until_line(s, 225u); if (d < t) t = d; }
+    if (t == ~0u) return 0;
+    const uint64_t e = s->beamMasterLast + t, c = g_master_cycles;
+    if (e <= c) return 0;
+    const uint64_t w = bridge_jit_event_calc(e, c);
+    return w > c ? (uint32_t)(w - c) : 0;
 }
 #endif
 
@@ -562,6 +579,44 @@ static C8_FN void c8h_widen(const C8Op *op, uint32_t k) {
     s_c8_ops[i].k = abs | (o.mode == JM_ALX ? c8_byte(bank | ((a + 3u) & 0xffffu)) : c.db) << 16;
     s_c8_ops[i].h = to;
 }
+/* A wait on $4212: LDA $4212, then a test of the byte (BIT or AND with a
+ * constant, LSR, or none), then a branch back to the LDA. v is what the LDA
+ * at op, c clocks long, has just read. A lap does nothing but take its
+ * clocks, always as many, and only the bits tested decide whether there is
+ * another. So the clock is taken at once to the start of the first LDA that
+ * can find them changed, or of the last one before the event if that is
+ * sooner; true: the caller makes that read, which sets A and the flags. (Not
+ * past it: the loop can be left at its branch, and the bits that are not
+ * tested must be right there too.) */
+static C8_STEP_FN __attribute__((noinline)) bool c8h_wait(C8Frame *f, const C8Op *op, uint32_t v, uint32_t c, uint32_t len) {
+    if ((uint32_t)(op - s_c8_ops) >= kC8Lists) return false;   /* (a slow copy: the event is near) */
+    const uint32_t a = KEY(op) & 0xffffffu, bank = a & 0xff0000u;
+    uint32_t pc = bank | ((a + len) & 0xffffu), mask = 0xffu, n = 1, nmask = 0x80u, cmask = 0;
+    const uint32_t t = c8_byte(pc);
+    if (t == 0x89u || t == 0x29u) {
+        mask = c8_byte(bank | ((pc + 1u) & 0xffffu)); if (t == 0x29u) nmask = mask & 0x80u;
+        pc = bank | ((pc + 2u) & 0xffffu); n = 2;
+    } else if (t == 0x4au) { nmask = 0; cmask = 1; pc = bank | ((pc + 1u) & 0xffffu); n = 2; }
+    const uint32_t b = c8_byte(pc);
+    bool on;   /* does the branch go back? */
+    if (b == 0xf0u || b == 0xd0u) on = !(v & mask & ~cmask) == (b == 0xf0u);
+    else if (b == 0x10u) mask = nmask, on = !(v & mask); else if (b == 0x30u) mask = nmask, on = v & mask;
+    else if ((b == 0x90u || b == 0xb0u) && cmask) mask = cmask, on = !(v & 1u) == (b == 0x90u);
+    else return false;
+    if (!on || c8_target(pc) != a) return false;
+    const C8Op *const br = op + n;
+    if (!br->clk || (KEY(br) & 0xffffffu) != pc) return false;   /* (another list goes on in between) */
+    const uint32_t lap = c + op[1].clk + 6u;   /* (6: the branch taken) */
+    if (s_c8_left <= (int64_t)(lap - c)) return false;
+    const uint32_t w = c8_hv_work(mask);
+    const int64_t by_left = (s_c8_left + c - 1) / lap; const uint32_t by_bits = (w + c - 1u) / lap + 1u;
+    const uint32_t k = by_left < by_bits ? (uint32_t)by_left : by_bits;
+    if (cmask) cpu_set_flag_C(v & 1u);   /* (the LSRs: bit 0 is watched too) */
+    C8_WAITED(f, k, n + 1u);
+    s_c8_left -= (int64_t)k * lap - c;
+    f->n8 += 8u * k * (n + 1u);
+    return true;
+}
 /* One step by the reference interpreter: an entry without a form of its own,
  * or one whose address is not plain this time. */
 C8H_FN int c8h_gen(C8Frame *f) {
@@ -574,7 +629,10 @@ C8H_FN int c8h_gen(C8Frame *f) {
         const uint32_t n = adr & C8_REG_LONG ? 4u : 3u, bank = k & 0xff0000u;
         uint32_t v = r == C8_R_A ? cpu_A() : r == C8_R_X ? cpu_X() : r == C8_R_Y ? cpu_Y() : 0;
         const uint32_t v0 = v, lb = bank | ((k + n - 1u) & 0xffffu);
-        v = c8_reg(adr, v, n * C8_SPEED(k & 0xffffffu), lb << 8 | (n == 4u ? adr >> 16 & 0xffu : adr >> 8 & 0xffu));
+        const uint32_t fetch = n * C8_SPEED(k & 0xffffffu);
+        const uint32_t latch = lb << 8 | (n == 4u ? adr >> 16 & 0xffu : adr >> 8 & 0xffu);
+        v = c8_reg(adr, v, fetch, latch);
+        if (r == C8_R_A && (adr & (C8_REG_WR | C8_REG_WORD | 0xffffu)) == 0x4212u && c8h_wait(f, op, v & 0xffu, fetch + 6u, n)) v = c8_reg(adr, v, fetch, latch);
         if (!(adr & C8_REG_WR)) {
             const uint32_t w = adr & C8_REG_WORD;
             C8_SET_NZ(w ? v & 0xffffu : (v & 0xffu) << 8);
