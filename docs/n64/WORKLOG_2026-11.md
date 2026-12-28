@@ -1405,3 +1405,14 @@ misses: the graph says who can call whom, not which loop runs.
 
 `profile/window_cmp.py` and the profilers name windows differently: "1020" in
 the log is frames 960-1020, `ARES_ICPROF_FROM=1020` begins at 1020.
+
+**Tried and removed: JIT blocks off the register-read functions**
+(2026-12-27). `snes_readReg`, `bridge_reg_read`, `cpu_read8`,
+`ReadRegOpenBus` and `cart_note_cpu_bus` (77 lines) were put together at the
+cache's end and the JIT kept its blocks off those lines, as it does for its
+shared routines, with the positions found again for that. Against the
+positions above: every start slower (SMW 60 +15.6%, 240 +16.5%; Pitfall 60
++6.0%), most of Pitfall's loading windows +4 to +6%, play about the same (run after frame 480:
+SMW +0.5%, Joe & Mac 2 -1.2%, Pitfall -0.2%). The clash it was
+for, a hot block on `bridge_reg_read`, had gone with the new positions, and
+77 lines that nothing else may use cost more than the clashes that were left.
