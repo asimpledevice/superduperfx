@@ -196,6 +196,10 @@ through with the date and the answer once decided.
   (CODE_SIZE.md section 4), handlers in assembly: in play faster than Tier 1
   in all three games, slower while loading. `T1RUN` and `T1OS` are measured
   (section 5) but `T1RUN`'s state checks are not run.
+- Optimized assembly blocks for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md),
+  section 6, 2026-12-28): made at build time for all covered code and loaded
+  when a run-time counter finds them hot, or made on the console from the
+  interpreter's lists?
 
 ## 3. The 65816 core
 

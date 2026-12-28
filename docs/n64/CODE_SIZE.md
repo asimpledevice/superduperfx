@@ -112,6 +112,8 @@ Pitfall, 4 to 6% in Joe & Mac 2.
    First step when it is taken up: a hot function of each game by hand both
    ways, for size and cycles. Worth it only if hot loops still need Tier 1
    beside the compact interpreter (section 4).
+   Taken further in section 6: such code as blocks the compact interpreter
+   runs.
 
 After those: the runtime (460 to 490 functions a game run in a frame; rare
 paths out of the hot ones), and the JIT's cost batching (skipped by the owner
@@ -307,3 +309,60 @@ whole frame; the first row is in all the others.
 `-Os` without `T1RUN` was slower (run +1.4%, +2.2%, +0.5%). Not done yet for
 `T1RUN`: state on the N64 build, and p_test with it on SMW and Joe & Mac 2.
 Until then it is not a candidate for the default.
+
+## 6. Optimized assembly blocks for the interpreter (design, 2026-12-28)
+
+Owner's idea: lift the 65816 code as Tier 1 does, run the passes, and lower
+the result to MIPS assembly that the compact interpreter runs, so that the
+same work takes fewer instructions. Nothing is built.
+
+**What the passes would leave.** Counted with `lift816` and `t1opt` over all
+covered code (all passes but inlining), IR operations a 65816 instruction,
+without constants, which a real back end also has to place:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Arithmetic, no passes | 6.5 / 6.0 | 6.2 / 6.0 | 7.6 / 6.9 |
+| all passes, registers exact after every instruction | 3.9 / 3.3 | 3.3 / 3.5 | 3.7 / 4.2 |
+| all passes, exact only at the block's ways out | 2.9 / 3.1 | 2.7 / 2.7 | 2.9 / 3.9 |
+| Data accesses (bytes) | 0.7 / 1.2 | 0.9 / 0.8 | 1.2 / 1.0 |
+| Ways out | 0.2 / 0.4 | 0.2 / 0.3 | 0.2 / 0.4 |
+| 65816 instructions a block | 6.0 / 5.1 | 5.9 / 9.4 | 5.9 / 3.8 |
+
+(Every block counted once / weighted by the coverage runs' entries, where a
+wait loop counts every lap.) So some 4 to 5 operations an instruction, perhaps
+5 to 7 MIPS instructions (an estimate), against 10 to 14 for a handler, of
+which 5 fetch the operand and go on to the next entry. Reusing loads, which
+the clock forbids Tier 1 today (`g_t1o_timed`), gives next to nothing.
+
+**Why it can be simpler than Tier 1.** The block's entries stay in the list.
+If the event falls inside the block, or a fact the block relies on does not
+hold, the interpreter runs those entries instead, from the block's start. So a
+block has one time check, at its start, and no ways out in the middle, and the
+registers need be right only at its end. The ways out, event tests and
+register stores Tier 1 pays for were 43% of its size on Joe & Mac 2
+together with the inlined general accesses (TIER1_C, "Where the bytes go").
+
+**What limits it.**
+- An access that may reach hardware has to end a block, or its address has to
+  be checked at the block's start.
+- Size: at 5 to 7 MIPS instructions, 20 to 28 bytes a 65816 instruction,
+  against 8 as an entry. Code that runs once a frame would miss the
+  instruction cache more than it saves. So blocks are for code that repeats;
+  the rest stays lists. A counter at a loop's branch back can tell, with no
+  profile.
+- The handler offset in an entry has 16 bits, so a block is reached through
+  one shared handler with the block's address as its operand.
+
+**Where blocks are made**, to be decided by the owner (TODO, section 2):
+1. At build time, for all covered code, kept in the cartridge; the console
+   loads those its counter finds hot. Strong passes cost nothing, and the
+   blocks can be tested in the emulator before they ship. Code the explorer
+   did not find stays interpreted.
+2. On the console, from the list, when the counter finds it hot. Covers all
+   code, but it is a JIT again: the passes' code and time are on the N64.
+
+**First step:** the unpacking loops of Pitfall's loading (section 4, "Next"),
+where Tier 1 is clearly ahead, as blocks; the test is
+`tools/n64/compact/run.sh`, which already compares with the reference. Keep it
+only if those loops reach Tier 1's speed and play does not get slower.
