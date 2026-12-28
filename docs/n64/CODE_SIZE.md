@@ -502,8 +502,8 @@ and lists. By what they could give:
    more instructions than it saves in misses: not worked out.
 3. **Loops that count.** A short branch back asks the progress rule each
    lap, some 40 instructions. Where X or Y goes one way in each lap the answer
-   is known: 69, 59 and 42% of them, 70 to 250 a frame. Some 0.1 ms at most. A
-   list's maker could see it as well.
+   is known: 69, 59 and 42% of them, 70 to 250 a frame. Some 0.1 ms at most for
+   those; its trips into C (below) come on top. A list's maker could see it too.
 4. **Fills and copies** that take more analysis to see (above).
 
 Little or nothing: lists made ahead (0 to 200 made a second in play, and they
@@ -571,6 +571,60 @@ samples of frames 1020-1080):
 - *Where returns and jump tables go* (`sites.txt`): `c8_look`, 0.1 ms in SMW.
 - Graphics turned into N64 tiles ahead: little in play (the tile cache's
   sync is 0.07 ms in SMW).
+
+**Would hints save checks an instruction?** (Owner's question, 2026-12-28.)
+Some, but the checks are not where the time is. N64 instructions executed in
+the handlers for one 65816 instruction (counted from the handlers' code by how
+often each instruction ran: host, no input, 240 s without the first 20, waits
+left out; an estimate, no stalls or misses):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| All | 13.0 | 11.9 | 12.9 |
+| Going on to the next entry | 4.0 | 4.0 | 4.0 |
+| The instruction itself, with its operand and flags | 4.2 | 4.1 | 4.2 |
+| Loops: the progress rule | 1.3 | 1.9 | 1.9 |
+| Clocks | 1.0 | 0.6 | 0.7 |
+| Branches, calls, returns | 1.3 | 0.8 | 1.1 |
+| Checks: index, stack, pointer | 1.2 | 0.5 | 1.0 |
+
+Measured on the N64 build, an instruction takes about 100, 86 and 107 cycles
+(the interpreter's 6.2, 8.0 and 3.4 ms over the instructions above). So some
+13 of 100 are handler code. The rest is misses, and trips out of the handlers
+into C, each of which stores and loads the registers again. Trips a frame,
+frames 1020-1080, `PORTQ=1`:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Hardware registers and other cases not plain (`c8h_gen`) | 111 | 27 | 90 |
+| The progress rule's rare answers (`c8h_back`) | 72 | 92 | 63 |
+| Runs left (`c8h_leave`) | 52 | 35 | 42 |
+| Whole steps, mostly `PLP` in SMW (`c8h_genx`) | 24 | 4 | 8 |
+| `PLB` | 18 | 6 | 4 |
+| Returns not in the table | 15 | 1 | 0 |
+
+That is one for every 20 instructions in SMW, 53 in Joe & Mac 2 and 14 in
+Pitfall. What could go, and who knows it:
+
+- **Rows of register writes.** 69, 86 and 57% of the register writes have
+  another after them in the same straight run: one trip for the row. The
+  list's maker sees it. The largest group in SMW and Pitfall.
+- **Loops that count** (69, 59 and 42% of short branches back): neither the
+  40 instructions nor the trip. The list's maker sees the simple ones, the
+  build could see more.
+- **`PLP` and `PLB`**: the context after them is nearly always the same, so the
+  entry can keep its last answer and compare. The build could give the first.
+- **The index check** with 8-bit X or Y: a base that is 255 bytes or more from
+  its region's end needs none. In SMW 92% of the indexed accesses, 4% of the
+  handlers' instructions; in the other two, with 16-bit indexes, none. Known
+  when the list is made. It needs handlers of its own, so more code: likely
+  not worth it.
+- **N and Z** nobody reads: 67% of them, but one instruction each.
+- **Going on to the next entry** only gets less with fewer entries: joined
+  handlers, fills and copies.
+
+Not traced: what ends the 35 to 52 runs a frame. The loops around the
+interpreter (1.7 to 2.3 ms in SMW and Pitfall) are paid there.
 
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
