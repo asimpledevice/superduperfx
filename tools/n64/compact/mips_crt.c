@@ -1,4 +1,4 @@
-/* What the emulated test (asm.sh) needs of an operating system: Linux system
+/* What the emulated test (run.sh) needs of an operating system: Linux system
  * calls (N32 numbers) under newlib, and the start. */
 #include <stddef.h>
 #include <errno.h>

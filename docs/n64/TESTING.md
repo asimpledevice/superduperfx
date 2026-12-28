@@ -268,7 +268,7 @@ T1_INC=tools/n64/t1 T1_TMP=/tmp/t1 T1_ROM=game.sfc T1_COV=DIR/cov.bin T1_FACTS=D
 
 **The compact interpreter** (`COMPACT=1`, CODE_SIZE.md section 4):
 `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` compares it with interp816
-on a game's own code; `plants.sh ROM cov.bin` must report every planted error
+on a game's own code, in a MIPS emulator (needs qemu-user-static); `plants.sh ROM cov.bin` must report every planted error
 as caught.
 
 **Planted errors on the N64.** Build with `-DSNESRECOMP_PLANT=n` and

@@ -8,7 +8,7 @@
  * together in the instruction cache; an .ifndef keeps the general lists
  * further down from making them twice.
  *
- * Tested on the host by tools/n64/compact/asm.sh (a MIPS emulator). */
+ * Tested on the host by tools/n64/compact/run.sh (a MIPS emulator). */
 	.set noreorder
 	.set noat
 

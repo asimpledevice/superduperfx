@@ -193,7 +193,8 @@ through with the date and the answer once decided.
   run), then the dense form, run by handlers, as the interpreter tier. The JIT
   stays beside it until counts show whether it is still needed.
   Built, off by default: `COMPACT=1`, the whole game on the compact form
-  (CODE_SIZE.md section 4; tuning is open). `T1RUN` and `T1OS` are measured
+  (CODE_SIZE.md section 4), handlers in assembly: in play faster than Tier 1
+  in all three games, slower while loading. `T1RUN` and `T1OS` are measured
   (section 5) but `T1RUN`'s state checks are not run.
 
 ## 3. The 65816 core

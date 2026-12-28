@@ -108,7 +108,7 @@ Pitfall, 4 to 6% in Joe & Mac 2.
    across instructions (dead flags, shared addresses, scheduling) has to be
    done by the lifter's own passes, some of which `t1opt` has; p_test
    compiles the C for the host, so the test would have to move to the MIPS
-   emulator, as `tools/n64/compact/asm.sh` does; a second back end to keep.
+   emulator, as `tools/n64/compact/run.sh` does; a second back end to keep.
    First step when it is taken up: a hot function of each game by hand both
    ways, for size and cycles. Worth it only if hot loops still need Tier 1
    beside the compact interpreter (section 4).
@@ -223,47 +223,75 @@ where the lean loop calls `jit816_run`, with the same contract.
 - A short loop back in a run's first instructions goes on without asking the
   progress rule. Without that, a loop polling a sound port never reaches the
   poll replay (Pitfall's loading took 1.1 s a frame, against 0.1).
+- Time is charged once a run: an entry holds the most that it and the rest of
+  its straight run can take. If the event falls inside, the run is copied
+  with a check before each instruction (`c8_slow`).
+- The handlers are assembly (`compact816_core.S`), in order of use: the 150
+  that make up 99% of play lie in 8 KB, of 50 KB for all 576. That order is
+  the only thing taken from profiling; a game that uses others runs them from
+  the rest. What is rare is one C function each (`c8h_*`). The code starts on
+  the cache line after the reference interpreter's switch, so that a single
+  step leaves the handlers in the cache.
+- The progress rule's common answer at a branch back is in assembly; known
+  hardware registers are accessed without a step; a run begins at the entry
+  the last one left.
 
 **Exact.** State on the N64 build (every tenth frame, against the
-reference): SMW 207 frames, Joe & Mac 2 302, Pitfall 138, 0 differ.
+reference, `16ee656`): SMW 197 frames, Joe & Mac 2 307, Pitfall 187, 0 differ.
 
 **Speed.** Averages a frame after frame 480, over the windows every build
-reached (one run a build, ares). "Before" is Tier 1 with the JIT at `e622d82`;
-"fixed" is the same with the register fix (`7ea7ea4`), today's `main`.
+reached (one run a build, ares), run / whole frame. `main` is `7ea7ea4`,
+Tier 1 with the JIT.
 
-| | Tier 1 before: run / frame | Tier 1 fixed | compact |
+| | SMW (19 windows) | Joe & Mac 2 (27) | Pitfall (22) |
 |---|---:|---:|---:|
-| SMW (35 windows) | 19.3 / 29.6 ms | 20.9 / 30.7 | 20.1 / 29.7 |
-| Joe & Mac 2 (49) | 12.1 / 28.2 | 12.1 / 28.2 | 14.7 / 29.0 |
-| Pitfall (45) | 28.3 / 35.8 | 28.2 / 35.8 | 31.8 / 39.5 |
+| `main` | 22.1 / 29.9 ms | 11.4 / 24.9 | 27.3 / 33.8 |
+| compact, handlers in C (`bbc9ec2`) | 19.6 / 27.4 | 13.4 / 25.3 | 32.2 / 38.7 |
+| compact, assembly, no other change | 20.0 / 27.7 | 13.2 / 25.4 | 35.7 / 42.2 |
+| and faster edges (`d3e6439`) | 17.2 / 25.6 | 11.5 / 25.5 | 32.3 / 38.9 |
+| and 1,024 return slots (`16ee656`) | 17.1 / 25.5 | 11.5 / 25.4 | 32.2 / 38.8 |
 
-Pitfall is two cases. In play (windows with a short run, picked by hand) the
-compact build's run is 2% shorter than Tier 1's; while a level loads, tight
-unpacking loops, it is 25% longer. SMW gains in its heavy windows (frame 1140:
-run 26.4 to 21.7 ms) and loses in light ones.
+In play its run is shorter than `main`'s in all three games: Pitfall 5 to
+11% in most windows, Joe & Mac 2 3 to 5% in most and up to 4% longer in a few
+(its whole frame does not follow: the time turns up in present). Loading is
+longer: Pitfall's windows with loading in them take from 1.04 to 2.4 times
+as long, and one of Joe & Mac 2's (1080) 1.55 times.
+
+**What the profile showed.** Assembly alone changed little: in one scene of
+SMW the handlers' samples fell by 36%, and the C around them took it back.
+The cost was at the edges: entering and leaving a run, a C call at each
+branch back, a reference step for each register. Each touches many tables,
+so it is mostly cache misses.
+
+**Next**, by what it should give:
+1. **Skipping the laps of a wait on `$4212`.** Pitfall loads with `LDA $4212 /
+   BIT #$80 / BEQ`, some 2,900 laps a frame in window 360; each brings the
+   beam up to date. The wait replay seems not to take it (from
+   reading, not traced): the horizontal-blank bit changes on every line. Between two changes of the
+   beam's bits, the refresh charge and the next event, every lap is the
+   same: whole laps could be charged at once. It would serve Tier 1 too.
+   Exactness has to be worked out (the walk of the beam, the refresh).
+2. **The unpacking loops** (Pitfall, frame 750): the only place where Tier 1
+   is clearly ahead. Joined handlers for frequent pairs, or Tier 1 for hot
+   loops only, chosen by a run-time counter.
+3. The other single steps: `PLP`, `PLD`, `JML [a]`, `JSR (a,X)`.
+4. The block moves, which go back to the lean loop.
 
 Today's interpreter alone (`TIER1=0 JIT816=0`) takes about four times the run
-time of the compact one on SMW and Joe & Mac 2; its Pitfall build
+time of the first compact one on SMW and Joe & Mac 2; its Pitfall build
 stops while loading the ROM (`ROMPAGING` is 0 there; memory, most likely).
 
-**Not tuned yet.** The handlers are 62 KB for about 500 forms, some 25 to 35
-instructions each: section 3 hoped for 90 handlers in 5 KB. To try, each
-against these numbers:
-- the address and the operation as two handlers, sharing the first (about 90
-  in all), against one handler a pair as now;
-- the handlers in order of use, placed against the pinned runtime code;
-- plain hardware registers read and written without a whole reference step;
-- the port and block-move loops, which go back to the lean loop.
+**Tests.** `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` builds the
+interpreter for MIPS and runs it in an emulator (qemu-user-static) over a
+game's own code, from random registers and memory, against interp816:
+registers, flags, clock, WRAM, hardware accesses and their clocks, the last
+pc, the progress rule and its table. `CP_ONE=1` keeps runs to an instruction
+or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 29
+deliberate errors in, one at a time; all are caught. 60,000 tests over the
+three games: 0 failures.
 
-**Tests.** `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` runs the same
-source on the host over a game's own code, from random registers and memory,
-against interp816: registers, flags, clock, WRAM, hardware accesses and their
-clocks, the last pc, the progress rule. `plants.sh ROM cov.bin` puts 16
-deliberate errors in, one at a time; all are caught. 60,000 tests a game: 0
-failures.
-
-What the host cannot see, and the N64 build showed: two handlers with the
-same code can share one address, so a handler must never ask which one it is.
+What the test cannot see: `c8_run`, `c8_step` and `c8_reg` as the N64 build
+has them (it has models of the last two). The state checks cover those.
 
 ## 5. Tier 1 made smaller: what was measured
 

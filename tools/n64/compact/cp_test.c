@@ -22,7 +22,7 @@ typedef uint8_t uint8; typedef uint16_t uint16;
 
 static uint8_t *g_rom; static uint32_t g_romsize; static uint8_t *g_cov;
 uint8_t g_ram[0x20000 + 0x600000];
-#define arena g_ram      /* WRAM, then the ROM: the entries' 32-bit addresses are offsets here */
+#define arena g_ram      /* WRAM, then the ROM */
 #define ram_c arena
 static uint8_t ram_r[0x20000];
 uint8_t *g_cpu_fast_read_page[2048];
@@ -81,29 +81,10 @@ static bool is_back(uint32_t from, uint32_t to) { return (from >> 16) != (to >> 
 
 /* the names compact816.inc is written in */
 #define C8_HOST 1
-#ifndef C8_ASM
-#define C8_ASM 0   /* 1: the assembly (asm.sh) */
-#endif
-#if !C8_ASM
-typedef uint32_t C8H;
-#else
 typedef uint16_t C8H;
-#endif
 typedef struct { uint16_t a, x, y, s, d, pc; uint8_t db, pb, mxid, v, c; uint32_t nz; } Regs;
 static Regs R;
-#if !C8_ASM
-static uint32_t cpu_A(void) { return R.a; } static uint32_t cpu_X(void) { return R.x; } static uint32_t cpu_Y(void) { return R.y; }
-static uint32_t cpu_S(void) { return R.s; } static uint32_t cpu_D(void) { return R.d; } static uint32_t cpu_DB(void) { return R.db; }
-static uint32_t cpu_PB(void) { return R.pb; } static uint32_t cpu_nz(void) { return R.nz; } static uint32_t cpu_P_mxid(void) { return R.mxid; }
-static uint32_t cpu_flag_V(void) { return R.v; } static uint32_t cpu_flag_C(void) { return R.c; } static uint32_t cpu_flag_D(void) { return R.mxid >> 3 & 1; }
-static uint32_t cpu_mx(void) { return R.mxid >> 4 & 3; }
-static void cpu_set_A(uint16_t v) { R.a = v; } static void cpu_set_X(uint16_t v) { R.x = v; } static void cpu_set_Y(uint16_t v) { R.y = v; }
-static void cpu_set_S(uint16_t v) { R.s = v; } static void cpu_set_DB(uint8_t v) { R.db = v; } static void cpu_set_PB(uint8_t v) { R.pb = v; }
-static void cpu_set_flag_V(uint8_t v) { R.v = v; } static void cpu_set_flag_C(uint8_t v) { if (v > 1) { fprintf(stderr, "carry is %u\n", v); abort(); } R.c = v; }
-static void cpu_set_P_mxid(uint32_t v) { R.mxid = (uint8_t)v; }
-#define PULL() ((void)0)
-#define PUSH() ((void)0)
-#else   /* the registers in the FPU registers the assembly has them in (fpu_slots.h); R: a copy */
+/* the registers in the FPU registers the assembly has them in (fpu_slots.h); R: a copy */
 #define FR(name, slot) register uint32_t f_##name __asm__(slot); static uint32_t cpu_##name(void) { uint32_t v = f_##name; __asm__("" : "+r"(v)); return v; } \
   static void cpu_set_##name(uint32_t v) { __asm__("" : "+r"(v)); f_##name = v; }
 #include "fpu_slots.h"
@@ -112,28 +93,16 @@ FR(nz, FPU_CPU_NZ) FR(flag_C, FPU_CPU_C) FR(flag_V, FPU_CPU_V)
 static uint32_t cpu_flag_D(void) { return cpu_P_mxid() >> 3 & 1; } static uint32_t cpu_mx(void) { return cpu_P_mxid() >> 4 & 3; }
 static void PULL(void) { R.a = cpu_A(); R.x = cpu_X(); R.y = cpu_Y(); R.s = cpu_S(); R.d = cpu_D(); R.db = cpu_DB(); R.pb = cpu_PB(); R.mxid = cpu_P_mxid(); R.nz = cpu_nz(); R.c = cpu_flag_C(); R.v = cpu_flag_V(); }
 static void PUSH(void) { cpu_set_A(R.a); cpu_set_X(R.x); cpu_set_Y(R.y); cpu_set_S(R.s); cpu_set_D(R.d); cpu_set_DB(R.db); cpu_set_PB(R.pb); cpu_set_P_mxid(R.mxid); cpu_set_nz(R.nz); cpu_set_flag_C(R.c); cpu_set_flag_V(R.v); }
-#endif
-#if C8_ASM
 #define C8_SET_NZ(v) cpu_set_nz(v)
-#else
-#define C8_SET_NZ(v) (R.nz = (v))
-#endif
 #define C8_STEP_PC() R.pc
 #define C8_RAM ram_c
 #define C8_PAGE(a) (pages[(a) >> 13])
 #define C8_SPEED(a) speed(a, g_memsel)
 #define C8_FAST() g_memsel
-#if C8_ASM
 #define C8_K(p) ((uint32_t)(uintptr_t)(p))
 #define C8_P(k) ((uint8_t *)(uintptr_t)(k))
 #define C8_OK(p) ((uint32_t)(uintptr_t)(p))
 #define C8_OP(k) ((C8Op *)(uintptr_t)(k))
-#else
-#define C8_K(p) ((uint32_t)((const uint8_t *)(p) - arena))
-#define C8_P(k) (arena + (k))
-#define C8_OK(p) ((uint32_t)((p) - s_c8_ops) + 16u)
-#define C8_OP(k) (&s_c8_ops[(k) - 16u])
-#endif
 #define C8_EPOCH(n) (SC.epoch += (n))
 static uint32_t c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y);
 #define C8_BACK(t, a, x, y) (g_backn[g_nback & 0xffff] = n, c8_back(t, a, x, y))   /* (n: the instructions run so far) */
@@ -143,7 +112,6 @@ static uint32_t g_ret_limit;
 #define C8_RET_LIMIT g_ret_limit
 #define C8_IND_OK(pc24, op) c8_ind_ok(pc24, op)
 static uint32_t g_hit[1 << 20];
-#define C8_HIT(h) (g_hit[h]++)
 #define C8_FN
 #define C8_STEP_FN
 #define C8_BSS
@@ -269,9 +237,7 @@ int main(int argc, char **argv) {
       if (clk >= g_budget) { why = "ran on past the event"; break; }
       if ((op == 0x60 || op == 0x6b) && ((CR->sp + 2u + (op == 0x6b)) & 0xffff) > g_ret_limit) { why = "return past the limit"; break; }
       if (getenv("CP_TRACE") && atoi(getenv("CP_TRACE")) == t) printf("  $%06X op %02X %02X %02X mxid %02X A %04x X %04x Y %04x S %04x D %04x DB %02x fast %d clk %lld\n", pc, op, c8_byte(pc + 1), c8_byte(pc + 2), CR->mf << 5 | CR->xf << 4 | CR->d << 3, CR->a, CR->x, CR->y, CR->sp, CR->dp, CR->db, memsel_r, (long long)clk);
-#if C8_ASM
       { const uint32_t cx_ = c8_ctx_of((uint32_t)CR->mf << 1 | CR->xf, CR->dp, CR->db), e_ = cx_ == ~0u ? 0 : c8_find(cx_ | pc); if (e_) g_hit[s_c8_ops[e_].h]++; }
-#endif
       SR.t = clk; opseen[op] = 1; clk += step(CR, &SR);
       const uint32_t np = (uint32_t)CR->k << 16 | CR->pc;
       const bool call = op == 0x20 || op == 0x22 || op == 0xfc || op == 0x60 || op == 0x6b;

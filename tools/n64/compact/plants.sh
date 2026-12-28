@@ -1,39 +1,48 @@
 #!/bin/bash
-# Deliberate errors the compact interpreter's host test must find: plants.sh ROM cov.bin [N],
-# JOBS (4) at a time.
+# Deliberate errors in the assembly that run.sh must find: plants.sh ROM cov.bin [N], JOBS (4) at a time.
 H="$(cd "$(dirname "$0")" && pwd)"; T=$(mktemp -d "${TMPDIR:-/tmp}/plants.XXXXXX")
 one() {
   out=$(OUT="$T/$1" MUTATE="$2" timeout "${LIMIT:-120}" "$H/run.sh" "$3" "$4" "$5" 2>&1); rc=$?
   f=$(printf '%s\n' "$out" | grep -o '[0-9]* failures' | head -1)
-  if [ $rc = 124 ]; then echo "caught (did not end): $2"; elif [ $rc = 1 ] && [ -n "$f" ]; then echo "caught ($f): $2"; else echo "MISSED (exit $rc): $2"; fi
+  if [ $rc = 124 ]; then echo "caught (did not end): $2"
+  elif [ -n "$f" ] && [ "$f" != "0 failures" ]; then echo "caught ($f): $2"
+  elif [ $rc -gt 128 ]; then echo "caught (crashed): $2"; else echo "MISSED (exit $rc): $2"; fi
 }
 i=0
 while IFS= read -r m; do
   [ -n "$m" ] || continue
   i=$((i + 1)); while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-4}" ]; do wait -n; done
-  one $i "$m" "$1" "$2" "${3:-40000}" > "$T/$i.txt" &
+  one $i "$m" "$1" "$2" "${3:-20000}" > "$T/$i.txt" &
 done <<'P'
-s/^#define CROSS(r) .*/#define CROSS(r)/
-s/if (!(((w_ & 0xffu) + y) & 0x100u)) left += 6;//
-s/#define DUE() .*/#define DUE() (left < 0)/
+s/daddiu left, left, -6/daddiu left, left, -5/
+s/blez  left, c8a_slow/bltz  left, c8a_slow/
+s/daddiu left, left, 2 \* /daddiu left, left, 1 * /
+s/andi  t1, t1, 0x100/andi  t1, t1, 0x200/
+s/sltiu t1, a0, 0x2001 - /sltiu t1, a0, 0x2002 - /
+s/srl   t2, t2, 15$/srl   t2, t2, 14/
+s/srl   cy, t1, 8$/srl   cy, t1, 7/
+s/addiu wrote, wrote, 2/addiu wrote, wrote, 1/
+s/addiu n8, n8, -8/addiu n8, n8, 0/
+s/addiu lxp, ip, -16/addiu lxp, ip, -8/
+s/bnel  t0, seg, 1f/beql  t0, seg, 1f/
+s/xori  t3, a0, 0x1fff/xori  t3, a0, 0x1ffe/
+s/lw    cx, 24(a0)/lw    cx, 28(a0)/
+s/mtc1  a2, hPB/nop/
+s/if (f->left <= 0) return c8h_leave(f);/if (f->left < 0) return c8h_leave(f);/
+s/if (f->ip->h == s_c8_hx\[CH_PRE\])/if (0)/
+s/s_c8_ops\[i\].k = abs | /s_c8_ops[i].k = (abs ^ 1) | /
+s/if (n0 < 8 /if (n0 < 9999 /
+s/sll   t2, rX, 8/sll   t2, rX, 9/
+s/sw    zero, 4(a2)/sw    t0, 4(a2)/
+s/srlv  t2, t2, t0/move  t2, zero/
+s/v = c8_reg(adr, v, n \* /v = c8_reg(adr, v, 2u * /
+s/(v0 & 0xff00u) | (v & 0xffu)/(v \& 0xffu)/
+s/(i % kC8Slow + 1u) \/ 2u/(i % kC8Slow + 2u) \/ 2u/
 s/if (o == to) s_c8_left -= own;/if (o == to) s_c8_left -= op->clk;/
-s/^        n--;$//
-s/before: ip--; left += ip->clk;/before: ip--;/
-s/        left += CUR->clk;$//
-s/        if (left <= 0) goto leave;$/        if (left < 0) goto leave;/
-s/> C8_RET_LIMIT/> C8_RET_LIMIT + 1u/
 s/if (cr) { if (xf) m += CM_XLXC - CM_XLX; cyc++; }//
-s/#define C8_HASH(k) .*/#define C8_HASH(k) (((k) * 0x9E3779B1u) >> 16)\n#undef C8_EPOCH\n#define C8_EPOCH(n) ((void)0)/
-s/if (DUE() || C8_FAST() != s_c8_memsel) {/if (DUE()) {/
-s/ram\[s\] = (uint8_t)(r >> 16)/ram[s] = (uint8_t)(r >> 15)/
-s/return ((from ^ to) & 0xff0000u) || /return /
-s/OP16_LSR r = v >> 1; c = v & 1u/OP16_LSR r = v >> 1; c = v >> 1 \& 1u/
-s/if (!xf \&\& 0)//;s/C8_SET_NZ(nz)/C8_SET_NZ(nz ? nz : 1u)/
 s/if (c.dk == 2) cyc++/if (0) cyc++/
-s/if (k & 0x10u) { x &= 0xffu; y &= 0xffu; }//
-s/const uint32_t e = (cpu_D() + CUR->k) & 0xffffu; if (e + (W) > 0x2000u) goto gen1;/const uint32_t e = (cpu_D() + CUR->k) \& 0x1fffu;/
-s/if (CUR != seg) lxp = ip - 2;//
-s/if (((e) & 0x800000u) \&\& /if (0 \&\& /
+s/return ((from ^ to) & 0xff0000u) || /return /
+s/> f->limit) return/> f->limit + 1u) return/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad
