@@ -306,6 +306,28 @@ In Joe & Mac 2's window the second and third rows are 12.4 ms: the lean loop
 runs many instructions itself, one at a time. Why has not been traced; an
 earlier count shows only some 34 ways out a frame.
 
+**Has the lifted sound driver Tier 1's problem?** (owner's question,
+2026-12-28.) In kind yes, in size no. Same build; time from the samples
+above, instruction-cache misses from ares over frames 1020-1080 (1,953 misses
+taken as 1 ms; Joe & Mac 2's samples are of another second than its misses).
+ms a frame, all / of it misses:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| The driver's routines, lifted C | 1.27 / 0.69 | 0.85 / 0.40 | 0.92 / 0.61 |
+| Its glue: turns, stops, port access (`spc_hle_*`) | 0.98 / 0.20 | 1.12 / 0.11 | 2.08 / 0.30 |
+| Ports, sound RAM, clock (`apu_*`) | 0.47 / 0.18 | 1.07 / 0.14 | 1.27 / 0.37 |
+| S-DSP front end | 1.63 / 0.25 | 1.02 / 0.23 | 1.33 / 0.32 |
+
+- The routines are 89 to 138 KB, of which 23 to 39 KB missed in that second;
+  about half their time or more is misses. (Tier 1 kept 1,129 KB for SMW.)
+- Lists for the SPC700 could save at most those 0.4 to 0.7 ms, and would pay
+  for a dispatch at each of some 3,000 to 4,400 instructions a frame, and for
+  a second set of handlers beside the 65816's in the same cache. Not worth
+  building on these numbers.
+- The other three rows are 3.1 to 4.7 ms and mostly not misses: work done to
+  keep the two CPUs and the S-DSP in step. That is where sound can still give.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
