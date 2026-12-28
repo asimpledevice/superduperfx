@@ -768,8 +768,9 @@ PORTAHEAD ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_POLL_AHEAD=$(PORTAHEAD)
 # PORTQ=1: a write to a sound port waits in the APU's queue, with its time,
 # for the next catch-up (SNESRECOMP_APU_WRITE_QUEUED, interp_bridge.c). 0: the
-# sound CPU is caught up before and after each write (the reference).
-PORTQ ?= 0
+# sound CPU is caught up before and after each write (the reference). Default
+# since 2026-12-28 (owner).
+PORTQ ?= 1
 N64_CFLAGS += -DSNESRECOMP_APU_WRITE_QUEUED=$(PORTQ)
 # DMABULK=1: a general DMA to the PPU's data ports (VRAM, OAM, CGRAM) from
 # work RAM or a plain cartridge runs as one loop (dma_bulk, ppu_dmaRun);

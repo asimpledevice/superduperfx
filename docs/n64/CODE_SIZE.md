@@ -381,16 +381,51 @@ SMW's loading is still longer than main's: windows 60, 120 and 240.
   port-poll replay, and be made known to it, since its learner goes by runs
   that leave; and the laps asked of the progress rule in here must not count
   against the lean loop's own.
-- **Writes only queued** (`PORTQ=1`, off by default). With guest time, a write
+- **Writes only queued** (`PORTQ=1`, the default since, by the owner). With guest time, a write
   to a port waits in the APU's queue for the next catch-up.
 
 Checks: emulated test, 20,000 runs a game, three seeds, 0 failures. State, 0
 frames differ: with `PORTQ=0` SMW 191, Joe & Mac 2 236, Pitfall 187; with
 `PORTQ=1` 195, 238, 187.
 
-Seen on the way, not done: SMW runs a routine in WRAM that is 128 `STA`s, each
-frame; code in WRAM has no list, so each is a step of the lean loop, most of
-that loop's 1.4 ms (measured with the time counters in, which add to it).
+**Code in RAM: a design (2026-12-28, not built).** The interpreter makes
+lists for code in ROM only; code in RAM is stepped by the lean loop, and calls
+into it and out of it go by the big loop. Counted, three games, to about frame
+1,200 to 1,500:
+
+| | Steps in RAM code | What it is |
+|---|---:|---|
+| SMW | 130 a frame, always the same | built once at the start: hides the 128 sprites, a store each, unrolled |
+| Joe & Mac 2 | 2,048, once | a block move and a return in the direct page, written with its banks before the call |
+| Pitfall | 0 | |
+
+So there are two kinds: written once and kept, and patched before each call.
+SMW's is most of its lean loop's 1.4 ms a frame (measured with the time
+counters in, which add to it: an upper bound). Nothing in the design names a
+game, an address or a pattern:
+
+1. A list is made from RAM as from ROM, and the bytes it was made from are
+   kept beside it.
+2. Control comes into such a list only by an entry that compares those bytes
+   with RAM; the same for a run that goes on in the middle of one after an
+   event. Same: on. Different: the list is made again in its place. (Lists
+   are 48 instructions at most, so 192 bytes at most.)
+3. Inside a list nothing may change what is still to run. So it ends after an
+   instruction that might: a store by index or pointer, a hardware write
+   (DMA can write RAM), a fixed store that hits the list itself, and, for code
+   below $2000, a push. What comes next is another list, compared again. A
+   store to a fixed address elsewhere, as SMW's 128, goes on. Interrupt
+   handlers run only where a run has ended.
+4. Code that is different nearly each time it is entered goes back to being
+   stepped, by a count kept while the game runs: no profile.
+
+ROM code pays nothing: no store looks at anything, and the handlers in the
+cache stay as they are. Not chosen: a check in every store (all games pay for
+a few), and write protection by the TLB (its pages are 4 KB at least, and
+Joe & Mac 2's code is in the direct page, where most stores go).
+
+To check: the emulated test with code in RAM that the run itself changes, at
+the next instruction, by each kind of write; state on the three games.
 
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
