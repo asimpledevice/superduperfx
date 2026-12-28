@@ -38,6 +38,9 @@
 #define C8_SET_NZ(v) c8_set_nz(v)
 #define C8_STEP_PC() s_jit_in->pc
 #define C8_WAITED(f, k, n) ((void)0)
+#define C8_NOT_AHEAD() (BRIDGE_LEAN_EVENT_RESET(), bridge_jit_event_update(), s_c8_left = (int64_t)(C8_EVENT - g_master_cycles))
+#define C8_PORT_HEAD(pc, to) c8_port_head(pc, to)
+#define C8_POLLED() (s_step_port_mask = 0)   /* (the run goes on: nothing for the port-poll learner) */
 #define C8_FN __attribute__((section(".text.compact")))
 #define C8_STEP_FN __attribute__((section(".text.compact.step")))   /* (beside the handlers) */
 #define C8_BSS
@@ -119,6 +122,7 @@ static C8_STEP_FN __attribute__((noinline)) int c8_back(uint32_t t, uint32_t a, 
 #endif
     return 0;
 }
+static bool s_c8_poll;   /* the step is a poll c8h_port knows: a sound port's read does not end the slice */
 #define C8_EVENT (SNESRECOMP_JIT_LAZY_REFRESH ? s_jit_event : s_lean_event)
 /* One instruction by the reference interpreter: the lean loop's step, inside
  * translated code's bookkeeping for a bus function (jit_rd8's). The registers
@@ -137,7 +141,12 @@ static C8_STEP_FN __attribute__((noinline)) void c8_step(uint32_t pc24, uint32_t
       const uint64_t m = s_interp_bus_master + (uint64_t)in * 6u;
       g_master_cycles += m; s_apu_pending_master += m; }
     bridge_jit_line_charge();   /* (the step's own pauses, before the event is worked out from the clock) */
-    JIT_IO_END(adr != ~0u && jit_io_quiet(adr, wr));
+#if SNESRECOMP_JIT_IO_KEEP_EVENT
+    /* (a port's read that did not walk the beam, SNESRECOMP_PORT_READ_NO_WALK,
+     * drops the lean loop's event alone: kept, as JIT_IO_END keeps the two) */
+    if (s_c8_poll && !s_lean_event && be_ && s_beam_next_event == be_ && !g_snes->inIrq && g_master_cycles < be_) s_lean_event = le_;
+#endif
+    JIT_IO_END(s_c8_poll || (adr != ~0u && jit_io_quiet(adr, wr)));
     s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
 }
 static C8_STEP_FN __attribute__((noinline)) uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch) {
@@ -156,7 +165,12 @@ static C8_STEP_FN __attribute__((noinline)) uint32_t c8_reg(uint32_t k, uint32_t
     else v = bridge_reg_read(s_jit_cpu, adr);
     { const uint64_t m = s_interp_bus_master; g_master_cycles += m; s_apu_pending_master += m; }
     bridge_jit_line_charge();
-    JIT_IO_END(jit_io_quiet(adr, (int)wr) && (!(k & C8_REG_WORD) || jit_io_quiet(adr + 1u, (int)wr)));
+#if SNESRECOMP_JIT_IO_KEEP_EVENT
+    /* (a port's read that did not walk the beam, SNESRECOMP_PORT_READ_NO_WALK,
+     * drops the lean loop's event alone: kept, as JIT_IO_END keeps the two) */
+    if (s_c8_poll && !s_lean_event && be_ && s_beam_next_event == be_ && !g_snes->inIrq && g_master_cycles < be_) s_lean_event = le_;
+#endif
+    JIT_IO_END(s_c8_poll || (jit_io_quiet(adr, (int)wr) && (!(k & C8_REG_WORD) || jit_io_quiet(adr + 1u, (int)wr))));
     s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
     return v;
 }
@@ -175,6 +189,42 @@ static C8_FN __attribute__((noinline)) uint32_t c8_hv_work(uint32_t mask) {
     if (e <= c) return 0;
     const uint64_t w = bridge_jit_event_calc(e, c);
     return w > c ? (uint32_t)(w - c) : 0;
+}
+/* A wait for the sound CPU is known by its branch: the port-poll replay is
+ * told, for when no run can be made here (an interrupt latched and masked).
+ * Its learner would not find it: it goes by runs that leave after the read.
+ * And the laps that asked the progress rule at the read (to) do not count:
+ * the lean loop has to make one itself to come to the branch. */
+static C8_FN __attribute__((noinline)) void c8_port_head(uint32_t pc, uint32_t to) {
+#if SNESRECOMP_PORT_POLL_REPLAY
+    s_lean_back[(to ^ (to >> 4)) & 15u].n = 0;
+    for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return;
+    bridge_port_poll_new(s_port_head_next & 7u);
+    s_port_heads[s_port_head_next++ & 7u] = pc; s_port_head_mask |= 1u << (pc & 31u);
+#else
+    (void)pc; (void)to;
+#endif
+}
+/* A poll of the sound ports in mask was just made. The sound CPU runs ahead
+ * while the 65816 does nothing but poll, to its first change of one of them
+ * or to the lean loop's next event: the least work before a poll can find
+ * another value, or ~0: it cannot run ahead now. */
+static C8_FN __attribute__((noinline)) uint32_t c8_port_work(uint32_t mask) {
+#if SNESRECOMP_PORT_POLL_AHEAD
+    extern bool rtl_apu_run_ahead(uint64_t bound, uint8_t mask, const uint8_t val[4], uint64_t *quiet);
+    extern int rtl_apu_ports_peek(uint8_t out[4]);
+    const uint64_t c = g_master_cycles, bound = s_lean_event;
+    uint8_t val[4];
+    uint64_t quiet = 0;
+    if (bound <= c || g_snes->inIrq || !rtl_apu_ports_peek(val)) return ~0u;
+    for (uint64_t q; quiet < bound && rtl_apu_run_ahead(bound, (uint8_t)mask, val, &q) && q > quiet;) quiet = q;   /* (at most 4,096 SPC cycles a call) */
+    if (!quiet) return ~0u;
+    if (quiet <= c) return 0;
+    const uint64_t w = bridge_jit_event_calc(quiet, c);
+    return w > c ? (uint32_t)(w - c) : 0;
+#else
+    (void)mask; return ~0u;
+#endif
 }
 #endif
 
@@ -351,6 +401,14 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
                 ptr = (m == CM_ILY || m == CM_IDL) ? 3 : 2;
                 v = b1 | (uint32_t)c.db << 16; bus = 8u * (acc + ptr);
                 if (idy && !st) { if (xf) m = CM_IDYC; cyc++; }
+            }
+            if (!st && !rmw && (o.mode == JM_ABS || o.mode == JM_AL)) {   /* a wait for the sound CPU: a port's read and a branch back to it */
+                const uint32_t ad = o.mode == JM_AL ? abs | b3 << 16 : dba | abs, br = bank | ((pc + len) & 0xffffu);
+                if (!(ad & 0x400000u) && (ad & 0xffffu) >= 0x2140u && (ad & 0xffffu) < 0x2180u && (ad & 3u) + w <= 4u &&
+                    c8_rom(br) && c8_rom(br + 1u) && (c8_byte(br) & 0x1fu) == 0x10u && c8_target(br) == a) {
+                    C8X(CH_PORT, 0, (w == 1 ? 1u : 3u) << (ad & 3u) | (fetch + 6u * w) << 8);
+                    pc = (pc + len) & 0xffffu; continue;
+                }
             }
             const uint32_t h = s_c8_hop[d][byte][m];
             const uint32_t ac = len + acc + ptr;
@@ -720,6 +778,67 @@ C8H_FN int c8h_plb(C8Frame *f) {   /* (the context after it: looked up) */
     }
     c8h_take(f, t, op);
     return t ? C8_ENTER : c8h_done(f, to, from);
+}
+/* The read at address at of such a wait, c clocks long, whole. */
+static C8_FN void c8h_poll(uint32_t at, uint32_t ports, uint32_t c) {
+    const uint32_t bank = at & 0xff0000u, opc = c8_byte(at), w = ports & (ports - 1u) ? 1u : 0u;
+    const uint32_t lng = (opc & 0x1fu) == 0x0fu, n = 3u + lng, last = bank | ((at + n - 1u) & 0xffffu);
+    const uint32_t adr = c8_byte(bank | ((at + 1u) & 0xffffu)) | c8_byte(bank | ((at + 2u) & 0xffffu)) << 8 | (lng ? c8_byte(last) : cpu_DB()) << 16;
+    uint32_t reg;
+    switch (opc) {
+    case 0xad: case 0xaf: case 0xcd: case 0xcf: reg = cpu_A(); break;
+    case 0xae: case 0xec: reg = cpu_X(); break;
+    case 0xac: case 0xcc: reg = cpu_Y(); break;
+    default: c8_step(at, ~0u, 0); return;
+    }
+    const uint32_t m = w ? 0xffffu : 0xffu;
+    uint32_t v = c8_reg(adr | (w ? C8_REG_WORD : 0), 0, c - 6u * (w + 1u), last << 8 | c8_byte(last)) & m;
+    if (opc == 0xcdu || opc == 0xcfu || opc == 0xecu || opc == 0xccu) { cpu_set_flag_C((reg & m) >= v); v = (reg - v) & m; }
+    else if (opc == 0xaeu) cpu_set_X((uint16_t)v);
+    else if (opc == 0xacu) cpu_set_Y((uint16_t)v);
+    else cpu_set_A((uint16_t)(w ? v : (reg & 0xff00u) | v));
+    C8_SET_NZ(w ? v : v << 8);
+}
+/* A wait for the sound CPU: a read of a port and a branch back to it. The
+ * read is made. If the branch would go back, the laps that would find the
+ * same are taken at once (c8_port_work) and the read after them is made. k:
+ * the ports read, and from bit 8 the read's clocks. */
+C8_FN __attribute__((used, noinline)) int c8h_port(C8Frame *f) {
+    c8h_begin(f);
+    const C8Op *const op = CUR;
+    const uint32_t a = KEY(op) & 0xffffffu, c = op->k >> 8;
+    s_c8_left = f->left;
+    s_c8_poll = true;
+    c8h_poll(a, op->k & 0xffu, c);
+    const uint32_t br = KEY(op + 1) & 0xffffffu, b = c8_byte(br);
+    if (op[1].clk && (b & 0x1fu) == 0x10u && c8_target(br) == a && s_c8_left > 0) {
+        const uint32_t sel = b >> 6, z = !(cpu_nz() & 0xffffu), n = cpu_nz() >= 0x8000u;
+        const uint32_t lap = c + op[1].clk + 6u;   /* (6: the branch taken) */
+        if ((sel == 0 ? n : sel == 1 ? cpu_flag_V() : sel == 2 ? cpu_flag_C() : z) == (b >> 5 & 1u) && s_c8_left > (int64_t)(lap - c)) {
+            C8_PORT_HEAD(br, a);
+            const uint32_t w = c8_port_work(op->k & 0xffu);
+            const int64_t by_left = (s_c8_left + c - 1) / lap; const uint32_t by_port = (w + c - 1u) / lap + 1u;
+            if (w == ~0u) {   /* the wait is the port-poll replay's (interp_bridge.c): as any other port's read, it ends the run */
+                s_c8_poll = false; g_c8_stats[5]++;
+                C8_NOT_AHEAD();
+                f->left = s_c8_left;
+                return c8h_leave(f);
+            }
+            const uint32_t k = by_left < by_port ? (uint32_t)by_left : by_port;
+            if (k) {
+                C8_WAITED(f, k, 2u);
+                s_c8_left -= (int64_t)k * lap - c;
+                f->n8 += 16u * k;
+                c8h_poll(a, op->k & 0xffu, c);
+            }
+        }
+    }
+    s_c8_poll = false;
+    g_c8_stats[5]++;
+    f->left = s_c8_left;
+    if (f->left <= 0 || f->n8 >> 3 > 4u * kC8Run) return c8h_leave(f);
+    C8_POLLED();
+    return C8_ENTER;
 }
 /* MVP, MVN: bytes from plain memory to WRAM, as many as there is time for,
  * each an instruction of its own that repeats itself. k: the bank it writes,

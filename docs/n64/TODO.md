@@ -180,6 +180,11 @@ through with the date and the answer once decided.
   - `PERMISSIONS.md` and `CONTRIBUTING.md` speak of SNESRecomp, the
     upstream project; whether the same grant covers SuperDuperFX's own code
     is a licence question for the owner.
+- `PORTQ=1` ([CODE_SIZE.md](CODE_SIZE.md), section 4), off by default: a
+  write to a sound port only waits in the queue. Exact on the three games'
+  state. With `COMPACT=1`: Joe & Mac 2's loading 9 and 10 ms a frame shorter
+  (windows 180, 240), SMW's and Pitfall's 0 to 1; play the same but Joe & Mac
+  2 +0.2 ms. As the default?
 - ~~`PORTAHEAD=1` ([WORKLOG](WORKLOG_2026-11.md), "The sound CPU runs ahead"),
   2026-12-28: built and on by default on the working branch, exact; run stage
   SMW +0.2%, Joe & Mac 2 -3.6%, Pitfall -7.8%, loading 17 to 95% shorter in

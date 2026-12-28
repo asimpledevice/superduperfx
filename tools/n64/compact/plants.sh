@@ -57,6 +57,14 @@ s/down = opc == 0x44u/down = opc == 0x54u/
 s/cpu_set_Y(y); cpu_set_DB(db);/cpu_set_Y(y);/
 s/(cyclesPerOpcode\[opc\] - 5u) \* 6u/(cyclesPerOpcode[opc] - 5u) * 8u/
 s/C8_EPOCH(done);/C8_EPOCH(1);/
+s/by_port = (w + c - 1u) \/ lap + 1u/by_port = (w + c - 1u) \/ lap + 2u/
+s/k = by_left < by_port ? (uint32_t)by_left : by_port/k = by_port/
+s/f->n8 += 16u \* k;/f->n8 += 8u * k;/
+s/(b >> 5 \& 1u) \&\& s_c8_left > (int64_t)(lap - c)/(b >> 5 \& 1u ^ 1u) \&\& s_c8_left > (int64_t)(lap - c)/
+s/cpu_set_flag_C((reg \& m) >= v)/cpu_set_flag_C((reg \& m) > v)/
+s/C8_SET_NZ(w ? v : v << 8);$/C8_SET_NZ(v);/
+s/(w == 1 ? 1u : 3u) << (ad \& 3u) | (fetch + 6u \* w)/(w == 1 ? 1u : 3u) << (ad \& 3u) | (fetch + 6u)/
+s/c8_reg(adr | (w ? C8_REG_WORD : 0), 0/c8_reg(adr, 0/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad

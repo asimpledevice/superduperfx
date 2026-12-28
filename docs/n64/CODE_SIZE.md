@@ -346,24 +346,59 @@ accesses):
   and a few fixed points a frame. The glue's time (above) is the sound CPU
   against its own timers and the S-DSP's sample edges, some 533 a frame, which
   does not depend on how the 65816 is run.
-- In loading there is, in two ways, neither built nor shown exact:
-  1. **A port write need not catch the sound CPU up.** Writes already go into
-     a queue with the clock they land at (`apu_schedulePortWrite`, 1,024
-     entries), yet the bridge catches up before and after each one. Only a
-     read has to see the sound CPU's present state. Writes are an eighth to two
-     thirds as many as the catch-ups there. To check: what the queue does
-     when full, and the times before the frame timeline runs.
-  2. **A handler for the port poll.** The list knows a port instruction when
-     it is made. The wait could be passed inside the interpreter with the
-     sound CPU's run-ahead (`rtl_apu_run_ahead`), as the `$4212` wait is now,
-     in place of leaving to the big loop's replay for each byte.
+- In loading there was, in two ways, both built the same day (below).
+
+**Block moves and waits for the sound CPU (2026-12-28).** Run stage, ms:
+
+| Window | main | Before | Block moves | and sound waits | and `PORTQ=1` |
+|---|---:|---:|---:|---:|---:|
+| SMW 120 (loading) | 30.9 | 59.4 | 57.3 | 42.0 | 41.7 |
+| SMW 240 (loading) | 38.1 | 72.1 | 69.3 | 50.6 | 50.1 |
+| Joe & Mac 2 180 (loading) | 111.5 | 135.9 | 134.2 | 90.9 | 82.3 |
+| Joe & Mac 2 240 (loading) | 94.1 | 102.7 | 102.3 | 75.3 | 64.9 |
+| Joe & Mac 2 1080 (play) | 18.3 | 25.6 | 10.7 | 11.1 | 11.2 |
+| Pitfall 660 (loading) | 117.1 | 121.0 | 119.9 | 75.4 | 74.4 |
+| Pitfall 720 (loading) | 141.3 | 147.4 | 145.8 | 84.4 | 84.0 |
+| SMW, mean after 480 | 19.8 | 15.9 | 15.9 | 16.0 | 16.0 |
+| Joe & Mac 2, mean after 480 | 11.0 | 11.3 | 10.6 | 10.6 | 10.8 |
+| Pitfall, mean after 480 | 27.1 | 24.7 | 24.6 | 19.4 | 19.4 |
+
+SMW's loading is still longer than main's: windows 60, 120 and 240.
+
+- **Block moves** (`c8h_move`). Joe & Mac 2's window at 1080 copies 42,501
+  bytes with `MVN` and `MVP`, which had no handler: each byte was a run that
+  failed and a step of the lean loop. That was the 12.4 ms above. The handler
+  moves as many bytes as begin before the event.
+- **Waits for the sound CPU** (`c8h_port`). Nearly all of the three games'
+  waits are two instructions: read the port, branch back to the read. The
+  read is made; if the branch would go back, the sound CPU runs ahead
+  (`rtl_apu_run_ahead`) to its first change of the port or the lean loop's
+  next event, the laps in between are taken at once, and the read after them
+  is made for real. The run goes on, answered or not. Three things found on
+  the way: a port's read that does not walk the beam drops only the lean
+  loop's event, so `JIT_IO_END` does not put it back; where the sound CPU
+  cannot run ahead (the lifted driver has it) the wait must go to the
+  port-poll replay, and be made known to it, since its learner goes by runs
+  that leave; and the laps asked of the progress rule in here must not count
+  against the lean loop's own.
+- **Writes only queued** (`PORTQ=1`, off by default). With guest time, a write
+  to a port waits in the APU's queue for the next catch-up.
+
+Checks: emulated test, 20,000 runs a game, three seeds, 0 failures. State, 0
+frames differ: with `PORTQ=0` SMW 191, Joe & Mac 2 236, Pitfall 187; with
+`PORTQ=1` 195, 238, 187.
+
+Seen on the way, not done: SMW runs a routine in WRAM that is 128 `STA`s, each
+frame; code in WRAM has no list, so each is a step of the lean loop, most of
+that loop's 1.4 ms (measured with the time counters in, which add to it).
 
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
    (window 720). Joined handlers for frequent pairs.
 3. The other single steps: `PLP`, `PLD`, `JML [a]`, `JSR (a,X)`.
-4. The block moves, which go back to the lean loop.
+4. ~~The block moves, which go back to the lean loop.~~ Done, above.
+5. Lists for code in WRAM that stays as it is (SMW's 128 `STA`s a frame).
 
 Today's interpreter alone (`TIER1=0 JIT816=0`) takes about four times the run
 time of the first compact one on SMW and Joe & Mac 2; its Pitfall build
@@ -374,10 +409,11 @@ interpreter for MIPS and runs it in an emulator (qemu-user-static) over a
 game's own code, from random registers and memory, against interp816:
 registers, flags, clock, WRAM, hardware accesses and their clocks, the last
 pc, the progress rule and its table. `CP_ONE=1` keeps runs to an instruction
-or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 35
-deliberate errors in, one at a time. Each is caught on at least one game: 29
-on SMW (whose code has no wait on `$4212`, so the six for it cannot show), 33
-on Joe & Mac 2, 34 on Pitfall. 120,000 tests over the three games: 0 failures.
+or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 51
+deliberate errors in, one at a time. Each is caught on at least one game; no
+game shows all (8,000 runs each: SMW 46, Joe & Mac 2 47, Pitfall 47, and one
+in the block moves only since the test also makes them with 8-bit X and Y,
+then on all three at 20,000).
 
 What the test cannot see: `c8_run`, `c8_step` and `c8_reg` as the N64 build
 has them (it has models of the last two). The state checks cover those.

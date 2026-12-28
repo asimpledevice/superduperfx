@@ -57,6 +57,12 @@ static uint32_t mix(uint32_t x) { x ^= g_seed; x *= 0x9E3779B1u; x ^= x >> 15; x
  * period of its own; not logged, since a wait's laps can be skipped */
 static uint32_t hv_change(uint32_t bit, int64_t t) { const int64_t p = bit == 7 ? 700 + mix(71) % 6000 : bit == 6 ? 340 + mix(61) % 700 : 200 + mix(1) % 3000, o = t + mix(bit + 99) % 5000; return (uint32_t)(p - o % p); }
 static uint32_t hv_bit(uint32_t bit, int64_t t) { const int64_t p = bit == 7 ? 700 + mix(71) % 6000 : bit == 6 ? 340 + mix(61) % 700 : 200 + mix(1) % 3000, o = t + mix(bit + 99) % 5000; return (uint32_t)(o / p & 1); }
+/* a sound port's value by the clock: one of a few, for a while each; not logged */
+static uint8_t g_pv[4][4];
+static uint32_t port_per(uint32_t p) { return 60 + mix(p + 200) % 4000; }
+static uint32_t port_off(uint32_t p) { return mix(p + 300) % 5000; }
+static uint8_t port_val(uint32_t p, int64_t t) { return g_pv[p][mix((uint32_t)((t + port_off(p)) / port_per(p)) * 7 + p + 400) & 3]; }
+static bool is_port(uint32_t a) { return !(a & 0x400000) && (a & 0xffff) >= 0x2140 && (a & 0xffff) < 0x2180; }
 static bool is_hv(uint32_t a) { return !(a & 0x400000) && (a & 0xffff) == 0x4212; }
 static void logacc(Side *s, uint32_t a, uint32_t v) { if (s->n < MAXLOG) s->log[s->n] = (Acc){ a, v, s->t }; s->n++; }
 static uint8_t rd(void *ctx, uint32_t a) {
@@ -65,6 +71,7 @@ static uint8_t rd(void *ctx, uint32_t a) {
   if (w >= 0) return s->ram[w];
   if (r >= 0) return g_rom[r];
   if (is_hv(a)) return (uint8_t)(hv_bit(7, s->t) << 7 | hv_bit(6, s->t) << 6 | hv_bit(0, s->t));
+  if (is_port(a)) return port_val(a & 3, s->t);
   const uint8_t v = (uint8_t)mix(a * 31 + s->n); logacc(s, a, v | 0x100u); return v;
 }
 static void wr(void *ctx, uint32_t a, uint8_t v) {
@@ -118,6 +125,11 @@ static uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch);
 static uint32_t g_nwait, g_waitat[4096], g_waitn[4096]; static uint64_t g_laps;
 #define C8_WAITED(f, k, n) do { g_waitat[g_nwait & 4095] = ((f)->n8 + (uint32_t)((const char *)(f)->ip - (const char *)(f)->seg)) >> 3; g_waitn[g_nwait++ & 4095] = (k) * (n); g_laps += (k); } while (0)
 static uint32_t c8_hv_work(uint32_t mask);
+static uint32_t c8_port_work(uint32_t mask);
+static bool s_c8_poll;
+#define C8_PORT_HEAD(pc, to) ((void)0)
+#define C8_POLLED() ((void)0)
+#define C8_NOT_AHEAD() ((void)0)
 static uint32_t g_ret_limit;
 #define C8_RET_LIMIT g_ret_limit
 #define C8_IND_OK(pc24, op) c8_ind_ok(pc24, op)
@@ -178,6 +190,13 @@ static uint32_t c8_hv_work(uint32_t mask) {
   for (uint32_t b = 0; b < 8; b++) if (mask >> b & 1 && (b == 0 || b >= 6)) { const uint32_t d = hv_change(b, SC.t); if (d < t) t = d; }
   const int64_t w = t == ~0u ? 0 : SC.t + t - (g_budget - s_c8_left); return w > 0 ? (uint32_t)w : 0;
 }
+static uint32_t c8_port_work(uint32_t mask) {   /* (at times short of the change, as a run ahead is) */
+  int64_t e = -1;
+  for (uint32_t p = 0; p < 4; p++) if (mask >> p & 1) { const uint8_t v = port_val(p, SC.t); int64_t t = SC.t; int i = 0;
+    do t += port_per(p) - (t + port_off(p)) % port_per(p); while (++i < 40 && port_val(p, t) == v); if (e < 0 || t < e) e = t; }
+  const int64_t w = e - (g_budget - s_c8_left); if (mix((uint32_t)w + 5) % 8 == 0) return ~0u; if (w <= 0) return 0;
+  return mix((uint32_t)w) % 4 ? (uint32_t)w : (uint32_t)w / 3;
+}
 static void c8_step(uint32_t pc24, uint32_t adr, int w) {
   PULL();
   R.pc = (uint16_t)pc24; R.pb = (uint8_t)(pc24 >> 16) == R.pb ? R.pb : 0xEE;   /* (the bank must be right already) */
@@ -187,7 +206,7 @@ static void c8_step(uint32_t pc24, uint32_t adr, int w) {
   s_c8_left -= step(CI, &SC);
   from_interp(&R, CI); PUSH();
   /* (a register named in advance: the one access, and its direction) */
-  if (adr != ~0u && !is_hv(adr) && (SC.n != n0 + 1 || SC.log[n0].a != adr || !(SC.log[n0].v >> 8) != !!w)) g_quiet_bad++;
+  if (adr != ~0u && !is_hv(adr) && !(is_port(adr) && !w) && (SC.n != n0 + 1 || SC.log[n0].a != adr || !(SC.log[n0].v >> 8) != !!w)) g_quiet_bad++;
 }
 
 int main(int argc, char **argv) {
@@ -207,6 +226,8 @@ int main(int argc, char **argv) {
   for (uint32_t a = 0; a < 1u << 24; a++) for (uint32_t m = 0; m < 4; m++) if (g_cov[a] >> m & 1 && rom_off(a) >= 0) keys[nk++] = m << 24 | a;
   uint32_t nwk = 0, *wkeys = malloc(sizeof(uint32_t) << 12);
   for (uint32_t i = 0; i < nk && nwk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff; if (keys[i] >> 25 & 1 && (c8_byte(a) == 0xad || c8_byte(a) == 0xaf) && c8_byte(a + 1) == 0x12 && c8_byte(a + 2) == 0x42) wkeys[nwk++] = keys[i]; }
+  uint32_t npk = 0, *pkeys = malloc(sizeof(uint32_t) << 12);
+  for (uint32_t i = 0; i < nk && npk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff, op = c8_byte(a); if ((op == 0xad || op == 0xcd || op == 0xae || op == 0xac || op == 0xec || op == 0xcc || op == 0x2c) && (c8_byte(a + 1) & 0xc0) == 0x40 && c8_byte(a + 2) == 0x21 && c8_byte(a + 3) % 32 == 16) pkeys[npk++] = keys[i]; }
   uint32_t nmk = 0, *mkeys = malloc(sizeof(uint32_t) << 12);
   for (uint32_t i = 0; i < nk && nmk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff; if (c8_byte(a) == 0x44 || c8_byte(a) == 0x54) mkeys[nmk++] = keys[i]; }
   if (!nk) { fprintf(stderr, "no code in the coverage\n"); return 2; }
@@ -219,8 +240,10 @@ int main(int argc, char **argv) {
     g_seed = seed0 * 1000003u + (uint32_t)t; uint32_t q = 0;
 #define RND() mix(0x51ED270Bu * ++q)
     const bool wait = nwk && RND() % 16 == 0;   /* (from a wait on $4212, if the game has one) */
-    const bool move = !wait && nmk && RND() % 32 == 0;   /* (from a block move, the same) */
-    const uint32_t key = wait ? wkeys[RND() % nwk] : move ? mkeys[RND() % nmk] : keys[RND() % nk];
+    const bool port = !wait && npk && RND() % 16 == 0;   /* (from a wait for the sound CPU) */
+    const bool move = !wait && !port && nmk && RND() % 32 == 0;   /* (from a block move, the same) */
+    const uint32_t key = wait ? wkeys[RND() % nwk] : port ? pkeys[RND() % npk] : move ? mkeys[RND() % nmk] | (RND() & 1) << 24 :   /* (and with 8-bit X and Y, which the games' moves never have) */
+                         keys[RND() % nk];
     if (!(t % 64)) for (uint32_t i = 0; i < 0x20000; i += 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
     /* the stack holds returns into the code; pointers of the direct page often reach ROM or WRAM */
     for (uint32_t i = 0x100; i < 0x1f0; i += 2) { const uint32_t v = keys[RND() % nk]; ram_c[i] = (uint8_t)v; ram_c[i + 1] = (uint8_t)(v >> 8); }
@@ -234,7 +257,8 @@ int main(int argc, char **argv) {
     if (move && RND() & 3) r0.a &= 0x7f;
     if (r0.mxid & 0x10) { r0.x &= 0xff; r0.y &= 0xff; }
     const uint32_t dk = RND() % 8; r0.d = dk < 5 ? 0 : dk == 5 ? (uint16_t)(RND() & 0x1f00) : dk == 6 ? (uint16_t)(RND() & 0x1fff) : (uint16_t)RND();
-    static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb; if (wait) r0.db &= 0x80;
+    static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb; if (wait || port) r0.db &= 0x80;
+    for (uint32_t p = 0; p < 4; p++) { g_pv[p][0] = p & 1 ? r0.a >> 8 : (uint8_t)r0.a; g_pv[p][1] = 0; g_pv[p][2] = (uint8_t)(p & 1 ? r0.a >> 8 : r0.a); g_pv[p][3] = (uint8_t)RND(); }
     r0.nz = (RND() & 1) << 16 | (RND() & 1); R = r0;
     g_ret_limit = RND() & 3 ? 0xffffffffu : 0x150 + RND() % 0x60;
     g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 300 : 1 + RND() % 6000;
