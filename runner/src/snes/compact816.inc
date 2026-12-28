@@ -46,13 +46,22 @@ static int64_t s_c8_left;
 typedef uint16_t C8H;   /* a handler: its offset (the host's code is larger than 16 bits hold) */
 #endif
 typedef struct { C8H h; uint16_t clk; uint32_t k; } C8Op;
+/* clk: time is charged a run at a time. A run is the entries from where
+ * control comes in to the next transfer, or to the entry before one that
+ * needs the clock (a single step). clk is the most this entry and the rest of
+ * its run can take; an instruction that takes less gives the rest back.
+ * Coming in charges the run's clk: if time is left then, it is left after
+ * each of the run's instructions, and none has to ask. If not, the run goes
+ * by a copy (c8_slow) with a check between its instructions. A form that
+ * turns out not to be plain takes its clk back before it single-steps. */
 /* The lists: entries, each entry's key (its address and context: never read
  * on the way through, only where a run leaves or looks something up), and a
  * hash from a key to its entry. Full: all lists go, between runs. */
 #ifndef SNESRECOMP_COMPACT_OPS
 #define SNESRECOMP_COMPACT_OPS 32768
 #endif
-enum { kC8Ops = SNESRECOMP_COMPACT_OPS, kC8Hash = 65536, kC8Ret = 256, kC8List = 48, kC8Room = kC8List + 8, kC8Run = 4096, kC8Loop = 96 };
+enum { kC8Ops = SNESRECOMP_COMPACT_OPS, kC8Hash = 65536, kC8Ret = 256, kC8List = 48, kC8Room = kC8List + 8, kC8Run = 4096, kC8Loop = 96,
+       kC8Depth = 4, kC8Slow = 2 * kC8List + 8, kC8Lists = kC8Ops - 2 * kC8Depth * kC8Slow };   /* (the last entries: c8_slow's copies, two for each run inside another's step) */
 static C8Op s_c8_ops[kC8Ops] C8_BSS __attribute__((aligned(16)));
 static uint32_t s_c8_key[kC8Ops] C8_BSS;
 static uint16_t s_c8_hash[kC8Hash] C8_BSS;   /* (0: empty; entry 0 is not used) */
@@ -65,6 +74,7 @@ static C8Ctx s_c8_ctx[256];
 static uint32_t s_c8_nctx, s_c8_n;
 static uint8_t s_c8_memsel;
 static bool s_c8_full;
+static uint32_t s_c8_depth;   /* runs going on (one inside another's step) */
 uint32_t g_c8_stats[8];   /* lists, entries, flushes, runs, instructions, single steps, contexts made, lookups that missed the return table */
 
 enum { CO_LDA, CO_AND, CO_ORA, CO_EOR, CO_ADC, CO_SBC, CO_CMP, CO_BIT, CO_LDX, CO_LDY, CO_CPX, CO_CPY,
@@ -81,7 +91,7 @@ enum { CH_GEN, CH_GENX, CH_EXIT, CH_LINK, CH_CONT, CH_BRF, CH_BRB = CH_BRF + 8, 
        CH_INCA8, CH_INCA16, CH_DECA8, CH_DECA16, CH_ASLA8, CH_ASLA16, CH_LSRA8, CH_LSRA16, CH_ROLA8, CH_ROLA16, CH_RORA8, CH_RORA16,
        CH_XBA, CH_TXS, CH_TSX8, CH_TSX16, CH_TCS, CH_TSC, CH_TDC,
        CH_PHA8, CH_PHA16, CH_PHX8, CH_PHX16, CH_PHY8, CH_PHY16, CH_PLA8, CH_PLA16, CH_PLX8, CH_PLX16, CH_PLY8, CH_PLY16,
-       CH_PHK, CH_PHD, CH_PHP, CH_PLB, CH_N };
+       CH_PHK, CH_PHD, CH_PHP, CH_PLB, CH_PRE, CH_N };
 static C8H s_c8_hop[CO_N][2][CM_N];   /* the handlers' offsets, by operation, width (0: 16 bits), form; 0: none (single step) */
 static C8H s_c8_hx[CH_N];
 
@@ -210,15 +220,17 @@ static inline bool c8_backward(uint32_t from, uint32_t to) { return ((from ^ to)
 /* the list from key on; its first entry, or 0 */
 static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
     if (!c8_rom(key)) return 0;
-    if (s_c8_n + kC8Room > kC8Ops) { s_c8_full = true; return 0; }
+    if (s_c8_n + kC8Room > kC8Lists) { s_c8_full = true; return 0; }
     const uint32_t first = s_c8_n, bank = key & 0xff0000u;
     uint32_t cx = key & 0xff000000u, pc = key & 0xffffu;
     C8Ctx c = s_c8_ctx[key >> 24];
     g_c8_stats[0]++;
+    enum { IN_RUN, ENDS_RUN, APART };   /* an entry in a run; its last; one outside any (it needs the clock, or is no instruction) */
+    uint8_t part[kC8Room];
     for (int n = 0;; n++) {
         const uint32_t a = bank | pc, k = cx | a;
         if (n && (n >= kC8List || !c8_rom(a) || c8_find(k))) {   /* another list goes on */
-            c8_emit(c8_rom(a) ? s_c8_hx[CH_LINK] : s_c8_hx[CH_EXIT], 0, 1, k, false);
+            part[s_c8_n - first] = APART; c8_emit(c8_rom(a) ? s_c8_hx[CH_LINK] : s_c8_hx[CH_EXIT], 0, 1, k, false);
             break;
         }
         const bool mf = c.mx & 2, xf = c.mx & 1;
@@ -226,8 +238,8 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
         JitOp o = jit_decode((uint8_t)opc);
         const bool byte = jit_op_x(o.op) ? xf : mf;
         const uint32_t len = (uint32_t)c8_len(o, byte);
-#define C8E(h, clk, v) c8_emit(h, clk, v, k, true)
-#define C8X(h, clk, v) C8E(s_c8_hx[h], clk, v)
+#define C8E(h, clk, v) (part[s_c8_n - first] = IN_RUN, c8_emit(h, clk, v, k, true))
+#define C8X(h, clk, v) (part[s_c8_n - first] = (h) <= CH_EXIT ? APART : (h) == CH_LINK || (h) == CH_RET || (h) == CH_PLB ? ENDS_RUN : IN_RUN, c8_emit(s_c8_hx[h], clk, v, k, true))
         if (!c8_rom(bank | ((pc + len - 1u) & 0xffffu))) { C8X(CH_EXIT, 0, 0); break; }   /* (it runs past the end of its bank) */
         if (o.op == JO_NONE) {
             /* (no form here: an instruction the lean loop runs is a single step, the rest is its or the big loop's) */
@@ -272,18 +284,18 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
                 else if (!st && !rmw && c8_rom(ad)) { m = CM_XRX; v = ad; bus = C8_SPEED(ad) * acc; }
                 if (m != CM_GEN) {
                     if (y) m++;
-                    if (cr) { if (xf) m += CM_XLXC - CM_XLX; else cyc++; }
+                    if (cr) { if (xf) m += CM_XLXC - CM_XLX; cyc++; }
                 }
             } else if (!c.dk && !rmw) {
                 const bool idy = o.mode == JM_IDY;
                 m = idy ? CM_IDY : o.mode == JM_ILY ? CM_ILY : o.mode == JM_IDL ? CM_IDL : o.mode == JM_IDP ? CM_IDP : CM_GEN;
                 ptr = (m == CM_ILY || m == CM_IDL) ? 3 : 2;
                 v = b1 | (uint32_t)c.db << 16; bus = 8u * (acc + ptr);
-                if (idy && !st) { if (xf) m = CM_IDYC; else cyc++; }
+                if (idy && !st) { if (xf) m = CM_IDYC; cyc++; }
             }
             const uint32_t h = s_c8_hop[d][byte][m];
             const uint32_t ac = len + acc + ptr;
-            if (m == CM_GEN || !h) C8X(CH_GEN, st ? 1u : 0u, reg);
+            if (m == CM_GEN || !h) C8X(CH_GEN, 0, st && reg != ~0u ? reg | 1u << 31 : reg);
             else C8E(h, fetch + bus + (cyc > ac ? (cyc - ac) * 6u : 0u), v);
             pc = (pc + len) & 0xffffu; continue;
         }
@@ -298,7 +310,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
             if (!c8_rom(c8_target(a))) { C8X(CH_EXIT, 0, 0); goto done; }
             const uint32_t np = o.op == JO_JSL ? 3u : 2u;
             C8X(CH_LINK, fetch + 8u * np + (cyc > len + np ? (cyc - len - np) * 6u : 0u), 0);
-            c8_emit(0, 0, bank | ((pc + len - 1u) & 0xffffu), ~0u, false);   /* (the return address: the call's second entry) */
+            part[s_c8_n - first] = APART; c8_emit(0, 0, bank | ((pc + len - 1u) & 0xffffu), ~0u, false);   /* (the return address: the call's second entry) */
             goto done; }
         case JO_RTS: case JO_RTL: {
             const uint32_t np = o.op == JO_RTL ? 3u : 2u;
@@ -354,6 +366,11 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
 #undef C8X
 #undef C8W
 #undef C8I
+    for (uint32_t i = s_c8_n, sum = 0; i-- > first;) {
+        const int pt = part[i - first];
+        sum = pt == APART ? 0 : pt == ENDS_RUN ? s_c8_ops[i].clk : sum + s_c8_ops[i].clk;
+        s_c8_ops[i].clk = (uint16_t)sum;
+    }
     g_c8_stats[1] += s_c8_n - first;
     return first;
 }
@@ -399,6 +416,35 @@ static C8_FN __attribute__((noinline)) C8Op *c8_look(uint32_t key) {
     return &s_c8_ops[i];
 }
 
+/* an instruction that ends a run (c8_make's ENDS_RUN) */
+static inline bool c8_ends(uint32_t opc) {
+    return (opc & 0x1fu) == 0x10u || opc == 0x80u || opc == 0x82u || opc == 0x4cu || opc == 0x5cu || opc == 0x20u || opc == 0x22u || opc == 0x60u || opc == 0x6bu || opc == 0xabu;
+}
+/* The run from op on, copied to be run up to the event: before each
+ * instruction an entry that leaves if no time is left and charges that
+ * instruction alone (the first is charged here). from: the transfer it came
+ * by, which can be in the last such copy: that one is left alone. */
+static C8_FN __attribute__((noinline)) const C8Op *c8_slow(const C8Op *op, const C8Op *from) {
+    C8Op *to = &s_c8_ops[kC8Lists + ((s_c8_depth - 1u) & (kC8Depth - 1u)) * 2u * kC8Slow];
+    if (from >= to && from < to + kC8Slow) to += kC8Slow;
+    C8Op *o = to;
+    for (;; op++) {
+        const uint32_t key = s_c8_key[op - s_c8_ops];
+        if (!op->clk) break;                                    /* (the run ended before this entry) */
+        const bool ends = c8_ends(c8_byte(key));
+        const uint32_t own = ends ? op->clk : op->clk - op[1].clk;
+        if (o == to) s_c8_left -= own;
+        else { *o = (C8Op){ s_c8_hx[CH_PRE], 0, own }; s_c8_key[o - s_c8_ops] = s_c8_key[o - 1 - s_c8_ops]; o++; }
+        *o = (C8Op){ op->h, (uint16_t)own, op->k }; s_c8_key[o - s_c8_ops] = key; o++;
+        if (!ends) continue;
+        op++;
+        if (s_c8_key[op - s_c8_ops] == ~0u) { *o = *op; s_c8_key[o - s_c8_ops] = ~0u; o++; return to; }   /* (a call, with its return address) */
+        break;
+    }
+    *o = (C8Op){ s_c8_hx[CH_CONT], 0, C8_OK(op) }; s_c8_key[o - s_c8_ops] = s_c8_key[op - s_c8_ops];
+    return to;
+}
+
 typedef struct { int16_t at, w, m; int32_t off; } C8Lab;   /* a handler: s_c8_hx[at] (w < 0) or s_c8_hop[at][w][m] */
 static const void *s_c8_base;   /* the first handler: entries hold offsets from it */
 static C8_FN void c8_labels(const C8Lab *l, uint32_t n, const char *from) {
@@ -428,7 +474,7 @@ uint32_t c8_core(uint32_t start, uint32_t *out_pc, uint32_t *out_last) {
         X2(INX, inx), X2(INY, iny), X2(DEX, dex), X2(DEY, dey), X2(TAX, tax), X2(TAY, tay), X2(TXA, txa), X2(TYA, tya), X2(TXY, txy), X2(TYX, tyx),
         X2(INCA, inca), X2(DECA, deca), X2(ASLA, asla), X2(LSRA, lsra), X2(ROLA, rola), X2(RORA, rora), X2(TSX, tsx),
         X(CH_XBA, xba), X(CH_TXS, txs), X(CH_TCS, tcs), X(CH_TSC, tsc), X(CH_TDC, tdc),
-        X2(PHA, pha), X2(PHX, phx), X2(PHY, phy), X2(PLA, pla), X2(PLX, plx), X2(PLY, ply), X(CH_PHK, phk), X(CH_PHD, phd), X(CH_PHP, php), X(CH_PLB, plb),
+        X2(PHA, pha), X2(PHX, phx), X2(PHY, phy), X2(PLA, pla), X2(PLX, plx), X2(PLY, ply), X(CH_PHK, phk), X(CH_PHD, phd), X(CH_PHP, php), X(CH_PLB, plb), X(CH_PRE, pre),
 #define T1(O, M) { CO_##O, 1, CM_##M, (int32_t)((char *)&&O##8_##M - (char *)&&leave) }, { CO_##O, 0, CM_##M, (int32_t)((char *)&&O##16_##M - (char *)&&leave) },
 #define FORMS_A(F, O) F(O, S) F(O, D) F(O, XLX) F(O, XLY) F(O, XHX) F(O, XHY) F(O, XRX) F(O, XRY) \
                       F(O, XLXC) F(O, XLYC) F(O, XHXC) F(O, XHYC) F(O, XRXC) F(O, XRYC) F(O, IDY) F(O, IDYC) F(O, ILY) F(O, IDL) F(O, IDP)
@@ -462,9 +508,11 @@ uint32_t c8_core(uint32_t start, uint32_t *out_pc, uint32_t *out_last) {
 #define CUR (ip - 1)
 #define GO() do { const uint32_t h_ = ip->h; C8_HIT(h_); ip++; goto *(const void *)(hb + h_); } while (0)
 #define DUE() __builtin_expect(left <= 0, 0)
-#define NEXT() do { left -= CUR->clk; if (DUE()) goto leave; GO(); } while (0)
+#define NEXT() GO()
+/* into the run at ip (its first instructions' time was left before) */
+#define ENTER() do { left -= ip->clk; if (DUE()) goto slow; GO(); } while (0)
     IN();
-    GO();
+    ENTER();
 leave: {   /* before entry ip */
         const uint32_t k = KEY(ip);
         n += (uint32_t)(ip - seg);
@@ -473,24 +521,42 @@ leave: {   /* before entry ip */
         OUT(); s_c8_left = left;
         return n;
     }
-before: ip--; goto leave;
-link: ip--; if (!c8_link((C8Op *)ip)) goto leave; GO();
+before: ip--; left += ip->clk; goto leave;
+slow:   /* the event falls in this run, or before it */
+        left += ip->clk;
+        if (left <= 0) goto leave;
+        s_c8_left = left;
+        n += (uint32_t)(ip - seg);
+        if (ip != seg) lxp = CUR;
+        ip = seg = c8_slow(ip, lxp);
+        left = s_c8_left;
+        GO();
+pre:    /* (in a slow copy; no instruction) */
+        n--;
+        if (DUE()) goto leave;
+        left -= CUR->k;
+        GO();
+link: ip--; if (!c8_link((C8Op *)ip)) { left += ip->clk; goto leave; } GO();
 cont:   /* (no instruction: the count and the last pc are the entry's before) */
         n += (uint32_t)(CUR - seg);
         if (CUR != seg) lxp = ip - 2;
         ip = seg = C8_OP(CUR->k);
-        GO();
-    uint32_t adr, wr;
-gen1: adr = ~0u; wr = 0; goto step;   /* (an entry with a form of its own whose address is not plain) */
-gen: adr = CUR->k; wr = CUR->clk;     /* one step; the next instruction follows in the list */
+        ENTER();
+    uint32_t adr;
+gen1: adr = ~0u; goto step;   /* (an entry with a form of its own whose address is not plain) */
+gen: adr = CUR->k;     /* one step; the next instruction follows in the list */
 step: {
         const uint32_t k = KEY(CUR);
+        left += CUR->clk;
         OUT(); s_c8_left = left;
-        c8_step(k & 0xffffffu, adr, (int)wr);
+        c8_step(k & 0xffffffu, adr == ~0u ? adr : adr & 0xffffffu, (int)(adr >> 31));
         g_c8_stats[5]++;
         IN(); left = s_c8_left;
-        if (DUE() || C8_FAST() != s_c8_memsel) goto leave;   /* (the ROM's speed changed: every entry's clocks) */
-        GO();
+        if (DUE() || C8_FAST() != s_c8_memsel) {   /* (the ROM's speed changed: every entry's clocks) */
+            if (ip->h == s_c8_hx[CH_PRE]) { ip++; n--; }
+            goto leave;
+        }
+        ENTER();
     }
 genj:   /* (a call or return that is not plain) */
 genx: {   /* one step; then wherever it stands, in whatever context */
@@ -499,6 +565,7 @@ genx: {   /* one step; then wherever it stands, in whatever context */
             OUT();
             if (!C8_IND_OK(from, opc)) goto before;     /* (its target is not ROM: the big loop's) */
         }
+        left += CUR->clk;
         OUT(); s_c8_left = left;
         c8_step(from, ~0u, 0);
         g_c8_stats[5]++;
@@ -515,18 +582,18 @@ genx: {   /* one step; then wherever it stands, in whatever context */
         lxp = call ? NULL : CUR; ip = seg = t;
         if (!call && c8_backward(from, to) && (n > kC8Run || !C8_BACK(to, a, x, y))) goto leave;
         if (n > 4u * kC8Run) goto leave;
-        GO();
+        ENTER();
     }
 out:    OUT(); s_c8_left = left; return n;
 
 /* transfers */
 #define TAKE(t_, l_) do { n += (uint32_t)(ip - seg); lxp = (l_); ip = seg = (t_); } while (0)
-#define FWD(extra) do { left -= (int64_t)CUR->clk + (extra); TAKE(C8_OP(CUR->k), CUR); if (DUE()) goto leave; GO(); } while (0)
-#define BCK(extra) do { left -= (int64_t)CUR->clk + (extra); TAKE(C8_OP(CUR->k), CUR); goto back; } while (0)
-#define LOOP(extra) do { left -= (int64_t)CUR->clk + (extra); const bool first_ = n < 8; TAKE(C8_OP(CUR->k), CUR); if (!first_) goto back; if (DUE()) goto leave; GO(); } while (0)
+#define FWD(extra) do { left -= (extra); TAKE(C8_OP(CUR->k), CUR); ENTER(); } while (0)
+#define BCK(extra) do { left -= (extra); TAKE(C8_OP(CUR->k), CUR); goto back; } while (0)
+#define LOOP(extra) do { left -= (extra); const bool first_ = n < 8; TAKE(C8_OP(CUR->k), CUR); if (!first_) goto back; ENTER(); } while (0)
 back:   if (DUE() || n > kC8Run || !C8_BACK(KEY(ip) & 0xffffffu, a, x, y)) goto leave;
-        GO();
-#define BR(b_, cond) b_##f: if (cond) FWD(6); NEXT(); b_##b: if (cond) BCK(6); NEXT(); b_##l: if (cond) LOOP(6); NEXT();
+        ENTER();
+#define BR(b_, cond) b_##f: if (cond) FWD(6); ENTER(); b_##b: if (cond) BCK(6); ENTER(); b_##l: if (cond) LOOP(6); ENTER();
 BR(bpl, nz < 0x8000u) BR(bmi, nz >= 0x8000u) BR(bvc, !cpu_flag_V()) BR(bvs, cpu_flag_V())
 BR(bcc, !c) BR(bcs, c) BR(bne, nz & 0xffffu) BR(beq, !(nz & 0xffffu))
 jmpl: LOOP(0);
@@ -537,7 +604,7 @@ jsr: {
         if (__builtin_expect(!PLAIN_S(1u, 0u), 0)) goto genj;
         const uint32_t r = ip->k;
         ram[s] = (uint8_t)(r >> 8); ram[s - 1] = (uint8_t)r; s -= 2; C8_EPOCH(2);
-    FWDC: left -= CUR->clk; TAKE(C8_OP(CUR->k), NULL); if (DUE()) goto leave; GO();
+    FWDC: TAKE(C8_OP(CUR->k), NULL); ENTER();
     }
 jsl: {
         if (__builtin_expect(!PLAIN_S(2u, 0u), 0)) goto genj;
@@ -554,7 +621,6 @@ ret: {   /* RTS, RTL */
         uint32_t pb;
         if (lng) { pb = ram[s + 3]; cpu_set_PB((uint8_t)pb); } else pb = cpu_PB();
         s += 2u + lng;
-        left -= CUR->clk;
         to |= pb << 16;
         const uint32_t key = cx | to;
         const C8Ret *const r = &s_c8_ret[(key ^ key >> 8) & (kC8Ret - 1)];
@@ -565,8 +631,8 @@ ret: {   /* RTS, RTL */
             goto out;
         }
         TAKE(t, NULL);
-        if (DUE() || n > 4u * kC8Run) goto leave;
-        GO();
+        if (n > 4u * kC8Run) goto leave;
+        ENTER();
     }
 
 /* flags and widths */
@@ -633,7 +699,6 @@ plb: {   /* (the context after it: looked up) */
         if (__builtin_expect(!PLAIN_S(0u, 1u), 0)) goto genx;
         const uint32_t v = ram[s + 1], from = KEY(CUR) & 0xffffffu, to = (from & 0xff0000u) | ((from + 1u) & 0xffffu);
         s++; cpu_set_DB((uint8_t)v); NZ8(v);
-        left -= CUR->clk;
         cx = c8_ctx_of(s_c8_ctx[KEY(CUR) >> 24].mx, cpu_D(), v);
         const C8Op *t = NULL;
         if (cx != ~0u) {
@@ -643,8 +708,7 @@ plb: {   /* (the context after it: looked up) */
         }
         if (!t) { n += (uint32_t)(ip - seg); *out_pc = to; *out_last = from; goto out; }
         TAKE(t, CUR);
-        if (DUE()) goto leave;
-        GO();
+        ENTER();
     }
 
 /* Data. A form sets p, the operand's host address, or goes to gen1 with
@@ -655,7 +719,7 @@ plb: {   /* (the context after it: looked up) */
 #define EA_XH_(W, r) { const uint32_t e = CUR->k + r; if (e + (W) > 0x20000u) goto gen1; p = ram + e; }
 #define EA_XR_(W, r) { const uint32_t k_ = CUR->k, e = k_ + r; if ((e ^ k_) >> 16 || ((W) == 2 && (e & 0x1fffu) == 0x1fffu)) goto gen1; \
                        p = (uint8_t *)C8_PAGE(e); if (!p) goto gen1; p += e & 0x1fffu; }
-#define CROSS(r) if (((CUR->k & 0xffu) + r) & 0x100u) left -= 6;
+#define CROSS(r) if (!(((CUR->k & 0xffu) + r) & 0x100u)) left += 6;
 #define EA_XLX(W) EA_XL_(W, x)
 #define EA_XLY(W) EA_XL_(W, y)
 #define EA_XHX(W) EA_XH_(W, x)
@@ -674,7 +738,7 @@ plb: {   /* (the context after it: looked up) */
 #define PTR16 const uint32_t k_ = CUR->k; const uint8_t *const q = ram + (k_ & 0xffu); const uint32_t w_ = q[0] | (uint32_t)q[1] << 8;
 #define PTR24 const uint8_t *const q = ram + (CUR->k & 0xffu); const uint32_t w_ = q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16;
 #define EA_IDY(W) { PTR16 const uint32_t e = ((k_ & 0xff0000u) + w_ + y) & 0xffffffu; ANY(W, e) }
-#define EA_IDYC(W) { PTR16 const uint32_t e = ((k_ & 0xff0000u) + w_ + y) & 0xffffffu; ANY(W, e) if (((w_ & 0xffu) + y) & 0x100u) left -= 6; }
+#define EA_IDYC(W) { PTR16 const uint32_t e = ((k_ & 0xff0000u) + w_ + y) & 0xffffffu; ANY(W, e) if (!(((w_ & 0xffu) + y) & 0x100u)) left += 6; }
 #define EA_IDP(W) { PTR16 const uint32_t e = (k_ & 0xff0000u) + w_; ANY(W, e) }
 #define EA_ILY(W) { PTR24 const uint32_t e = (w_ + y) & 0xffffffu; ANY(W, e) }
 #define EA_IDL(W) { PTR24 ANY(W, w_) }
@@ -760,11 +824,11 @@ RMW(TSB, S) RMW(TSB, D) RMW(TRB, S) RMW(TRB, D)
 }
 
 #ifndef C8_HOST
-static uint32_t s_c8_depth;
 /* Where the lean loop would call jit816_run, with its contract: the
  * instructions run (0: none, interpret one step), pc and g_jit816_prev set. */
 static C8_FN __attribute__((noinline)) uint32_t c8_run(CpuState *cpu, Interp816 *in, uint32_t pc24, long room) {
     s_jit_cpu = cpu; s_jit_in = in;
+    if (s_c8_depth == kC8Depth) return 0;
     if (room <= 8 * kC8Run || cpu_flag_D() || !cpu_wram_store_plain()) return 0;
     if (!s_c8_n) { uint32_t u; c8_core(0, &u, &u); s_c8_full = true; }
     if (s_c8_full || C8_FAST() != s_c8_memsel) {
