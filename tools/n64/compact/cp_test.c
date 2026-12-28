@@ -207,6 +207,8 @@ int main(int argc, char **argv) {
   for (uint32_t a = 0; a < 1u << 24; a++) for (uint32_t m = 0; m < 4; m++) if (g_cov[a] >> m & 1 && rom_off(a) >= 0) keys[nk++] = m << 24 | a;
   uint32_t nwk = 0, *wkeys = malloc(sizeof(uint32_t) << 12);
   for (uint32_t i = 0; i < nk && nwk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff; if (keys[i] >> 25 & 1 && (c8_byte(a) == 0xad || c8_byte(a) == 0xaf) && c8_byte(a + 1) == 0x12 && c8_byte(a + 2) == 0x42) wkeys[nwk++] = keys[i]; }
+  uint32_t nmk = 0, *mkeys = malloc(sizeof(uint32_t) << 12);
+  for (uint32_t i = 0; i < nk && nmk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff; if (c8_byte(a) == 0x44 || c8_byte(a) == 0x54) mkeys[nmk++] = keys[i]; }
   if (!nk) { fprintf(stderr, "no code in the coverage\n"); return 2; }
   CI = interp816_init(&SC, rd, wr); CR = interp816_init(&SR, rd, wr);
   { uint32_t u; c8_core(0, &u, &u); } c8_flush();
@@ -217,7 +219,8 @@ int main(int argc, char **argv) {
     g_seed = seed0 * 1000003u + (uint32_t)t; uint32_t q = 0;
 #define RND() mix(0x51ED270Bu * ++q)
     const bool wait = nwk && RND() % 16 == 0;   /* (from a wait on $4212, if the game has one) */
-    const uint32_t key = wait ? wkeys[RND() % nwk] : keys[RND() % nk];
+    const bool move = !wait && nmk && RND() % 32 == 0;   /* (from a block move, the same) */
+    const uint32_t key = wait ? wkeys[RND() % nwk] : move ? mkeys[RND() % nmk] : keys[RND() % nk];
     if (!(t % 64)) for (uint32_t i = 0; i < 0x20000; i += 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
     /* the stack holds returns into the code; pointers of the direct page often reach ROM or WRAM */
     for (uint32_t i = 0x100; i < 0x1f0; i += 2) { const uint32_t v = keys[RND() % nk]; ram_c[i] = (uint8_t)v; ram_c[i + 1] = (uint8_t)(v >> 8); }
@@ -228,6 +231,7 @@ int main(int argc, char **argv) {
     Regs r0 = { .a = (uint16_t)RND(), .x = (uint16_t)RND(), .y = (uint16_t)RND(), .s = (uint16_t)(RND() % 16 ? 0x140 + RND() % 0x80 : RND()), .pc = (uint16_t)key,
                 .pb = (uint8_t)(key >> 16), .mxid = (uint8_t)(key >> 24 << 4 | (RND() & 1) << 2), .v = RND() & 1, .c = RND() & 1 };
     if (RND() & 1) { r0.x &= 0x1ff; r0.y &= 0x1ff; }
+    if (move && RND() & 3) r0.a &= 0x7f;
     if (r0.mxid & 0x10) { r0.x &= 0xff; r0.y &= 0xff; }
     const uint32_t dk = RND() % 8; r0.d = dk < 5 ? 0 : dk == 5 ? (uint16_t)(RND() & 0x1f00) : dk == 6 ? (uint16_t)(RND() & 0x1fff) : (uint16_t)RND();
     static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb; if (wait) r0.db &= 0x80;
@@ -264,7 +268,7 @@ int main(int argc, char **argv) {
       const bool loop = (op == 0x80 || (op & 0x1f) == 0x10) && !((pc ^ np) & 0xff0000) && pc - np <= kC8Loop && j < 64;
       while (nw < g_nwait && j >= g_waitat[nw & 4095] + g_waitn[nw & 4095]) nw++;
       const bool skipped = nw < g_nwait && j >= g_waitat[nw & 4095];
-      if (!skipped && !call && is_back(pc, np) && clk < g_budget && !(loop && (nb >= g_nback || g_backn[nb & 0xffff] != (uint32_t)j + 1))) { if (nb >= g_nback && j + 1 == n && (s_c8_full || !c8_rom(np))) continue;   /* (no room for the target's list, or it is not ROM: left there, for the lean loop to ask) */
+      if (!skipped && !call && !((op == 0x44 || op == 0x54) && np == pc) && is_back(pc, np) && clk < g_budget && !(loop && (nb >= g_nback || g_backn[nb & 0xffff] != (uint32_t)j + 1))) { if (nb >= g_nback && j + 1 == n && (s_c8_full || !c8_rom(np))) continue;   /* (no room for the target's list, or it is not ROM: left there, for the lean loop to ask) */
         if (nb >= g_nback || g_backlog[nb & 0xffff] != np || g_backn[nb & 0xffff] != (uint32_t)j + 1) { why = "progress rule not asked"; break; } nb++;
         if (!rule(back_r, np, CR->a, CR->x, CR->y) && j + 1 < n && !g_nwait)   /* (laps not run are not in the table) */ { why = "went on against the progress rule"; break; } nasked++; }
     }

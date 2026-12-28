@@ -49,6 +49,14 @@ s/k \* (n + 1u);$/k * n;/
 s/mask = c8_byte(bank | ((pc + 1u) \& 0xffffu)); if/mask = 0x80u; if/
 s/on = !(v \& mask \& ~cmask) == (b == 0xf0u)/on = true/
 s/> f->limit) return/> f->limit + 1u) return/
+s/n = ((uint32_t)f->left + c - 1u) \/ c;/n = (uint32_t)f->left \/ c;/
+s/uint32_t n = a + 1u, r = down/uint32_t n = a, r = down/
+s/x &= im; y &= im; a = /a = /
+s/r = down ? (y & pm) + 1u/r = down ? (y \& pm) + 2u/
+s/down = opc == 0x44u/down = opc == 0x54u/
+s/cpu_set_Y(y); cpu_set_DB(db);/cpu_set_Y(y);/
+s/(cyclesPerOpcode\[opc\] - 5u) \* 6u/(cyclesPerOpcode[opc] - 5u) * 8u/
+s/C8_EPOCH(done);/C8_EPOCH(1);/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad

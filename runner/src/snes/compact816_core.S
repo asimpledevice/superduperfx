@@ -1144,6 +1144,8 @@ c8a_ret:
 	TOC c8a_gen1, c8h_gen
 	ROW CH_GENX, -1, 0, c8a_genx
 	TOC c8a_genx, c8h_genx
+	ROW CH_MOVE, -1, 0, c8a_move
+	TOC c8a_move, c8h_move
 	ROW CH_EXIT, -1, 0, c8a_before
 	TOC c8a_before, c8h_before
 	ROW CH_LINK, -1, 0, c8a_link

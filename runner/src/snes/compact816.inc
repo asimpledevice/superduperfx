@@ -295,6 +295,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
         if (o.op == JO_NONE) {
             /* (no form here: an instruction the lean loop runs is a single step, the rest is its or the big loop's) */
             if (opc == 0x82 && c8_rom(c8_target(a))) { C8X(CH_LINK, C8_SPEED(a) * 3u + 6u, 0); break; }
+            if ((opc == 0x44 || opc == 0x54) && c8_rom(bank | ((pc + 2u) & 0xffffu))) { C8X(CH_MOVE, 0, c8_byte(bank | ((pc + 1u) & 0xffffu)) | c8_byte(bank | ((pc + 2u) & 0xffffu)) << 16); break; }
             if (opc == 0xd4 || opc == 0xf4 || opc == 0x62) { C8X(CH_GEN, 0, ~0u); pc = (pc + (opc == 0xd4 ? 2u : 3u)) & 0xffffu; continue; }
             if (opc == 0xfc || opc == 0x7c || opc == 0x6c || opc == 0xdc) { C8X(CH_GENX, 0, 1); break; }
             C8X(CH_EXIT, 0, 0); break;
@@ -719,6 +720,47 @@ C8H_FN int c8h_plb(C8Frame *f) {   /* (the context after it: looked up) */
     }
     c8h_take(f, t, op);
     return t ? C8_ENTER : c8h_done(f, to, from);
+}
+/* MVP, MVN: bytes from plain memory to WRAM, as many as there is time for,
+ * each an instruction of its own that repeats itself. k: the bank it writes,
+ * and above bit 16 the bank it reads. Anything else is left to the lean
+ * loop. A repeat does not ask the progress rule: A is new each time. */
+C8_FN __attribute__((used, noinline)) int c8h_move(C8Frame *f) {
+    c8h_begin(f);
+    const C8Op *const op = CUR;
+    const uint32_t from = KEY(op) & 0xffffffu, bank = from & 0xff0000u, opc = c8_byte(from), db = op->k & 0xffu, sb = op->k & 0xff0000u;
+    const uint32_t im = cpu_mx() & 1u ? 0xffu : 0xffffu, down = opc == 0x44u;
+    uint32_t a = cpu_A() & 0xffffu, x = cpu_X() & im, y = cpu_Y() & im, done = 0;
+    uint32_t base = cyclesPerOpcode[opc] > 5u ? (cyclesPerOpcode[opc] - 5u) * 6u : 0u;
+    for (uint32_t b = 0; b < 3; b++) base += C8_SPEED(bank | ((from + b) & 0xffffu));
+    do {   /* a stretch: within a page of 8 KB on both sides, and the index's range */
+        const uint32_t sa = sb | x, da = db << 16 | y, wo = c8_wram(da);
+        const uint8_t *const sp = C8_PAGE(sa);
+        if (wo == ~0u || !sp) break;
+        const uint32_t c = base + C8_SPEED(sa) + C8_SPEED(da), pm = im & 0x1fffu;
+        uint32_t n = a + 1u, r = down ? (x & pm) + 1u : pm + 1u - (x & pm);
+        if (r < n) n = r;
+        r = down ? (y & pm) + 1u : pm + 1u - (y & pm);
+        if (r < n) n = r;
+        if (n > kC8Run) n = kC8Run;
+        if (f->left <= (int64_t)(n - 1u) * c) n = ((uint32_t)f->left + c - 1u) / c;   /* (the last begins before the event) */
+        const uint8_t *s = sp + (sa & 0x1fffu); uint8_t *d = C8_RAM + wo;
+        /* (a byte at a time and in order: a move onto itself fills) */
+        if (down) { for (uint32_t i = n; i; i--) *d-- = *s--; x -= n; y -= n; }
+        else { for (uint32_t i = n; i; i--) *d++ = *s++; x += n; y += n; }
+        x &= im; y &= im; a = (a - n) & 0xffffu;
+        f->left -= (int64_t)n * c; done += n;
+    } while (a != 0xffffu && f->left > 0 && done < kC8Run);
+    if (!done) return c8h_before(f);
+    C8_EPOCH(done);
+    cpu_set_A(a); cpu_set_X(x); cpu_set_Y(y); cpu_set_DB(db);
+    f->n8 += 8u * (done - 1u);
+    const uint32_t to = a == 0xffffu ? bank | ((from + 3u) & 0xffffu) : from;
+    const C8Op *t = NULL;
+    if (a == 0xffffu && f->left > 0 && (f->cx = c8_ctx_of(cpu_mx(), cpu_D(), db)) != ~0u) t = c8_look(f->cx | to);
+    c8h_take(f, t, op);
+    if (!t) return c8h_done(f, to, from);
+    return f->n8 >> 3 > 4u * kC8Run ? c8h_leave(f) : C8_ENTER;
 }
 #undef KEY
 #undef CUR
