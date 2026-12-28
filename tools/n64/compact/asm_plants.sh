@@ -1,0 +1,44 @@
+#!/bin/bash
+# Deliberate errors in the assembly that asm.sh must find: asm_plants.sh ROM cov.bin [N], JOBS (4) at a time.
+H="$(cd "$(dirname "$0")" && pwd)"; T=$(mktemp -d "${TMPDIR:-/tmp}/plants.XXXXXX")
+one() {
+  out=$(OUT="$T/$1" MUTATE="$2" timeout "${LIMIT:-120}" "$H/asm.sh" "$3" "$4" "$5" 2>&1); rc=$?
+  f=$(printf '%s\n' "$out" | grep -o '[0-9]* failures' | head -1)
+  if [ $rc = 124 ]; then echo "caught (did not end): $2"
+  elif [ -n "$f" ] && [ "$f" != "0 failures" ]; then echo "caught ($f): $2"
+  elif [ $rc -gt 128 ]; then echo "caught (crashed): $2"; else echo "MISSED (exit $rc): $2"; fi
+}
+i=0
+while IFS= read -r m; do
+  [ -n "$m" ] || continue
+  i=$((i + 1)); while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-4}" ]; do wait -n; done
+  one $i "$m" "$1" "$2" "${3:-20000}" > "$T/$i.txt" &
+done <<'P'
+s/daddiu left, left, -6/daddiu left, left, -5/
+s/blez  left, c8a_slow/bltz  left, c8a_slow/
+s/daddiu left, left, 2 \* /daddiu left, left, 1 * /
+s/andi  t1, t1, 0x100/andi  t1, t1, 0x200/
+s/sltiu t1, a0, 0x2001 - /sltiu t1, a0, 0x2002 - /
+s/srl   t2, t2, 15$/srl   t2, t2, 14/
+s/srl   cy, t1, 8$/srl   cy, t1, 7/
+s/addiu wrote, wrote, 2/addiu wrote, wrote, 1/
+s/addiu n8, n8, -8/addiu n8, n8, 0/
+s/addiu lxp, ip, -16/addiu lxp, ip, -8/
+s/bnel  t0, seg, 1f/beql  t0, seg, 1f/
+s/xori  t3, a0, 0x1fff/xori  t3, a0, 0x1ffe/
+s/lw    cx, 24(a0)/lw    cx, 28(a0)/
+s/mtc1  a2, hPB/nop/
+s/if (f->left <= 0) return c8h_leave(f);/if (f->left < 0) return c8h_leave(f);/
+s/if (f->ip->h == s_c8_hx\[CH_PRE\])/if (0)/
+s/s_c8_ops\[i\].k = abs | /s_c8_ops[i].k = (abs ^ 1) | /
+s/if (n0 < 8 /if (n0 < 9999 /
+s/sll   t2, rX, 8/sll   t2, rX, 9/
+s/sw    zero, 4(a2)/sw    t0, 4(a2)/
+s/srlv  t2, t2, t0/move  t2, zero/
+s/v = c8_reg(adr, v, n \* /v = c8_reg(adr, v, 2u * /
+s/(v0 & 0xff00u) | (v & 0xffu)/(v \& 0xffu)/
+s/(i % kC8Slow + 1u) \/ 2u/(i % kC8Slow + 2u) \/ 2u/
+s/> f->limit) return/> f->limit + 1u) return/
+P
+wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
+rm -rf -- "${T:?}"; exit $bad

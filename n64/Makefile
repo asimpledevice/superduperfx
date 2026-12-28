@@ -725,6 +725,7 @@ N64_CFLAGS += -DN64_STACK_KB=$(STACKKB)
 # is jit816.inc's). A small one makes a test fill it many times.
 ifeq ($(COMPACT),1)
 N64_CFLAGS += -DSNESRECOMP_COMPACT=1
+OBJS += $(BUILD_DIR)/runner/snes/compact816_core.o
 JITKB ?= 64
 endif
 ifneq ($(JITKB),)
@@ -868,6 +869,11 @@ $(BUILD_DIR)/runner/%.o: $(RUNNER)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	$(CC) -c $(CFLAGS) -o $@ $<
+
+$(BUILD_DIR)/runner/snes/compact816_core.o: $(RUNNER)/snes/compact816_core.S $(RUNNER)/snes/compact816_hot.inc $(RUNNER)/snes/compact816_ids.h
+	@mkdir -p $(dir $@)
+	@echo "    [AS] $<"
+	$(CC) -c $(ASFLAGS) -o $@ $<
 
 $(BUILD_DIR)/filesystem/game.sfc: $(ROM)
 	@test -n "$(ROM)" || { echo "Set ROM=/path/to/game.sfc"; exit 1; }

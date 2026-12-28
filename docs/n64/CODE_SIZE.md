@@ -96,6 +96,23 @@ Pitfall, 4 to 6% in Joe & Mac 2.
 4. **Why Tier 1 is left** (238 times a frame in SMW): count the reasons. Code
    that is not in RAM is one.
 
+5. **Tier 1 lowered straight to MIPS assembly, not to C** (owner's idea,
+   2026-12-28; for later). Today the lifter writes C and GCC compiles it.
+   For: every 65816 register keeps one N64 register across all of Tier 1, so
+   ways out, calls and loops need no loads, stores or moves to suit GCC; the
+   time check and its way out can be shaped by hand (2 and 3 above, the trap
+   above all, which C cannot express); a build no longer runs GCC over
+   megabytes of generated C (about 5 GB of memory each); the compact
+   interpreter's assembly has the same register plan already, so the two
+   could call each other without saving anything. Against: what GCC does
+   across instructions (dead flags, shared addresses, scheduling) has to be
+   done by the lifter's own passes, some of which `t1opt` has; p_test
+   compiles the C for the host, so the test would have to move to the MIPS
+   emulator, as `tools/n64/compact/asm.sh` does; a second back end to keep.
+   First step when it is taken up: a hot function of each game by hand both
+   ways, for size and cycles. Worth it only if hot loops still need Tier 1
+   beside the compact interpreter (section 4).
+
 After those: the runtime (460 to 490 functions a game run in a frame; rare
 paths out of the hot ones), and the JIT's cost batching (skipped by the owner
 2026-12-03; its code is 4 to 8% of the misses).

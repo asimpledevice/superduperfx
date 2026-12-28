@@ -1,0 +1,153 @@
+/* The handlers used most in play, most used first: the mean share over a
+ * scene of each test game (docs/n64/CODE_SIZE.md, section 4). Only an order:
+ * a handler not named here follows them. */
+	STEPR INX, 16, rX, 1
+	OPB 7, f
+	OPB 6, b
+	OPB 5, f
+	OPO SEP
+	OPR LDA, 8, S
+	OPO REP
+	OPW STA, 16, XLX
+	OPR LDA, 16, S
+	OPI CPX, 16
+	OPW STA, 16, S
+	OPM ROL, 8, XHX
+	OPI LDA, 16
+	OPO CLC
+	RET RET, 0
+	OPR LDA, 8, XLXC
+	OPB 6, f
+	SHA LSR, 8
+	OPO XBA
+	SHA ASL, 16
+	OPW STA, 8, S
+	SHA ASL, 8
+	OPI CMP, 16
+	OPW STA, 8, XLX
+	PULLR PLA, 16, rA
+	PUSHR PHA, 16, rA
+	OPM DEC, 16, S
+	OPR LDA, 8, XLX
+	OPB 4, f
+	OPI ADC, 16
+	OPR LDA, 16, XLY
+	STEPR INY, 16, rY, 1
+	OPI LDA, 8
+	OPO SEC
+	MOVR TAY, 16, rY, rA
+	OPI AND, 16
+	STEPR DEY, 16, rY, -1
+	SHA LSR, 16
+	OPI AND, 8
+	MOVR TAX, 16, rX, rA
+	OPR LDA, 16, XLX
+	OPB 0, b
+	OPI CMP, 8
+	OPR ADC, 16, S
+	OPR ORA, 8, XLXC
+	STEPR DEX, 8, rX, -1
+	OPB 7, b
+	OPR ORA, 16, S
+	OPR LDA, 16, XHX
+	TOA TXA, 16, rX, 0
+	OPW STZ, 8, S
+	OPR LDY, 8, S
+	OPB 1, f
+	OPW STA, 16, XHX
+	OPB 0, f
+	OPW STA, 8, XLY
+	STEPR DEY, 8, rY, -1
+	OPI CPY, 8
+	STEPR INY, 8, rY, 1
+	OPR SBC, 16, S
+	TOA TYA, 16, rY, 0
+	OPR LDX, 8, S
+	STEPR DEX, 16, rX, -1
+	OPI BIT, 8
+	STEPR INX, 8, rX, 1
+	OPR LDX, 16, S
+	OPR ORA, 8, S
+	OPI LDY, 8
+	OPW STX, 8, S
+	TOA TYA, 8, rY, 0
+	PUSHR PHX, 16, rX
+	OPI EOR, 16
+	OPB 4, b
+	OPR LDA, 8, XLY
+	OPR CPY, 16, S
+	OPB 5, b
+	OPI ADC, 8
+	MOVR TAY, 8, rY, rA
+	PULLR PLX, 16, rX
+	OPI SBC, 16
+	OPR ADC, 8, S
+	OPM INC, 8, S
+	OPW STY, 8, S
+	OPI LDX, 8
+	OPR LDA, 8, XRX
+	OPR CMP, 16, S
+	PUSHR PHA, 8, rA
+	OPM ASL, 8, S
+	OPR EOR, 8, S
+	MOVR TAX, 8, rX, rA
+	OPR LDA, 8, XRYC
+	OPO PHK
+	OPI LDX, 16
+	OPR SBC, 8, S
+	OPR LDY, 16, S
+	PUSHR PHX, 8, rX
+	PULLR PLX, 8, rX
+	OPR CMP, 8, S
+	OPI SBC, 8
+	PULLR PLA, 8, rA
+	OPR LDY, 8, XLXC
+	OPM INC, 16, S
+	OPW STX, 16, S
+	OPW STZ, 8, XLX
+	OPW STY, 16, S
+	OPR LDA, 16, IDL
+	OPR ADC, 8, XRX
+	OPR LDA, 16, IDY
+	OPR LDX, 8, XRYC
+	OPO PHP
+	OPM LSR, 8, S
+	TOA DECA, 8, rA, -1
+	OPR LDA, 16, XRY
+	TOA TXA, 8, rX, 0
+	OPR LDA, 8, IDL
+	OPW STA, 16, XLY
+	OPR LDA, 8, XLYC
+	OPW STZ, 16, S
+	OPM DEC, 8, S
+	OPR LDA, 16, ILY
+	OPI CPX, 8
+	OPR CPX, 8, S
+	SHA ROL, 8
+	OPM ROL, 8, S
+	OPR LDA, 16, XLXC
+	OPR AND, 16, XLX
+	OPR ORA, 16, XRY
+	OPR CPX, 16, S
+	OPI LDY, 16
+	OPR BIT, 8, S
+	PULLR PLY, 8, rY
+	OPR LDA, 8, XRXC
+	OPB 2, f
+	OPR LDY, 8, XLX
+	SHA ROR, 16
+	OPR LDA, 8, ILY
+	TOA INCA, 8, rA, 1
+	PULLR PLY, 16, rY
+	TOA INCA, 16, rA, 1
+	PUSHR PHY, 16, rY
+	OPI ORA, 8
+	OPR SBC, 8, XLX
+	OPR AND, 8, S
+	OPR AND, 8, XRY
+	OPR ADC, 8, XLXC
+	OPR ADC, 16, ILY
+	PUSHR PHY, 8, rY
+	OPR CPY, 8, S
+	OPM DEC, 8, XLX
+	OPM INC, 8, XLX

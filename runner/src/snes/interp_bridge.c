@@ -97,7 +97,10 @@ static uint8_t s_step_port_mask, s_step_port_val[4];
  * big loop at once (bridge_lean_back_ok), which records a lap right away. */
 static uint32_t s_port_heads[8];
 static unsigned s_port_head_next;
-static uint32_t s_port_head_mask;   /* a bit a head, by its low five bits (never cleared: heads only replace heads) */
+#if !SNESRECOMP_COMPACT   /* (compact816_core.S reads it) */
+static
+#endif
+uint32_t s_port_head_mask;   /* a bit a head, by its low five bits (never cleared: heads only replace heads) */
 /* Learning one: the lean loop notes where the run stands after a step that
  * read a port (a translated block leaves at once after such a step); the
  * third time in a row at the same pc it hands the run to the big loop to
@@ -2811,7 +2814,10 @@ static BridgeRunScratch s_bridge_scratch[kBridgeScratchSlots];
 #define SNESRECOMP_LEAN_BACK_LAPS 4
 #endif
 typedef struct { uint32_t fp, n; } BridgeLeanBack;
-static BridgeLeanBack s_lean_back[16];
+#if !SNESRECOMP_COMPACT   /* (compact816_core.S reads and writes it) */
+static
+#endif
+BridgeLeanBack s_lean_back[16];
 #if SNESRECOMP_JIT816
 #if !SNESRECOMP_INTERP_REGS
 #error "SNESRECOMP_JIT816 needs SNESRECOMP_INTERP_REGS=1 (the registers translated code uses)"

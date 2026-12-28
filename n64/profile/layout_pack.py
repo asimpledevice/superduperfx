@@ -137,8 +137,8 @@ def main():
             secs[o], pos[o] = (size, 32, None), x
     hot = sorted((x, k) for k, x in pos.items())
     # Fillers by size, largest first out: any function that is not hot.
-    # (Tier 1's code has a place of its own: tier1_order.ld.)
-    fill = sorted((v[0], k) for k, v in secs.items() if k not in pos and k not in lib and not k.endswith(".text.tier1"))
+    # (Tier 1's code and the compact interpreter's have places of their own: tier1_order.ld, compact_order.ld.)
+    fill = sorted((v[0], k) for k, v in secs.items() if k not in pos and k not in lib and not k.endswith(".text.tier1") and ".text.compact" not in k)
     entries, at, waste, hot_bytes = [], a.base, 0, 0
     while hot or end is not None:
         here = at % CACHE
