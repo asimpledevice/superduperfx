@@ -350,7 +350,7 @@ accesses):
   1. **A port write need not catch the sound CPU up.** Writes already go into
      a queue with the clock they land at (`apu_schedulePortWrite`, 1,024
      entries), yet the bridge catches up before and after each one. Only a
-     read has to see the sound CPU's present state. Writes are a fifth to two
+     read has to see the sound CPU's present state. Writes are an eighth to two
      thirds as many as the catch-ups there. To check: what the queue does
      when full, and the times before the frame timeline runs.
   2. **A handler for the port poll.** The list knows a port instruction when
