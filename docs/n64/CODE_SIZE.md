@@ -303,8 +303,8 @@ name; ms a frame; Joe & Mac 2's falls in its slow window):
 | **Run stage** | **17.7** | **26.1** | **16.9** |
 
 In Joe & Mac 2's window the second and third rows are 12.4 ms: the lean loop
-runs many instructions itself, one at a time. Why has not been traced; an
-earlier count shows only some 34 ways out a frame.
+ran many instructions itself, one at a time: block moves, traced and given a
+handler since (below).
 
 **Has the lifted sound driver Tier 1's problem?** (owner's question,
 2026-12-28.) In kind yes, in size no. Same build; time from the samples
