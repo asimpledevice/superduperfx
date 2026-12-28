@@ -437,6 +437,33 @@ the same, to know what to test.
 To check: the emulated test with code in RAM that the run itself changes, at
 the next instruction, by each kind of write; state on the three games.
 
+**Fills and copies as one entry: an idea (2026-12-28, not built).** (Owner's
+question: can such a routine become something more idiomatic?) SMW's 128 even
+stores are a loop written out, because a loop's own work is dear on the SNES.
+Here the loop is the cheap form: one entry "store this, n times, so far
+apart", run by one handler, as a block move is now. It is data, not code of
+its own, so nothing grows but the one handler (and one for copies).
+
+- All three games have this very job: the hottest real loop of Joe & Mac 2 and
+  of Pitfall is hiding unused sprites, every fourth byte of 512
+  (COVERAGE_RECOVERY.md, "Loop census"). Clear and copy loops are 5.3, 30.6
+  and 12.6% of the instructions outside waits there (SMW without its routine
+  in RAM, or with it: not looked at; not the windows timed here).
+- Written out in ROM (code that ran; 4 or more even stores): 13 places with
+  133 stores in SMW, 10 with 70, 10 with 51. Copies (3 or more even pairs):
+  16, 12 and 4 places. So the loops matter more than the written-out runs.
+- Where: when a list is made. The bytes are at hand, so ROM, RAM and patched
+  code are alike, and nothing depends on a profile. A loop that takes more
+  analysis could be found by the build and given as a small table of places,
+  for ROM only, which cannot change.
+- Exact if: each store goes to plain WRAM, not into the list's own code; whole
+  laps are taken while they begin before the event, the rest one instruction
+  at a time; registers, flags, clock, instruction count and the progress rule
+  end as the laps would leave them. Loops that write hardware registers stay.
+
+Loop work was put off on 2026-12-11 until longer loops turned up
+(COVERAGE_RECOVERY.md); the owner has not taken it up again yet.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most

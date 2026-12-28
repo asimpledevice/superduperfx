@@ -180,6 +180,9 @@ through with the date and the answer once decided.
   - `PERMISSIONS.md` and `CONTRIBUTING.md` speak of SNESRecomp, the
     upstream project; whether the same grant covers SuperDuperFX's own code
     is a licence question for the owner.
+- Code in RAM, and fills and copies as one entry, in the compact interpreter
+  ([CODE_SIZE.md](CODE_SIZE.md), section 4; designs, not built). Build them,
+  and take loop work up again (put off 2026-12-11)?
 - ~~`PORTQ=1` ([CODE_SIZE.md](CODE_SIZE.md), section 4): a
   write to a sound port only waits in the queue. Exact on the three games'
   state. With `COMPACT=1`: Joe & Mac 2's loading 9 and 10 ms a frame shorter
