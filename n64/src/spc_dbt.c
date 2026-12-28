@@ -750,6 +750,7 @@ static int s_nstub;
 /* The sample edges before this instruction, before its first store or I/O
  * access (only those see the time): hot test inline, the work out of line;
  * a batch change ends the block before the instruction. */
+static inline bool is_port(uint16_t adr) { return adr >= 0xf4 && adr <= 0xf7; }
 static void edge_sync(Ctx *c) {
   if (c->edges_synced) return;
   c->edges_synced = true;
@@ -1124,6 +1125,16 @@ static void wr_dummy(Ctx *c, const Addr *a, int src, bool dummy) {
     st(c, 1, 0, src);
   } else if (is_io(a->adr)) {
     edge_sync(c);
+#if SNESRECOMP_PORT_POLL_AHEAD
+    if (is_port(a->adr)) {   /* the SPC is running ahead: the interpreter makes the write, and stops after it */
+      const uint32_t m = (uint32_t)(uintptr_t)&g_apu_ahead_mask;
+      LUI(T1, (m + 0x8000) >> 16);
+      LBU(T1, (int16_t)m, T1);
+      BNE(T1, ZERO, c->bail);
+      NOP();
+      c->bail_used = true;
+    }
+#endif
     MOVE(A2, src);
     li(A1, a->adr);
     c->io = true;
@@ -1303,6 +1314,10 @@ static bool emit_generic(Ctx *c, uint8_t op, int *len) {
   const bool ok = addr_of(c, mode, &a, len, flag);
   c->io_ok = false;
   if (!ok) return false;
+#if SNESRECOMP_PORT_POLL_AHEAD
+  /* (Its flags are set before its store, which could then not be left.) */
+  if (rmw && !a.dyn && is_port(a.adr)) return false;
+#endif
   switch (o) {
     case O_MOV: case O_MOVX: case O_MOVY: {
       const int r = o == O_MOV ? RA_ : o == O_MOVX ? RX : RY;
@@ -1380,6 +1395,9 @@ static bool emit_dp2(Ctx *c, uint8_t op, int *len) {
   Addr s = { false, imm ? (uint16_t)(c->pc + 1) : (uint16_t)(pg | b1), false, false };
   Addr d = { false, (uint16_t)(pg | b2), false, false };
   const bool store = k != 3;
+#if SNESRECOMP_PORT_POLL_AHEAD
+  if (store && is_port(d.adr)) return false;   /* (as the read-modify-writes) */
+#endif
   if (store) fe_check(c);
   if (!imm) add_range(c->b, s.adr, s.adr, 1);
   add_range(c->b, d.adr, d.adr, store ? 3 : 1);

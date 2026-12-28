@@ -487,6 +487,25 @@ bool apu_waitForTransferReady(Apu* apu, uint8_t request_port,
                               uint8_t request_value, uint32_t max_cycles);
 bool apu_finishHleTransfer(Apu* apu, uint16_t final_pc,
                            uint32_t max_cycles);
+/* SNESRECOMP_PORT_POLL_AHEAD=1 (needs SNESRECOMP_PORT_POLL_REPLAY and the
+ * native SPC loop): while the 65816 does nothing but poll sound ports, the
+ * SPC runs ahead of it, in one go, until it changes a port that is polled.
+ * It cannot tell: what it reads from the 65816 changes only at queued port
+ * writes, and a polling 65816 makes none. 0: it is caught up at every poll
+ * (the reference). */
+#ifndef SNESRECOMP_PORT_POLL_AHEAD
+#define SNESRECOMP_PORT_POLL_AHEAD 0
+#endif
+#if SNESRECOMP_PORT_POLL_AHEAD
+/* Run to portClock `target`, or to one cycle after the start of the
+ * instruction that makes an output port of `mask` differ from what it is now:
+ * where a catch-up to the first instant that sees the change stops, so the
+ * state is that catch-up's. *changed says which. False (nothing run): the
+ * SPC cannot be stopped there now (the driver's C has it). */
+bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed);
+extern uint8_t g_apu_ahead_mask;   /* not 0 while it does: translated code leaves port writes to the interpreter */
+extern bool g_apu_ahead_stop;
+#endif
 /* Drop pending events and reset the guest-to-SPC mapping. */
 void apu_clearPortQueue(Apu* apu);
 

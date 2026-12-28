@@ -737,6 +737,12 @@ N64_CFLAGS += -DSNESRECOMP_PORT_POLL_REPLAY=$(PORTPOLL)
 # since 2026-12-23 (owner).
 PORTRETRY ?= 1
 N64_CFLAGS += -DSNESRECOMP_PORT_POLL_RETRY=$(PORTRETRY)
+# PORTAHEAD=1 (with PORTPOLL=1): in a replayed port poll the sound CPU runs
+# ahead until it changes the port, and the polls in between are skipped
+# (SNESRECOMP_PORT_POLL_AHEAD, apu.h). 0: it is caught up at every poll (the
+# reference).
+PORTAHEAD ?= 1
+N64_CFLAGS += -DSNESRECOMP_PORT_POLL_AHEAD=$(PORTAHEAD)
 # DMABULK=1: a general DMA to the PPU's data ports (VRAM, OAM, CGRAM) from
 # work RAM or a plain cartridge runs as one loop (dma_bulk, ppu_dmaRun);
 # 0 is the byte-at-a-time reference. Default since 2026-12-01 (owner).

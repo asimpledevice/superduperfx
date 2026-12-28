@@ -1157,6 +1157,14 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #endif
 #endif
     }
+#if SNESRECOMP_PORT_POLL_AHEAD
+    if (g_apu_ahead_stop) {   /* (apu_runAhead: it has changed a polled port) */
+#if SNESRECOMP_SPC_DBT
+      g_spc_dbt_total -= clocks - 1u;
+#endif
+      clocks = 1;
+    }
+#endif
     unsigned sample_phase = apu->cycles & 31u;
 #if SNESRECOMP_APU_DEFER_DSP
     if (!sample_phase) apu_dspEdge(apu);
@@ -1210,6 +1218,14 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #endif
 #else
         (void)ppc;
+#endif
+#if SNESRECOMP_PORT_POLL_AHEAD
+        if (g_apu_ahead_stop) {
+#if SNESRECOMP_SPC_DBT
+          g_spc_dbt_total -= clocks - (used + 1u);
+#endif
+          clocks = win = used + 1u;
+        }
 #endif
         const uint32_t room = win - used;
         const uint32_t step = left < room ? left : room;

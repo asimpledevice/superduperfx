@@ -180,6 +180,10 @@ through with the date and the answer once decided.
   - `PERMISSIONS.md` and `CONTRIBUTING.md` speak of SNESRecomp, the
     upstream project; whether the same grant covers SuperDuperFX's own code
     is a licence question for the owner.
+- `PORTAHEAD=1` ([WORKLOG](WORKLOG_2026-11.md), "The sound CPU runs ahead"),
+  2026-12-28: built and on by default on the working branch, exact; run stage
+  SMW +0.2%, Joe & Mac 2 -3.6%, Pitfall -7.8%, loading 17 to 95% shorter in
+  Pitfall. Keep it as `main`'s default?
 
 ## 3. The 65816 core
 
@@ -233,14 +237,12 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 - Pitfall's own run is not reproducible between builds after about frame
   800 ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)): find out whether that is
   a determinism fault.
-- Pitfall's loading scene: the SPC is caught up 5,900 times a frame, a cycle
-  or two each ([WORKLOG](WORKLOG_2026-11.md), "port handshake"). In ares
-  (2026-12-23, four sound builds) its two loadings, frames 600-720 and
-  1800-1980, take 260-520 ms a frame at their worst and 78-113 s together
-  for 5 s of the game. Frame 1919: 16,838 65816 opcodes, 230-306 ms in them
-  and 68-137 ms in the SPC; no translated or lifted SPC code runs there.
-  `PORTRETRY=1` takes 15 to 20% off (2026-12-23); next, the SPC run ahead
-  during a replayed poll (same worklog section). Not started.
+- Loading (Pitfall's, frames 600-720 and 1800-1980): what is left after
+  the SPC runs ahead in a poll ([WORKLOG](WORKLOG_2026-11.md), "The sound
+  CPU runs ahead"): about 350 waits a game frame, one a byte, some 2,000
+  cache lines and 470 instruction misses each. The console's boot ROM loop
+  (`$FFC0`), which receives the bytes, is interpreted: the translator does not
+  take it (at most 6%, by lines).
 - `SPCDBT_TEST` runs two APUs and does not cover the split.
 - The lifted driver's stack pushes (`PUSH`, `spc_hle.h`) do not ask the
   front end, so a voice that plays from page $01 may read a byte pushed

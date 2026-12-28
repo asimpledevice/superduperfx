@@ -820,6 +820,13 @@ static inline void apu_cycle_reference(Apu* apu) {
   apu->timerSyncCycle = apu->cycles;  /* timers are current (eager) */
 }
 
+#if SNESRECOMP_PORT_POLL_AHEAD
+#if !SNESRECOMP_APU_NATIVE
+#error SNESRECOMP_PORT_POLL_AHEAD needs SNESRECOMP_APU_NATIVE
+#endif
+uint8_t g_apu_ahead_mask;
+bool g_apu_ahead_stop;
+#endif
 #if SNESRECOMP_APU_NATIVE
 #include "apu_native.inc"
 #endif
@@ -873,6 +880,25 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
 #endif
   tcat_leave(tcat_prev);
 }
+
+#if SNESRECOMP_PORT_POLL_AHEAD
+bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed) {
+  *changed = false;
+#if SNESRECOMP_SPC_HLE
+  if (!spc_hle_lle_now(apu)) return false;
+#endif
+  if (apu->portClock >= target) return true;
+  const uint32_t tcat_prev = tcat_enter(TCAT_APU);
+  g_apu_ahead_mask = mask;
+  g_apu_ahead_stop = false;
+  apu_runCycles_native(apu, (uint32_t)(target - apu->portClock));
+  *changed = g_apu_ahead_stop;
+  g_apu_ahead_mask = 0;
+  g_apu_ahead_stop = false;
+  tcat_leave(tcat_prev);
+  return true;
+}
+#endif
 
 const char *apu_time_implementation(void) {
   return SNESRECOMP_APU_NATIVE ? "NATIVE" : "LLE";
@@ -2218,6 +2244,9 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
 #endif
 #ifdef N64_PHASE0
       { extern uint32_t g_apu_outport_changes; if (apu->outPorts[adr - 0xf4] != val) g_apu_outport_changes++; }
+#endif
+#if SNESRECOMP_PORT_POLL_AHEAD
+      if ((g_apu_ahead_mask >> (adr - 0xf4) & 1) && apu->outPorts[adr - 0xf4] != val) g_apu_ahead_stop = true;
 #endif
       apu->outPorts[adr - 0xf4] = val;
       break;

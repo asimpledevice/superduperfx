@@ -1454,3 +1454,57 @@ search, with no mapping. The two could be added; not tried.
 
 State: no frame differs (SMW 207 frames compared, Joe & Mac 2 307, Pitfall
 187). The C and Python tests pass.
+
+## The sound CPU runs ahead in a port poll (2026-12-28)
+
+**What was wrong.** While a game sends data to the sound CPU, its 65816 loop
+reads a sound port until the SPC answers. `PORTPOLL` replays such a wait
+without stepping it, but still caught the SPC up at every poll: thousands of
+switches a frame between the two, a few SPC instructions each.
+
+**Now (`PORTAHEAD=1`; 0 is the reference):**
+
+- While the 65816 waits in such a loop it writes nothing, so the SPC cannot
+  be given anything new. It runs ahead (`rtl_apu_run_ahead`, up to 4,096 of
+  its cycles) and stops at the instruction that changes a port the loop
+  polls. Polls before that instant are known to see nothing, and whole laps
+  are skipped.
+- A two-instruction poll (read, branch) seen once is not stepped again at the
+  next wait: its lap is rebuilt from the registers and the ports
+  (`bridge_port_memo_lap`).
+
+In ares, all three games, against the build before (`a965b66`):
+
+| | Run stage after frame 480 | Frame | Loading and starts, run stage |
+|---|---|---|---|
+| SMW | +0.2% | +0.1% | 60: 192.4 to 180.1 ms; 240: 38.1 to 35.0 |
+| Joe & Mac 2 | -3.6% | -0.2% | 180: 129.1 to 105.9; 240: 118.5 to 86.8 |
+| Pitfall | -7.8% | -5.9% | 120 and 180: 87.8 to 4.1; 240: 149.5 to 90.3; 720: 168.0 to 138.7; 1920: 182.8 to 150.4 |
+
+Fourteen SMW windows after frame 480 are slower by 0.15 to 0.8 ms in the run
+stage (1440 the most), and one of Joe & Mac 2's by 0.5 ms; these are of the
+size a change of layout makes.
+
+**The positions were found again, on whole windows.** The code that grew
+made Pitfall windows without a wait 5 to 16% slower. A first new search made
+some of them worse (360 +38%, 600 +26%, 780 +30%, 1800 +27%; SMW 60 +22%)
+although it promised a gain in 360: its traces held 25 million line entries,
+the first part of windows of up to 75 million, and in the rest a different
+JIT block was the hot one and lay on `bridge_reg_read`. **Trace whole
+windows**, not their beginning (up to 160 million entries), and take the ones
+that got slower into the search.
+
+SMW's start had a second cause: a lap taken from memory saves nothing by
+itself, but was scored as one saved, so loops not worth replaying were kept.
+
+**Tried and not kept:** JIT blocks that read a hardware register kept off
+`jit_rd8`, `bridge_reg_read` and `cpu_read8_hwreg` only. The hot block moved
+onto `snes_readReg` instead: Pitfall 360 still +30%, SMW's play +2.1%.
+
+**What is left of loading** is about 350 waits a game frame in Pitfall, one a
+byte, each some 2,000 cache lines and 470 instruction misses.
+`[spcdbt] SPC cycles` used to count the cycles asked for, not those run; fixed.
+
+State: no frame differs (SMW 207 frames compared, Joe & Mac 2 307, Pitfall
+187). The C tests (with 12,436 random run-aheads against the
+reference, 3,027 of them stopped by a changed port) and the Python tests pass.

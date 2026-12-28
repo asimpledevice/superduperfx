@@ -648,6 +648,16 @@ static void spc_hle_lle(Apu *apu) {
  * long, thousands a frame, and the way through spc_hle_run to the same
  * answer cost Pitfall's a tenth of the frame. (Yes: exactly where
  * spc_hle_rejoin does nothing and spc_hle_lle makes the one plain run.) */
+#if SNESRECOMP_PORT_POLL_AHEAD
+/* (The same question without the eighths, for apu_runAhead, which is no
+ * catch-up of its own: those are still made, and counted, where a wait ends.) */
+static inline bool spc_hle_lle_now(const Apu *apu) {
+#if SNESRECOMP_SND_FRAME
+  return false;
+#endif
+  return s_hle.fell && !s_hle.debt && !s_hle.seek && apu->spc->pc != SNESRECOMP_SPC_HLE_DRIVER.wait;
+}
+#endif
 static inline bool spc_hle_lle_only(const Apu *apu) {
 #if SNESRECOMP_SND_FRAME
   return false;

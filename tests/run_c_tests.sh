@@ -290,7 +290,8 @@ echo "=== APU guest-time pacing ==="
 "$OUT/apu_port_guest_time_test"
 
 echo "=== APU native core vs the clock-by-clock reference (random run splits) ==="
-for cfg in "" "-DSNESRECOMP_APU_DEFER_DSP=1"; do
+for cfg in "" "-DSNESRECOMP_APU_DEFER_DSP=1" "-DSNESRECOMP_PORT_POLL_AHEAD=1" \
+           "-DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_PORT_POLL_AHEAD=1"; do
   "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 $cfg \
       -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
       "$ROOT/tests/audio/apu_native_test.c" \

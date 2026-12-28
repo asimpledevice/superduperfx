@@ -1941,6 +1941,44 @@ int rtl_apu_ports_peek(uint8_t out[4]) {
   return 1;
 }
 
+#if SNESRECOMP_PORT_POLL_AHEAD
+/* For the bridge's port-poll replay: the 65816 polls the ports of `mask`, at
+ * nothing else, from now to master clock `bound`, and expects val. Run the
+ * SPC ahead to there, or to its first change of one of them. True: every
+ * poll made before master clock *quiet sees val. (At most 4,096 SPC cycles a
+ * call: ask again.) */
+bool rtl_apu_run_ahead(uint64_t bound, uint8_t mask, const uint8_t val[4], uint64_t *quiet) {
+  if (!rtl_apu_ports_peek(NULL)) return false;
+  Apu *const apu = g_snes->apu;
+  for (int p = 0; p < 4; p++)
+    if ((mask >> p & 1) && apu->outPorts[p] != val[p]) return false;   /* (changed already: the next poll's to see) */
+  /* Guest time as rtl_apu_guest_cycle has it: base + (master - start) * K / D. */
+  const uint64_t start = g_extended_frame_timing ? g_apu_frame_clock.start_master : g_apu_frame_start_master;
+  const uint64_t base = g_extended_frame_timing ? g_apu_frame_clock.start_guest
+                                                : (uint64_t)snes_frame_counter * RTL_APU_CYCLES_PER_FRAME;
+  enum { K = (int)(RTL_APU_CYCLES_PER_FRAME / 8), D = (int)(RTL_MASTER_CYCLES_PER_FRAME / 8) };
+  if (g_master_cycles < start || bound <= g_master_cycles) return false;
+  uint64_t target;
+  if (!apu_guestTarget(apu, base + (bound - start) * K / D, &target)) return false;
+  if (target > apu->portClock + 4096u) target = apu->portClock + 4096u;
+  bool changed;
+  RtlApuLock();
+  const bool ran = apu_runAhead(apu, target, mask, &changed);
+  RtlApuUnlock();
+  if (!ran) return false;
+  /* A poll catches the SPC up to its own target: it sees the change if that
+   * is where the SPC is now or later, and nothing new if it is no later than
+   * a run that found none. */
+  const uint64_t x = changed ? apu->portClock : apu->portClock + 1u;
+  if (x <= apu->portLastTarget || x <= apu->portTargetAnchor) return false;
+  const uint64_t g = x - apu->portTargetAnchor + apu->portGuestAnchor;
+  if (g <= base) return false;
+  /* The first master clock whose guest time is g. */
+  *quiet = start + ((g - base) * D + K - 1u) / K;
+  return true;
+}
+#endif
+
 void rtl_sync_apu_to_cpu_locked(void) {
 #ifdef SNESRECOMP_INTERP_PROFILE
   { extern uint64_t apus_prof_calls; extern double apus_prof_ms;
