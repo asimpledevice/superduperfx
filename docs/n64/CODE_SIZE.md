@@ -328,6 +328,36 @@ ms a frame, all / of it misses:
 - The other three rows are 3.1 to 4.7 ms and mostly not misses: work done to
   keep the two CPUs and the S-DSP in step. That is where sound can still give.
 
+**Does interpreting give more freedom in keeping the two CPUs in step?**
+(owner's question, 2026-12-28.) Counted with the compact interpreter, a
+frame (60-frame windows; a scratch build with counters at the 65816's port
+accesses):
+
+| | Port reads | Port writes | Times the sound CPU is caught up |
+|---|---:|---:|---:|
+| SMW, play | 1 | 3 | 6 |
+| Joe & Mac 2, play | 1 to 2 | 1 to 2 | 3 to 6 |
+| Pitfall, play | 0 to 15 | 0 to 0.4 | 4 to 19 |
+| Loading, the busiest windows after the start | 290 to 690 | 100 to 570 | 570 to 1,890 |
+
+(Reads inside a replayed poll count only as catch-ups.)
+
+- In play there is next to nothing left: the two meet only at port accesses
+  and a few fixed points a frame. The glue's time (above) is the sound CPU
+  against its own timers and the S-DSP's sample edges, some 533 a frame, which
+  does not depend on how the 65816 is run.
+- In loading there is, in two ways, neither built nor shown exact:
+  1. **A port write need not catch the sound CPU up.** Writes already go into
+     a queue with the clock they land at (`apu_schedulePortWrite`, 1,024
+     entries), yet the bridge catches up before and after each one. Only a
+     read has to see the sound CPU's present state. Writes are a fifth to two
+     thirds as many as the catch-ups there. To check: what the queue does
+     when full, and the times before the frame timeline runs.
+  2. **A handler for the port poll.** The list knows a port instruction when
+     it is made. The wait could be passed inside the interpreter with the
+     sound CPU's run-ahead (`rtl_apu_run_ahead`), as the `$4212` wait is now,
+     in place of leaving to the big loop's replay for each byte.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
