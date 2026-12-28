@@ -87,6 +87,6 @@ extern int g_t1c_master;
 /* (plants for it: 111 no event test where a finished instruction leaves
  * the region, 112 no fetch surcharge, 113 no data access surcharge, 114 no
  * test at an instruction's end, 115 the clock moved before a general
- * access) */
+ * access, 116 an exit at the event without the stores the goto leaves out) */
 
 #endif
