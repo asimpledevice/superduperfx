@@ -152,3 +152,31 @@ Counted 2026-12-28 from the coverage records:
 - To settle: code changes form at a routine's entry, by a count of its runs a
   frame; hardware accesses call the bus functions the JIT uses; frequent
   pairs could share one handler.
+
+### Would B replace the JIT? (owner's question, 2026-12-28)
+
+What the JIT still does beside Tier 1: code the coverage record lacks, and
+code whose Tier 1 unit is not in RAM. JIT lines by runs a frame, KB (misses):
+
+| Window | Once | 2 to 16 | More | JIT's share of all misses |
+|---|---|---|---|---|
+| SMW, play (1020-1080) | 23 (722) | 5 (281) | 1.6 (550) | 8% |
+| Joe & Mac 2, play | 1 (39) | 2 (139) | 0.5 (72) | 4% |
+| Pitfall, play | 4 (137) | 2 (134) | 1.1 (276) | 5% |
+| SMW, 180-240 | 0 (10) | 2 (140) | 1.5 (4,607) | 16% |
+| Pitfall, 540-600 | 1 (40) | 0 (24) | 0.9 (5,012) | 25% |
+
+(The last two are of the build before `f040d07`'s final positions, which
+moved what those loops clashed with: their sizes hold, their misses do not.)
+
+- Most of the JIT's code in play runs once or a few times: B's kind.
+- The rest is 0.5 to 1.6 KB of loops. They are small but run often, and as
+  lists they would be slower. A hot loop that no coverage run found is what
+  the JIT protects against; without it a game we have not explored well
+  could be slow in places.
+- Gone with the JIT: its 384 KB buffer, 38 KB of translator, and one of the
+  ways to run an instruction. Left: Tier 1 for hot code, lists for the rest,
+  the interpreter as the reference.
+- So: first B beside the JIT, with the JIT making only what a count shows to
+  be hot; remove it if that turns out to be next to nothing on all three
+  games, or if such loops can be covered by Tier 1.
