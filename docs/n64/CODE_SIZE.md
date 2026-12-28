@@ -112,8 +112,8 @@ Pitfall, 4 to 6% in Joe & Mac 2.
    First step when it is taken up: a hot function of each game by hand both
    ways, for size and cycles. Worth it only if hot loops still need Tier 1
    beside the compact interpreter (section 4).
-   Taken further in section 6: such code as blocks the compact interpreter
-   runs.
+   Taken further in section 6, as blocks the compact interpreter runs;
+   dropped for now.
 
 After those: the runtime (460 to 490 functions a game run in a frame; rare
 paths out of the hot ones), and the JIT's cost batching (skipped by the owner
@@ -291,8 +291,7 @@ and 1920 (158 against 151); Joe & Mac 2's 1080 (25.6 against 18.3). Tier 1 on
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
-   (window 720). Joined handlers for frequent pairs, or Tier 1 for hot
-   loops only, chosen by a run-time counter.
+   (window 720). Joined handlers for frequent pairs.
 3. The other single steps: `PLP`, `PLD`, `JML [a]`, `JSR (a,X)`.
 4. The block moves, which go back to the lean loop.
 
@@ -328,11 +327,16 @@ whole frame; the first row is in all the others.
 `T1RUN`: state on the N64 build, and p_test with it on SMW and Joe & Mac 2.
 Until then it is not a candidate for the default.
 
-## 6. Optimized assembly blocks for the interpreter (design, 2026-12-28)
+## 6. Optimized assembly blocks for the interpreter (dropped, 2026-12-28)
+
+**Dropped for now by the owner, 2026-12-28**, before anything was built: it
+risks the old problem again, optimized code so large that its cache misses
+eat the gain, while the interpreter is far easier to keep within 16 KB. The
+work goes into the interpreter (section 4). Kept for its counts.
 
 Owner's idea: lift the 65816 code as Tier 1 does, run the passes, and lower
 the result to MIPS assembly that the compact interpreter runs, so that the
-same work takes fewer instructions. Nothing is built.
+same work takes fewer instructions.
 
 **What the passes would leave.** Counted with `lift816` and `t1opt` over all
 covered code (all passes but inlining), IR operations a 65816 instruction,

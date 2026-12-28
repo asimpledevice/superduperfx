@@ -200,7 +200,8 @@ through with the date and the answer once decided.
   section 6, 2026-12-28): made at build time for all covered code and loaded
   when a run-time counter finds them hot, or made on the console from the
   interpreter's lists?~~
-  2026-12-28, decided: at build time.
+  2026-12-28, decided: at build time; later the same day, the whole idea
+  dropped for now, for the cache's sake.
 
 ## 3. The 65816 core
 
