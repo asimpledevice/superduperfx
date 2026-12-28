@@ -938,7 +938,7 @@ h_\id:
 	or    a1, a1, cx               /* the key */
 	srl   t1, a1, 8
 	xor   t1, t1, a1
-	andi  t1, t1, 0xff             /* (kC8Ret) */
+	andi  t1, t1, 0x3ff            /* (kC8Ret) */
 	sll   t1, t1, 3
 	lui   t2, %hi(s_c8_ret)
 	addu  t2, t2, t1

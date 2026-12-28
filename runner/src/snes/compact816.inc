@@ -77,7 +77,7 @@ typedef struct { C8H h; uint16_t clk; uint32_t k; } C8Op;
 #ifndef SNESRECOMP_COMPACT_OPS
 #define SNESRECOMP_COMPACT_OPS 32768
 #endif
-enum { kC8Ops = SNESRECOMP_COMPACT_OPS, kC8Hash = 65536, kC8Ret = 256 /* compact816_core.S has it too */, kC8List = 48, kC8Room = kC8List + 8, kC8Run = 4096, kC8Loop = 96,
+enum { kC8Ops = SNESRECOMP_COMPACT_OPS, kC8Hash = 65536, kC8Ret = 1024 /* compact816_core.S has it too */, kC8List = 48, kC8Room = kC8List + 8, kC8Run = 4096, kC8Loop = 96,
        kC8Depth = 4, kC8Slow = 2 * kC8List + 8, kC8Lists = kC8Ops - 2 * kC8Depth * kC8Slow };   /* (the last entries: c8_slow's copies, two for each run inside another's step) */
 C8_SHARED C8Op s_c8_ops[kC8Ops] C8_BSS __attribute__((aligned(16)));
 C8_SHARED uint32_t s_c8_key[kC8Ops] C8_BSS;
