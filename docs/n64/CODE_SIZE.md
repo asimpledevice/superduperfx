@@ -1,0 +1,117 @@
+# Smaller code, and keeping time: measurements and ideas
+
+2026-12-28, from a discussion with the owner. Nothing here is built. It says
+what the instruction cache costs in play now, which ideas for smaller code
+and cheaper time-keeping are open, and which other structures were weighed.
+
+Numbers are from ares (console clock), the build of `e622d82`, frames
+1020-1080 (play), one window a game. A scene of another kind can differ.
+
+## 1. What play costs
+
+| A frame | SMW | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| Whole frame | 30.1 ms | 28.3 ms | 21.9 ms |
+| Instruction-cache misses | 19,146 = 9.8 ms | 5,974 = 3.1 ms | 11,944 = 6.1 ms |
+| The same in an ideal cache of 16 KB (LRU, any line anywhere) | 15,892 | 5,124 | 9,598 |
+| Data-cache misses (40 to 80 cycles each) | 10,475 | 7,859 | 6,290 |
+
+An ideal cache still takes 80 to 86% of the misses: **placement has little
+left to give.**
+
+By part of the frame (code: distinct lines touched a frame):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| Game code, bus, timing | 7.4 ms, 255 KB | 1.4 ms, 42 KB | 3.6 ms, 115 KB |
+| Sound CPU and S-DSP front end | 1.5 ms, 35 KB | 1.0 ms, 19 KB | 1.7 ms, 38 KB |
+| HDMA and picture lines | 0.6 ms, 33 KB | 0.3 ms, 13 KB | 0.5 ms, 24 KB |
+| Host, audio out, interrupts | 0.4 ms, 19 KB | 0.3 ms, 15 KB | 0.3 ms, 16 KB |
+
+**Play is not one loop over all the chips.** The sound CPU interrupts game
+code 6, 3 and 13 times a frame, and the HDMA and picture lines run in one
+batch. (Loading is different: Pitfall waits for the sound CPU about 350
+times a game frame, once a byte.) What interrupts game code most is our own
+dispatcher (Tier 1 entered again 238, 76 and 45 times) and the beam (137, 31
+and 107).
+
+**Most compiled 65816 code runs once a frame.** Tier 1 and JIT lines by how
+often they run in a frame:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| Once | 148 KB, 4,727 misses | 8 KB, 249 | 61 KB, 1,954 |
+| 2 to 4 times | 47 KB, 2,688 | 6 KB, 378 | 8 KB, 435 |
+| 5 to 16 | 19 KB, 1,291 | 3 KB, 210 | 7 KB, 339 |
+| More | 2 KB, 592 | 2 KB, 250 | 2 KB, 470 |
+
+A line that runs once is a miss whatever the cache, the placement or the
+order of the work. Only fewer bytes help it. The same runtime is cheap in
+Joe & Mac 2, which has little such code.
+
+**Longer slices** (the trace put in order by kind of work, then replayed;
+not exact, so a bound): grouped over up to 1/8 of a frame, 0 to 3% fewer
+misses; over a whole frame 7, 15 and 15% (0.7, 0.5 and 0.9 ms).
+
+## 2. Ideas for Tier 1, in order
+
+Today every 65816 instruction in Tier 1 subtracts its clocks, stores the
+time left, tests it, and has its own way out. That also keeps the compiler
+from joining neighbouring instructions.
+
+Pitfall's kept code, compiled for size only (never run):
+
+| | `.text.tier1` | |
+|---|---|---|
+| Now (`-O2`) | 857 KB | |
+| `-Os` | 689 KB | -20% |
+| One time check a straight run | 579 KB | -32% |
+| Both, and no open-bus byte | 433 KB | -50% |
+
+If the code that runs shrinks as much (some of the saving is ways out that
+seldom run), an ideal cache takes 12 to 17% fewer misses in SMW, 7 to 10% in
+Pitfall, 4 to 6% in Joe & Mac 2.
+
+1. **`-Os` for Tier 1.** Shows whether smaller is faster here.
+2. **One time check a run.** Enter a straight run of instructions only if its
+   longest cost fits before the next event; else leave, and the JIT goes up
+   to the event. An instruction that may reach hardware keeps its own check.
+   The open-bus byte is written where something can read it. The
+   JIT's form of this is `JITLINE` (CPU_REDESIGN, step 1b); p_test
+   (`T1_MASTER=1`) compares the clock at every exit.
+3. **The check as an overflow trap.** `daddi` raises an exception on signed
+   overflow. With the time left kept offset so that "none left" is the
+   overflow, one instruction subtracts and tests, with no branch and no way
+   out in the code: the handler finds the place by EPC in a table that names
+   where the 65816's registers are. In a three-instruction example compiled
+   both ways, 3 instructions for time in place of about 20, ways out
+   included. ares has the exception. To settle: what an
+   exception costs (600 cycles through libdragon was assumed, not measured,
+   BRINGUP_NOTES), how often time runs out in Tier 1, a register held for the
+   time, and a check on the N64, since p_test runs on the host.
+   A timer interrupt (Count/Compare) does not serve: it counts the N64's
+   time, which has no fixed relation to the SNES's, so it would stop at a
+   different instruction each run.
+4. **Why Tier 1 is left** (238 times a frame in SMW): count the reasons. Code
+   that is not in RAM is one.
+
+After those: the runtime (460 to 490 functions a game run in a frame; rare
+paths out of the hot ones), and the JIT's cost batching (skipped by the owner
+2026-12-03; its code is 4 to 8% of the misses).
+
+## 3. Other structures
+
+What has to hold is in CPU_REDESIGN, section 3: the clock at each timed read
+and register write, and the instruction at which an interrupt is taken.
+Between those points nothing needs to know the time.
+
+| Structure | Exact | What it could give | View |
+|---|---|---|---|
+| **A. Time as a budget.** A whole routine or loop pass is entered with a check that its longest path fits before the next event, and keeps no time inside; what it cost is added at its end. When it does not fit, the timed code or the JIT runs it. Step 2 above, taken from a run to a routine. | yes | time leaves the code almost wholly; the compiler sees whole routines | The natural next step after 2.2. Needs a bound for loops and splits at hardware accesses |
+| **B. A dense form for code that runs once.** 65816 code as a list of handler numbers and operands (some 8 bytes an instruction, LESSONS "Threaded code"), run by a few handlers that stay cached; hot code stays compiled. Chosen at run time by counting, not from a profile. | yes | aims at the "once" row, 4,727 of SMW's misses; little for Joe & Mac 2 | The only idea that removes that row. More data misses and a dispatch an instruction: prototype before believing it |
+| **C. Hardware time read as a formula.** A read of the beam or a flag computes its value from the clock; the beam is not walked (CPU_REDESIGN step 2, lazy timed reads, not built). | yes | 31 to 137 interruptions of game code a frame | Good, small, independent of the rest |
+| **D. The sound CPU on the RSP again.** | yes | 1.0 to 1.7 ms of instruction misses and the sound CPU's own work | Taken out 2026-11-15 because the 65816 and the SPC talk too much. In play they now talk 3 to 13 times a frame, but not in loading, and the RSP's room beside the S-DSP and the picture is not known. Not now |
+| **E. Run without checking, undo if an event was passed.** | yes | as A | Needs a log of every store to undo; A gets the same without |
+| **F. No SNES time** (`hle-draft`). | no | most | Decided against, 2026-12-24 |
+
+A and B fit together: A for code that repeats, B for code that does not.
