@@ -424,6 +424,16 @@ cache stay as they are. Not chosen: a check in every store (all games pay for
 a few), and write protection by the TLB (its pages are 4 KB at least, and
 Joe & Mac 2's code is in the direct page, where most stores go).
 
+At build time instead? (owner's question, 2026-12-28.) Found, yes: the
+coverage explorer runs the game, and its record has SMW's 130 instructions and
+Joe & Mac 2's two. It keeps where they are, not what they were or whether they
+changed. Fixed there, no: a list made ahead would save making it once a run of
+the game, and still need the comparison, since a run that saw no other write
+does not prove there is none (it misses some 7% of SMW's code). Replacing such
+a routine by code of its own is the assembly blocks again (section 6). What
+the build could give is a report: which code ran in RAM, and whether it stayed
+the same, to know what to test.
+
 To check: the emulated test with code in RAM that the run itself changes, at
 the next instruction, by each kind of write; state on the three games.
 
