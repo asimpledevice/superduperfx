@@ -185,10 +185,13 @@ through with the date and the answer once decided.
   SMW +0.2%, Joe & Mac 2 -3.6%, Pitfall -7.8%, loading 17 to 95% shorter in
   Pitfall. Keep it as `main`'s default?~~
   2026-12-28, decided: yes.
-- Smaller code, the next large project ([CODE_SIZE.md](CODE_SIZE.md),
+- ~~Smaller code, the next large project ([CODE_SIZE.md](CODE_SIZE.md),
   2026-12-28): the order of its section 2, and which structure of its
   section 3 to try (a budget a routine; a dense form for code that runs
-  once a frame; timed reads as formulas).
+  once a frame; timed reads as formulas).~~
+  2026-12-28, decided: Tier 1 made smaller first (`-Os`, one time check a
+  run), then the dense form, run by handlers, as the interpreter tier. The JIT
+  stays beside it until counts show whether it is still needed.
 
 ## 3. The 65816 core
 
