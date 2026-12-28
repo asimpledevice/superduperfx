@@ -464,6 +464,53 @@ its own, so nothing grows but the one handler (and one for copies).
 Loop work was put off on 2026-12-11 until longer loops turned up
 (COVERAGE_RECOVERY.md); the owner has not taken it up again yet.
 
+**What the build could tell the interpreter (owner's question, 2026-12-28; not
+built).** Not code: facts, of which a wrong or missing one may cost time,
+never a different result.
+
+What there is to win, frames 1020-1080, a frame (time: samples of `5aa54ff`;
+instruction-cache misses of the same build, 1,953 as 1 ms; the rest of
+`PORTQ=1`'s, data-cache misses at ares's 40 cycles):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| 65816 instructions run in lists | 5,800 | 8,710 | 2,990 |
+| The interpreter, handlers and its C | 6.2 ms | 8.0 | 3.4 |
+| of it, its code not in the cache | 1.6 ms | 2.5 | 1.3 |
+| Lists not in the data cache (`s_c8_ops`) | 2,083 = 0.9 ms | 244 = 0.1 | 555 = 0.2 |
+| Its lines that missed at least once in the second | 24 KB | 23 KB | 22 KB |
+
+In SMW the lists are the largest single cause of data-cache misses, 22% of
+the frame's. So the interpreter's cost is in good part its own bytes, code
+and lists. By what they could give:
+
+1. **A handler set for each game.** Its handlers in its own order of use, and
+   joined handlers for its own frequent pairs (one dispatch and one entry for
+   two instructions). Counted on the host (explorer, menu presses, frames
+   1,200 to 4,800, waits left out, pairs side by side in the code and at most
+   as often as the rarer half): a game's 16 most frequent pairs start at 14%
+   (SMW), 35% (Joe & Mac 2) and 21% (Pitfall) of its instructions; the same
+   pairs on another game, 0 to 10%. So one set for all games gives little,
+   and only the build can choose. It is a choice by profile, but only of
+   speed, and of a fixed number of bytes: a joined handler has to push
+   another out of the first 16 KB. Shares by loop depth instead of counts
+   would need no run; not tried.
+2. **Where control can come in.** Any instruction can be entered now, so each
+   entry has the clocks of the rest of its run, and its own key. With the
+   places known (branch targets, returns), only those need them, and an entry
+   could go from 8 bytes to 4 to 6 where its operand fits. An entry not
+   foreseen gets a list of its own, as now. Whether the smaller form costs
+   more instructions than it saves in misses: not worked out.
+3. **Loops that count.** A short branch back asks the progress rule each
+   lap, some 40 instructions. Where X or Y goes one way in each lap the answer
+   is known: 69, 59 and 42% of them, 70 to 250 a frame. Some 0.1 ms at most. A
+   list's maker could see it as well.
+4. **Fills and copies** that take more analysis to see (above).
+
+Little or nothing: lists made ahead (0 to 200 made a second in play, and they
+go in RAM either way), D and the data bank (in a list's key already), dead
+flags (N and Z are one register's move).
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
