@@ -115,3 +115,40 @@ Between those points nothing needs to know the time.
 | **F. No SNES time** (`hle-draft`). | no | most | Decided against, 2026-12-24 |
 
 A and B fit together: A for code that repeats, B for code that does not.
+
+### B in more detail
+
+Each 65816 instruction becomes one 8-byte entry: which handler (2 bytes), its
+clocks (2), its operand with the address already worked out (4). A handler
+does the work, takes the clocks off, and jumps to the next entry's handler.
+What an interpreter finds out each time (length, register widths, address
+mode, speed of the memory, whether an address is plain RAM) is settled when
+the list is made. The emulated state and the exactness rules are the JIT's.
+
+Counted 2026-12-28 from the coverage records:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| Covered instructions | 30,430 | 41,862 | 10,667 |
+| All of them as lists, 8 bytes each | 238 KB | 327 KB | 83 KB |
+| Forms (opcode and the width that matters) | 307 | 310 | 200 |
+| Forms that make up 90% / 99% of the instructions | 92 / 197 | 88 / 190 | 69 / 147 |
+
+- Compiled, SMW's kept Tier 1 code is now over 100 bytes an instruction, ways
+  out included (1,129 KB for some 8,300 instructions, not counting the jumps
+  that end regions); the 72 to 105 of TIER1_C was before the clock was added.
+- Eight handlers compiled as a trial (not run) are 10 to 16 MIPS
+  instructions each, some 10 of them the clock and the jump. 90 of them are
+  about 5 KB, a third of the instruction cache. That is the main risk: if they
+  do not stay cached the form loses.
+- An entry costs half a data-cache line, some 20 cycles when it is not cached.
+- Estimate for SMW, not measured: the "once" row is 2.4 ms of misses, perhaps
+  2,000 instructions; as lists about 1 ms, so some 1.5 ms less at best. If
+  one check a run halves the compiled code first, the gain is about half that.
+  So measure B after section 2's step 2, not beside it.
+- Apart from speed: all covered code would be in RAM, with no loads from the
+  cartridge during play, and code outside the record could be turned into a
+  list on the console, as the JIT does now into MIPS.
+- To settle: code changes form at a routine's entry, by a count of its runs a
+  frame; hardware accesses call the bus functions the JIT uses; frequent
+  pairs could share one handler.
