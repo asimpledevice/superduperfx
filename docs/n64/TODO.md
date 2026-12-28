@@ -192,6 +192,9 @@ through with the date and the answer once decided.
   2026-12-28, decided: Tier 1 made smaller first (`-Os`, one time check a
   run), then the dense form, run by handlers, as the interpreter tier. The JIT
   stays beside it until counts show whether it is still needed.
+  Built, off by default: `COMPACT=1`, the whole game on the compact form
+  (CODE_SIZE.md section 4; tuning is open). `T1RUN` and `T1OS` are measured
+  (section 5) but `T1RUN`'s state checks are not run.
 
 ## 3. The 65816 core
 

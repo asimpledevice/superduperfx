@@ -2889,6 +2889,18 @@ static uint32_t bridge_lean_ind_target(const Interp816 *in, uint32_t bpc, const 
     return (op == 0xDC ? b[2] << 16 : k) | b[0] | b[1] << 8;
 }
 #endif
+/* SNESRECOMP_COMPACT=1 (n64 COMPACT=1): the compact interpreter runs the
+ * whole game, where translated code and Tier 1 would (compact816.inc;
+ * docs/n64/CODE_SIZE.md). 0 is the reference. */
+#ifndef SNESRECOMP_COMPACT
+#define SNESRECOMP_COMPACT 0
+#endif
+#if SNESRECOMP_COMPACT
+#if !SNESRECOMP_JIT816 || SNESRECOMP_TIER1 || SNESRECOMP_HLE_DRAFT
+#error "SNESRECOMP_COMPACT stands in for the JIT: it needs SNESRECOMP_JIT816, without SNESRECOMP_TIER1 or SNESRECOMP_HLE_DRAFT"
+#endif
+#include "compact816.inc"
+#endif
 typedef struct BridgeLeanArgs {
     uint32_t pc_before, entry_pc24, q_prev_pc;
     int auto_quiescent;
@@ -2997,7 +3009,9 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             /* (set for each run: a run nested in a settle -- an interrupt
              * handler's -- has its own) */
             s_jit_ret_limit = a->ret_limit;
-#if SNESRECOMP_TIER1
+#if SNESRECOMP_COMPACT
+            const uint32_t jn = c8_run(cpu, in, bpc, a->step_cap - steps - 1);
+#elif SNESRECOMP_TIER1
             /* (t1_run is not inlined, and jit816_run is as without Tier 1: the
              * lean loop, whose place in the caches is pinned, grows by a call
              * and the test for a key known to have no entry) */

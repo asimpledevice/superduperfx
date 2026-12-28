@@ -1,6 +1,7 @@
 # Smaller code, and keeping time: measurements and ideas
 
-2026-12-28, from a discussion with the owner. Nothing here is built. It says
+2026-12-28, from a discussion with the owner. The compact interpreter (section
+4) is built, off by default; the rest here is not. It says
 what the instruction cache costs in play now, which ideas for smaller code
 and cheaper time-keeping are open, and which other structures were weighed.
 
@@ -180,3 +181,84 @@ moved what those loops clashed with: their sizes hold, their misses do not.)
 - So: first B beside the JIT, with the JIT making only what a count shows to
   be hot; remove it if that turns out to be next to nothing on all three
   games, or if such loops can be covered by Tier 1.
+
+## 4. The compact interpreter, running the whole game (`COMPACT=1`)
+
+Structure B above as a build switch: `make COMPACT=1` runs the whole game on
+the compact interpreter, with no Tier 1 and no translated code. 0 is the
+reference and the default. Code: `runner/src/snes/compact816.inc`; it stands
+where the lean loop calls `jit816_run`, with the same contract.
+
+**What it does**
+- An instruction is an 8-byte entry: handler, clocks, operand. A list of
+  entries is made the first time its first instruction is reached. M, X, the
+  data bank and whether D is 0 are part of a list's key, so a fixed address
+  in WRAM or ROM is worked out once.
+- Handlers take the plain cases. A hardware register, an address that turns
+  out not to be plain, or a rare instruction is one whole step of the
+  reference interpreter.
+- Block moves, `RTI`, `XCE`, `SED` and code in RAM go back to the lean loop.
+- Entries, keys and the lookup table take 512 KB. The translator's buffer is
+  cut to 64 KB (it is still compiled in, unused).
+- The open-bus latch is not kept after a plain access, only by the reference's
+  steps; translated code keeps it. The state checks show no difference, but
+  whether a game could read a stale one has not been worked out.
+- A short loop back in a run's first instructions goes on without asking the
+  progress rule. Without that, a loop polling a sound port never reaches the
+  poll replay (Pitfall's loading took 1.1 s a frame, against 0.1).
+
+**Exact.** State on the N64 build (every tenth frame, against the
+reference): SMW 207 frames, Joe & Mac 2 302, Pitfall 138, 0 differ.
+
+**Speed.** Averages a frame after frame 480, over the windows every build
+reached (one run a build, ares). "Before" is Tier 1 with the JIT at `e622d82`;
+"fixed" is the same with the register fix (`7ea7ea4`), today's `main`.
+
+| | Tier 1 before: run / frame | Tier 1 fixed | compact |
+|---|---:|---:|---:|
+| SMW (35 windows) | 19.3 / 29.6 ms | 20.9 / 30.7 | 20.1 / 29.7 |
+| Joe & Mac 2 (49) | 12.1 / 28.2 | 12.1 / 28.2 | 14.7 / 29.0 |
+| Pitfall (45) | 28.3 / 35.8 | 28.2 / 35.8 | 31.8 / 39.5 |
+
+Pitfall is two cases. In play (windows with a short run, picked by hand) the
+compact build's run is 2% shorter than Tier 1's; while a level loads, tight
+unpacking loops, it is 25% longer. SMW gains in its heavy windows (frame 1140:
+run 26.4 to 21.7 ms) and loses in light ones.
+
+Today's interpreter alone (`TIER1=0 JIT816=0`) takes about four times the run
+time of the compact one on SMW and Joe & Mac 2; its Pitfall build
+stops while loading the ROM (`ROMPAGING` is 0 there; memory, most likely).
+
+**Not tuned yet.** The handlers are 62 KB for about 500 forms, some 25 to 35
+instructions each: section 3 hoped for 90 handlers in 5 KB. To try, each
+against these numbers:
+- the address and the operation as two handlers, sharing the first (about 90
+  in all), against one handler a pair as now;
+- the handlers in order of use, placed against the pinned runtime code;
+- plain hardware registers read and written without a whole reference step;
+- the port and block-move loops, which go back to the lean loop.
+
+**Tests.** `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` runs the same
+source on the host over a game's own code, from random registers and memory,
+against interp816: registers, flags, clock, WRAM, hardware accesses and their
+clocks, the last pc, the progress rule. `plants.sh ROM cov.bin` puts 16
+deliberate errors in, one at a time; all are caught. 60,000 tests a game: 0
+failures.
+
+What the host cannot see, and the N64 build showed: two handlers with the
+same code can share one address, so a handler must never ask which one it is.
+
+## 5. Tier 1 made smaller: what was measured
+
+Both options are off by default. Against `e622d82`, after frame 480, run /
+whole frame; the first row is in all the others.
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| register fix alone (on `main`) | +8.0% / +4.0% | +0.6% / -0.2% | -0.3% / 0.0% |
+| `T1RUN=400`, one time check a run | -7.5% / -5.0% | -1.3% / +0.1% | -3.2% / -2.2% |
+| `T1RUN=400 T1OS=1` | -9.2% / -5.8% | +0.8% / +0.1% | -2.2% / -1.6% |
+
+`-Os` without `T1RUN` was slower (run +1.4%, +2.2%, +0.5%). Not done yet for
+`T1RUN`: state on the N64 build, and p_test with it on SMW and Joe & Mac 2.
+Until then it is not a candidate for the default.

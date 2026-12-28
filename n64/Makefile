@@ -159,8 +159,18 @@ T1COV_AUTO := 1
 endif
 endif
 endif
-TIER1 ?= $(if $(T1COV),1,0)
+# COMPACT=1: the compact interpreter runs the whole game: no Tier 1 and no
+# translated code (SNESRECOMP_COMPACT, compact816.inc; docs/n64/CODE_SIZE.md).
+# An experiment; 0 is the reference.
+COMPACT ?= 0
+ifeq ($(COMPACT),1)
 ifeq ($(TIER1),1)
+$(error COMPACT=1 runs the whole game on the compact interpreter: leave TIER1 out)
+endif
+TIER1 := 0
+endif
+TIER1 ?= $(if $(T1COV),1,0)
+ifneq ($(filter 1,$(TIER1) $(COMPACT)),)
 ROMPAGING ?= 1
 endif
 ROMPAGING ?= 0
@@ -713,6 +723,10 @@ STACKKB ?= 64
 N64_CFLAGS += -DN64_STACK_KB=$(STACKKB)
 # JITKB=n: the JIT's code buffer in KB (SNESRECOMP_JIT_CODE_KB; the default
 # is jit816.inc's). A small one makes a test fill it many times.
+ifeq ($(COMPACT),1)
+N64_CFLAGS += -DSNESRECOMP_COMPACT=1
+JITKB ?= 64
+endif
 ifneq ($(JITKB),)
 N64_CFLAGS += -DSNESRECOMP_JIT_CODE_KB=$(JITKB)
 endif
@@ -890,7 +904,7 @@ else
 FUNC_ORDER = icache_order.ld
 DATA_ORDER = data_order_big.ld
 endif
-CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(TIER1)),tier1_order.ld) data_order.ld $(DATA_ORDER)
+CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(TIER1)),tier1_order.ld) $(if $(filter 1,$(COMPACT)),compact_order.ld) data_order.ld $(DATA_ORDER)
 $(BUILD_DIR)/cache_order.ld: $(CACHE_ORDER_PARTS)
 	@mkdir -p $(dir $@)
 	cat $^ > $@

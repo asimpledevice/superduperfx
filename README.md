@@ -180,7 +180,7 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |
 | [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core, translator first; the steps since 2026-12-01 |
 | [`TIER1_C.md`](docs/n64/TIER1_C.md) | 65816 routines as C (Tier 1), the code cache, and their numbers on `main` |
-| [`CODE_SIZE.md`](docs/n64/CODE_SIZE.md) | what the instruction cache costs in play; ideas for smaller code and cheaper time-keeping |
+| [`CODE_SIZE.md`](docs/n64/CODE_SIZE.md) | what the instruction cache costs in play; ideas for smaller code and cheaper time-keeping; the compact interpreter (`COMPACT=1`) |
 | [`COVERAGE_RECOVERY.md`](docs/n64/COVERAGE_RECOVERY.md) | how the build finds a game's code: the coverage explorer |
 | [`PRETRANSLATE.md`](docs/n64/PRETRANSLATE.md) | translating during recompilation |
 | [`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md) | the PPU on the RSP and RDP |
