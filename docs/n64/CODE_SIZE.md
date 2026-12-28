@@ -372,6 +372,32 @@ together with the inlined general accesses (TIER1_C, "Where the bytes go").
 - The handler offset in an entry has 16 bits, so a block is reached through
   one shared handler with the block's address as its operand.
 
+**Would it thrash the cache again?** (owner's question, 2026-12-28.) If blocks
+took the place of all lists, yes: that is Tier 1 again. The blocks are extra
+code beside the ROM and the lists, and only a few are in RAM. How much of
+the 65816 instructions run in a frame a pool of blocks could cover at best,
+at 28 bytes an instruction, from counts of an early compact build (the
+hottest instructions, chosen afterwards and singly, so a bound):
+
+| | Run at most once a frame | 1 KB | 2 KB | 4 KB | 8 KB |
+|---|---:|---:|---:|---:|---:|
+| SMW, play (1080) | 35% (69 KB as blocks) | 10% | 16% | 25% | 35% |
+| Joe & Mac 2, 1080 | 7% (22 KB) | 60% | 69% | 81% | 91% |
+| Pitfall, play (1080) | 23% (36 KB) | 51% | 60% | 71% | 79% |
+| Pitfall, loading (750) | 20% (25 KB) | 57% | 76% | 80% | 85% |
+
+So rules for it:
+- The pool is small and fixed, some 2 KB at one place in the cache, never
+  grown to cover more. The handlers' hot 8 KB must stay clear of it; what the
+  pool overlaps instead is to be chosen from a profile of misses.
+- A block goes in only when its loop runs many times a frame (a counter at
+  the branch back), and what does not fit stays interpreted.
+- SMW has little to gain (16% at 2 KB): there it must only do no harm.
+- A reserved slice of the cache measured worse in 2026-11 (LESSONS, "Reserved
+  I-cache slices"), when each stage's code was far larger than the cache.
+  So count instruction-cache misses with and without the pool, all three
+  games, before building the counter or the loading.
+
 **Where blocks are made:** at build time, by owner decision 2026-12-28.
 1. Chosen: at build time, for all covered code, kept in the cartridge; the console
    loads those its counter finds hot. Strong passes cost nothing, and the
