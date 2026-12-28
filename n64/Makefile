@@ -265,6 +265,14 @@ else
 T1OOL ?= 1
 endif
 N64_CFLAGS += -DSNESRECOMP_T1_OOL=$(T1OOL)
+# T1OS=1: Tier 1's generated functions compiled with -Os
+# (SNESRECOMP_T1_OS, t1_bind.inc; docs/n64/CODE_SIZE.md). 0 is the reference.
+T1OS ?= 0
+N64_CFLAGS += -DSNESRECOMP_T1_OS=$(T1OS)
+# T1RUN=n: Tier 1 tests the time once a run of instructions that costs at
+# most n master clocks (t1c.c, T1Plan; t1gen T1_RUN), not at each one.
+# 0 is the reference.
+T1RUN ?= 0
 HOSTCC ?= gcc
 T1SRC = ../tools/n64/t1
 N64_CFLAGS += -DSNESRECOMP_TIER1=1 -I$(BUILD_DIR)/t1
@@ -274,7 +282,7 @@ $(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RU
 		$(T1SRC)/t1opt.c $(RUNNER)/snes/lift816.c $(RUNNER)/snes/interp816.c
 $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
-	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 )$(if $(filter 1,$(T1FAR)),T1_FAR=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
+	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 T1_RUN=$(T1RUN) )$(if $(filter 1,$(T1FAR)),T1_FAR=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
 		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
 $(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
 # (only when the record is missing: with one there, neither the explorer nor

@@ -84,9 +84,16 @@ extern int g_t1c_notime;
  * the binding's) falls by that at the instruction's end, and the C leaves
  * there (how 4) when it reaches 0. Not with g_t1c_notime. */
 extern int g_t1c_master;
+/* with main's clock: 0, a time test at every instruction's end; else one a
+ * run of instructions (t1c.c, T1Plan), a run costing this many master clocks
+ * at most. The C may then leave (how 4) before the time is gone, or return
+ * without running anything when it does not cover the first run. */
+extern int g_t1c_run;
 /* (plants for it: 111 no event test where a finished instruction leaves
  * the region, 112 no fetch surcharge, 113 no data access surcharge, 114 no
  * test at an instruction's end, 115 the clock moved before a general
- * access) */
+ * access, 116 an exit at the event without the stores the goto leaves
+ * out, 117 a region's first run let in with too little time, 118 a general
+ * access inside a run) */
 
 #endif

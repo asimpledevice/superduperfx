@@ -63,6 +63,21 @@ static bool proves(const LiftRegion *r, uint32_t ri, const LiftSnap *s, uint32_t
   return true;
 }
 
+/* One time test a run (g_t1c_run, with main's clock; docs/n64/CODE_SIZE.md).
+ * A run is a stretch of instructions entered only with more time left than
+ * the most it can cost, so no event falls due inside it and it needs no
+ * test. It ends before an instruction that may reach the bus outside WRAM
+ * and ROM (or whose cost has no bound here), where the clock must be right:
+ * that instruction is tested at its end, for the event it may have made due
+ * and for the next run in one comparison. It also ends where it would cost
+ * more than g_t1c_run. Leaving early is exact: the JIT goes up to the event.
+ * For region ri's instruction k (s_plan[ri]): what the run after it costs
+ * (after[k], -1: no test there), and whether t1_left is brought up to date
+ * there; first: the run the region begins with. */
+typedef struct { int32_t first; int32_t *after; uint8_t *settle; } T1Plan;
+static T1Plan *s_plan;
+static uint32_t s_wmax;   /* the function's largest first: its entry test */
+
 static const char *const kField[LR_COUNT] = { "a", "x", "y", "s", "d", "db",
   "n", "v", "mf", "xf", "df", "i", "z", "c" };
 
@@ -129,6 +144,7 @@ static void leave(FILE *f, uint32_t mask, const char *pcx, uint32_t insns) {
  * registers the region changed, masked as lift816_eval masks them. */
 int g_t1c_notime;   /* (t1c.h) */
 int g_t1c_master;   /* (t1c.h) */
+int g_t1c_run;      /* (t1c.h) */
 
 /* a flag's value at an exit: its own entry value (T1_IN), a constant, or v & 1 */
 static void flag_expr(char *b, size_t nb, const LiftRegion *r, int k, uint16_t v) {
@@ -266,7 +282,7 @@ static int sure_next(const LiftRegion *const *reg, uint32_t ri, const LiftOp *o,
  * what its successors read (s_live): operands that are entry values, and
  * entry values passed through an exit whose continuation reads them. The
  * exits at an instruction's end count, to code not known: the event test's
- * after a general access, and the return limit's before a return (the
+ * after a general access (with main's clock, after every instruction), and the return limit's before a return (the
  * last SYNC's snapshot, or the entry values if it has none). */
 static uint32_t reads(const LiftRegion *const *reg, uint32_t ri, const T1Key *key, uint32_t n) {
   const LiftRegion *r = reg[ri];
@@ -284,6 +300,7 @@ static uint32_t reads(const LiftRegion *const *reg, uint32_t ri, const T1Key *ke
     if (!ret_sync && g_t1c_plant != 98) live |= kAllRegs;
   }
   bool gen = false;
+  uint32_t insn = 0;
   for (uint32_t i = 0; i < r->n; i++) {
     const LiftOp *o = &r->op[i];
     switch (o->op) {
@@ -292,12 +309,15 @@ static uint32_t reads(const LiftRegion *const *reg, uint32_t ri, const T1Key *ke
     }
     if ((o->op == LO_LD8 && !(o->f & (kLiftOpWram | T1F_ROM))) || (o->op == LO_ST8 && !(o->f & kLiftOpWram))) gen = true;
     if (o->op == LO_SYNC) {
-      if ((gen || ret_sync == i + 1) && g_t1c_plant != 98) PASS(&r->snap[o->c], kAllRegs);
-      gen = false;
+      const bool test = s_plan ? s_plan[ri].after[insn] >= 0 : g_t1c_master;
+      if ((gen || test || ret_sync == i + 1) && g_t1c_plant != 98) PASS(&r->snap[o->c], kAllRegs);
+      gen = false; insn++;
     }
     if (o->op == LO_EXITIF || o->op == LO_END || o->op == LO_JUMP || o->op == LO_GUARD) {
       const int j = o->op == LO_GUARD ? -1 : sure_next(reg, ri, o, key, n);
-      PASS(&r->snap[o->c], j < 0 ? kAllRegs : s_live[j] | (kAllRegs & ~kIpaRegs));
+      /* (with the clock, any exit may leave at the event: what the region did
+       * not write itself must be right there; what it did, put_exit stores) */
+      PASS(&r->snap[o->c], j < 0 || g_t1c_master ? kAllRegs : s_live[j] | (kAllRegs & ~kIpaRegs));
       if (o->op == LO_JUMP) break;
     }
   }
@@ -397,7 +417,8 @@ static void put_go(FILE *f, const LiftRegion *const *reg, uint32_t ri, const Lif
               fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) {", key[j].mf, key[j].xf);
               fill(f); edge(j, 0, true);
               fprintf(f, " goto L%u; }", j);
-            } else fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) goto L%u;", key[j].mf, key[j].xf, j);
+            } else if (s_plan) fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) { if (t1_left <= %d) return 4; goto L%u; }", key[j].mf, key[j].xf, (int)s_plan[j].first, j);
+            else fprintf(f, " if (T1_IN_mf() == %u && T1_IN_xf() == %u) goto L%u;", key[j].mf, key[j].xf, j);
           }
         fprintf(f, " } return h; }");
       } else fprintf(f, " return h; }");
@@ -421,6 +442,59 @@ static void last_after(char *b, size_t nb, const LiftRegion *r, const LiftOp *o,
 }
 
 static bool reg_adr(const LiftRegion *r, uint16_t a);
+/* the largest value v can have, or ~0 */
+static uint32_t most(const LiftRegion *r, uint32_t v, int depth) {
+  const LiftOp *o = &r->op[v];
+  if (o->op == LO_CONST) return o->k;
+  if (depth > 12) return ~0u;
+  uint32_t a, b;
+  switch (o->op) {
+    case LO_EQ0: case LO_NE0: case LO_GEU: return 1;
+    case LO_ADD: case LO_OR:   /* (a | b <= a + b) */
+      a = most(r, o->a, depth + 1); b = most(r, o->b, depth + 1);
+      return a > 0xffff || b > 0xffff ? ~0u : a + b;
+    case LO_AND: a = most(r, o->a, depth + 1); b = most(r, o->b, depth + 1); return a < b ? a : b;
+    case LO_SEL: a = most(r, o->a, depth + 1); b = most(r, o->b, depth + 1); return a > b ? a : b;
+    default: return ~0u;
+  }
+}
+static void plan(const LiftRegion *r, T1Plan *p) {
+  const uint32_t n = r->ninsn;
+  p->after = malloc((n + 1) * sizeof *p->after); p->settle = calloc(n + 1, 1);
+  uint32_t *cost = calloc(n + 1, sizeof *cost);   /* (~0: tested by itself) */
+  for (uint32_t k = 0; k <= n; k++) { p->after[k] = -1; if (k < n) cost[k] = 2u * (r->insn_pc[k] >> 24 & 0xfu); }
+  uint32_t k = 0;
+  for (uint32_t i = 0; i < r->n; i++) {
+    const LiftOp *o = &r->op[i];
+    if (o->op == LO_SYNC) { if (k < n) k++; continue; }
+    if (cost[k] == ~0u) continue;
+    if (o->op == LO_CYC) { const uint32_t c = most(r, o->a, 0); if (c > 0xffff) cost[k] = ~0u; else cost[k] += 6u * c; }
+    else if (o->op == LO_LD8 || o->op == LO_ST8) {
+      if (o->f & kLiftOpWram || (o->op == LO_LD8 && (o->f & T1F_ROM))) cost[k] += 2u;
+      else cost[k] = g_t1c_plant == 118 ? cost[k] : ~0u;   /* (118: a general access inside a run) */
+    }
+    if (o->op == LO_JUMP || o->op == LO_END) break;
+  }
+  int32_t *w = &p->first;
+  *w = 0;
+  for (k = 0; k < n; k++) {
+    if (cost[k] == ~0u || cost[k] > (uint32_t)g_t1c_run) {
+      if (k) p->settle[k - 1] = 1;
+      w = &p->after[k]; *w = 0;
+    } else {
+      if (k && *w + cost[k] > (uint32_t)g_t1c_run) { w = &p->after[k - 1]; *w = 0; }
+      *w += (int32_t)cost[k];
+    }
+  }
+  if (g_t1c_plant == 117) p->first = p->first * 3 / 4;   /* (a run let in with too little time) */
+  free(cost);
+}
+/* the most a goto to pc24 begins with, over the set's regions there (-1: none) */
+static int32_t first_at(const T1Key *key, uint32_t n, uint32_t pc24) {
+  int32_t w = -1;
+  for (uint32_t j = 0; j < n; j++) if (key[j].pc24 == pc24 && s_plan[j].first > w) w = s_plan[j].first;
+  return w;
+}
 /* (master) the event test's text: the time before the event is gone */
 #define DUE_X (g_t1c_master ? "t1_left <= 0" : "T1_DUE()")
 /* (master) instruction insn's fetched bytes' surcharge, added to t1_mc */
@@ -454,9 +528,22 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
   } else last_after(lastx, sizeof lastx, reg[ri], xo->op == LO_END ? lastsync : NULL, insns);
   fprintf(f, "{");
   fprintf(f, " int t1_bk = -1; (void)t1_bk;");   /* (the progress rule's answer, asked once: put_back) */
-  if (g_t1c_master && xo->op != LO_END) { fprintf(f, " t1_left -= (int64_t)t1_mc;"); due = g_t1c_plant != 111; }   /* (its instruction has finished) */
+  char duex[40] = "";
+  if (s_plan) {   /* (one test for the run the target begins with; none where the C returns, or calls: the callee's own) */
+    fprintf(f, " t1_left -= (int64_t)(t1_acc%s);", xo->op != LO_END ? " + t1_mc" : "");
+    int32_t w = pc24 == ~0u ? -1 : first_at(key, n, pc24);
+    if (jv && pc24 == ~0u && s_link && (s_link->opt & OPT_DISPATCH) && s_link->targets && !(xo->f & kLiftOpRet)) {
+      uint32_t t[16];
+      const uint32_t nt = s_link->targets(s_link->ctx, reg[ri]->insn_pc[reg[ri]->ninsn - 1] & 0xffffffu, t, 16);
+      for (uint32_t i = 0; i < nt; i++) { const int32_t v = first_at(key, n, t[i]); if (v > w) w = v; }
+    }
+    due = w >= 0 && g_t1c_plant != 111;
+    snprintf(duex, sizeof duex, "t1_left <= %d", (int)w);
+  } else if (g_t1c_master && xo->op != LO_END) { fprintf(f, " t1_left -= (int64_t)t1_mc;"); due = g_t1c_plant != 111; }   /* (its instruction has finished) */
+  if (!duex[0]) snprintf(duex, sizeof duex, "%s", DUE_X);
   const int sn = s_live ? sure_next(reg, ri, xo, key, n) : -1;
-  uint32_t m = put_snap(f, reg[ri], ri, &key[ri], s, sn < 0 ? 0 : kIpaRegs & ~s_live[sn]);
+  const uint32_t skip = sn < 0 ? 0 : kIpaRegs & ~s_live[sn];
+  uint32_t m = put_snap(f, reg[ri], ri, &key[ri], s, skip);
   char pcx[24];
   if (jv) snprintf(pcx, sizeof pcx, "(uint16_t)v%u", jv); else snprintf(pcx, sizeof pcx, "0x%04x", pc24 & 0xffff);
   if (s_loc) {   /* (pc and the count only where the C leaves) */
@@ -470,10 +557,14 @@ static void put_exit(FILE *f, const LiftRegion *const *reg, uint32_t ri, const L
   /* (the instruction that ends here made a general access: the event test) */
   if (due && g_t1c_plant != 91) {
     if (s_loc) {
-      fprintf(f, " if (%s) { cpu->last = %s;", DUE_X, lastx);
+      fprintf(f, " if (%s) { cpu->last = %s;", duex, lastx);
       leave(f, lv.mask, pcx, insns);
       fprintf(f, "%s return 4; }", budget ? " cpu->budget = budget;" : "");
-    } else fprintf(f, " if (%s) { cpu->last = %s;%s return 4; }", DUE_X, lastx, budget ? " cpu->budget = budget;" : "");
+    } else {
+      fprintf(f, " if (%s) {", duex);
+      if (skip && g_t1c_plant != 116) put_snap(f, reg[ri], ri, &key[ri], s, kAllRegs & ~skip);   /* (what the goto leaves out) */
+      fprintf(f, " cpu->last = %s;%s return 4; }", lastx, budget ? " cpu->budget = budget;" : "");
+    }
   }
   const uint32_t from = insns ? reg[ri]->insn_pc[insns - 1] & 0xffffffu : key[ri].pc24;
   put_go(f, reg, ri, s, pc24, key, n, xo, lastx, from, &lv);
@@ -593,6 +684,11 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
       if ((r->op[i].op == LO_EXITIF || r->op[i].op == LO_END || r->op[i].op == LO_JUMP) && targets(key, n, exit_pc24(r, &key[ri], &r->op[i])))
         budget = true;
   }
+  s_plan = NULL; s_wmax = 0;
+  if (g_t1c_master && g_t1c_run > 0) {
+    s_plan = calloc(n ? n : 1, sizeof *s_plan);
+    for (uint32_t ri = 0; ri < n; ri++) { plan(reg[ri], &s_plan[ri]); if ((uint32_t)s_plan[ri].first > s_wmax) s_wmax = (uint32_t)s_plan[ri].first; }
+  }
   s_live = NULL;
   if (link && (link->opt & OPT_IPA_FLAGS)) {   /* (least fixed point: start from nothing read) */
     s_live = calloc(n ? n : 1, sizeof *s_live);
@@ -615,6 +711,7 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
       fill(f);
       fprintf(f, "\n");
     }
+    if (s_plan) fprintf(f, "  if (t1_left <= %u) return 4;\n", s_wmax);   /* (nothing run: whoever called stored pc and the last pc) */
     fprintf(f, "  switch (entry) {");
     for (uint32_t ri = 0; ri < n; ri++) fprintf(f, " case %u: goto L%u;", ri, ri);
     fprintf(f, " default: return -1; }\n");
@@ -639,7 +736,7 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
       fprintf(f, "%s return 2; }\n", budget ? " cpu->budget = budget;" : "");
       fprintf(f, "L%u_in:;\n", ri);
     }
-    if (g_t1c_master) { fprintf(f, "  uint32_t t1_mc = 0;\n"); put_fetch(f, r, 0); }
+    if (g_t1c_master) { fprintf(f, "  uint32_t t1_mc = 0;\n%s", s_plan ? "  uint32_t t1_acc = 0;\n" : ""); put_fetch(f, r, 0); }
     else if (!g_t1c_notime) fprintf(f, "  uint32_t cyc = 0;\n");
     const char *cycs = g_t1c_notime || g_t1c_master ? "" : " cpu->cycles += cyc;";
     uint32_t syncs = 0;
@@ -663,6 +760,7 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
         const uint32_t rpc = r->insn_pc[syncs] & 0xffffff;
         if (g_t1c_plant != 93) {
           fprintf(f, "  if (%sT1_RET_STOP(%s, %u)%s) {", ex0, sx, lng, ex1);
+          if (s_plan) fprintf(f, " t1_left -= (int64_t)t1_acc;");
           const uint32_t m = lastsync ? put_snap(f, r, ri, &key[ri], &r->snap[lastsync->c], 0) : 0;
           if (s_loc) {
             char px[8]; snprintf(px, sizeof px, "0x%04x", rpc & 0xffff);
@@ -723,10 +821,20 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
           syncs++;
           /* An instruction that made a general access ends: if the event
            * fell due in it, leave here (how 4), as translated code does. */
-          if (g_t1c_master) fprintf(f, "  t1_left -= (int64_t)t1_mc; t1_mc = 0;\n");
-          if ((gen || (g_t1c_master && g_t1c_plant != 114)) && g_t1c_plant != 91) {
+          char duex[40]; snprintf(duex, sizeof duex, "%s", DUE_X);
+          bool test = g_t1c_master && g_t1c_plant != 114;
+          if (s_plan) {
+            const T1Plan *p = &s_plan[ri];
+            const bool last = i + 1 < r->n && r->op[i + 1].op == LO_END;   /* (the exit's own test) */
+            test = p->after[syncs - 1] >= 0 && !last;
+            if (test || p->settle[syncs - 1]) fprintf(f, "  t1_left -= (int64_t)(t1_acc + t1_mc); t1_acc = 0; t1_mc = 0;\n");
+            else fprintf(f, "  t1_acc += t1_mc; t1_mc = 0;\n");
+            if (test) snprintf(duex, sizeof duex, "t1_left <= %d", (int)p->after[syncs - 1]);
+            gen = false; test = test && g_t1c_plant != 114;
+          } else if (g_t1c_master) fprintf(f, "  t1_left -= (int64_t)t1_mc; t1_mc = 0;\n");
+          if ((gen || test) && g_t1c_plant != 91) {
             char lx[96]; last_after(lx, sizeof lx, r, o, syncs);
-            fprintf(f, "  if (%s%s%s) {", ex0, DUE_X, ex1);
+            fprintf(f, "  if (%s%s%s) {", ex0, duex, ex1);
             const uint32_t m = put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
             if (s_loc) {
               char px[8]; snprintf(px, sizeof px, "0x%04x", (unsigned)o->k & 0xffff);
@@ -747,6 +855,7 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
           break;
         case LO_GUARD:
           fprintf(f, "  if (%s!v%u%s) {", ex0, o->a, ex1);
+          if (s_plan) fprintf(f, " t1_left -= (int64_t)t1_acc;");
           {
             const uint32_t m = put_snap(f, r, ri, &key[ri], &r->snap[o->c], 0);
             if (s_loc) { char px[8]; snprintf(px, sizeof px, "0x%04x", (unsigned)o->k & 0xffff); leave(f, s_cur | m, px, syncs); }
@@ -770,5 +879,6 @@ static int function_body(FILE *f, const char *name, const LiftRegion *const *reg
   }
   fprintf(f, "}\n");
   free(s_live); s_live = NULL;
+  if (s_plan) { for (uint32_t ri = 0; ri < n; ri++) { free(s_plan[ri].after); free(s_plan[ri].settle); } free(s_plan); s_plan = NULL; }
   return 0;
 }

@@ -99,6 +99,7 @@ static uint8_t fetch(void *ctx, uint32_t a) {
 static Mem *g_cm;
 uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
 void t1_host_wr(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
+void t1_host_wrw(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
 void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
 int t1_host_due(void) { return 0; }
 uint32_t t1_host_latch;

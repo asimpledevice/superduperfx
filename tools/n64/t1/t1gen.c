@@ -28,6 +28,7 @@ int main(int argc, char **argv) {
    * (t1c.h, g_t1c_master), every access kept for its price; else without
    * cycle counts (the HLE draft's) */
   g_t1c_master = getenv("T1_MASTER") && atoi(getenv("T1_MASTER"));
+  g_t1c_run = getenv("T1_RUN") ? atoi(getenv("T1_RUN")) : 0;   /* (n64 T1RUN) */
   g_t1c_notime = !g_t1c_master;
   g_t1o_timed = g_t1c_master;
   T1Src src;

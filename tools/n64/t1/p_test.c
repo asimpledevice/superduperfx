@@ -38,8 +38,10 @@
  * general accesses must see the clock at its instruction's start; and C,
  * given a time before the event (a short one in a quarter of its calls),
  * must leave at the first instruction's end that uses it up (how 4), and
- * not go past one. T1_NOLIMIT=1: no return limit. T1_DEBUG=1: names the first
- * C call after which the state differs from the reference's. */
+ * not go past one. T1_RUN=n: one time test
+ * a run (g_t1c_run); C may then leave before its time is gone. T1_NOLIMIT=1: no return limit. Each C call must leave
+ * with the reference's registers and flags there (an interrupt may be taken
+ * at that point, and saves them); T1_DEBUG=1 prints both. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,7 +56,7 @@
 
 enum { MAXLOG = 1 << 15, HT = 1 << 16 };
 
-typedef struct { uint32_t adr; uint8_t v; uint8_t w; uint8_t c; uint8_t word; uint32_t latch; uint64_t clk; } Acc;   /* (clk: the master clock it saw); c: made by C; word: the low half of a word access the bus takes as one; latch: a read's, T1_RD) */
+typedef struct { uint32_t adr; uint8_t v; uint8_t w; uint8_t c; uint8_t word; uint8_t plain; uint32_t latch; uint64_t clk; } Acc;   /* (clk: the master clock it saw); c: made by C; word: the low half of a word access the bus takes as one; plain: C's store to proved WRAM, which sees no clock; latch: a read's, T1_RD) */
 typedef struct {
   uint32_t key[HT]; uint8_t val[HT]; uint8_t used[HT];
   Acc log[MAXLOG]; uint32_t nlog; uint32_t wram_bad;
@@ -139,6 +141,7 @@ static void wr(void *ctx, uint32_t a, uint8_t v) {
 static Mem *g_cm;
 uint8_t t1_host_rd(uint32_t a) { return rd(g_cm, a); }
 void t1_host_wr(uint32_t a, uint8_t v) { wr(g_cm, a, v); }
+void t1_host_wrw(uint32_t a, uint8_t v) { const uint32_t n = g_cm->nlog; wr(g_cm, a, v); if (n < MAXLOG) g_cm->log[n].plain = 1; }
 void t1_host_wram_bad(uint32_t a) { (void)a; g_cm->wram_bad++; }
 int t1_host_due(void) { return g_due; }
 /* the return limit */
@@ -189,6 +192,7 @@ int main(int argc, char **argv) {
   g_t1c_plant = getenv("T1_PLANT") ? atoi(getenv("T1_PLANT")) : 0;
   g_t1c_notime = getenv("T1_NOTIME") ? atoi(getenv("T1_NOTIME")) : 0;
   g_t1c_master = getenv("T1_MASTER") ? atoi(getenv("T1_MASTER")) : 0;
+  g_t1c_run = getenv("T1_RUN") ? atoi(getenv("T1_RUN")) : 0;
   if (g_t1c_master) { g_t1c_notime = 0; g_t1o_timed = 1; }
   if (getenv("T1_KEEPACC")) g_t1o_timed = 1;   /* (every access kept, without main's clock: a check of the passes alone) */
   if (!getenv("T1_ROM") || !getenv("T1_COV")) { fprintf(stderr, "T1_ROM and T1_COV are needed\n"); return 2; }
@@ -262,7 +266,7 @@ int main(int argc, char **argv) {
   static uint32_t c_nb[MAXREC], c_nb0[MAXREC];   /* (the progress rule's asks each call made: [c_nb0, c_nb)) */
   long nmaster_ev = 0;
   long nstops = 0, nlatch = 0, nback = 0, nword = 0;
-  const int dbg = getenv("T1_DEBUG") != NULL;   /* (the first C call after which the state differs) */
+  const int dbg = getenv("T1_DEBUG") != NULL;   /* (print the first C call after which the state differs) */
   static Interp816 dbg_st[MAXREC]; static uint32_t dbg_e[MAXREC];
   const size_t nrpc = (size_t)ninsns + ((size_t)budget0 + 64) * kLiftMaxInsns * 4;
   uint32_t *rpc = malloc((nrpc + 1) * sizeof *rpc);
@@ -320,7 +324,7 @@ int main(int argc, char **argv) {
         done += C.insns; cyc += C.cycles; in_c += C.insns;
         if (g_due && ndue < MAXREC) { due_acc[ndue] = g_due_at; due_done[ndue++] = done; }
         if (C.insns && nl < MAXREC) { last_done[nl] = done; last_stop[nl] = (uint8_t)g_stopped; last_pc[nl++] = C.last; }
-        if (C.insns && nc < MAXREC) { c_lo[nc] = done0; c_hi[nc] = done; c_left[nc] = g_left0; c_how[nc] = (uint8_t)how; c_nb[nc] = g_nback; c_nb0[nc] = nb0; if (dbg) { dbg_st[nc] = *sys; dbg_e[nc] = (uint32_t)e | (uint32_t)how << 28; } nc++; }
+        if (C.insns && nc < MAXREC) { c_lo[nc] = done0; c_hi[nc] = done; c_left[nc] = g_left0; c_how[nc] = (uint8_t)how; c_nb[nc] = g_nback; c_nb0[nc] = nb0; { dbg_st[nc] = *sys; dbg_e[nc] = (uint32_t)e | (uint32_t)how << 28; } nc++; }
         nstops += g_stopped;
         g_due = 0;
         if (how == 2 || C.insns == 0) { g_bm = g_bn = 0; const int c1 = interp816_runOpcode(sys); cyc += (uint32_t)c1; g_clk += step_master(c1); done++; in_interp++; }
@@ -332,12 +336,15 @@ int main(int argc, char **argv) {
       *ref = st; ref->mem = m; ref->read = r; ref->write = w; ref->read_word = ref_rdw; ref->write_word = ref_wrw; ref->brkHookEnabled = false; }
     uint32_t rcyc = 0;
     const uint64_t sys_clk = g_clk; g_clk = 0;
+    char left[160] = "";   /* the first C call that left with another state than the reference's there */
     for (uint32_t i = 0, ci = 0; i < done; i++) {
-      while (dbg && ci < nc && c_hi[ci] <= i) {
+      while (ci < nc && c_hi[ci] <= i) {
         const Interp816 *a = &dbg_st[ci];
         if (c_hi[ci] == i && (a->a != ref->a || a->x != ref->x || a->y != ref->y || a->sp != ref->sp || a->n != ref->n || a->z != ref->z ||
-            a->c != ref->c || a->v != ref->v || a->mf != ref->mf || a->xf != ref->xf || a->pc != ref->pc || a->k != ref->k)) {
-          printf("debug: C call %u (key %08x how %u, instructions %u-%u) leaves A %04x/%04x X %04x/%04x Y %04x/%04x S %04x/%04x NZCV %d%d%d%d/%d%d%d%d MX %d%d/%d%d pc %02x%04x/%02x%04x\n",
+            a->c != ref->c || a->v != ref->v || a->mf != ref->mf || a->xf != ref->xf || a->pc != ref->pc || a->k != ref->k ||
+            a->dp != ref->dp || a->db != ref->db || a->d != ref->d || a->i != ref->i)) {
+          snprintf(left, sizeof left, "C call %u (how %u) left at %02x%04x with another state than the reference's", ci, dbg_e[ci] >> 28, a->k, a->pc);
+          if (dbg) printf("debug: C call %u (key %08x how %u, instructions %u-%u) leaves A %04x/%04x X %04x/%04x Y %04x/%04x S %04x/%04x NZCV %d%d%d%d/%d%d%d%d MX %d%d/%d%d pc %02x%04x/%02x%04x\n",
                  ci, table[dbg_e[ci] & 0xfffffff].key, dbg_e[ci] >> 28, c_lo[ci], c_hi[ci], a->a, ref->a, a->x, ref->x, a->y, ref->y, a->sp, ref->sp,
                  a->n, a->z, a->c, a->v, ref->n, ref->z, ref->c, ref->v, a->mf, a->xf, ref->mf, ref->xf, a->k, a->pc, ref->k, ref->pc);
           ci = nc; break;
@@ -352,7 +359,8 @@ int main(int argc, char **argv) {
     }
     if (done <= nrpc) { rpc[done] = (uint32_t)ref->k << 16 | ref->pc; rsp[done] = ref->sp; rmc[done] = g_clk; }
     char why[200] = "";
-    if (sys->a != ref->a || sys->x != ref->x || sys->y != ref->y || sys->sp != ref->sp || sys->dp != ref->dp || sys->db != ref->db)
+    if (left[0]) snprintf(why, sizeof why, "%s", left);
+    else if (sys->a != ref->a || sys->x != ref->x || sys->y != ref->y || sys->sp != ref->sp || sys->dp != ref->dp || sys->db != ref->db)
       snprintf(why, sizeof why, "regs: A %04x/%04x X %04x/%04x Y %04x/%04x S %04x/%04x D %04x/%04x DB %02x/%02x",
                sys->a, ref->a, sys->x, ref->x, sys->y, ref->y, sys->sp, ref->sp, sys->dp, ref->dp, sys->db, ref->db);
     else if (sys->n != ref->n || sys->v != ref->v || sys->mf != ref->mf || sys->xf != ref->xf || sys->d != ref->d ||
@@ -372,7 +380,7 @@ int main(int argc, char **argv) {
         snprintf(why, sizeof why, "access %u (%c %06x): %s word access, reference %s", i, ms.log[i].w ? 'W' : 'R', ms.log[i].adr,
                  ms.log[i].word ? "a" : "not a", mr.log[i].word ? "a word access" : "bytes");
         break;
-      } else if (g_t1c_master && ms.log[i].clk != mr.log[i].clk) {
+      } else if (g_t1c_master && !(g_t1c_run && ms.log[i].plain) && ms.log[i].clk != mr.log[i].clk) {
         snprintf(why, sizeof why, "access %u (%c %06x%s): clock %llu, reference %llu", i, ms.log[i].w ? 'W' : 'R', ms.log[i].adr, ms.log[i].c ? ", C" : "",
                  (unsigned long long)ms.log[i].clk, (unsigned long long)mr.log[i].clk);
         break;
@@ -449,7 +457,8 @@ int main(int argc, char **argv) {
         if (rmc[k2] - base >= L) snprintf(why, sizeof why, "C went past the event: its time (%llu) gone after instruction %u, it left after %u",
                                          (unsigned long long)L, k2, c_hi[c]);
       const bool gone = rmc[c_hi[c]] - base >= L;
-      if (!why[0] && gone != (c_how[c] == 4))
+      /* (T1_RUN: it may leave before, and return at the event with another how) */
+      if (!why[0] && !g_t1c_run && gone != (c_how[c] == 4))
         snprintf(why, sizeof why, "C call %u left with how %u, its time %s gone (%llu of %llu)", c, c_how[c], gone ? "" : "not",
                  (unsigned long long)(rmc[c_hi[c]] - base), (unsigned long long)L);
       nmaster_ev += gone;

@@ -25,6 +25,11 @@
 #endif
 
 #define T1_BOUND 1
+/* 1: the generated functions are compiled for size (-Os); 0, the reference:
+ * as the rest (docs/n64/CODE_SIZE.md). */
+#ifndef SNESRECOMP_T1_OS
+#define SNESRECOMP_T1_OS 0
+#endif
 /* Tier 1's code, data and table in sections of their own, which the link
  * puts after the pinned runtime code, in blocks of whole 16 KB
  * (n64/tier1_order.ld): the rest of the program keeps its places in the
@@ -267,7 +272,14 @@ static T1_FN T1_KEPT T1Fn t1_far(uint32_t kw, int *entry);
 extern const T1Entry t1_table[];
 extern const unsigned t1_ntable;
 #else
+#if SNESRECOMP_T1_OS
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+#endif
 #include "t1_game.c"   /* (the build directory's: t1gen's output) */
+#if SNESRECOMP_T1_OS
+#pragma GCC pop_options
+#endif
 #endif
 
 /* (N64_T1_REPORT) runs, instructions, entries refused for the event, not
@@ -536,5 +548,8 @@ static T1_FN __attribute__((noinline)) uint32_t t1_run(CpuState *cpu, Interp816 
 #undef T1_TABLE
 #define T1_FN
 #define T1_TABLE __attribute__((section(".rodata.tier1c")))
+#if SNESRECOMP_T1_OS
+#pragma GCC optimize ("Os")
+#endif
 #include "t1_cold.c"   /* (the build directory's: t1gen's COLD output) */
 #endif

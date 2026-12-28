@@ -38,6 +38,7 @@ typedef struct { uint32_t key; T1Fn fn; int entry; } T1Entry;
 
 uint8_t t1_host_rd(uint32_t adr24);
 void t1_host_wr(uint32_t adr24, uint8_t v);
+void t1_host_wrw(uint32_t adr24, uint8_t v);   /* (proved WRAM: p_test) */
 void t1_host_wram_bad(uint32_t adr);
 uint8_t t1_host_rdr(uint32_t adr24);   /* a read t1opt classed ROM (the host checks it) */
 int t1_host_due(void);                 /* the event is due (tested after an instruction with a general access) */
@@ -115,7 +116,7 @@ extern int64_t t1_left;
 uint32_t t1_host_sur(uint32_t adr24);
 #define T1_SUR(a) t1_host_sur(a)
 #define T1_DUE() t1_host_due()
-#define T1_WRW(a, v) do { if (!T1_WRAM_OK(a)) t1_host_wram_bad(a); t1_host_wr((a) & 0xffffffu, v); } while (0)
+#define T1_WRW(a, v) do { if (!T1_WRAM_OK(a)) t1_host_wram_bad(a); t1_host_wrw((a) & 0xffffffu, v); } while (0)
 #define T1_RET_STOP(s, lng) t1_host_ret_stop(s, lng)
 /* a transfer that is not forward: whether the lean loop's progress rule
  * lets it go on (the registers are stored by then); 0: the C leaves */
