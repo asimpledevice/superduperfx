@@ -268,7 +268,7 @@ T1_INC=tools/n64/t1 T1_TMP=/tmp/t1 T1_ROM=game.sfc T1_COV=DIR/cov.bin T1_FACTS=D
 
 **The compact interpreter** (`COMPACT=1`, CODE_SIZE.md section 4):
 `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` compares it with interp816
-on a game's own code, in a MIPS emulator (needs qemu-user-static); `plants.sh ROM cov.bin` must report every planted error
+on a game's own code, in a MIPS emulator (needs qemu-user-static); `plants.sh ROM cov.bin` must report every planted error (those for waits on `$4212` show only on Joe & Mac 2 and Pitfall, one other not on Pitfall)
 as caught.
 
 **Planted errors on the N64.** Build with `-DSNESRECOMP_PLANT=n` and

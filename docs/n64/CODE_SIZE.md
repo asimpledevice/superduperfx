@@ -265,16 +265,33 @@ The cost was at the edges: entering and leaving a run, a C call at each
 branch back, a reference step for each register. Each touches many tables,
 so it is mostly cache misses.
 
+**Waits on `$4212` skipped** (`5aa54ff`). A loop of `LDA $4212`, a test of the
+byte and a branch back does nothing but take time, the same each lap. After a
+read, the clock goes at once to the first `LDA` that can find the tested bits
+changed, or the last one before the event, and that read is made for real
+(`c8h_wait`; it has to be a read: the loop can be left at its branch, and
+the untested bits and the carry of an `LSR` must be right there). State on the
+N64 build: SMW 171 frames, Joe & Mac 2 307, Pitfall 187, 0 differ. Run /
+whole frame after frame 480, one run a build, over more windows than the table
+above:
+
+| | SMW (22 windows) | Joe & Mac 2 (30) | Pitfall (26) |
+|---|---:|---:|---:|
+| `main` | 22.1 / 29.9 ms | 11.4 / 25.3 | 36.1 / 43.0 |
+| before (`16ee656`) | 17.2 / 25.5 | 11.5 / 25.8 | 42.3 / 49.3 |
+| waits skipped | 16.7 / 25.3 | 11.5 / 25.7 | 33.1 / 40.1 |
+
+Pitfall's window 360 went from 128.8 to 13.1 ms of run (`main`: 54.4), 1800
+from 69.3 to 15.5 (35.1). SMW has no such wait in its covered code; its 0.5 ms,
+the same in every window, is probably layout. Still longer than `main`:
+Pitfall 660 (121 against 117), 720 (147 against 141), 1860 (102 against 99)
+and 1920 (158 against 151); Joe & Mac 2's 1080 (25.6 against 18.3). Tier 1 on
+`main` would gain from the same skip; not built there.
+
 **Next**, by what it should give:
-1. **Skipping the laps of a wait on `$4212`.** Pitfall loads with `LDA $4212 /
-   BIT #$80 / BEQ`, some 2,900 laps a frame in window 360; each brings the
-   beam up to date. The wait replay seems not to take it (from
-   reading, not traced): the horizontal-blank bit changes on every line. Between two changes of the
-   beam's bits, the refresh charge and the next event, every lap is the
-   same: whole laps could be charged at once. It would serve Tier 1 too.
-   Exactness has to be worked out (the walk of the beam, the refresh).
-2. **The unpacking loops** (Pitfall, frame 750): the only place where Tier 1
-   is clearly ahead. Joined handlers for frequent pairs, or Tier 1 for hot
+1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
+2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
+   (window 720). Joined handlers for frequent pairs, or Tier 1 for hot
    loops only, chosen by a run-time counter.
 3. The other single steps: `PLP`, `PLD`, `JML [a]`, `JSR (a,X)`.
 4. The block moves, which go back to the lean loop.
@@ -288,9 +305,10 @@ interpreter for MIPS and runs it in an emulator (qemu-user-static) over a
 game's own code, from random registers and memory, against interp816:
 registers, flags, clock, WRAM, hardware accesses and their clocks, the last
 pc, the progress rule and its table. `CP_ONE=1` keeps runs to an instruction
-or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 29
-deliberate errors in, one at a time; all are caught. 60,000 tests over the
-three games: 0 failures.
+or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 35
+deliberate errors in, one at a time. Each is caught on at least one game: 29
+on SMW (whose code has no wait on `$4212`, so the six for it cannot show), 33
+on Joe & Mac 2, 34 on Pitfall. 120,000 tests over the three games: 0 failures.
 
 What the test cannot see: `c8_run`, `c8_step` and `c8_reg` as the N64 build
 has them (it has models of the last two). The state checks cover those.
@@ -354,15 +372,19 @@ together with the inlined general accesses (TIER1_C, "Where the bytes go").
 - The handler offset in an entry has 16 bits, so a block is reached through
   one shared handler with the block's address as its operand.
 
-**Where blocks are made**, to be decided by the owner (TODO, section 2):
-1. At build time, for all covered code, kept in the cartridge; the console
+**Where blocks are made:** at build time, by owner decision 2026-12-28.
+1. Chosen: at build time, for all covered code, kept in the cartridge; the console
    loads those its counter finds hot. Strong passes cost nothing, and the
    blocks can be tested in the emulator before they ship. Code the explorer
    did not find stays interpreted.
-2. On the console, from the list, when the counter finds it hot. Covers all
+2. Not taken: on the console, from the list, when the counter finds it hot. Covers all
    code, but it is a JIT again: the passes' code and time are on the N64.
 
-**First step:** the unpacking loops of Pitfall's loading (section 4, "Next"),
-where Tier 1 is clearly ahead, as blocks; the test is
-`tools/n64/compact/run.sh`, which already compares with the reference. Keep it
-only if those loops reach Tier 1's speed and play does not get slower.
+**First step:** pick the loops by what the interpreter spends on them now.
+Since the waits are skipped, loading is no longer far behind Tier 1: Pitfall's
+windows are 3 to 5% longer at most, and the largest gap left is Joe & Mac 2's
+window 1080 (25.6 against 18.3 ms, not yet profiled). So profile that window,
+Pitfall's 720, and a scene of play, and lower the hottest loop of each by the
+build. The test is `tools/n64/compact/run.sh`, which already compares with the
+reference. Keep blocks only if they beat the interpreter there and play does
+not get slower.
