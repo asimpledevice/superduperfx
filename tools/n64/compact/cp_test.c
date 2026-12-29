@@ -117,20 +117,13 @@ static void PUSH(void) { cpu_set_A(R.a); cpu_set_X(R.x); cpu_set_Y(R.y); cpu_set
 #define C8_OK(p) ((uint32_t)(uintptr_t)(p))
 #define C8_OP(k) ((C8Op *)(uintptr_t)(k))
 #define C8_EPOCH(n) (SC.epoch += (n))
-extern uint32_t s_port_head_mask;
-typedef struct { uint32_t fp, n; } BackLap;
-BackLap s_lean_back[16];
 static uint32_t c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y);
 #define C8_BACK(t, a, x, y) (g_backn[g_nback & 0xffff] = n, c8_back(t, a, x, y))   /* (n: the instructions run so far) */
 static uint32_t g_quiet_bad, g_resume_bad; uint32_t g_nback, g_backlog[1 << 16], g_backn[1 << 16]; static uint32_t g_nreg;
 static uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch);
 /* the laps taken at once: from which instruction, how many (laps, instructions) */
 static uint32_t g_nwait, g_waitat[4096], g_waitn[4096]; static uint64_t g_laps;
-#define C8_WAITED(f, k, n) do { g_isfill[g_nwait & 4095] = 0; g_waitat[g_nwait & 4095] = ((f)->n8 + (uint32_t)((const char *)(f)->ip - (const char *)(f)->seg)) >> 3; g_waitn[g_nwait++ & 4095] = (k) * (n); g_laps += (k); } while (0)
-/* laps of a fill: the region left out starts with the branch that asked (its own question is the last lap's) */
-static uint32_t g_nfill, g_isfill[4096]; static uint64_t g_flaps, g_fshape[8];
-#define C8_FILLED(f, k, n, kind) do { g_waitat[g_nwait & 4095] = (((f)->n8 + (uint32_t)((const char *)(f)->ip - (const char *)(f)->seg)) >> 3) - 1u; g_waitn[g_nwait & 4095] = (k) * (n); g_isfill[g_nwait++ & 4095] = 1; g_nfill++; g_flaps += (k); g_fshape[kind] += (k); } while (0)
-#define C8_IS_HEAD(t) (s_port_head_mask >> ((t) & 31) & 1)
+#define C8_WAITED(f, k, n) do { g_waitat[g_nwait & 4095] = ((f)->n8 + (uint32_t)((const char *)(f)->ip - (const char *)(f)->seg)) >> 3; g_waitn[g_nwait++ & 4095] = (k) * (n); g_laps += (k); } while (0)
 static uint32_t c8_hv_work(uint32_t mask);
 static uint32_t c8_port_work(uint32_t mask);
 static bool s_c8_poll;
@@ -152,7 +145,8 @@ extern const uint8_t cyclesPerOpcode[256];
 #include "compact816.inc"
 
 /* the progress rule, with a table for each side */
-uint32_t s_port_head_mask; static BackLap back_r[16];
+typedef struct { uint32_t fp, n; } BackLap;
+uint32_t s_port_head_mask; BackLap s_lean_back[16]; static BackLap back_r[16];
 static uint32_t rule(BackLap *tab, uint32_t t, uint32_t a, uint32_t x, uint32_t y) {
   if (s_port_head_mask >> (t & 31) & 1) return 0;
   const uint32_t fp = t * 0x9E3779B1u ^ (a & 0xffff) ^ (x & 0xffff) << 8 ^ (y & 0xffff) << 16;
@@ -285,43 +279,6 @@ static uint32_t ram_test(int N, uint32_t seed0) {
 }
 #endif
 
-#if SNESRECOMP_COMPACT_FILL
-/* A made-up loop at $00:8000 for M and X in mx: a fill of one of the shapes,
- * or, about as often, one that is nearly that. */
-static void make_loop(uint8_t *o, uint32_t mx, uint32_t *pq) {
-  uint32_t q = *pq; const bool m8 = mx & 2, x8 = mx & 1, y = RND() & 1, down = RND() & 1, top = RND() & 1, lda = RND() & 1;
-  const uint32_t step = 1 + RND() % 4, ns = 1 + (RND() % 3 == 0) + (RND() % 8 == 0), end = RND() % 5 == 0 ? 0u - RND() % 5 : RND() % 3 ? RND() % 0x240 : 0;
-  uint8_t *const b = o; uint8_t *exit_at = NULL;
-  static const uint8_t br[] = { 0x90, 0xb0, 0xd0, 0xd0, 0x10, 0x30, 0xf0, 0x50 }; uint8_t test = br[RND() % 8];
-  if (RND() & 1) test = down ? (RND() & 1 ? 0x10 : 0xd0) : (RND() & 1 ? 0x90 : 0xd0);
-  const bool cmp = test == 0x90 || test == 0xb0 || (test == 0xd0 && RND() & 1) ? RND() % 8 != 0 : RND() % 8 == 0;   /* (at times the wrong kind of test) */
-#define CMPI() do { if (cmp) { *o++ = y ? 0xc0 : 0xe0; *o++ = (uint8_t)end; if (!x8) *o++ = (uint8_t)(end >> 8); } } while (0)
-#define STEPS(n) do { for (uint32_t i_ = 0; i_ < (n); i_++) *o++ = down ? (y ? 0x88 : 0xca) : (y ? 0xc8 : 0xe8); } while (0)
-  if (top) { if (!cmp) STEPS(1); CMPI(); *o++ = test ^ 0x20; exit_at = o++; }
-  const bool late = RND() % 4 == 0;   /* (the value loaded after a store) */
-  if (lda && !late) { *o++ = 0xa9; *o++ = (uint8_t)RND(); if (!m8) *o++ = (uint8_t)RND(); }
-  const uint32_t before = RND() % 3 == 0 ? 1 : 0;
-  for (uint32_t s = 0; s < ns; s++) {
-    const uint32_t a = RND() % 4 == 0 ? RND() : RND() % 4 == 0 ? 0x2000 - RND() % 0x180 : RND() % 0x1e00;   /* (some run out of the memory) */ const uint32_t k = RND() % 4;
-    if (s == 1 && before) STEPS(1);
-    if (y) { *o++ = 0x99; *o++ = (uint8_t)a; *o++ = (uint8_t)(a >> 8); }
-    else if (k == 0) { *o++ = 0x9f; *o++ = (uint8_t)a; *o++ = (uint8_t)(a >> 8); *o++ = RND() & 1 ? 0x7e : 0x7f; }
-    else if (k == 1) { *o++ = 0x9e; *o++ = (uint8_t)a; *o++ = (uint8_t)(a >> 8); }
-    else if (k == 2 && RND() & 1) { *o++ = RND() & 1 ? 0x95 : 0x74; *o++ = (uint8_t)a; }
-    else { *o++ = 0x9d; *o++ = (uint8_t)a; *o++ = (uint8_t)(a >> 8); }
-  }
-  if (lda && late) { *o++ = 0xa9; *o++ = (uint8_t)RND(); if (!m8) *o++ = (uint8_t)RND(); }
-  if (RND() % 4 == 0) { static const uint8_t odd[] = { 0xea, 0x1a, 0x18, 0xe8, 0xc8, 0xca, 0x88, 0xaa }; *o++ = odd[RND() % 8]; }   /* (something else in it) */
-  STEPS(step);
-  if (!top) CMPI();
-  if (RND() % 24 == 0) *o++ = 0xb8;
-  *o = top ? 0x80 : test; o++; *o = (uint8_t)(b - (o + 1)); o++;
-  if (exit_at) *exit_at = (uint8_t)(o - (exit_at + 1) - (RND() % 24 == 0 ? 3 : 0));
-  *o++ = 0x60;
-  *pq = q;
-}
-#endif
-
 int main(int argc, char **argv) {
   if (argc < 3) { fprintf(stderr, "usage: cp_test ROM cov.bin [N] [SEED]\n"); return 2; }
   const int N = argc > 3 ? atoi(argv[3]) : 20000; const uint32_t seed0 = argc > 4 ? (uint32_t)atoi(argv[4]) : 1;
@@ -351,20 +308,11 @@ int main(int argc, char **argv) {
   for (int t = getenv("CP_FROM") ? atoi(getenv("CP_FROM")) & ~63 : 0; t < N; t++) {   /* (memory is filled anew each 64) */
     if (getenv("CP_SAY")) fprintf(stderr, "%d\n", t);
     g_seed = seed0 * 1000003u + (uint32_t)t; uint32_t q = 0;
-#if SNESRECOMP_COMPACT_FILL
-    if (t % 32 >= 24) g_seed = seed0 * 1000003u + (uint32_t)(t - t % 32) + 25u;   /* (one fill eight times: it is no wait) */
-#endif
     const bool wait = nwk && RND() % 16 == 0;   /* (from a wait on $4212, if the game has one) */
     const bool port = !wait && npk && RND() % 16 == 0;   /* (from a wait for the sound CPU) */
     const bool move = !wait && !port && nmk && RND() % 32 == 0;   /* (from a block move, the same) */
-    uint32_t key = wait ? wkeys[RND() % nwk] : port ? pkeys[RND() % npk] : move ? mkeys[RND() % nmk] | (RND() & 1) << 24 :   /* (and with 8-bit X and Y, which the games' moves never have) */
+    const uint32_t key = wait ? wkeys[RND() % nwk] : port ? pkeys[RND() % npk] : move ? mkeys[RND() % nmk] | (RND() & 1) << 24 :   /* (and with 8-bit X and Y, which the games' moves never have) */
                          keys[RND() % nk];
-#if SNESRECOMP_COMPACT_FILL
-    static uint8_t keep[64]; const bool fill = t % 4 == 1 || t % 32 >= 24; if (fill) { memcpy(keep, g_rom, sizeof keep); make_loop(g_rom, key >> 24, &q); c8_flush(); }
-#else
-    const bool fill = false;
-#endif
-    if (fill) key = (key & 0x3000000u) | 0x8000u;
     if (!(t % 64)) for (uint32_t i = 0; i < 0x20000; i += 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
     /* the stack holds returns into the code; pointers of the direct page often reach ROM or WRAM */
     for (uint32_t i = 0x100; i < 0x1f0; i += 2) { const uint32_t v = keys[RND() % nk]; ram_c[i] = (uint8_t)v; ram_c[i + 1] = (uint8_t)(v >> 8); }
@@ -379,17 +327,12 @@ int main(int argc, char **argv) {
     if (r0.mxid & 0x10) { r0.x &= 0xff; r0.y &= 0xff; }
     const uint32_t dk = RND() % 8; r0.d = dk < 5 ? 0 : dk == 5 ? (uint16_t)(RND() & 0x1f00) : dk == 6 ? (uint16_t)(RND() & 0x1fff) : (uint16_t)RND();
     static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb; if (wait || port) r0.db &= 0x80;
-    if (fill) {   /* (a data bank with memory, and indexes close to their range's end or low) */
-      r0.pb = (uint8_t)(key >> 16); r0.pc = (uint16_t)key; if (RND() & 3) r0.db = dbs[RND() & 3];
-      if (RND() % 3 == 0) { const uint32_t m = RND() & 1 ? 0x200 : 0x30; r0.x = 0u - RND() % m; r0.y = 0u - RND() % m; }
-      if (r0.mxid & 0x10) r0.x &= 0xff, r0.y &= 0xff;
-    }
     for (uint32_t p = 0; p < 4; p++) { g_pv[p][0] = p & 1 ? r0.a >> 8 : (uint8_t)r0.a; g_pv[p][1] = 0; g_pv[p][2] = (uint8_t)(p & 1 ? r0.a >> 8 : r0.a); g_pv[p][3] = (uint8_t)RND(); }
     r0.nz = (RND() & 1) << 16 | (RND() & 1); R = r0;
     g_ret_limit = RND() & 3 ? 0xffffffffu : 0x150 + RND() % 0x60;
     g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 300 : 1 + RND() % 6000;
     if (one) g_budget = s_c8_left = 1 + RND() % 40;   /* (CP_ONE=1: an instruction or two, so that a failure names its own) */
-    SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = g_nwait = g_nfill = 0;
+    SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = g_nwait = 0;
     s_port_head_mask = RND() & 3 ? 0 : 1u << (RND() & 31); memcpy(back_r, s_lean_back, sizeof back_r);
     PUSH();
     const uint32_t cx = c8_ctx_of(cpu_mx(), R.d, R.db); if (cx == ~0u) { continue; }
@@ -418,17 +361,16 @@ int main(int argc, char **argv) {
       const bool loop = (op == 0x80 || (op & 0x1f) == 0x10) && !((pc ^ np) & 0xff0000) && pc - np <= kC8Loop && j < 64;
       while (nw < g_nwait && j >= g_waitat[nw & 4095] + g_waitn[nw & 4095]) nw++;
       const bool skipped = nw < g_nwait && j >= g_waitat[nw & 4095];
-      if (skipped && g_isfill[nw & 4095] && !call && np != pc && is_back(pc, np)) rule(back_r, np, CR->a, CR->x, CR->y);   /* (the laps' questions, all answered yes) */
       if (!skipped && !call && !((op == 0x44 || op == 0x54) && np == pc) && is_back(pc, np) && clk < g_budget && !(loop && (nb >= g_nback || g_backn[nb & 0xffff] != (uint32_t)j + 1))) { if (nb >= g_nback && j + 1 == n && (s_c8_full || !c8_rom(np))) continue;   /* (no room for the target's list, or it is not ROM: left there, for the lean loop to ask) */
         if (nb >= g_nback || g_backlog[nb & 0xffff] != np || g_backn[nb & 0xffff] != (uint32_t)j + 1) { why = "progress rule not asked"; break; } nb++;
-        if (!rule(back_r, np, CR->a, CR->x, CR->y) && j + 1 < n && g_nwait == g_nfill)   /* (laps not run are not in the table) */ { why = "went on against the progress rule"; break; } nasked++; }
+        if (!rule(back_r, np, CR->a, CR->x, CR->y) && j + 1 < n && !g_nwait)   /* (laps not run are not in the table) */ { why = "went on against the progress rule"; break; } nasked++; }
     }
     Regs e; from_interp(&e, CR);
     if (!why && n) {
       if (e.a != R.a) why = "A"; else if (e.x != R.x) why = "X"; else if (e.y != R.y) why = "Y"; else if (e.s != R.s) why = "S"; else if (e.d != R.d) why = "D";
       else if (e.db != R.db) why = "DB"; else if (e.pb != R.pb || (to >> 16) != e.pb) why = "PB"; else if (e.pc != (to & 0xffff)) why = "pc"; else if (e.mxid != R.mxid) why = "M/X/D/I";
       else if (e.v != R.v) why = "V"; else if (e.c != R.c) why = "C"; else if ((e.nz >= 0x8000) != (R.nz >= 0x8000)) why = "N"; else if (!(e.nz & 0xffff) != !(R.nz & 0xffff)) why = "Z";
-      else if (clk != g_budget - s_c8_left) why = "clock"; else if (rl != last) why = "last pc"; else if (nb != g_nback) why = "progress rule asked more"; else if (g_nwait == g_nfill && memcmp(back_r, s_lean_back, sizeof back_r)) why = "progress rule's table";
+      else if (clk != g_budget - s_c8_left) why = "clock"; else if (rl != last) why = "last pc"; else if (nb != g_nback) why = "progress rule asked more"; else if (!g_nwait && memcmp(back_r, s_lean_back, sizeof back_r)) why = "progress rule's table";
       else if (SC.epoch != SR.epoch) why = "write count";
       else if (g_memsel != memsel_r) why = "ROM speed"; else if (memcmp(ram_c, ram_r, sizeof ram_r)) why = "WRAM";
       else if (SC.n != SR.n) why = "hardware accesses' number";
@@ -438,18 +380,12 @@ int main(int argc, char **argv) {
     }
     if (clk >= g_budget) byleft++;
     insns += n;
-#if SNESRECOMP_COMPACT_FILL
-    if (fill) { memcpy(g_rom, keep, sizeof keep); c8_flush(); }
-#endif
     for (uint32_t j = i; j < i + 1; j++) opcore[c8_byte(key)] |= n != 0;
     if (why) { if (bad++ < 12 || one) printf("test %d: $%06X op %02X mx %u: %s after %u (A %04x/%04x left %lld clk %lld)\n", t, key & 0xffffff, c8_byte(key & 0xffffff), key >> 24, why, n, R.a, e.a, (long long)s_c8_left, (long long)clk); g_quiet_bad = g_resume_bad = 0; memcpy(ram_r, ram_c, sizeof ram_r); }
   }
   uint32_t ops = 0; for (int i = 0; i < 256; i++) ops += opseen[i];
   printf("%d tests, %u failures; %llu instructions, %u by single step, %u register accesses direct, %llu loops asked, %llu laps of waits skipped, %u opcodes; %llu runs empty, %llu left at the event; %u lists, %u flushes\n",
          N, bad, (unsigned long long)insns, g_c8_stats[5], g_nreg, (unsigned long long)nasked, (unsigned long long)g_laps, ops, (unsigned long long)empty, (unsigned long long)byleft, g_c8_stats[0], g_c8_stats[2]);
-#if SNESRECOMP_COMPACT_FILL
-  printf("fills: %llu laps at once; by down, Y, several stores:", (unsigned long long)g_flaps); for (int i = 0; i < 8; i++) printf(" %llu", (unsigned long long)g_fshape[i]); printf("\n");
-#endif
   uint32_t none = 0, all = 0;
   for (int i = 0; i < CH_N; i++) if (s_c8_hx[i]) { all++; if (!g_hit[s_c8_hx[i]]) { none++; printf(" x%d", i); } }
   for (int i = 0; i < CO_N; i++) for (int w = 0; w < 2; w++) for (int m = 0; m < CM_N; m++) if (s_c8_hop[i][w][m]) { all++; if (!g_hit[s_c8_hop[i][w][m]]) { none++; printf(" %d.%d.%d", i, w, m); } }

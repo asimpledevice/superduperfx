@@ -1370,15 +1370,6 @@ c8a_anyw1:
 	OPB  \n, f
 	OPB  \n, b
 	.endr
-#if SNESRECOMP_COMPACT_FILL
-	.pushsection .text.compact.fill, "ax", @progbits   /* (after the forms, before the C, whose functions begin on cache lines) */
-	ROW CH_FILL, -1, 0, c8a_fill
-c8a_fill:
-	lui   t0, %hi(c8h_fill)
-	j     c8a_call
-	 addiu t0, t0, %lo(c8h_fill)
-	.popsection
-#endif
 	.balign 4
 	.pushsection .rodata.c8tab, "a", @progbits   /* (the table's end) */
 	.2byte -1, 0, 0, 0

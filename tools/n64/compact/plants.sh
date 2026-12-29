@@ -1,7 +1,7 @@
 #!/bin/bash
 # Deliberate errors in the assembly that run.sh must find: plants.sh ROM cov.bin [N], JOBS (4) at a time.
 H="$(cd "$(dirname "$0")" && pwd)"; T=$(mktemp -d "${TMPDIR:-/tmp}/plants.XXXXXX")
-export CP_RAM=1 CP_FILL=1   # (their errors show only with them)
+export CP_RAM=1   # (the errors in lists for code in RAM show only with them)
 one() {
   out=$(OUT="$T/$1" MUTATE="$2" timeout "${LIMIT:-120}" "$H/run.sh" "$3" "$4" "$5" 2>&1); rc=$?
   f=$(printf '%s\n' "$out" | grep -o '[0-9]* failures' | sort -rn | head -1)   # (two parts, each with its count)
@@ -72,14 +72,6 @@ s/return t + w > a \&\& t < a + 4u \* kC8List + 4u;/return t + w > a \&\& t < a 
 s/c8_wram(key) < 0x2000u/c8_wram(key) < 0x100u/
 s/\*const e = C8_RAM + r->at + r->len;/*const e = C8_RAM + r->at + r->len - 1;/
 s/(m != CM_S || c8_ram_near(key, v, w))/(m == CM_S \&\& c8_ram_near(key, v, w))/
-s/if (k) k--;$/;/
-s/else l->lo = 1; }/}/
-s/(uint64_t)(k + 1u) \* l.lap/(uint64_t)k * l.lap/
-s/l->lap += o\[1\]\.clk;/;/
-s/C8_EPOCH(k \* l.n \* w)/C8_EPOCH(k * w)/
-s/if (dir \&\& dir != d) return false;/;/
-s/if (wo == ~0u || c8_wram(lo + run/if (wo == ~0u || false \&\& c8_wram(lo + run/
-s/if (by != (test == 0xd0/if (false \&\& by != (test == 0xd0/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad

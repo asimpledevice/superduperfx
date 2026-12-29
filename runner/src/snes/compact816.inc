@@ -26,9 +26,6 @@
 #ifndef SNESRECOMP_COMPACT_RAM
 #define SNESRECOMP_COMPACT_RAM 0   /* 1: lists for code in RAM too (with SNESRECOMP_COMPACT_LOOP) */
 #endif
-#ifndef SNESRECOMP_COMPACT_FILL
-#define SNESRECOMP_COMPACT_FILL 0   /* 1: a loop that fills WRAM does its laps at once */
-#endif
 #define C8_RAM_FN(name) __attribute__((section(".text.c8ram." #name)))   /* (not among the handlers: their places would move) */
 #ifndef C8_HOST
 #define C8_RAM g_ram
@@ -45,8 +42,6 @@
 #define C8_SET_NZ(v) c8_set_nz(v)
 #define C8_STEP_PC() s_jit_in->pc
 #define C8_WAITED(f, k, n) ((void)0)
-#define C8_FILLED(f, k, n, kind) ((void)0)
-#define C8_IS_HEAD(t) c8_is_head(t)
 #define C8_NOT_AHEAD() (BRIDGE_LEAN_EVENT_RESET(), bridge_jit_event_update(), s_c8_left = (int64_t)(C8_EVENT - g_master_cycles))
 #define C8_PORT_HEAD(pc, to) c8_port_head(pc, to)
 #define C8_POLLED() (s_step_port_mask = 0)   /* (the run goes on: nothing for the port-poll learner) */
@@ -547,9 +542,6 @@ static C8_FN uint32_t c8_get(uint32_t key) {
 /* A link entry's first time: the entry it goes to is found or made, and it
  * becomes the branch, jump or call it stands for. False: no room (the run
  * leaves before it). */
-#if SNESRECOMP_COMPACT_FILL
-static bool c8_fill_is(const C8Op *op);
-#endif
 static C8_FN __attribute__((noinline)) bool c8_link(C8Op *op) {
     const uint32_t key = s_c8_key[op - s_c8_ops], cx = key & 0xff000000u, a = key & 0xffffffu;
     if (op->k == 1) {   /* the list goes on in another */
@@ -573,9 +565,6 @@ static C8_FN __attribute__((noinline)) bool c8_link(C8Op *op) {
     else if (opc == 0x22) op->h = s_c8_hx[CH_JSL];
     else if (opc == 0x80 || opc == 0x82 || opc == 0x4c || opc == 0x5c) op->h = s_c8_hx[loop ? CH_JMPL : back ? CH_JMPB : CH_JMPF];
     else op->h = s_c8_hx[(loop ? CH_BRL : back ? CH_BRB : CH_BRF) + (opc >> 5)];
-#if SNESRECOMP_COMPACT_FILL
-    if (loop && c8_fill_is(op)) op->h = s_c8_hx[CH_FILL];
-#endif
     return true;
 }
 /* the entry for a return's or a computed jump's target, noted in the return table */
@@ -896,149 +885,6 @@ C8H_FN int c8h_back(C8Frame *f) {
     if (n > kC8Run || !C8_BACK(to, cpu_A(), cpu_X(), cpu_Y())) return c8h_leave(f);
     return C8_ENTER;
 }
-#if SNESRECOMP_COMPACT_FILL
-/* Fills (docs/n64/CODE_SIZE.md, "Fills as one entry"). A short loop that does
- * nothing but store one value at a fixed step is known by its closing branch
- * (c8_link): that entry gets CH_FILL, the others stay as they are. When the
- * branch is taken, c8h_fill does at once as many whole laps as surely go
- * round again, end before the event and write plain WRAM, all but one: that
- * one is run by its entries, so A, the flags and the way out are theirs. */
-typedef struct {
-    uint32_t len, lap, step, down, y, mask, lo, hi, test;   /* len: instructions; lap: clocks; step, down: the index's, a lap; lo to hi: the index's values, test after the lap's start, that go round again */
-    uint32_t n; struct { uint32_t base, w, v; } st[4];   /* the stores: base: with the index at the lap's start; v: the value, or ~0: A */
-} C8Fill;
-/* Is op, a branch or jump back, linked, such a loop's end? */
-static C8_RAM_FN(fill_look) __attribute__((noinline)) bool c8_fill_look(const C8Op *op, C8Fill *l) {
-    enum { kMax = 16 };
-    const C8Op *const t = C8_OP(op->k);
-    const uint32_t key = s_c8_key[op - s_c8_ops], cx = key & 0xff000000u, bank = key & 0xff0000u;
-    if (t >= op || op - t >= kMax || (uint32_t)(op - s_c8_ops) >= kC8Lists) return false;
-    const C8Ctx c = s_c8_ctx[key >> 24];
-    const uint32_t w = c.mx & 2 ? 1u : 2u, iw = c.mx & 1 ? 1u : 2u, mask = iw == 1 ? 0xffu : 0xffffu;
-    uint32_t pc = s_c8_key[t - s_c8_ops] & 0xffffu, imm = ~0u, end = 0, tested = ~0u;
-    int reg = -1, dir = 0, test = -1;   /* test: the branch that goes round again, whichever way it is written */
-    uint32_t off = 0;                   /* the index's steps so far */
-    enum { NO, STEP, CMP } last = NO, by = NO;   /* what set the flags last; and before the test */
-    *l = (C8Fill){ .len = (uint32_t)(op - t) + 1u, .lap = t->clk, .mask = mask };
-#define REG(r) do { if (reg >= 0 && reg != (r)) return false; reg = (r); } while (0)
-    for (const C8Op *o = t;; o++) {
-        if (s_c8_key[o - s_c8_ops] != (cx | bank | pc) || !o->clk || o->h == s_c8_hx[CH_GEN] || (o != op && o->h == s_c8_hx[CH_LINK])) return false;
-        const uint32_t b = c8_byte(bank | pc), b1 = c8_byte(bank | ((pc + 1u) & 0xffffu)), b2 = c8_byte(bank | ((pc + 2u) & 0xffffu));
-        uint32_t len = 1, base = ~0u; int ix = 0;
-        if (o == op) {
-            if (b == 0x80u) { if (test < 0) return false; }
-            else if (test >= 0) return false;
-            else { test = (int)b; tested = off; by = last; l->lap += 6u; }   /* (6: the branch taken) */
-            break;
-        }
-        switch (b) {
-        case 0xa9: if (l->n) return false; len = 1u + w; imm = w == 1 ? b1 : b1 | b2 << 8; last = NO; break;
-        case 0xe0: case 0xc0: if (test >= 0) return false; REG(b == 0xc0u); end = iw == 1 ? b1 : b1 | b2 << 8; len = 1u + iw; last = CMP; break;
-        case 0xe8: case 0xc8: case 0xca: case 0x88: {
-            const int d = b == 0xe8u || b == 0xc8u ? 1 : -1;
-            REG(b == 0xc8u || b == 0x88u);
-            if (dir && dir != d) return false;
-            dir = d; off++; if (test < 0) end = 0; last = STEP; break; }
-        case 0x9d: case 0x9e: base = b1 | b2 << 8 | (uint32_t)c.db << 16; len = 3; break;
-        case 0x99: base = b1 | b2 << 8 | (uint32_t)c.db << 16; len = 3; ix = 1; break;
-        case 0x9f: base = b1 | b2 << 8 | c8_byte(bank | ((pc + 3u) & 0xffffu)) << 16; len = 4; break;
-        case 0x95: case 0x74: if (c.dk) return false; base = b1; len = 2; break;
-        case 0x90: case 0xb0: case 0xd0: case 0xf0: case 0x10: case 0x30:   /* the way out */
-            if (test >= 0 || b1 >= 0x80u || pc + 2u + b1 <= (key & 0xffffu)) return false;
-            test = (int)(b ^ 0x20u); tested = off; by = last; l->lap += o[1].clk; len = 2; last = NO;
-            break;
-        default: return false;
-        }
-        if (base != ~0u) {
-            REG(ix);
-            if (l->n == 4u) return false;
-            l->st[l->n].base = base; l->st[l->n].w = off;   /* (the steps before it, until the direction is known) */
-            l->st[l->n].v = b == 0x9eu || b == 0x74u ? 0 : imm; l->n++;
-        }
-        pc = (pc + len) & 0xffffu;
-    }
-#undef REG
-    if (!l->n || !off || !dir) return false;
-    for (uint32_t i = 0; i < l->n; i++) { l->st[i].base += dir > 0 ? l->st[i].w : 0u - l->st[i].w; l->st[i].w = w; }
-    l->step = off; l->down = dir < 0; l->y = (uint32_t)reg; l->test = tested;
-    const uint32_t half = (mask + 1u) >> 1;
-    l->lo = 0; l->hi = mask;
-    if (by != (test == 0xd0 ? by == NO ? CMP : by : test == 0x90 || test == 0xb0 ? CMP : STEP)) return false;
-    switch (test) {
-    case 0x90: if (!end) return false; l->hi = end - 1u; break;          /* below end */
-    case 0xb0: l->lo = end; break;                                       /* end or above */
-    case 0xd0: if (dir > 0) { if (end) l->hi = end - 1u; else l->lo = 1; } else { if (end == mask) return false; l->lo = end + 1u; } break;   /* not end: on the side it comes from */
-    case 0x10: l->hi = half - 1u; break;
-    case 0x30: l->lo = half; break;
-    default: return false;
-    }
-    return true;
-}
-#ifndef C8_HOST
-static inline bool c8_is_head(uint32_t t) {   /* (c8_back's first test) */
-    if (s_port_head_mask >> (t & 31u) & 1u) for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == t) return true;
-    return false;
-}
-#endif
-static C8_RAM_FN(fill_is) __attribute__((noinline)) bool c8_fill_is(const C8Op *op) { C8Fill l; return c8_fill_look(op, &l); }
-C8_RAM_FN(fill) __attribute__((used)) int c8h_fill(C8Frame *f) {
-    c8h_begin(f);
-    const C8Op *const op = CUR;
-    C8Fill l;
-    const uint32_t b = c8_byte(KEY(op) & 0xffffffu);
-    if ((b & 0x1fu) == 0x10u) {
-        const uint32_t sel = b >> 6, z = !(cpu_nz() & 0xffffu), n = cpu_nz() >= 0x8000u;
-        if ((sel == 0 ? n : sel == 1 ? cpu_flag_V() : sel == 2 ? cpu_flag_C() : z) != (b >> 5 & 1u)) return C8_ENTER;
-        f->left -= 6;
-    }
-    const uint32_t to = KEY(C8_OP(op->k)) & 0xffffffu;
-    if (f->left <= 0 || C8_IS_HEAD(to) || !c8_fill_look(op, &l)) return c8h_back(f);
-    const uint32_t x = (l.y ? cpu_Y() : cpu_X()) & l.mask, done = (f->n8 + (uint32_t)((const char *)f->ip - (const char *)f->seg)) >> 3;
-    /* the laps whose tests all go round again; all but one of them (so the index stays in its range, too) */
-    uint32_t k;
-    if (!l.down) {
-        const uint32_t t = x + l.test;
-        if (t < l.lo || t > l.hi) return c8h_back(f);
-        k = (l.hi - t) / l.step + 1u;
-    } else {
-        if (x < l.test || x - l.test < l.lo || x - l.test > l.hi) return c8h_back(f);
-        k = (x - l.test - l.lo) / l.step + 1u;
-    }
-    if (k) k--;
-    /* (and time for the one after them, whole: until it has run, the flags are from before) */
-    if ((uint64_t)(k + 1u) * l.lap >= (uint64_t)f->left) { k = (uint32_t)((f->left - 1) / l.lap); if (k) k--; }
-    if (done >= kC8Run) return c8h_back(f);
-    if (k * l.len > kC8Run - done) k = (kC8Run - done) / l.len;
-    if (k * l.len < 16u) return c8h_back(f);   /* (not worth it; and c8h_back asks no progress rule for the first few) */
-    const uint32_t run = (k - 1u) * l.step;
-    uint8_t *p[4];
-    for (uint32_t i = 0; i < l.n; i++) {
-        const uint32_t a = l.st[i].base + x, lo = l.down ? a - run : a, wo = c8_wram(lo);
-        if (wo == ~0u || c8_wram(lo + run + l.st[i].w - 1u) != wo + run + l.st[i].w - 1u) return c8h_back(f);
-        p[i] = C8_RAM + c8_wram(a);
-    }
-    const int32_t s = l.down ? -(int32_t)l.step : (int32_t)l.step;
-    const uint32_t w = l.st[0].w, ac = cpu_A();
-    for (uint32_t i = 0; i < l.n; i++) if (l.st[i].v == ~0u) l.st[i].v = ac;
-    if (l.n == 1) {
-        uint8_t *d = p[0]; const uint8_t v0 = (uint8_t)l.st[0].v, v1 = (uint8_t)(l.st[0].v >> 8);
-        if (w == 1) for (uint32_t j = k; j; j--, d += s) *d = v0;
-        else for (uint32_t j = k; j; j--, d += s) d[0] = v0, d[1] = v1;
-    } else for (uint32_t j = 0; j < k; j++) for (uint32_t i = 0; i < l.n; i++) {   /* (in the laps' order: they can overlap) */
-        uint8_t *const d = p[i] + (int32_t)j * s;
-        d[0] = (uint8_t)l.st[i].v; if (w == 2) d[1] = (uint8_t)(l.st[i].v >> 8);
-    }
-    C8_FILLED(f, k, l.len, l.down << 2 | l.y << 1 | (l.n > 1));
-    C8_EPOCH(k * l.n * w);
-    const uint32_t nx = l.down ? x - k * l.step : x + k * l.step;
-    if (l.y) cpu_set_Y((uint16_t)nx); else cpu_set_X((uint16_t)nx);
-    f->left -= (int64_t)k * l.lap;
-    f->n8 += 8u * k * l.len;
-    /* (the laps' questions to the progress rule are left out: the lap after
-     * these asks again with another index, so no two in a row are the same) */
-    return c8h_back(f);
-}
-#endif
 C8H_FN int c8h_ret(C8Frame *f) {
     c8h_begin(f);
     const uint32_t s = cpu_S(), lng = CUR->k;

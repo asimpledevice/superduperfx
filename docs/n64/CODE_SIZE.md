@@ -444,7 +444,7 @@ the same, to know what to test.
 To check: the emulated test with code in RAM that the run itself changes, at
 the next instruction, by each kind of write; state on the three games.
 
-**Fills and copies as one entry: an idea (2026-12-28; fills built 2026-12-29, `C8FILL=1`, below).** (Owner's
+**Fills and copies as one entry: an idea (2026-12-28; fills built and removed 2026-12-29, below).** (Owner's
 question: can such a routine become something more idiomatic?) SMW's 128 even
 stores are a loop written out, because a loop's own work is dear on the SNES.
 Here the loop is the cheap form: one entry "store this, n times, so far
@@ -860,45 +860,31 @@ and moves aim at the instructions just ahead, and bytes changed between runs.
 all found; it now takes the larger of the two parts' failure counts. Not run:
 `RENDER=2`, a real N64.
 
-**Fills as one entry, built (`C8FILL=1`, off by default, 2026-12-29); copies
-not.** A short loop that only stores one value at a fixed step is known when
-its closing branch is linked (`c8_fill_look`, `compact816.inc`): tested at its
-top or its end, by `CPX`/`CPY` or the index's own sign or zero; one to four
-`STA`/`STZ` by X or Y. Only the closing branch gets a handler of its own
-(`c8h_fill`); the loop's entries stay. When the branch is taken it does all the
-laps but one that surely go round again, end before the event and write plain
-WRAM. The last is run by its entries, so A, the flags and the way out are
-theirs. Nothing depends on a game or a profile.
+**Fills as one entry: built, measured and removed (2026-12-29); copies not
+built.** A short loop that only stores one value at a fixed step was known when
+its closing branch was linked, whatever the game, and that branch got a handler
+which did all the laps but one at once. It was exact (state on the three games;
+16,000 emulated tests with each game's ROM), but gave too little for its code;
+removed by owner decision. The code is in commit `b48cd8f` (`C8FILL=1`).
 
-ares, run stage, ms a frame, windows after 480, all with `C8LOOP=1`:
+ares, run stage, ms a frame, windows after 480, `C8RAM=1`:
 
-| | neither | `C8RAM=1` | `C8RAM=1 C8FILL=1` |
-|---|---:|---:|---:|
-| SMW, play | 13.84 | 12.97 | 13.06 |
-| Joe & Mac 2, play | 9.28 | 9.30 | 9.26 |
-| Pitfall, play | 12.37 | 12.39 | 12.24 |
-| Pitfall, loading | 50.96 | 52.43 | 52.38 |
+| | Without fills | With |
+|---|---:|---:|
+| SMW, play | 12.97 | 13.06 |
+| Joe & Mac 2, play | 9.30 | 9.26 |
+| Pitfall, play | 12.39 | 12.24 |
+| Pitfall, loading | 52.43 | 52.38 |
 
-So 0.15 on Pitfall, next to nothing on Joe & Mac 2, and SMW, which has no such
-loop in play, 0.09 slower in every window (nothing of the interpreter moved;
-taken to be the places of other code). The loops, counted on the N64 (every
-backward branch, after frame 480; instructions of all in lists): hiding the
-unused sprites is 10.4% in Joe & Mac 2 and 11.7% in Pitfall. They are fewer
-milliseconds than that, being the cheapest instructions there are: a few
-handlers, all in the cache. In Pitfall 83,000 of 85,600 laps were done at once.
-
-Copies: one plain copy loop among the largest nine of either game, Joe & Mac
-2's `$80:A75C`, 4.0%, and it counts in memory, not by its index. By what fills
-gave, 0.05 ms at most: not built. Larger than any copy are loops that shift
-bits into two registers of memory (14.1%), search a list (8.5%) and unpack
-(7.4%), each its own kind. SMW's loops were not counted again.
-
-Checked: state on the three games (207, 287, 187 frames, none differ); with
-both switches at 0 the code is the same (Pitfall's build). The emulated test
-has made-up loops (`CP_FILL=1`), a quarter of them not quite fills: 16,000
-tests with each game's ROM, no failure, and 8 more planted errors, all found
-(two by one or two tests in 16,000: run `plants.sh` with 20,000). It found two errors in the first version. Not run:
-`RENDER=2`, a real N64.
+Why so little: hiding the unused sprites is 10.4% of Joe & Mac 2's instructions
+and 11.7% of Pitfall's (counted on the N64, every backward branch after frame
+480), but they are the cheapest there are: a few handlers, all in the cache. So
+a loop's share of instructions says little about its share of time. The one
+plain copy loop among the largest nine of either game, Joe & Mac 2's
+`$80:A75C`, is 4.0%: 0.05 ms at most by what fills gave. Larger than any copy
+are loops that shift bits into two registers of memory (14.1%), search a list
+(8.5%) and unpack (7.4%), each its own kind. SMW has no fill loop in play; its
+other loops were not counted again.
 
 **The run stage again: an audit (2026-12-29).** (Owner's request.) `C8LOOP=1`,
 samples over frames 900 to 1140, ms a frame:
