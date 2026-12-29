@@ -381,7 +381,7 @@ int main(int argc, char **argv) {
     static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb; if (wait || port) r0.db &= 0x80;
     if (fill) {   /* (a data bank with memory, and indexes close to their range's end or low) */
       r0.pb = (uint8_t)(key >> 16); r0.pc = (uint16_t)key; if (RND() & 3) r0.db = dbs[RND() & 3];
-      if (RND() % 4 == 0) r0.x = 0u - RND() % 0x200, r0.y = 0u - RND() % 0x200;
+      if (RND() % 3 == 0) { const uint32_t m = RND() & 1 ? 0x200 : 0x30; r0.x = 0u - RND() % m; r0.y = 0u - RND() % m; }
       if (r0.mxid & 0x10) r0.x &= 0xff, r0.y &= 0xff;
     }
     for (uint32_t p = 0; p < 4; p++) { g_pv[p][0] = p & 1 ? r0.a >> 8 : (uint8_t)r0.a; g_pv[p][1] = 0; g_pv[p][2] = (uint8_t)(p & 1 ? r0.a >> 8 : r0.a); g_pv[p][3] = (uint8_t)RND(); }

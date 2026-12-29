@@ -895,9 +895,9 @@ bits into two registers of memory (14.1%), search a list (8.5%) and unpack
 
 Checked: state on the three games (207, 287, 187 frames, none differ); with
 both switches at 0 the code is the same (Pitfall's build). The emulated test
-has made-up loops (`CP_FILL=1`), a quarter of them not quite fills: 12,000
+has made-up loops (`CP_FILL=1`), a quarter of them not quite fills: 16,000
 tests with each game's ROM, no failure, and 8 more planted errors, all found
-(some need 20,000 tests). It found two errors in the first version. Not run:
+(two by one or two tests in 16,000: run `plants.sh` with 20,000). It found two errors in the first version. Not run:
 `RENDER=2`, a real N64.
 
 **The run stage again: an audit (2026-12-29).** (Owner's request.) `C8LOOP=1`,
