@@ -1030,6 +1030,13 @@ static inline bool apu_echoLate(const Apu* apu, uint32_t stamp) {
  * apu_dspMark does for the batches' marks). */
 #if SNESRECOMP_SPC_PLAIN
 extern const uint8_t g_spc_var_pages[32];   /* (the pages of g_spc_vars, a bit each) */
+/* (With SNESRECOMP_SPC_RUN the byte under $F2 is one more of them: a write to
+ * the register stores there too, and does not wait for the sample edges.) */
+#if SNESRECOMP_SPC_RUN
+#define APU_VAR_PAGES(k) ((uint32_t)g_spc_var_pages[k] | ((k) == 0))
+#else
+#define APU_VAR_PAGES(k) ((uint32_t)g_spc_var_pages[k])
+#endif
 #endif
 static void apu_streamSetSlow(Apu* apu, uint32_t p, bool reads) {
   const uint8_t bit = (uint8_t)(1u << (p & 7));
@@ -1037,7 +1044,7 @@ static void apu_streamSetSlow(Apu* apu, uint32_t p, bool reads) {
   spc->dspWatchLog[p >> 3] |= bit;
 #if SNESRECOMP_SPC_PLAIN && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 50)
   /* (Planted error 50: the echo coming to a page of variables is not seen.) */
-  if (g_apu_vars_plain == 1 && g_spc_var_pages[p >> 3] & bit) APU_VARS_NEW(kVarsEcho);
+  if (g_apu_vars_plain == 1 && APU_VAR_PAGES(p >> 3) & bit) APU_VARS_NEW(kVarsEcho);
 #endif
   if (reads && !(spc->dspWatchSync[p >> 3] & bit)) {
 #if SNESRECOMP_SPC_DBT
@@ -1751,12 +1758,20 @@ uint32_t g_apu_vars_end[kVarsEnds];
  * batch, a block every 4 samples (apu_feLagPlan). */
 enum { kVarsReach = 9 * (APU_DSP_MAX_PENDING / 4 + 2) + 8 };
 /* The bytes from adr up (over the end of sound RAM) to the next variable. */
-static uint32_t apu_varsAhead(uint16_t adr) {
+static uint32_t apu_varsAheadTable(uint16_t adr) {
   const uint32_t n = g_spc_vars_n;
   if (adr > g_spc_vars[n - 1]) return 0x10000u - adr + g_spc_vars[0];
   uint32_t lo = 0, hi = n - 1;
   while (lo < hi) { const uint32_t m = (lo + hi) / 2; if (g_spc_vars[m] < adr) lo = m + 1; else hi = m; }
   return (uint32_t)g_spc_vars[lo] - adr;
+}
+static uint32_t apu_varsAhead(uint16_t adr) {
+  const uint32_t d = apu_varsAheadTable(adr);
+#if SNESRECOMP_SPC_RUN && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 54)   /* (planted error 54: the byte under $F2 not looked at) */
+  const uint32_t f2 = (uint16_t)(0xf2u - adr);
+  if (f2 < d) return f2;
+#endif
+  return d;
 }
 /* Is there room for a voice that reads on from adr? It never reads
  * backwards but at its loop, so what is not ahead of it does not matter. */
@@ -1818,7 +1833,7 @@ static __attribute__((noinline)) bool apu_varsFree(Apu* apu) {
   }
 #endif
   for (uint32_t k = 0; k < 32; k++)
-    for (uint32_t b = g_spc_var_pages[k], p = k * 8; b; b >>= 1, p++) {
+    for (uint32_t b = APU_VAR_PAGES(k), p = k * 8; b; b >>= 1, p++) {
       if (!(b & 1)) continue;
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 41)
       if (((apu->spc->dspWatchLog[k] >> (p & 7)) & 1) && apu_streamWriteSlowNow(apu, p)) { APU_VARS_WHY(1, p); return false; }

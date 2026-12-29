@@ -5,7 +5,7 @@ stores everything a voice can see at its sample. No game's data.
 
   make_edge_test.py OUTDIR  ->  edge.bin, edge.sfc, edge.json, edgeN.trace
 
-At a count of timer 0 it does one of two things in turn, then reads ENDX and
+At a count of timer 0 it does one of three things in turn, then reads ENDX and
 answers with it in port 1:
 A  keys voice 0 on, passes a time that grows from turn to turn with stores to
    its variables only, and then sets the end flag in the header of the voice's
@@ -13,23 +13,34 @@ A  keys voice 0 on, passes a time that grows from turn to turn with stores to
    it ends; after, it does not.
 B  keys voice 1 on and counts, for longer than a batch of the S-DSP and with
    no other store, in a variable that is the header of a block on the voice's
-   way: whether it ends there says which count it read."""
+   way: whether it ends there says which count it read.
+C  keys voice 2 on, on its way over $F2, passes a time that grows, and writes a
+   register number with the end flag set to $F2: the byte of sound RAM under
+   the register changes too, and the voice ends if it comes to it now."""
 import json, os, sys
 from make_echo_test import B, L, dsp, assemble
 VAR = 0x4000 + 9 * 142
+C_BLOCKS = 6   # voice 2's blocks before $F2
 def w(a): return bytes([a & 255, a >> 8])
 def turn(y): return [B([0xab, 0x03] * 5), B([0xfe]), ('rel', y)]   # INC $03, five times ; DBNZ Y
 prog = [
     L('boot'), B([0xcd, 0xef, 0xbd]),                              # MOV X,#$EF ; MOV SP,X
     B([0xe8, 0x00, 0xc4, 0x02, 0xc4, 0x03]),
     dsp(0x6c, 0x20), dsp(0x6d, 0x80), dsp(0x7d, 0x00), dsp(0x5d, 0x10), dsp(0x5c, 0x00),
-    dsp(0x2d, 0x00), dsp(0x3d, 0x00), dsp(0x4d, 0x00), dsp(0x0c, 0x7f), dsp(0x1c, 0x7f),
-    *[dsp(v << 4 | r, x) for v in (0, 1) for r, x in ((0, 64), (1, 64), (2, 0xff), (3, 0x3f), (4, v), (5, 0x8f), (6, 0xe0))],
+    dsp(0x2d, 0x00), dsp(0x3d, 0x00), dsp(0x4d, 0x00), B([0xe8, 0x00, 0xc4, 0x04, 0xcd, 0x3e]), L('clr'), B([0xaf, 0xc8, 0xe0, 0xd0]), ('rel', 'clr'), dsp(0x0c, 0x7f), dsp(0x1c, 0x7f),
+    *[dsp(v << 4 | r, x) for v in (0, 1, 2) for r, x in ((0, 64), (1, 64), (2, 0xff), (3, 0x3f), (4, v), (5, 0x8f), (6, 0xe0))],
     L('start'), B([0xe4, 0xf5, 0xf0]), ('rel', 'start'),           # MOV A,$F5 ; BEQ start
     B([0x8f, 0x10, 0xfa, 0x8f, 0x01, 0xf1]),                       # MOV $FA,#16 ; MOV $F1,#$01
     L('wait'), B([0xeb, 0xfd, 0xf0]), ('rel', 'wait'),             # MOV Y,$FD ; BEQ wait
-    B([0xab, 0x02, 0xe4, 0x02, 0x28, 0x01, 0xd0]), ('rel', 'a'),   # INC $02 ; MOV A,$02 ; AND A,#1 ; BNE a
-    B([0x5f]), ('abs', 'b'),
+    B([0xab, 0x02, 0xab, 0x04, 0xe4, 0x04, 0x68, 0x01, 0xf0]), ('rel', 'a'),   # INC $02 ; INC $04 ; MOV A,$04 ; CMP A,#1 ; BEQ a
+    B([0x68, 0x02, 0xd0]), ('rel', 'c'), B([0x5f]), ('abs', 'b'),  # CMP A,#2 ; BNE c ; JMP b
+    L('c'), B([0xe8, 0x00, 0xc4, 0x04]), dsp(0x22, 0xff), dsp(0x23, 0x3f), dsp(0x4c, 0x04),   # voice 2's pitch, KON
+    B([0xe4, 0x02, 0x28, 0x3e, 0xfd, 0xfc]), L('c1'), *turn('c1'),
+    B([0x8f, 0x01, 0xf2, 0x8d, 0x10]), L('c2'), *turn('c2'),       # MOV $F2,#1 ; MOV Y,#16
+    B([0x8f, 0x00, 0xf2, 0x8d, 0x40]), L('c3'), *turn('c3'),       # MOV $F2,#0 ; MOV Y,#64
+    B([0x8f, 0x7c, 0xf2, 0xe4, 0xf3, 0xc4, 0xf5]),
+    dsp(0x22, 0x00), dsp(0x23, 0x00),                              # (still from here on: it would keep the variables from being plain)
+    B([0x5f]), ('abs', 'wait'),
     L('a'), dsp(0x4c, 0x01),                                       # KON voice 0
     B([0xe4, 0x02, 0x28, 0x3e, 0xfd, 0xfc]),                       # MOV A,$02 ; AND A,#$3E ; MOV Y,A ; INC Y
     L('a1'), *turn('a1'),
@@ -47,12 +58,12 @@ prog = [
 ]
 ORG = 0x0500
 code, lab = assemble(ORG, prog)
-direc = w(0x3000) * 2 + w(0x4000) * 2
+direc = w(0x3000) * 2 + w(0x4000) * 2 + w(0xf2 - 9 * C_BLOCKS) * 2
 out = sys.argv[1]; os.makedirs(out, exist_ok=True)
-ram = bytearray(0x10000); ram[ORG:ORG + len(code)] = code; ram[0x1000:0x1008] = direc
+ram = bytearray(0x10000); ram[ORG:ORG + len(code)] = code; ram[0x1000:0x1000 + len(direc)] = direc
 open(os.path.join(out, 'edge.bin'), 'wb').write(ram)
 rom = bytearray(0x8000)
-stream = w(len(code)) + w(ORG) + code + w(8) + w(0x1000) + direc + w(0) + w(ORG)
+stream = w(len(code)) + w(ORG) + code + w(len(direc)) + w(0x1000) + direc + w(0) + w(ORG)
 rom[:len(stream)] = stream
 open(os.path.join(out, 'edge.sfc'), 'wb').write(rom)
 json.dump({'name': 'spc_edge_test', 'roots': {'iter': '%04x' % lab['wait']}, 'yield': ['%04x' % lab['wait']], 'poll': {'timers': [0]},

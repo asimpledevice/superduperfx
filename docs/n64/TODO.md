@@ -221,7 +221,9 @@ through with the date and the answer once decided.
   4): build it?~~ 2026-12-29, decided: yes. Built as `SPCRUN=1`: exact, run
   stage 0.2 to 0.6 ms shorter on the three games; the whole frame 0.15 ms
   shorter on Pitfall, the same on SMW and Joe & Mac 2, which then wait for the
-  picture. As the default?
+  picture. ~~As the default?~~ Decided the same day: yes.
+- The sound driver's register accesses made in place ([CODE_SIZE.md](CODE_SIZE.md),
+  section 4, "What the drivers spend their instructions on"): next?
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

@@ -4,7 +4,8 @@
 # the SPC700 and an S-DSP run in step.
 #   run_edge_test.sh [WORKDIR]   (RUN=0: SPCRUN=0. With RUN=1, the default,
 #   planted errors must fail: PLANT=52 a pass runs on over a batch's end, 53 a
-#   store a voice may see does not wait for the sample edges before it.)
+#   store a voice may see does not wait for the sample edges before it, 54 the
+#   byte of sound RAM under $F2 not looked at.)
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$HERE/../../../.."; S="$ROOT/runner/src/snes"; T="$HERE/.."
 W="${1:-$(mktemp -d)}"; mkdir -p "$W"

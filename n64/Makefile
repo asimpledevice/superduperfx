@@ -477,9 +477,9 @@ SPCPLAIN ?= $(if $(SPC_LIFTED),$(FEVARS),0)
 N64_CFLAGS += -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN)
 # SPCRUN=1 (with SPCPLAIN=1): those stores do not wait for the sample edges
 # before them either: a pass of the driver runs on to the next access that can
-# tell (exact; SNESRECOMP_SPC_RUN, spc_hle.h). 0: every store waits, the
-# reference.
-SPCRUN ?= 0
+# tell (exact; SNESRECOMP_SPC_RUN, spc_hle.h). The default with SPCPLAIN
+# (owner decision 2026-12-29). 0: every store waits, the reference.
+SPCRUN ?= $(if $(filter 0,$(SPCPLAIN)),0,1)
 N64_CFLAGS += -DSNESRECOMP_SPC_RUN=$(SPCRUN)
 ifeq ($(FESKIP)$(FEVARS),10)
 $(warning FESKIP=1 skips no voice without FEVARS=1)

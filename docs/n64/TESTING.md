@@ -138,7 +138,7 @@ option and its default is listed with a comment in `n64/Makefile`.
 | `T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
 | `SPCDRV=0` | the SPC700 translator in place of the lifted sound driver, for comparison (`SPC_LIFT_IR.md`) |
 | `SPCPLAIN=2` | check mode: each plain store of the sound driver is checked, wrong ones counted (`[spcplain]`; `DSP_FRONT_END.md`) |
-| `SPCRUN=1` | the sound driver's pass does not stop at each sample edge; exact, off until decided (`CODE_SIZE.md`, section 4) |
+| `SPCRUN=0` | the sound driver's pass stops at each sample edge, the reference (`CODE_SIZE.md`, section 4) |
 | `T1OPT=0xff` | Tier 1 passes (bits, `t1opt.h`) |
 | `T1KEEP=990` | Tier 1 functions written, in thousandths of the region entries |
 | `EXTRA_CFLAGS=...` | defines for measurement and checks (below) |

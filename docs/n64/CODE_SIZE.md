@@ -1017,8 +1017,8 @@ saved in those two games becomes waiting, and work moved to the RSP makes it
 longer. With 16 to 17 ms it is itself about a whole frame at 60. Not known: how
 much of it is the scene, sound, or waiting in the queue.
 
-**The driver's pass in one go (`SPCRUN=1`, 2026-12-29; built, exact, off until
-the owner decides).** The idea was larger than what it gives: 0.2 to 0.6 ms of
+**The driver's pass in one go (`SPCRUN=1`, 2026-12-29; the default with the
+lifted driver, owner decision the same day).** The idea was larger than what it gives: 0.2 to 0.6 ms of
 run stage. Of the sound's 4.6, 3.9 and 5.7 ms (SMW, Joe & Mac 2, Pitfall) only
 1.19, 0.82 and 1.04 is the driver's own C, and the driver stopped at each
 sample edge before its next store, so the stops looked like the rest. Counted
@@ -1040,6 +1040,13 @@ before the next batch (`SPCPLAIN`, [DSP_FRONT_END.md](DSP_FRONT_END.md)). With
 batch. Any other store, and a register the S-DSP answers for, first has the
 edges before it made (`spc_hle_edge`). No ledger is needed.
 
+The first form was not exact: it let a write to `$F2` (which register is next)
+pass without the edges, as if only the driver saw it, but the byte of sound RAM
+under the register changes too, and a voice may play it. No game's state showed
+it; the made-up driver does. That byte now counts as one of the driver's
+variables (`apu_varsAhead`), and while they are plain the write is two stores
+and no call.
+
 Milliseconds in ares, play, the same windows; "moved" has the driver's code at
 another place in the instruction cache, to tell the change from the layout:
 
@@ -1049,6 +1056,9 @@ another place in the instruction cache, to tell the change from the layout:
 | Joe & Mac 2 | 8.89 → 8.68 | 9.11 → 8.80 | 17.11 → 16.92 | 19.62 → 19.56 |
 | Pitfall | 11.73 → 11.41 | 12.02 → 11.50 | 17.48 → 17.32 | 17.57 → 17.42 |
 
+With `$F2` corrected the run stage is 11.99, 8.63 and 11.25 ms and the whole
+frame 21.83, 19.56 and 17.39.
+
 SMW's and Joe & Mac 2's frames stay as long: the CPU then waits longer for the
 last picture's RSP and RDP work (SMW 2.82 → 3.20 ms). What is left of the
 sound's cost is not the stopping but the work itself: some 530 sample edges a
@@ -1056,11 +1066,37 @@ frame, the voices followed, the registers.
 
 Checks: state equal to the reference on the three games (207, 307 and 187
 frames). `tools/n64/spc_hle/test/run_edge_test.sh`, a made-up driver whose
-stores race its voices: 3,281 port replies equal, with their cycles; planted
-errors 52 (a pass runs on over a batch's end) and 53 (a store a voice may see
-does not wait for the edges) are caught there, and **not** by the games' state
-in the windows tried. Not covered, as before: a voice that plays the stack page.
+stores race its voices: 4,448 port replies equal, with their cycles; planted
+errors 52 (a pass runs on over a batch's end), 53 (a store a voice may see
+does not wait for the edges) and 54 (the byte under `$F2` not looked at) are
+caught there; 52 and 53 were **not** by the games' state in the windows tried
+(54 not tried there). Not covered, as before: a voice that plays the stack page.
 Not run on the console.
+
+**What the drivers spend their instructions on (2026-12-29; ideas, not built).**
+Shares of the instructions outside the wait loop, from the coverage explorer's
+record (with its made-up input and its loading, so not play alone):
+
+- SMW: a pitch worked out for a voice, nearly one a tick, 26% (half of that in
+  one routine that shifts a table value down to its octave); the look at each
+  voice for a slide or vibrato, some 25%; the ports 3%.
+- Joe & Mac 2: the ten shared registers written again each tick, 13%; the eight
+  players and their voices looked at, some 12%; the port exchange 17%.
+- Pitfall: one loop, 36%: 21 volume registers compared with where they should be,
+  each read back through `$F2` and `$F3`, and moved a step if not. 2% need a step.
+
+Most of it is asking whether there is anything to do. The driver's own C is 0.8
+to 1.2 ms a frame, so half of it gone is 0.4 to 0.6. What could be made simpler:
+
+1. Register access (exact, any game): reads of `$F3` for a register that only
+   the driver writes, and port reads, made in place like `$F2` now. Joe & Mac 2
+   writes the same values again: whether such writes can stay out of the
+   S-DSP's log is to be looked at (KON, KOFF and ENDX cannot).
+2. Routines that depend on nothing but a register and constants (SMW's
+   octave routine: one byte in) could become a table made at build time, found by the
+   lifter. About 0.1 ms on SMW, against 512 bytes and more of data cache.
+3. A driver written again by hand, for each family of drivers: not general, and
+   not exact.
 
 **Replies as a list with times (the owner's idea, 2026-12-29; not built).** The
 65816's writes to the sound ports are already one (`portQueue`: value, port and

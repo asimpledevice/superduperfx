@@ -378,8 +378,7 @@ bool spc_hle_fell(void) { return s_hle.fell; }
 #endif
 static inline bool spc_hle_write_free(unsigned adr) {
 #if SNESRECOMP_SPC_RUN
-  /* ($F2 only says which register is next: nothing but the driver looks.) */
-  return adr - 0xf2u < 6u && s_hle.in_pass && g_spc_hle_left > 0 && (adr == 0xf2 || !spc_hle_edge_owed(s_hle.base + spc_hle_cyc()));
+  return adr - 0xf2u < 6u && s_hle.in_pass && g_spc_hle_left > 0 && !spc_hle_edge_owed(s_hle.base + spc_hle_cyc());
 #else
   return adr - 0xf2u < 6u && s_hle.in_pass && (HLE_IO_PLANT(30) || g_spc_hle_left > 0);
 #endif
@@ -423,6 +422,20 @@ uint8_t spc_hle_io_read(unsigned adr) {
   return v;
 }
 void spc_hle_io_write(unsigned adr, uint8_t val) {
+#if SNESRECOMP_SPC_RUN
+  /* $F2 says which register is next, which nothing but the driver sees; the
+   * byte of sound RAM under it is stored too, and is as plain as a variable
+   * (apu_varsAhead counts it as one). */
+  if (adr == 0xf2 && g_apu_vars_plain == 1 && s_hle.in_pass && g_spc_hle_left > 0) {
+    Apu *const apu = g_spc_hle_apu;
+#if SNESRECOMP_SPC_PLAIN == 2
+    apu_varsCheck(apu, 0xf2);
+#endif
+    g_spc_hle_changed = 1;
+    apu->dspAdr = apu->ram[0xf2] = val;
+    return;
+  }
+#endif
   if (!spc_hle_write_free(adr)) HLE_SYNC_WRITE(adr);
   g_spc_hle_changed = 1;
   apu_cpuWrite(g_spc_hle_apu, (uint16_t)adr, val);

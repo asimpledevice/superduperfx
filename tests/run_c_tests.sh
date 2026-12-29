@@ -365,15 +365,15 @@ done
 
 echo "=== The sound driver as C, a pass not stopped at the sample edges (SPCRUN=1) ==="
 echo "    (a made-up driver whose stores race its voices; planted errors 52 a pass runs on over a batch's end,"
-echo "    53 a store a voice may see does not wait for the edges before it)"
+echo "    53 a store a voice may see does not wait for the edges before it, 54 the byte under \$F2 not looked at)"
 RUN=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test" | tail -1
 ( if RUN=0 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test0" > /dev/null 2>&1; then rm -f "$OUT/spc_edge_bad0"; else echo differs > "$OUT/spc_edge_bad0"; fi ) &
-for plant in 52 53; do
+for plant in 52 53 54; do
   ( if PLANT=$plant bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test$plant" > "$OUT/spc_edge_out$plant" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out$plant"; then echo caught-not > "$OUT/spc_edge_missed$plant"; else rm -f "$OUT/spc_edge_missed$plant"; fi ) &
 done
 wait
 if [ -e "$OUT/spc_edge_bad0" ]; then echo "SPCRUN=0 differs from the reference"; exit 1; fi
-for plant in 52 53; do
+for plant in 52 53 54; do
   if [ -e "$OUT/spc_edge_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
 
