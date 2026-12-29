@@ -721,6 +721,12 @@ N64_CFLAGS += -DSNESRECOMP_JIT_REG_DIRECT=$(JITREG)
 # measured at most 9 KB deep on the three games.
 STACKKB ?= 64
 N64_CFLAGS += -DN64_STACK_KB=$(STACKKB)
+# PICBUFS=n: picture buffers, 150 KB each (N64_PICTURE_BUFFERS,
+# src/n64_platform.c). With 3 the CPU goes on while a finished frame waits for
+# the screen's refresh; 2 is the reference.
+# 3 by owner decision, 2026-12-29 (docs/n64/CODE_SIZE.md, section 4).
+PICBUFS ?= 3
+N64_CFLAGS += -DN64_PICTURE_BUFFERS=$(PICBUFS)
 # JITKB=n: the JIT's code buffer in KB (SNESRECOMP_JIT_CODE_KB; the default
 # is jit816.inc's). A small one makes a test fill it many times.
 ifeq ($(COMPACT),1)

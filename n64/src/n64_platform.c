@@ -109,13 +109,16 @@ void n64_platform_profile_stop_and_dump(void) {
 static void yield_test_vi(void) { run_flags_set_in_interrupt(RUN_FLAG_WANT_GREEN); }
 #endif
 
+#ifndef N64_PICTURE_BUFFERS
+#define N64_PICTURE_BUFFERS 3   /* (the Makefile's PICBUFS) */
+#endif
 void n64_platform_init(void) {
 #if SNESRECOMP_BLUE_THREAD && defined(N64_YIELD_TEST)
   register_VI_handler(yield_test_vi);
 #endif
   debug_init_isviewer();
   debug_init_usblog();
-  display_init(RESOLUTION_320x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_DISABLED);
+  display_init(RESOLUTION_320x240, DEPTH_16_BPP, N64_PICTURE_BUFFERS, GAMMA_NONE, FILTERS_DISABLED);
   joypad_init();
   rdpq_init();
   red_init();   /* Red's mailbox messages (rspq is up) */

@@ -190,10 +190,10 @@ through with the date and the answer once decided.
 - ~~One small loop around the compact interpreter in place of the lean and the
   big loop.~~ Decided 2026-12-29: yes, for the interpreter build only; built
   (`C8LOOP=1`, [CODE_SIZE.md](CODE_SIZE.md), section 4, "One loop").
-- A third picture buffer as the default ([CODE_SIZE.md](CODE_SIZE.md), section
-  4, "A third picture buffer")? About 150 KB. ares: SMW 36.8 to 45.9 frames a
-  second and 6 ms less delay, Joe & Mac 2 43.1 to 48.7 and 4 more, Pitfall 53.1
-  to 54.4 and 6 more. On hardware the RDP's drawing time may take part of it.
+- ~~A third picture buffer as the default ([CODE_SIZE.md](CODE_SIZE.md), section
+  4, "A third picture buffer")?~~ Decided 2026-12-29: yes (`PICBUFS=3`; ares:
+  SMW 36.8 to 45.9 frames a second, Joe & Mac 2 43.1 to 48.7, Pitfall 53.1 to
+  54.4). Still to do: measure it on hardware.
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

@@ -804,9 +804,9 @@ sound CPU's change below:
 the display's next refresh. Joe & Mac 2: work 17.51 to 17.02, frame 22.54 to
 22.60. A third buffer turns the wait into frames (below).
 
-**A third picture buffer: measured, not adopted (2026-12-29).** The `2` in
-`display_init` (`n64_platform.c`) made a `3` in a scratch build, `C8RAM=1`,
-ares, play windows after frame 480. Delay: from reading the pad to the picture
+**A third picture buffer (`PICBUFS=3`, the default since 2026-12-29, by owner
+decision; 2 is the reference).** The interpreter build, `C8RAM=1`, ares, play
+windows after frame 480. Delay: from reading the pad to the picture
 made from it reaching the screen, average; its absolute value may be up to one
 refresh off (when the interrupt handler looks), the same in both.
 
@@ -824,7 +824,16 @@ to keep 60 would fill the third buffer and show each frame a refresh later;
 none of the three does yet. ares charges no time for the RDP's pixels: on
 hardware drawing takes longer, and there is one set of planes, so the next
 frame's build waits for the RDP whatever the number of buffers. The gain there
-is not known. State was not run (the display does not feed the emulation).
+is not known. State: 207, 302 and 187 frames compared, none differ. 2.5 MB of
+RAM is left at the start on each game. The switch is for every build, but Tier 1
+builds were not measured with it; they have less room (1.1 to 1.3 MB left in
+earlier runs, before these 150 KB).
+
+It is an ordinary N64 technique: Nintendo's introductory manual (step 2, 4-2-2
+"Triple Frame Buffering") and libdragon's `display.h` both recommend it where
+frames often miss the refresh, and Super Mario 64 has three. The manual's price
+is ours: memory, and a picture up to two frames behind. It is worth asking again
+once a game holds 60.
 
 **The sound CPU runs ahead in two more cases (2026-12-29).** While the 65816
 polls a sound port, the SPC may run ahead (`PORTAHEAD=1`), but not where the
