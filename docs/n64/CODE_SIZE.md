@@ -802,8 +802,29 @@ sound CPU's change below:
 1.6 (3.1 to 4.8), and the whole frame goes from 25.1 to 25.7 ms (ten windows,
 `N64_PRESENT_PROF`). There are two buffers, so a frame that is ready waits for
 the display's next refresh. Joe & Mac 2: work 17.51 to 17.02, frame 22.54 to
-22.60. A third buffer might turn saved time into frames; not tried (about
-150 KB, and it could add a frame of delay).
+22.60. A third buffer turns the wait into frames (below).
+
+**A third picture buffer: measured, not adopted (2026-12-29).** The `2` in
+`display_init` (`n64_platform.c`) made a `3` in a scratch build, `C8RAM=1`,
+ares, play windows after frame 480. Delay: from reading the pad to the picture
+made from it reaching the screen, average; its absolute value may be up to one
+refresh off (when the interrupt handler looks), the same in both.
+
+| | Frames a second, 2 buffers | 3 | Delay, 2 | 3 |
+|---|---:|---:|---:|---:|
+| SMW | 36.8 | 45.9 | 65.9 ms | 59.4 ms |
+| Joe & Mac 2 | 43.1 | 48.7 | 56.4 | 60.3 |
+| Pitfall | 53.1 | 54.4 | 48.4 | 54.6 |
+
+With two, the CPU always starts a frame with exactly one finished frame not yet
+on screen; with three, with one or two (two in 46 to 62% of frames). The wait
+for a buffer stands between reading the pad and drawing, so where it was long
+(SMW) the delay falls too. The run stage does not change. A game fast enough
+to keep 60 would fill the third buffer and show each frame a refresh later;
+none of the three does yet. ares charges no time for the RDP's pixels: on
+hardware drawing takes longer, and there is one set of planes, so the next
+frame's build waits for the RDP whatever the number of buffers. The gain there
+is not known. State was not run (the display does not feed the emulation).
 
 **The sound CPU runs ahead in two more cases (2026-12-29).** While the 65816
 polls a sound port, the SPC may run ahead (`PORTAHEAD=1`), but not where the
