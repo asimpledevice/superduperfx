@@ -113,7 +113,8 @@ static C8_FN __attribute__((noinline)) bool c8_ind_ok(uint32_t pc24, uint8_t op)
 static C8_STEP_FN __attribute__((noinline)) int c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y) {
 #if SNESRECOMP_LEAN_BACK_LAPS > 0
 #if SNESRECOMP_PORT_POLL_REPLAY
-    if ((s_port_head_mask >> (t & 31u)) & 1u) return 0;
+    /* (the mask is of an address's low five bits: other loops share them) */
+    if ((s_port_head_mask >> (t & 31u)) & 1u) for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == t) return 0;
 #endif
     const uint32_t fp = (t * 0x9E3779B1u) ^ (uint32_t)(uint16_t)a ^ ((uint32_t)(uint16_t)x << 8) ^ ((uint32_t)(uint16_t)y << 16);
     BridgeLeanBack *const sl = &s_lean_back[(t ^ (t >> 4)) & 15u];
