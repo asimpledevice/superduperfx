@@ -1942,6 +1942,29 @@ int rtl_apu_ports_peek(uint8_t out[4]) {
 }
 
 #if SNESRECOMP_PORT_POLL_AHEAD
+enum { kRtlAheadK = (int)(RTL_APU_CYCLES_PER_FRAME / 8), kRtlAheadD = (int)(RTL_MASTER_CYCLES_PER_FRAME / 8) };
+#if SNESRECOMP_SPC_HLE
+/* rtl_apu_run_ahead where the driver as C has the SPC: asleep, it changes
+ * nothing before it wakes, so that is the answer, and nothing is run ahead.
+ * (To know, the SPC is brought to now.) */
+static __attribute__((noinline)) bool rtl_apu_asleep_until(uint8_t mask, const uint8_t val[4], uint64_t target, uint64_t bound,
+                                                           uint64_t start, uint64_t base, uint64_t *quiet) {
+  Apu *const apu = g_snes->apu;
+  uint64_t wake;
+  RtlApuLock();
+  const bool asleep = rtl_run_apu_to_guest_cycle_locked(rtl_apu_guest_cycle()) && apu_asleep(apu, &wake);
+  RtlApuUnlock();
+  if (!asleep) return false;
+  for (int p = 0; p < 4; p++)
+    if ((mask >> p & 1) && apu->outPorts[p] != val[p]) return false;
+  if (wake <= apu->portLastTarget || wake <= apu->portTargetAnchor) return false;
+  if (wake > target) { *quiet = bound; return true; }
+  const uint64_t w = wake - apu->portTargetAnchor + apu->portGuestAnchor;
+  if (w <= base) return false;
+  *quiet = start + ((w - base) * kRtlAheadD + kRtlAheadK - 1u) / kRtlAheadK;
+  return *quiet > g_master_cycles;
+}
+#endif
 /* For the bridge's port-poll replay: the 65816 polls the ports of `mask`, at
  * nothing else, from now to master clock `bound`, and expects val. Run the
  * SPC ahead to there, or to its first change of one of them. True: every
@@ -1956,12 +1979,15 @@ bool rtl_apu_run_ahead(uint64_t bound, uint8_t mask, const uint8_t val[4], uint6
   const uint64_t start = g_extended_frame_timing ? g_apu_frame_clock.start_master : g_apu_frame_start_master;
   const uint64_t base = g_extended_frame_timing ? g_apu_frame_clock.start_guest
                                                 : (uint64_t)snes_frame_counter * RTL_APU_CYCLES_PER_FRAME;
-  enum { K = (int)(RTL_APU_CYCLES_PER_FRAME / 8), D = (int)(RTL_MASTER_CYCLES_PER_FRAME / 8) };
+  enum { K = kRtlAheadK, D = kRtlAheadD };
   if (g_master_cycles < start || bound <= g_master_cycles) return false;
   uint64_t target;
   if (!apu_guestTarget(apu, base + (bound - start) * K / D, &target)) return false;
-  if (target > apu->portClock + 4096u) target = apu->portClock + 4096u;
   bool changed;
+#if SNESRECOMP_SPC_HLE
+  if (apu_driver_active()) return rtl_apu_asleep_until(mask, val, target, bound, start, base, quiet);
+#endif
+  if (target > apu->portClock + 4096u) target = apu->portClock + 4096u;
   RtlApuLock();
   const bool ran = apu_runAhead(apu, target, mask, &changed);
   RtlApuUnlock();

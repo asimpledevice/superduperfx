@@ -658,6 +658,19 @@ static inline bool spc_hle_lle_now(const Apu *apu) {
   return s_hle.fell && !s_hle.debt && !s_hle.seek && apu->spc->pc != SNESRECOMP_SPC_HLE_DRIVER.wait;
 }
 #endif
+#if SNESRECOMP_PORT_POLL_AHEAD
+static inline bool spc_hle_at_wait(const Apu *apu) {
+  return apu->spc->pc == SNESRECOMP_SPC_HLE_DRIVER.wait && !apu->cpuCyclesLeft;
+}
+/* The SPC700 has the driver and is watched for its wait, and is not there. */
+static inline bool spc_hle_seeking(const Apu *apu) {
+#if SNESRECOMP_SND_FRAME
+  return false;
+#endif
+  return s_hle.fell && !s_hle.active && !s_hle.debt && s_hle.seek && apu->spc->pc != SNESRECOMP_SPC_HLE_DRIVER.wait;
+}
+static inline void spc_hle_sought(uint32_t n) { s_hle.seek = s_hle.seek > n ? s_hle.seek - n : 1; }   /* (0 would count tries) */
+#endif
 static inline bool spc_hle_lle_only(const Apu *apu) {
 #if SNESRECOMP_SND_FRAME
   return false;
@@ -695,6 +708,28 @@ static int spc_hle_poll_due(Apu *apu, uint64_t *wake) {
   }
   return 0;
 }
+#if SNESRECOMP_PORT_POLL_AHEAD
+static bool spc_hle_fire(Apu *apu, uint64_t *at);
+/* Is the driver's C at rest, with nothing to do before cycle *at (UINT64_MAX:
+ * before the 65816 writes a port), as spc_hle_run would find it? */
+static bool spc_hle_asleep(Apu *apu, uint64_t *at) {
+  const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
+#if SNESRECOMP_SND_FRAME
+  return false;
+#endif
+  if (!s_hle.active || s_hle.suspended || s_hle.debt || s_hle.in_transfer || g_spc_hle_echo || apu->portQHead != apu->portQTail) return false;
+  if (d->poll) {
+    if (apu->cycles < s_hle.ready) { *at = s_hle.ready; return true; }
+    if (spc_hle_poll_due(apu, at)) return false;
+    if (*at != UINT64_MAX) *at = s_hle.ready + (*at - s_hle.ready) / s_hle.period * s_hle.period;
+  } else {
+    if (!spc_hle_fire(apu, at)) { *at = UINT64_MAX; return true; }
+    if (*at < s_hle.ready) *at = s_hle.ready;
+    else *at = s_hle.ready + (*at - s_hle.ready + kHleSpin - 1u) / kHleSpin * kHleSpin;
+  }
+  return *at > apu->cycles;
+}
+#endif
 static void spc_hle_poll_turn(Apu *apu) {
   const SpcHleDriver *d = &SNESRECOMP_SPC_HLE_DRIVER;
   g_spc_hle_changed = 0;

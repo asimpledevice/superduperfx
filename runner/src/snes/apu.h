@@ -503,6 +503,12 @@ bool apu_finishHleTransfer(Apu* apu, uint16_t final_pc,
  * state is that catch-up's. *changed says which. False (nothing run): the
  * SPC cannot be stopped there now (the driver's C has it). */
 bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed);
+#if SNESRECOMP_SPC_HLE
+/* The driver as C has the SPC (and is not in an upload, whose waits are too
+ * short to ask about); it is at rest until SPC time *wake (portClock's scale). */
+bool apu_driver_active(void);
+bool apu_asleep(Apu* apu, uint64_t *wake);
+#endif
 extern uint8_t g_apu_ahead_mask;   /* not 0 while it does: translated code leaves port writes to the interpreter */
 extern bool g_apu_ahead_stop;
 #endif

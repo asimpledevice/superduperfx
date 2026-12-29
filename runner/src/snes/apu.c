@@ -882,10 +882,41 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
 }
 
 #if SNESRECOMP_PORT_POLL_AHEAD
+#if SNESRECOMP_SPC_HLE
+bool apu_driver_active(void) { return s_hle.active && !s_hle.in_transfer; }
+bool apu_asleep(Apu *apu, uint64_t *wake) {
+  uint64_t at;
+  if (!spc_hle_asleep(apu, &at)) return false;
+  *wake = at == UINT64_MAX ? at : apu->portClock + (at - apu->cycles);
+  return true;
+}
+/* apu_runAhead while the SPC700 is watched for the main loop's wait
+ * (spc_hle_lle): an instruction at a time, to there at most; the next
+ * catch-up takes it from the wait, as it would have. */
+static __attribute__((noinline)) bool spc_hle_seek_ahead(Apu *apu, uint64_t target, uint8_t mask, bool *changed) {
+  if (!spc_hle_seeking(apu)) return false;
+  if (apu->portClock >= target) return true;
+  const uint32_t tcat_prev = tcat_enter(TCAT_APU);
+  const uint64_t from = apu->cycles;
+  g_apu_ahead_mask = mask;
+  g_apu_ahead_stop = false;
+  while (apu->portClock < target && !g_apu_ahead_stop) {
+    const uint64_t was = apu->cycles;
+    apu_runCycles_native(apu, 1);
+    if (apu->cycles == was || spc_hle_at_wait(apu)) break;
+  }
+  *changed = g_apu_ahead_stop;
+  g_apu_ahead_mask = 0;
+  g_apu_ahead_stop = false;
+  spc_hle_sought((uint32_t)(apu->cycles - from));
+  tcat_leave(tcat_prev);
+  return true;
+}
+#endif
 bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed) {
   *changed = false;
 #if SNESRECOMP_SPC_HLE
-  if (!spc_hle_lle_now(apu)) return false;
+  if (!spc_hle_lle_now(apu)) return spc_hle_seek_ahead(apu, target, mask, changed);
 #endif
   if (apu->portClock >= target) return true;
   const uint32_t tcat_prev = tcat_enter(TCAT_APU);
