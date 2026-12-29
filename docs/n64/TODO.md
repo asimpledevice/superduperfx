@@ -214,8 +214,10 @@ through with the date and the answer once decided.
 - `AUDIORATE=1` as the default ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound
   sent as it is")? 0.2 to 0.35 ms of the present stage on each game. To be
   listened to on the console first.
-- Before the front end moves to the RSP: shorten the RSP's 16 ms a picture, or
-  a second set of drawing data (same section)?
+- Two independent S-DSPs is decided ([DSP_FRONT_END.md](DSP_FRONT_END.md),
+  item 5) and gives at most 0.8, 0.3 and 0 ms. Before or after the RSP's 16 ms
+  a picture is shortened, or a second set of drawing data
+  ([CODE_SIZE.md](CODE_SIZE.md), section 4)?
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

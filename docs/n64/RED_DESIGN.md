@@ -613,6 +613,10 @@ work twice. Two designs replace them.
 
 ### Main design: the S-DSP front end on Blue, merged with the SPC
 
+(Owner decision 2026-12-29, not built yet: the front end is to stop reading
+blocks for Red, and Red to read ARAM through the ledger below for every
+voice. [DSP_FRONT_END.md](DSP_FRONT_END.md), item 5.)
+
 The S-DSP's control half runs on Blue inside the SPC's run loop, one step
 at every sample edge (every 32 SPC cycles: lockstep, like the hardware and
 the C reference): per voice, the pitch counter, block crossings, key on

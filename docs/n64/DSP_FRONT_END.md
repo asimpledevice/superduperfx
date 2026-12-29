@@ -165,17 +165,66 @@ after n more samples, kept instead of recomputed); key on, key off and FLG
 writes re-plan only the voices they change. Exact. Worth a few tenths of a
 millisecond after item 3; measure then.
 
-### 5. The S-DSP reads sample data itself (decide after 3)
+### 5. Two independent S-DSPs (owner decision, 2026-12-29; not built)
 
-With item 3's page watch, the bytes a voice plays are known not to change
-under it. Then the RSP can fetch blocks from sound RAM itself, given only
-"this voice starts at this address" at a key on, and the CPU's per-block
-events for sounding voices go: a voice's end is planned as a parked
-voice's is. A store into a watched page sends that voice back to block
-records. This is the voice-major variant's way of reading (`RSPDSP_VM`)
-without its ledger, which is what makes that variant slow. It is the only
-item that changes the microcode, and its cost on the RSP has to be
-measured; decide once item 3 shows what is left.
+The front end serves only the sound driver, when it asks for ENDX or ENVX.
+The S-DSP on the RSP finds its own samples and never waits for the front
+end. This replaces the part of the design of 2026-11-16
+([RED_DESIGN.md](RED_DESIGN.md), "ARAM between the SPC and the S-DSP") in
+which the front end read every block for the RSP. That was chosen then so
+that the RSP need not read the SPC's sound RAM at all.
+
+*How they share sound RAM.* The RSP runs behind the driver, so a byte may
+have been overwritten since the sample it is needed at. The undo ledger
+settles it, as built for pitch modulation: each driver store is noted as
+(time, address, old value) in a ring of 4,096, with the time of the newest
+note per page; a read of a page not stored into since needs one look, else
+the ring is searched and the old value taken. Today it is filled only while
+a voice is untracked. The echo stays as it is (stores to lines the S-DSP has
+still to touch are sent to it: "Echo in place").
+
+*Parts.*
+
+1. The main microcode reads directory entries and blocks from sound RAM
+   through the ledger. The path without records is in the source
+   (`RSPDSP_BLOCKS` off, `ARAM_FETCH`), and the ledger's search in the
+   voice-major variant. Not known: whether both fit in the main overlay's
+   IMEM, and their cost.
+2. The ledger always on. A store that does not change the byte needs no note.
+   The lines noted are to be written back from the CPU's cache at each post.
+   To be counted first: stores a frame, and searches they cause. Pitfall's
+   idle voices sit on the driver's own variables, which it stores into some
+   370 times a frame, so silent voices must not search for each block.
+3. The front end starts at the driver's first ask, from the RSP's state (one
+   wait, by the handover that exists: `feValid`), and follows the voices from
+   then on. A game that never asks never runs it.
+4. The echo's position is still followed on the CPU, from register writes.
+5. Block records, key-on records and parking's pitch writes go.
+
+*What it can save.* A scratch build with no tracking at all (its sound is
+wrong; ares, play windows from 480, 60 s runs, run stage in ms):
+
+| | Now | No tracking | |
+|---|---:|---:|---:|
+| SMW (5 windows) | 11.80 | 10.99 | -0.81 |
+| Joe & Mac 2 (14) | 8.64 | 8.31 | -0.33 |
+| Pitfall (11) | 11.40 | 11.36 | -0.04 |
+
+That is the most it can give, before the ledger's cost; Pitfall asks, so it
+keeps its tracking. SMW's whole frame did not get shorter (21.58, 22.32):
+the wait before the picture grew by more than was saved. Whether that is the
+RSP playing wrong records in this build or the RSP's own length is not known.
+The front end's 1.0 to 1.7 ms in the profile includes work that stays (the
+echo, the posts).
+
+*Reads and stores* (`N64_FE_PROF_LINES`, one second of play): SMW's and
+Joe & Mac 2's drivers read neither register; Pitfall's reads ENVX 400 times
+and ENDX 50. Stores to lines a voice read in the last second: SMW 0, Joe &
+Mac 2 38, Pitfall 1,408, none of which changed the byte.
+
+*Checks.* The RSP test ROM and the split test against the lockstep
+reference, state and every output sample on the three games, and the RSP's
+cycles a sample before and after.
 
 ### Not in this plan
 
