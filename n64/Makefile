@@ -725,6 +725,10 @@ N64_CFLAGS += -DN64_STACK_KB=$(STACKKB)
 # is jit816.inc's). A small one makes a test fill it many times.
 ifeq ($(COMPACT),1)
 N64_CFLAGS += -DSNESRECOMP_COMPACT=1
+# C8LOOP=1: one small loop round the compact interpreter in place of the lean
+# and the big loop (SNESRECOMP_COMPACT_LOOP, interp_bridge.c). 0 is the reference.
+C8LOOP ?= 1
+N64_CFLAGS += -DSNESRECOMP_COMPACT_LOOP=$(C8LOOP)
 OBJS += $(BUILD_DIR)/runner/snes/compact816_core.o
 JITKB ?= 64
 endif
@@ -901,8 +905,8 @@ ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
 # gaps (profile/layout_pack.py; docs/n64/WORKLOG_2026-11.md, "The layout made
 # by the build"). 0: icache_order.ld as committed.
 LAYOUT ?= 1
-# (The interpreter build, COMPACT=1, has its own.)
-ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact.txt,icache_pos.txt)
+# (The interpreter build, COMPACT=1, has its own, and with C8LOOP=1 another.)
+ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact$(if $(filter 1,$(C8LOOP)),_loop).txt,icache_pos.txt)
 ifeq ($(LAYOUT),1)
 FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
 $(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py

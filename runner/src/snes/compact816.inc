@@ -902,13 +902,20 @@ static C8_FN uint32_t c8_core(uint32_t start, uint32_t *out_pc, uint32_t *out_la
 }
 
 #ifndef C8_HOST
+#if SNESRECOMP_COMPACT_LOOP   /* (out of c8_run; without that loop it stays, as the code's positions were found so) */
+static __attribute__((cold, noinline)) void c8_first(void) { uint32_t u; c8_core(0, &u, &u); s_c8_full = true; }
+#endif
 /* Where the lean loop would call jit816_run, with its contract: the
  * instructions run (0: none, interpret one step), pc and g_jit816_prev set. */
 static C8_STEP_FN __attribute__((noinline)) uint32_t c8_run(CpuState *cpu, Interp816 *in, uint32_t pc24, long room) {
     s_jit_cpu = cpu; s_jit_in = in;
     if (s_c8_depth == kC8Depth) return 0;
     if (room <= 8 * kC8Run || cpu_flag_D() || !cpu_wram_store_plain()) return 0;
+#if SNESRECOMP_COMPACT_LOOP
+    if (!s_c8_n) c8_first();
+#else
     if (!s_c8_n) { uint32_t u; c8_core(0, &u, &u); s_c8_full = true; }
+#endif
     if (s_c8_full || C8_FAST() != s_c8_memsel) {
         if (s_c8_depth) return 0;   /* (a run inside another's step: its lists are in use) */
         c8_flush();

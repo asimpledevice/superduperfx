@@ -766,6 +766,55 @@ less in `c8_run`, which moves the handlers after it, cost 0.1 to 0.7 ms. So a
 change to the handlers is to be measured with the positions found again, or a
 gain or loss below that says nothing.
 
+**One loop (`C8LOOP=1`, 2026-12-29).** `c8_loop` (`interp_bridge.c`) takes the
+place of the lean and the big loop for the game's code and its interrupt
+handlers in the interpreter build. It enters the handlers, settles the clocks
+where the event is due, takes interrupts and the deadline, ends a handler's run
+at its `RTI`, and knows the waits: where the progress rule or the port learner
+says there may be one, it records a lap by stepping and hands it to the same
+replay the big loop uses. The old loops still have the first second or so, until
+the sound clock is set up, waits that may not be replayed, cartridges with a
+coprocessor and the diagnostic builds; `C8LOOP=0` is the reference. The loop is
+2.4 KB and its waits 2.0 KB (the target was 2 KB in all), against 9.5 KB.
+
+Run stage, ms a frame, each build at positions found for it, both with the
+sound CPU's change below:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| play (60-frame windows under 28 ms), old loops | 13.96 | 10.07 | 12.26 |
+| play, one loop | 13.20 | 9.58 | 11.64 |
+| starts and loading, old loops | 101.8 | 62.5 | 58.5 |
+| starts and loading, one loop | 98.4 | 65.5 | 60.7 |
+| all after frame 480, old loops | 14.17 | 9.81 | 19.70 |
+| all after frame 480, one loop | 13.21 | 9.33 | 19.35 |
+
+- Slower: Joe & Mac 2's first two seconds (96.7 to 106.0, 38.5 to 44.4), and
+  one window of Pitfall's loading (240: 49.1 to 58.3).
+- Some 0.5 ms of SMW's gain is not the loop: code in RAM is no longer offered
+  to the handlers, which refuse it. The old loops with that alone: 14.73 to
+  14.24 in play (an earlier build).
+- State: 207, 307 and 187 frames compared, 0 differ. Not run: the emulated test
+  (it does not reach the loop) and planted errors for the loop.
+
+**SMW does not show more frames for it.** The work in its frame falls by 1.0 ms
+(21.97 to 20.94), but the wait for a free picture buffer and for the RDP grows by
+1.6 (3.1 to 4.8), and the whole frame goes from 25.1 to 25.7 ms (ten windows,
+`N64_PRESENT_PROF`). There are two buffers, so a frame that is ready waits for
+the display's next refresh. Joe & Mac 2: work 17.51 to 17.02, frame 22.54 to
+22.60. A third buffer might turn saved time into frames; not tried (about
+150 KB, and it could add a frame of delay).
+
+**The sound CPU runs ahead in two more cases (2026-12-29).** While the 65816
+polls a sound port, the SPC may run ahead (`PORTAHEAD=1`), but not where the
+driver runs as C, nor while the SPC700 is watched for the driver's wait (40,000
+cycles after each hand-over); one refusal gave it up for that whole wait, 8,000
+polls a frame in Pitfall's loading. Which of these a wait met was chance. Now a
+driver at rest says when it wakes, and a watched SPC700 runs ahead as far as the
+driver's wait at most. Pitfall's loading windows 660 and 1860: 53.8 to 48.8 and
+52.4 to 48.1 ms with the old loops; with the one loop, window 720: 72 to 60.
+SMW's start is slower with the old loops (208.6 to 218.2).
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
@@ -773,8 +822,8 @@ gain or loss below that says nothing.
 3. The other single steps: `PLP`, `PLD`, `JML [a]`, `JSR (a,X)`.
 4. ~~The block moves, which go back to the lean loop.~~ Done, above.
 5. Lists for code in WRAM that stays as it is (SMW's 128 `STA`s a frame).
-6. One loop around the interpreter instead of two, with `RTI` a handler (the
-   audit above).
+6. ~~One loop around the interpreter instead of two.~~ Done, above; the freed
+   FPU registers are still to be used, and the first seconds to be won back.
 7. Rows of register writes in one trip.
 
 Today's interpreter alone (`TIER1=0 JIT816=0`) takes about four times the run

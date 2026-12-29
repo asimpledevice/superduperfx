@@ -2830,6 +2830,9 @@ static BridgeRunScratch s_bridge_scratch[kBridgeScratchSlots];
 #define SNESRECOMP_JIT816 0
 #endif
 /* (bridge_lean_back_ok's table, below: translated code keeps it too) */
+#ifndef SNESRECOMP_COMPACT_LOOP
+#define SNESRECOMP_COMPACT_LOOP 0
+#endif
 #ifndef SNESRECOMP_LEAN_BACK_LAPS
 #define SNESRECOMP_LEAN_BACK_LAPS 4
 #endif
@@ -3254,6 +3257,261 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
     a->q_prev_pc = q_prev_pc;
     a->progress_write_epoch = progress_write_epoch;
     a->progress_dynamic_epoch = progress_dynamic_epoch;
+}
+#endif
+
+#if SNESRECOMP_COMPACT && SNESRECOMP_COMPACT_LOOP
+/* The one loop round the compact interpreter (docs/n64/CODE_SIZE.md, section
+ * 4): what the big loop and the lean loop do for the scheduler's two kinds of
+ * run -- the game up to a deadline, an interrupt's handler up to its RTI --
+ * and nothing else. Its rules are theirs: an instruction is run (a list's
+ * worth by c8_run, or one by the reference interpreter), then what has come
+ * due is settled, then a latched interrupt and the deadline are looked at.
+ * What it does not know it hands over: C8_LOOP_OVER, with the pc in place,
+ * and the big loop goes on from there. */
+#if SNESRECOMP_LLE_APU_PROGRESS_FLUSH || !SNESRECOMP_LAZY_BEAM || !SNESRECOMP_JIT_LAZY_REFRESH || !SNESRECOMP_INTERP_REGS
+#error "SNESRECOMP_COMPACT_LOOP goes by the lazy beam and refresh, and the SPC's own time"
+#endif
+enum { C8_LOOP_OVER = -1 };
+static uint32_t s_c8_over_pc;
+/* Is the run one of the two kinds, with nothing about it only the big loop knows? */
+static int c8_loop_ok(uint32_t pc24, uint32_t yield_pc, int stop_on_rti) {
+    extern bool s_guest_scope_active;   /* common_rtl.c */
+#if defined(N64_STATE_AT_PC) || defined(N64_JIT_EXITS) || defined(N64_INTERP_REPORT) || defined(N64_JIT_REPORT) || defined(N64_RUNLOG_FROM)
+    return 0;   /* (reports the old loops make) */
+#endif
+    if (yield_pc ? yield_pc != 0xFFFFFFFEu || !s_lle_master_deadline : !stop_on_rti) return 0;
+    if (!g_snes || !g_snes->cart || (pc24 >> 16 & 0xFFu) >= 0xC0u) return 0;
+    const Cart *const c = g_snes->cart;
+    return !(c->superfx || c->cx4 || c->dsp1 || c->sdd1 || c->sa1) && !s_pre_opcode_hook_count &&
+           !s_idle_poll_count && !s_guest_scope_active && bridge_apu_guest_time_ready();
+}
+#define C8_LAP_FN(name) __attribute__((noinline, section(".text.c8" #name)))   /* (each at its own place: n64/icache_pos.txt) */
+static C8_LAP_FN(end) int c8_loop_end(CpuState *cpu, uint32_t pc, int site) {
+    s_interp_bus_timing_active = 0;
+    if (site >= 0) lle_resume_set(pc, site, BINP_R(sp));
+    bridge_apu_flush(cpu);
+    return 1;
+}
+/* A wait: a loop that writes nothing and comes back to its head with the same
+ * registers, so that nothing but an interrupt or (port) the sound CPU ends it.
+ * Where one may stand -- the progress rule's answer, or the port learner's --
+ * a lap is recorded, an instruction at a time, as the big loop does; if it
+ * closes, bridge_wait_replay takes the laps up to what ends it, at their
+ * cost. If not, nothing is lost: the steps were steps. */
+typedef struct { BridgeRunScratch *sc; uint64_t thresh; long cap; int n, port, memo; } C8Lap;
+enum { C8_LAP_ON, C8_LAP_OFF, C8_LAP_MOVED, C8_LAP_DONE, C8_LAP_OVER };
+static C8_LAP_FN(state) void c8_lap_state(BridgeQState *w, uint32_t pc) {
+    memset(w, 0, sizeof *w);
+    w->pc = pc; w->a = BINP_R(a); w->x = BINP_R(x); w->y = BINP_R(y);
+    w->sp = BINP_R(sp); w->dp = BINP_R(dp); w->db = BINP_R(db); w->k = BINP_R(k);
+    w->c = BINP_R(c); w->z = BINP_R(z); w->v = BINP_R(v); w->n = BINP_R(n); w->i = BINP_R(i);
+    w->d = BINP_R(d); w->mf = BINP_R(mf); w->xf = BINP_R(xf); w->e = BINP_R(e);
+}
+static C8_LAP_FN(replay) int c8_lap_replay(CpuState *cpu, Interp816 *in, C8Lap *l) {
+    BridgeQState *const lap = l->sc->wr_lap;
+    const uint32_t pc = lap[0].pc;
+    const int n = l->n;
+    long done = 0;
+    unsigned hi = 0;
+    l->n = 0;
+    if (l->port) {
+        g_port_replay_stat[1]++;
+        for (; hi < 8; hi++) if (s_port_heads[hi] == pc) break;
+        if (hi == 8) {
+            hi = s_port_head_next++ & 7u;
+            bridge_port_poll_new(hi); s_port_heads[hi] = pc; s_port_head_mask |= 1u << (pc & 31u);
+        }
+    }
+    s_interp_bus_timing_active = 0;
+    const int to = bridge_wait_replay(cpu, in, lap, n, l->sc->idle_cost, 0, 0, l->cap, l->thresh, 1, l->port, &done);
+    s_interp_bus_timing_active = 1;
+    if (to == BRIDGE_COLD_RETURN_1) return C8_LAP_DONE;
+    if (to != BRIDGE_COLD_CONTINUE) return C8_LAP_OVER;
+#if SNESRECOMP_PORT_POLL_RETRY
+    bridge_port_poll_score(hi, done / n - l->memo);
+#endif
+    s_step_port_mask = 0;
+    BRIDGE_LEAN_EVENT_RESET();
+    return C8_LAP_MOVED;
+}
+static C8_LAP_FN(begin) int c8_lap_begin(CpuState *cpu, Interp816 *in, C8Lap *l, uint32_t pc, int port) {
+    extern int rtl_apu_ports_peek(uint8_t out[4]);
+    BridgeQState *const w = l->sc->wr_lap;
+    int known = 0;
+    for (unsigned i = 0; i < 8; i++) known |= s_port_heads[i] == pc;
+    s_port_try_pc = 0;
+    port |= known;
+#if SNESRECOMP_PORT_POLL_AHEAD
+    /* A lap known here whose branch leaves: the wait is over. (Half of a
+     * sound upload's arrivals, so it is asked before the rest.) */
+    const BridgePortMemo *const m = &s_port_memo[(pc ^ pc >> 3) & 7u];
+    const int same = known && m->pc == pc && m->mf == BINP_R(mf) && m->xf == BINP_R(xf) && m->e == BINP_R(e) &&
+                     m->db == BINP_R(db) && m->memsel == g_memsel;
+    if (same) {
+        const unsigned sel = m->branch >> 6;
+        if ((sel == 0 ? BINP_R(n) : sel == 1 ? BINP_R(v) : sel == 2 ? BINP_R(c) : BINP_R(z)) != (m->branch >> 5 & 1)) return C8_LAP_OFF;
+    }
+#endif
+    if (!bridge_wait_replay_allowed()) return port ? C8_LAP_OFF : C8_LAP_OVER;   /* (such a wait is yielded, not replayed: the big loop's) */
+    if (port && !rtl_apu_ports_peek(NULL)) return C8_LAP_OFF;
+    c8_lap_state(w, pc);
+    w->write_epoch = g_interp_bridge_write_epoch;
+    w->continuous_read_epoch = s_interp_continuous_read_epoch;
+    w->volatile_read_epoch = s_interp_volatile_read_epoch;
+    w->port_cont = s_port_cont; w->port_vol = s_port_vol;
+    l->n = 1; l->port = port; l->memo = 0;
+    s_step_port_mask = 0;
+#if SNESRECOMP_PORT_POLL_AHEAD
+    if (known && bridge_port_memo_lap(w, l->sc->idle_cost, 0)) { l->n = 2; l->memo = 1; return c8_lap_replay(cpu, in, l); }
+    if (same) { l->n = 0; return C8_LAP_OFF; }   /* (or the port has changed: stepping it would only find that out again) */
+#endif
+    if (port) g_port_replay_stat[0]++;
+    return C8_LAP_ON;
+}
+/* A step of the lap has been made (m clocks long), to pc. */
+static C8_LAP_FN(lap) int c8_lap_step(CpuState *cpu, Interp816 *in, C8Lap *l, uint32_t pc, uint64_t m, int cyc) {
+    BridgeQState *const lap = l->sc->wr_lap;
+    BridgeQState cur;
+    BridgeIdleCost *const c = &l->sc->idle_cost[l->n - 1];
+    c->master = m; c->cyc = (uint8_t)cyc; c->open_bus = g_open_bus;
+    c->port_mask = s_step_port_mask; memcpy(c->port_val, s_step_port_val, 4);
+    s_step_port_mask = 0;
+    const uint64_t pn = l->port ? s_port_cont - lap[0].port_cont : 0, pv = l->port ? s_port_vol - lap[0].port_vol : 0;
+    bool ok = lap[0].write_epoch == g_interp_bridge_write_epoch &&
+              lap[0].continuous_read_epoch + pn == s_interp_continuous_read_epoch &&
+              lap[0].volatile_read_epoch + pv == s_interp_volatile_read_epoch;
+    if (ok) {
+        c8_lap_state(&cur, pc);
+        if (bridge_wait_same(&cur, &lap[0])) {
+            int ports = 0;
+            for (int e = 0; e < l->n; e++) ports |= l->sc->idle_cost[e].port_mask;
+            if (!l->port || ports) {
+#if SNESRECOMP_PORT_POLL_AHEAD
+                if (l->port) bridge_port_memo_note(cpu, lap, l->n, l->sc->idle_cost, 0);
+#endif
+                return c8_lap_replay(cpu, in, l);
+            }
+            ok = false;   /* (a port's head, and no port read) */
+        } else if (l->n == (int)(sizeof l->sc->wr_lap / sizeof l->sc->wr_lap[0])) ok = false;
+        else lap[l->n++] = cur;
+    }
+    if (ok) return C8_LAP_ON;
+    if (l->port) bridge_port_poll_failed(lap[0].pc);
+    else s_lean_back[(lap[0].pc ^ (lap[0].pc >> 4)) & 15u].n = 0;   /* (asked again after as many laps as the first time) */
+    l->n = 0;
+    return C8_LAP_OFF;
+}
+/* (its place, n64/icache_pos.txt: the lean loop's, before the reference
+ * interpreter's switch, which it takes turns with where code runs in RAM) */
+static __attribute__((noinline, section(".text.c8loop"))) int c8_loop(CpuState *cpu, uint32_t pc, int stop_on_rti, BridgeRunScratch *sc) {
+    const int game = !stop_on_rti;
+    const uint64_t deadline = game ? s_lle_master_deadline : 0;
+    BridgeLeanArgs la;   /* (for bridge_lean_settle_here) */
+    Interp816 ctx, *const in = &ctx;
+    cpu_fast_map_validate();
+    memset(in, 0, sizeof *in);
+    in->mem = cpu;
+    in->read = bridge_bus_read; in->write = bridge_bus_write;
+    in->read_word = bridge_bus_read_word; in->write_word = bridge_bus_write_word;
+    in->brkHookEnabled = true;
+    in->pc = (uint16_t)pc; BINP_W(k, (uint8_t)(pc >> 16));
+    la.auto_quiescent = game;
+    la.apu_flush_thresh = bridge_apu_flush_thresh();
+    s_beam_next_event = 0;   /* (the scheduler may have moved the beam) */
+    BRIDGE_LEAN_EVENT_RESET();
+    snes_refresh_charge_inline(g_master_cycles);
+    if (game && g_master_cycles >= deadline) return c8_loop_end(cpu, pc, INTERP_RESUME_SITE_DEADLINE);
+    s_jit_ret_limit = 0xFFFFFFFFu;
+    const BridgeLeanArgs *const up = s_lean_args;
+    s_lean_args = &la;
+    s_interp_bus_timing_active = 1;
+    int ret = C8_LOOP_OVER;
+    const long cap = interp_step_cap();
+    C8Lap lap = { sc, la.apu_flush_thresh, cap, 0, 0, 0 };
+    long steps = 0;   /* (counts for a handler only: the game's run ends at its deadline) */
+    /* The first instruction is a step whatever it is, and the beam is walked
+     * after it: what the beam still owed can latch an interrupt, which is
+     * taken one instruction in. */
+    for (int first = 1, polled = 0;; first = 0) {
+        const uint8_t *const pg = cpu_fast_map_page(pc);
+        const uint8_t op = pg ? pg[pc & 0x1FFFu] : bridge_peek8(cpu, pc);
+        /* (code in RAM has no list: not worth asking) */
+        const int ram = pc >> 17 == 0x3Fu || !(pc & 0x408000u);
+        const uint32_t n = first || polled || ram || lap.n || op == 0x40 || BINP_R(e) ? 0 : c8_run(cpu, in, pc, 1l << 30);
+        uint32_t last = pc;
+        polled = 0;
+        uint64_t m = 0;
+        int cyc = 0;
+        if (n) {
+            steps += (long)n; g_interp_bridge_steps += n;
+            last = g_jit816_prev;
+        } else {
+            s_interp_bus_master = 0; s_interp_bus_cycles = 0;
+            g_interp_wlog_pc24 = pc;
+            g_coprocessor_master_cycles = g_master_cycles;
+            cyc = interp816_runOpcode(in);
+            if (cyc <= 0) cyc = 1;
+            const unsigned idle = (unsigned)cyc > s_interp_bus_cycles ? (unsigned)cyc - s_interp_bus_cycles : 0;
+            m = s_interp_bus_master + (uint64_t)idle * 6u;
+            g_master_cycles += m; s_apu_pending_master += m;
+            steps++; g_interp_bridge_steps++;
+        }
+        pc = (uint32_t)BINP_R(k) << 16 | in->pc;
+        bridge_jit_line_charge();
+        const int due = g_master_cycles >= s_lean_event;
+        if (due) {
+            s_interp_bus_timing_active = 0;
+            bridge_beam_after_step(cpu);
+            if (BRIDGE_APU_FLUSH_DUE(la.apu_flush_thresh)) bridge_apu_flush(cpu);
+            if (!bridge_apu_guest_time_ready()) break;
+            /* the next event: the beam's, the deadline, sound due (0: every step settles) */
+            uint64_t ev = s_beam_next_event;
+            if (g_snes->inIrq || !g_refresh_charged_upto || g_refresh_phase >= 1364u) ev = 0;
+            else {
+                if (game && deadline < ev) ev = deadline;
+                uint64_t spc_at = la.apu_flush_thresh;
+#if SNESRECOMP_LLE_APU_FLUSH_READY
+                if ((uint64_t)(SNESRECOMP_LLE_APU_FLUSH_READY) > spc_at) spc_at = (uint64_t)(SNESRECOMP_LLE_APU_FLUSH_READY);
+#endif
+                const uint64_t spc = s_apu_pending_master >= spc_at ? 0 : g_master_cycles + (spc_at - s_apu_pending_master);
+                if (spc < ev) ev = spc;
+            }
+            s_lean_event = ev;
+            s_interp_bus_timing_active = 1;
+        }
+        if (!n) {
+            if (op == 0x40 && stop_on_rti) { ret = c8_loop_end(cpu, pc, -1); break; }
+            if (in->waiting) {   /* (WAI in a handler: goes on, as in the big loop) */
+                in->waiting = false;
+                if (game) { s_lle_wai_yield = 1; ret = c8_loop_end(cpu, pc, INTERP_RESUME_SITE_WAI); break; }
+            }
+        }
+        if (game) {
+            int to = lap.n ? c8_lap_step(cpu, in, &lap, pc, m, cyc) : C8_LAP_OFF;
+            polled = to == C8_LAP_MOVED;
+            for (;; pc = (uint32_t)BINP_R(k) << 16 | in->pc) {   /* (once more where a wait has moved the clock) */
+                if (to >= C8_LAP_DONE) break;
+                if (!BINP_R(i) && g_snes->inIrq) { ret = c8_loop_end(cpu, pc, INTERP_RESUME_SITE_IRQ_PENDING); to = C8_LAP_OVER; break; }
+                if (g_master_cycles >= deadline) { ret = c8_loop_end(cpu, pc, INTERP_RESUME_SITE_DEADLINE); to = C8_LAP_OVER; break; }
+                if (to != C8_LAP_OFF) break;
+                int port = 0;
+                if (due && s_step_port_mask) { s_step_port_mask = 0; port = bridge_port_poll_at(pc); }
+                if (!port && ((pc > last && !((pc ^ last) >> 16)) || (!n && (k_bridge_op_class[op] & (BRIDGE_OP_CALL | BRIDGE_OP_RET))) ||
+                              bridge_lean_back_ok(in, pc))) break;
+                to = c8_lap_begin(cpu, in, &lap, pc, port);
+                polled = to == C8_LAP_MOVED;   /* (it stands before the port's read, which a list would not begin with) */
+                if (to == C8_LAP_OFF || to == C8_LAP_ON) break;
+            }
+            if (to == C8_LAP_DONE) ret = 1;
+            if (to >= C8_LAP_DONE) break;
+            pc = (uint32_t)BINP_R(k) << 16 | in->pc;
+        } else if (steps >= cap) break;
+    }
+    s_interp_bus_timing_active = 0;
+    s_lean_args = up;
+    s_c8_over_pc = pc;
+    return ret;
 }
 #endif
 
@@ -4502,8 +4760,19 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
     const uint32_t rep_t0 = snesrecomp_apu_ticks();
 #endif
     const uint32_t tcat_prev = tcat_enter(TCAT_INTERP);
-    int _r;
-    {
+    int _r = -1;
+#if SNESRECOMP_COMPACT && SNESRECOMP_COMPACT_LOOP
+    if (c8_loop_ok(entry_pc24, yield_pc, stop_on_rti)) {
+        BridgeRunScratch *const sc = &s_bridge_scratch[kBridgeScratchSlots - 1];   /* (a run of the big loop's takes the first free one) */
+        const int used = sc->in_use;
+        sc->in_use = 1;
+        _r = used ? C8_LOOP_OVER : c8_loop(cpu, entry_pc24, stop_on_rti, sc);
+        sc->in_use = used;
+        if (used) s_c8_over_pc = entry_pc24;
+        if (_r == C8_LOOP_OVER) entry_pc24 = s_c8_over_pc;
+    }
+#endif
+    if (_r < 0) {
         BridgeRunScratch *sc = NULL;
 #if SNESRECOMP_BRIDGE_SCRATCH
         for (int i = 0; i < kBridgeScratchSlots; i++)
