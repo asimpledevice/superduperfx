@@ -623,8 +623,40 @@ Pitfall. What could go, and who knows it:
 - **Going on to the next entry** only gets less with fewer entries: joined
   handlers, fills and copies.
 
-Not traced: what ends the 35 to 52 runs a frame. The loops around the
-interpreter (1.7 to 2.3 ms in SMW and Pitfall) are paid there.
+**What ends a run (2026-12-28).** A run leaves the handlers for the lean
+loop (`bridge_lean_run`), which looks after the rest of the machine: the
+beam, interrupts, the frame's deadline, sound that is due, waits. Nothing
+compiled runs there but the runtime. Runs ended a frame, frames 1020-1080, and
+the time until the next begins (with what is done in it):
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| A register's access dropped the event | 25.2, 0.56 ms | 4.5, 0.11 ms | 29.5, 0.71 ms |
+| The progress rule said no | 20.5, 0.51 | 24.6, 0.38 | 9.5, 0.46 |
+| `RTI`, and calls into RAM (SMW) | 3.0, 0.74 | 1.0, 0.35 | 2.0, 0.95 |
+| The event reached | 3.1, 0.08 | 3.7, 0.09 | 1.3, 0.04 |
+| The longest a run may be | 0.1, 0 | 1.4, 0.03 | 0 |
+| **All** | **51.9, 1.90** | **35.2, 0.96** | **42.2, 2.16** |
+| **After the two changes below** | **14.6, 1.21** | **9.3, 0.59** | **20.5, 1.58** |
+
+- **Loops taken for a port wait.** The progress rule's first test is a mask of
+  the port waits' addresses by their low five bits. Other loops share those
+  bits, nearly all of these counting X or Y down; each lap left. `c8_back`
+  now compares the whole address, as the lean loop does.
+- **Settled in place.** Starting a DMA (`$420B`, 16 a frame in SMW, 19 in
+  Pitfall), and `$420C`, `$4200`, `$4210`, the pads: the next event has to be
+  worked out again, for which the run left. `bridge_lean_settle_here` does
+  what the loop's settle does and the run goes on. It leaves as before where
+  the loop has more to do: a sound port read, sound due, an interrupt latched,
+  the deadline reached.
+
+Run stage, mean after frame 480: SMW 16.66 to 16.18 ms, Joe & Mac 2 11.16 to
+10.67, Pitfall 22.35 to 21.42. (The settle's place matters: among the
+runtime's code instead of beside the handlers it was 16.58, 10.29, 21.72.)
+
+What is left: the wait for the next frame, `RTI` (its time has the return
+from the interrupt and what is due then in it: not taken apart), SMW's calls
+into RAM, and sound ports read outside a wait (Pitfall's `CMP`, 9 a frame).
 
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.

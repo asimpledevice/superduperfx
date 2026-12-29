@@ -172,6 +172,7 @@ static C8_STEP_FN __attribute__((noinline)) uint32_t c8_reg(uint32_t k, uint32_t
     if (s_c8_poll && !s_lean_event && be_ && s_beam_next_event == be_ && !g_snes->inIrq && g_master_cycles < be_) s_lean_event = le_;
 #endif
     JIT_IO_END(s_c8_poll || (jit_io_quiet(adr, (int)wr) && (!(k & C8_REG_WORD) || jit_io_quiet(adr + 1u, (int)wr))));
+    if (!s_lean_event) { bridge_lean_settle_here(s_jit_cpu); bridge_jit_event_update(); }
     s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
     return v;
 }

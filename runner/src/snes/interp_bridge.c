@@ -2925,6 +2925,7 @@ static uint32_t bridge_lean_ind_target(const Interp816 *in, uint32_t bpc, const 
 #if !SNESRECOMP_JIT816 || SNESRECOMP_TIER1 || SNESRECOMP_HLE_DRAFT
 #error "SNESRECOMP_COMPACT stands in for the JIT: it needs SNESRECOMP_JIT816, without SNESRECOMP_TIER1 or SNESRECOMP_HLE_DRAFT"
 #endif
+static void bridge_lean_settle_here(CpuState *cpu);
 #include "compact816.inc"
 #endif
 typedef struct BridgeLeanArgs {
@@ -2934,6 +2935,37 @@ typedef struct BridgeLeanArgs {
     uint64_t apu_flush_thresh, progress_write_epoch, progress_dynamic_epoch;
     uint32_t ret_limit;   /* a return leaving S above this ends the run (0xFFFFFFFF: none) */
 } BridgeLeanArgs;
+#if SNESRECOMP_COMPACT
+static const BridgeLeanArgs *s_lean_args;   /* those of the lean loop that runs the compact interpreter now */
+#endif
+#if SNESRECOMP_COMPACT
+/* A register's access has dropped the lean loop's event: what the loop does
+ * at its settle (bridge_lean_run, lean_after_step), made here, so that the
+ * compact interpreter's run goes on. s_lean_event stays 0, and the run
+ * leaves for the loop's own settle, where that has more to do or decide: a
+ * sound port read, sound due, an interrupt latched, the deadline reached. */
+static C8_STEP_FN __attribute__((noinline)) void bridge_lean_settle_here(CpuState *cpu) {
+    const BridgeLeanArgs *const a = s_lean_args;
+    if (s_lean_event || s_step_port_mask || g_snes->inIrq || BRIDGE_APU_FLUSH_DUE(a->apu_flush_thresh)) return;
+    s_interp_bus_timing_active = 0;
+    snes_refresh_charge_inline(g_master_cycles);
+    g_coprocessor_master_cycles = g_master_cycles;
+    bridge_beam_after_step(cpu);
+    s_interp_bus_timing_active = 1;
+    if (g_snes->inIrq || !g_refresh_charged_upto || g_refresh_phase >= 1364u) return;
+    uint64_t ev = s_beam_next_event;
+    if (a->auto_quiescent && s_lle_master_deadline && s_lle_master_deadline < ev) ev = s_lle_master_deadline;
+    uint64_t spc_at = a->apu_flush_thresh;
+#if SNESRECOMP_LLE_APU_FLUSH_READY
+    if ((uint64_t)(SNESRECOMP_LLE_APU_FLUSH_READY) > spc_at && bridge_apu_guest_time_ready())
+        spc_at = (uint64_t)(SNESRECOMP_LLE_APU_FLUSH_READY);
+#endif
+    if (s_apu_pending_master >= spc_at) return;
+    const uint64_t spc = g_master_cycles + (spc_at - s_apu_pending_master);
+    if (spc < ev) ev = spc;
+    if (ev > g_master_cycles) s_lean_event = ev;
+}
+#endif
 static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *in, BridgeLeanArgs *a) {
     long steps = a->steps;
     uint32_t q_prev_pc = a->q_prev_pc;
@@ -3036,7 +3068,10 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
              * handler's -- has its own) */
             s_jit_ret_limit = a->ret_limit;
 #if SNESRECOMP_COMPACT
+            const BridgeLeanArgs *const up = s_lean_args;   /* (this run can be inside another's step) */
+            s_lean_args = a;
             const uint32_t jn = c8_run(cpu, in, bpc, a->step_cap - steps - 1);
+            s_lean_args = up;
 #elif SNESRECOMP_TIER1
             /* (t1_run is not inlined, and jit816_run is as without Tier 1: the
              * lean loop, whose place in the caches is pinned, grows by a call
