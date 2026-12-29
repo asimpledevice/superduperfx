@@ -815,6 +815,49 @@ driver's wait at most. Pitfall's loading windows 660 and 1860: 53.8 to 48.8 and
 52.4 to 48.1 ms with the old loops; with the one loop, window 720: 72 to 60.
 SMW's start is slower with the old loops (208.6 to 218.2).
 
+**The run stage again: an audit (2026-12-29).** (Owner's request.) `C8LOOP=1`,
+samples over frames 900 to 1140, ms a frame:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| 65816: handlers, the loop, entering lists | 5.70 | 2.30 | 2.93 |
+| 65816: single steps, bus and registers | 1.63 | 0.52 | 1.18 |
+| Clock, beam, events | 1.16 | 0.65 | 1.04 |
+| DMA, writes to the PPU | 0.96 | 0.30 | 0.91 |
+| Sound: the driver's C | 1.19 | 0.82 | 1.04 |
+| Sound: its glue | 1.14 | 1.20 | 1.93 |
+| Sound: ports, RAM, clock | 0.60 | 0.83 | 1.55 |
+| Sound: S-DSP front end | 1.70 | 1.05 | 1.14 |
+| Shared (`memset`, cache writebacks, ...) | 0.95 | 0.58 | 0.75 |
+| all | 15.03 | 8.25 | 12.47 |
+
+Counts and instruction-cache misses are from a fetch trace of 300 to 490 frames
+(from frame 1080, 1200 and 1080), a direct-mapped cache simulated over it:
+misses are about 3.9, 2.5 and 3.3 ms of the stage; the driver's C alone 0.71,
+0.62 and 0.64. What stands out (savings are estimates, nothing is built):
+
+1. *Code in RAM, SMW.* 175 instructions a frame are stepped, some 130 of them
+   the sprite routine in RAM. Each asks the bus three or four times and works
+   out the next event anew. About 0.8 to 1.0 ms with the design above; Joe &
+   Mac 2 steps 15 a frame, Pitfall 42.
+2. *The sound clock moved for stores that do not need it.* The driver's C stops
+   at each sample edge before its next store (`spc_hle_due`: 386, 411 and 247
+   a frame; `spc_hle_advance`: 420, 493 and 512). While `g_apu_vars_plain` is 1
+   a store to one of its variables is a plain write that nothing looks at, and
+   the edge could wait for the next access that can tell. `due`, `advance`,
+   `sync` and `set_stop` are 0.85, 0.76 and 1.10 ms; perhaps half of it.
+3. *The beam walks line by line.* `snes_advance_beam` takes a turn for each of
+   262 lines and asks the same questions on each, 0.38, 0.24 and 0.33 ms. It
+   could go straight to the next line on which something happens. About 0.2.
+4. *Pitfall's register reads*: 464 a frame through `spc_hle_io_read`, 385 of
+   them by one routine of its driver; with `apu_cpuRead` 0.62 ms. Which
+   registers, and whether a shorter path is exact, not looked at. About 0.3.
+5. *The front end in SMW*: `dsp_fe_run` 1.0 ms for 20 calls and some 180 voice
+   steps, few instruction misses. Not explained yet; the data cache is a guess.
+
+Interpreting the sound driver could still save at most its misses, 0.6 to 0.7
+ms, before its own cost: the answer above stands.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
