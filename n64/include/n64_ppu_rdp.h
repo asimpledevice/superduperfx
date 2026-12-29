@@ -142,7 +142,7 @@ typedef struct N64PpuLine {
   uint8_t tl_cgram;                           /* CGRAM itself, 256 15-bit colours (the RSP's table: n64/rspcmp) */
   uint16_t c_backdrop, c_fixed;
   uint8_t c_math, c_flags, c_bright;
-} N64PpuLine;
+} __attribute__((aligned(4))) N64PpuLine;   /* (n64_mem_eq compares words only when both are aligned) */
 
 /* A sprite's 8x8 tile over a run of rows (the scene builder's sprites,
  * N64PpuLine.obj_scene): C4 tile-cache index, screen x of its left column
