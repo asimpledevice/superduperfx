@@ -1017,6 +1017,26 @@ saved in those two games becomes waiting, and work moved to the RSP makes it
 longer. With 16 to 17 ms it is itself about a whole frame at 60. Not known: how
 much of it is the scene, sound, or waiting in the queue.
 
+**The driver's pass in one go (2026-12-29; an idea, nothing built).** Of the
+sound's time only 1.19, 0.82 and 1.04 ms (SMW, Joe & Mac 2, Pitfall) is the
+driver's own C; the other 3.4, 3.1 and 4.6 are what keeps the rest of the SNES
+in step around it. Without any sound at all the run stage would be 9.6, 4.4 and
+6.9 ms instead of 14.2, 8.3 and 12.5.
+
+The driver stops at each sample edge before its next store, some 250 to 410
+times a frame, so that the S-DSP model and the RSP see each store in its order.
+With each store that matters noted with its time (the undo ledger,
+[DSP_FRONT_END.md](DSP_FRONT_END.md), item 5) nothing has to stop: a pass runs
+through, its cycle count a local number, S-DSP writes go in the log with the
+time worked out from it, and sound time moves once, at the end. It stops only
+for a port or timer read, and a read of ENDX or ENVX. Exact by design: the
+same writes at the same samples. Not known: the ledger's cost for each store,
+and how much of the 3.4, 3.1 and 4.6 ms it reaches.
+
+The other way is sound by the tick, without a clock (not exact). Its first cut
+on `hle-draft` (`SNDFRAME=1`, 2026-12-16) was slower: run stage +0.2, +20 and
++66%, with only the first of its four steps built; why was not looked into.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most

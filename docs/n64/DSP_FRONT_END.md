@@ -167,6 +167,10 @@ millisecond after item 3; measure then.
 
 ### 5. Two independent S-DSPs (owner decision, 2026-12-29; not built)
 
+Put off by the owner the same day: at most 0.8 ms, to be taken up when half a
+millisecond is wanted, or with "The driver's pass in one go" in
+[CODE_SIZE.md](CODE_SIZE.md), section 4, which needs its part 2.
+
 The front end serves only the sound driver, when it asks for ENDX or ENVX.
 The S-DSP on the RSP finds its own samples and never waits for the front
 end. This replaces the part of the design of 2026-11-16
