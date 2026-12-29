@@ -56,14 +56,17 @@ first step for most of these.
   works on the console is unchecked; no test game uses DSP-1
   ([DSP1_IMPLEMENTATIONS.md](../DSP1_IMPLEMENTATIONS.md)).
 
-- Two against three picture buffers, SMW with the interpreter build
+- ~~Two against three picture buffers~~ (done 2026-12-29 for SMW), with the interpreter build
   (`COMPACT=1`, `-DN64_HW_LINE`, `PICBUFS=2` and `3`): ROMs made 2026-12-29. In
   ares `AVG` reads 38.1 and 45.4 frames a second, 26.2 and 22.0 ms (cpu 12.7
   and 12.8, ppu 4.0, wait 5.3 and 1.1).
   First console run (owner's EverDrive, 2026-12-29), three buffers: `AVG` 38.7
   frames a second, 25.8 ms (cpu 13.5, ppu 4.3, wait 3.3, rdp 9.5); one `NOW`,
-  frames 2460 to 2519: 39.6, 25.2 ms (12.5, 4.2, 4.0, 9.7). Two buffers: still
-  to be read. `wait` does not say which of its two waits it is.
+  frames 2460 to 2519: 39.6, 25.2 ms (12.5, 4.2, 4.0, 9.7). Two buffers: `AVG`
+  31.3, 31.9 ms (13.5, 4.2, 9.4, 9.6); one `NOW` over a change of scene, 48.7,
+  20.5 ms (11.5, 4.4, 1.1, 4.3). So the third buffer gives 7.4 frames a second
+  on the console, 7.3 in ares. Open: which of its two waits (a free buffer, the
+  RDP) the 3.3 ms left with three buffers are; the other two games.
 
 ## 2. Owner decisions
 
@@ -202,7 +205,7 @@ through with the date and the answer once decided.
 - ~~A third picture buffer as the default ([CODE_SIZE.md](CODE_SIZE.md), section
   4, "A third picture buffer")?~~ Decided 2026-12-29: yes (`PICBUFS=3`; ares:
   SMW 36.8 to 45.9 frames a second, Joe & Mac 2 43.1 to 48.7, Pitfall 53.1 to
-  54.4). Still to do: measure it on hardware.
+  54.4; the owner's console: SMW 31.3 to 38.7).
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

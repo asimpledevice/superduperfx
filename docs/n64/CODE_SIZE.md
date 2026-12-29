@@ -823,8 +823,9 @@ for a buffer stands between reading the pad and drawing, so where it was long
 to keep 60 would fill the third buffer and show each frame a refresh later;
 none of the three does yet. ares charges no time for the RDP's pixels: on
 hardware drawing takes longer, and there is one set of planes, so the next
-frame's build waits for the RDP whatever the number of buffers. The gain there
-is not known. State: 207, 302 and 187 frames compared, none differ. 2.5 MB of
+frame's build waits for the RDP whatever the number of buffers. The gain is as
+large there: SMW on the owner's console, frames 480 to 1200, 31.3 to 38.7
+frames a second (31.9 to 25.8 ms; the wait 9.4 to 3.3; RDP busy 9.5). State: 207, 302 and 187 frames compared, none differ. 2.5 MB of
 RAM is left at the start on each game. The switch is for every build, but Tier 1
 builds were not measured with it; they have less room (1.1 to 1.3 MB left in
 earlier runs, before these 150 KB).
