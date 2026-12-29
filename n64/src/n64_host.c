@@ -156,6 +156,54 @@ static void draw_frame_rdp(bool software_every_line) {
 #if defined(N64_PPUTEST_STATUS) || defined(N64_COMPOSE_RSPTIME)
 static uint32_t s_ppt_bad, s_ppt_bad_frame, s_ppt_bad_px;
 #endif
+#ifdef N64_HW_LINE
+/* For a run on the console, where there is no log (docs/n64/MEASURING.md): two
+ * lines on screen, averages a frame. NOW is the last 60 frames; AVG is frames
+ * 480 to 1200, kept from then on, the two in turn. cpu the run stage, ppu
+ * building the picture, wait for a free picture buffer and for the RDP, rdp
+ * its pipeline's busy time (0 in ares, which does not count it). */
+enum { HW_FROM = 480, HW_TO = 1200 };
+static void hw_text(char out[2][48], const char *what, const uint32_t s[5], uint32_t n) {
+  uint32_t v[5];   /* tenths of a ms: frame, cpu, ppu, wait, rdp */
+  for (int i = 0; i < 5; i++) v[i] = (s[i] / n + 50) / 100;
+  const uint32_t fps = (uint32_t)((uint64_t)n * 10000000u / (s[0] ? s[0] : 1));
+#define HW_T(x) (unsigned long)((x) / 10), (unsigned long)((x) % 10)
+  snprintf(out[0], 48, "%s %dbuf %lu.%lufps %lu.%lums", what, N64_PICTURE_BUFFERS, HW_T(fps), HW_T(v[0]));
+  snprintf(out[1], 48, "cpu%lu.%lu ppu%lu.%lu wait%lu.%lu rdp%lu.%lu", HW_T(v[1]), HW_T(v[2]), HW_T(v[3]), HW_T(v[4]));
+#undef HW_T
+}
+static void hw_line(char *line, size_t size, uint32_t frame, uint64_t start, uint32_t run, uint32_t ppu) {
+  extern uint32_t g_present_sync_us, g_hw_get_us;
+  extern char g_present_line[48];
+  static uint64_t last; static uint32_t sync0, get0, now[5], all[5], n_now, n_all;
+  static char t_now[2][48], t_avg[2][48];
+  const uint32_t sy = g_present_sync_us, sync = sy >= sync0 ? sy - sync0 : sy;   /* (set to 0 now and then) */
+  const uint32_t get = g_hw_get_us - get0;
+  /* the last frame's drawing, over by now (n64_ppu_present_sync): DPC_PIPEBUSY,
+   * 62.5 MHz, set to 0 for the next through DPC_STATUS */
+  const uint32_t rdp = *(volatile uint32_t *)0xA4100018 & 0xffffff;
+  *(volatile uint32_t *)0xA410000C = 1u << 7;
+  const uint32_t d[5] = { (uint32_t)(start - last), run, ppu > sync ? ppu - sync : 0, sync + get,
+                          rdp * 2 / 125 };
+  const bool in = frame > HW_FROM && frame <= HW_TO;
+  for (int i = 0; i < 5; i++) { now[i] += d[i]; if (in) all[i] += d[i]; }
+  n_now++; n_all += in;
+  last = start; sync0 = sy; get0 = g_hw_get_us;
+  if (n_now == 60) {
+    hw_text(t_now, "NOW", now, n_now);
+    n64_platform_log("[hw] f%lu %s | %s\n", (unsigned long)frame, t_now[0], t_now[1]);
+    memset(now, 0, sizeof now); n_now = 0;
+  }
+  if (frame == HW_TO) {
+    hw_text(t_avg, "AVG", all, n_all);
+    n64_platform_log("[hw] f%lu %s | %s\n", (unsigned long)frame, t_avg[0], t_avg[1]);
+  }
+  char (*const t)[48] = t_avg[0][0] && (frame / 240 & 1) ? t_avg : t_now;
+  if (t[0][0]) snprintf(line, size, "%s f%lu", t[0], (unsigned long)frame);
+  else snprintf(line, size, "f%lu", (unsigned long)frame);
+  memcpy(g_present_line, t[1], sizeof g_present_line);
+}
+#endif
 #if N64_RENDER
 /* Finish a built frame (the RSP's background rows) and show it. */
 #ifdef N64_PRESENT_PROF
@@ -687,9 +735,13 @@ static int host_main(void) {
     n64_platform_set_phase(N64_PHASE_PRESENT);
 
     char line[64];
+#ifdef N64_HW_LINE
+    hw_line(line, sizeof line, frame, t0, (uint32_t)(t1 - t0), (uint32_t)(t2 - t1p));
+#else
     snprintf(line, sizeof line, "f%lu cpu %lums ppu %lums",
              (unsigned long)frame, (unsigned long)((t1 - t0) / 1000),
              (unsigned long)((t2 - t1p) / 1000));
+#endif
 #ifdef N64_PHASE0
     /* Red sizing on screen (the debug log needs a USB link on hardware):
      * q queue words, w CPU queue-buffer wait (us), i RSP idle %, p APU

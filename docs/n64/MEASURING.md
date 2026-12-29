@@ -14,7 +14,12 @@ apply to this project.
   [`TESTING.md`](TESTING.md) covers setting ares up and the other scripts.
 - **The EverDrive 64** when the question is about the hardware (timing that
   ares may not model, RSP/CPU races, cache behaviour) or before a default
-  changes on ares numbers that are close.
+  changes on ares numbers that are close. `EXTRA_CFLAGS=-DN64_HW_LINE` puts
+  the numbers on the screen, as there is no log there: the average of frames
+  480 to 1200 (`AVG`, kept) in turn with the last 60 frames (`NOW`): frames a
+  second, and ms a frame for the run stage, the PPU stage, waiting (a free
+  picture buffer and the RDP) and the RDP's busy time, which ares does not
+  count. Without touching the pad the frames are those of an ares run.
 - **The native profile host** (`n64/profile/build.sh`, then
   `n64/profile/check_hashes.sh`) for quick exactness checks of the runtime
   on the PC. It is a tool: its run times are not N64 numbers.

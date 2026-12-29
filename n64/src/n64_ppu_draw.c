@@ -629,6 +629,12 @@ static __attribute__((noinline)) int compare(const N64PpuFrame *f, const surface
   return mismatches;
 }
 
+#if defined(N64_PRESENT_PROF) || defined(N64_HW_LINE)
+char g_present_line[48];   /* a second status line the host formats */
+#endif
+#ifdef N64_HW_LINE
+uint32_t g_hw_get_us;      /* waited for a free picture buffer */
+#endif
 #ifdef N64_PRESENT_PROF
 /* Present's parts (ticks): 0 display_get, 1 issuing the frame's RDP
  * commands, 2 the status line, 3 waiting for the RDP (N64_PRESENT_RDPWAIT
@@ -637,7 +643,7 @@ uint32_t g_present_prof[5];
 #define PP_T() get_ticks()
 /* RDP counters (RCP clocks, 62.5 MHz) over the frame's commands, read after
  * waiting for the RDP (N64_PRESENT_RDPWAIT): 0 pipeline busy, 1 TMEM busy,
- * 2 command buffer busy. And a second status line the host formats. */
+ * 2 command buffer busy. */
 uint32_t g_present_rdp[3];
 #ifdef N64_COMPOSE_CHECK
 uint32_t g_cmpcheck[5];
@@ -645,7 +651,6 @@ uint32_t g_cmpcheck[5];
 #ifdef N64_COMPOSE_POSTCHECK
 uint32_t g_cmppost[8];
 #endif
-char g_present_line[48];
 #define DPC_STATUS_REG (*(volatile uint32_t *)0xA410000C)
 #define DPC_COUNTER(off) ((*(volatile uint32_t *)(0xA4100000 + (off))) & 0xffffff)
 #define PP_ADD(i, t) (g_present_prof[i] += get_ticks() - (t))
@@ -685,7 +690,13 @@ int n64_ppu_draw_and_show(const N64PpuFrame *f, const char *status, int compare_
   n64_ppu_present_sync();   /* (a caller that built the frame has made it already) */
   DRAW_WHERE(0x21);
   uint32_t pt = PP_T();
+#ifdef N64_HW_LINE
+  const uint32_t hw0 = TICKS_READ();
+#endif
   surface_t *fb = display_get();
+#ifdef N64_HW_LINE
+  g_hw_get_us += (uint32_t)TICKS_TO_US((uint64_t)(uint32_t)(TICKS_READ() - hw0));
+#endif
   DRAW_WHERE(0x22);
 #if N64PPU_SCENE
   scene_frame_begin();
@@ -840,7 +851,7 @@ int n64_ppu_draw_and_show(const N64PpuFrame *f, const char *status, int compare_
       graphics_draw_text(&st, 8, 2, status);
       h = 12;
     }
-#ifdef N64_PRESENT_PROF
+#if defined(N64_PRESENT_PROF) || defined(N64_HW_LINE)
     if (h && g_present_line[0]) {
       graphics_draw_box(&st, 0, 12, 288, 12, graphics_make_color(0, 0, 0, 255));
       graphics_set_color(graphics_make_color(0, 255, 255, 255), 0);

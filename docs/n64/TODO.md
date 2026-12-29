@@ -56,6 +56,11 @@ first step for most of these.
   works on the console is unchecked; no test game uses DSP-1
   ([DSP1_IMPLEMENTATIONS.md](../DSP1_IMPLEMENTATIONS.md)).
 
+- Two against three picture buffers, SMW with the interpreter build
+  (`COMPACT=1`, `-DN64_HW_LINE`, `PICBUFS=2` and `3`): ROMs made 2026-12-29. In
+  ares `AVG` reads 38.1 and 45.4 frames a second, 26.2 and 22.0 ms (cpu 12.7
+  and 12.8, ppu 4.0, wait 5.3 and 1.1).
+
 ## 2. Owner decisions
 
 Waiting on the owner (listed 2026-12-13). Add new ones here; strike one
