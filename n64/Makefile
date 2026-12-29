@@ -730,8 +730,9 @@ N64_CFLAGS += -DSNESRECOMP_COMPACT=1
 C8LOOP ?= 1
 N64_CFLAGS += -DSNESRECOMP_COMPACT_LOOP=$(C8LOOP)
 # C8RAM=1 (with C8LOOP=1): lists for code in RAM too, compared with RAM each
-# time they are entered (SNESRECOMP_COMPACT_RAM, compact816.inc). 0: stepped.
-C8RAM ?= 0
+# time they are entered (SNESRECOMP_COMPACT_RAM, compact816.inc). 0: stepped, the reference.
+# On by default by owner decision, 2026-12-29 (state exact on the three games).
+C8RAM ?= 1
 ifeq ($(C8LOOP),1)
 N64_CFLAGS += -DSNESRECOMP_COMPACT_RAM=$(C8RAM)
 endif

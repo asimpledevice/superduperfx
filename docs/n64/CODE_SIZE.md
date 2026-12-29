@@ -815,7 +815,8 @@ driver's wait at most. Pitfall's loading windows 660 and 1860: 53.8 to 48.8 and
 52.4 to 48.1 ms with the old loops; with the one loop, window 720: 72 to 60.
 SMW's start is slower with the old loops (208.6 to 218.2).
 
-**Code in RAM, built (`C8RAM=1`, off by default, 2026-12-29).** As designed
+**Code in RAM, built (`C8RAM=1`; the interpreter build's default since
+2026-12-29, by owner decision).** As designed
 above (`c8_ram_start`, `compact816.inc`). A run's list goes on only after
 immediates, register operations and fixed reads and stores in memory that do not
 reach the list; a transfer to code in RAM leaves the run. Point 4 became one
@@ -854,7 +855,7 @@ measuring (`nm -S`).
 
 Checked: state on the three games (207, 290 and 187 frames, none differ); with
 `C8RAM=0` the code is the same, byte for byte (Pitfall's build). The emulated
-test has a part for code in RAM (`CP_RAM=1`): made-up code whose stores, pushes
+test has a part for code in RAM (`CP_RAM=0` leaves it out): made-up code whose stores, pushes
 and moves aim at the instructions just ahead, and bytes changed between runs.
 6,000 tests with each game's ROM, no failure. `plants.sh` has six more errors,
 all found; it now takes the larger of the two parts' failure counts. Not run:
