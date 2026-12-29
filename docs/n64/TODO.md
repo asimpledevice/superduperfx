@@ -60,6 +60,10 @@ first step for most of these.
   (`COMPACT=1`, `-DN64_HW_LINE`, `PICBUFS=2` and `3`): ROMs made 2026-12-29. In
   ares `AVG` reads 38.1 and 45.4 frames a second, 26.2 and 22.0 ms (cpu 12.7
   and 12.8, ppu 4.0, wait 5.3 and 1.1).
+  First console run (owner's EverDrive, 2026-12-29), three buffers: `AVG` 38.7
+  frames a second, 25.8 ms (cpu 13.5, ppu 4.3, wait 3.3, rdp 9.5); one `NOW`,
+  frames 2460 to 2519: 39.6, 25.2 ms (12.5, 4.2, 4.0, 9.7). Two buffers: still
+  to be read. `wait` does not say which of its two waits it is.
 
 ## 2. Owner decisions
 
