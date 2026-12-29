@@ -217,9 +217,11 @@ through with the date and the answer once decided.
 - ~~Two independent S-DSPs, before or after the RSP's 16 ms a picture?~~
   Decided 2026-12-29: put off, at most 0.8, 0.3 and 0 ms
   ([DSP_FRONT_END.md](DSP_FRONT_END.md), item 5).
-- The sound driver's pass in one go, exact ([CODE_SIZE.md](CODE_SIZE.md), section
-  4): build it? Or sound by the tick, not exact, against the decision of
-  2026-12-24 that `main` keeps the emulated timing?
+- ~~The sound driver's pass in one go, exact ([CODE_SIZE.md](CODE_SIZE.md), section
+  4): build it?~~ 2026-12-29, decided: yes. Built as `SPCRUN=1`: exact, run
+  stage 0.2 to 0.6 ms shorter on the three games; the whole frame 0.15 ms
+  shorter on Pitfall, the same on SMW and Joe & Mac 2, which then wait for the
+  picture. As the default?
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

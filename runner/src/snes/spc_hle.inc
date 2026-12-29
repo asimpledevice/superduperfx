@@ -212,13 +212,34 @@ uint64_t g_spc_hle_ticks[2];
  * since the S-DSP's front end reads sound RAM there, as on the SPC700 an
  * instruction runs after the edges before its cycle. Planted error 22: the
  * edges not looked at.) */
+/* The cycle up to which a store may go without the edges after c: the one
+ * after the next edge, or with SNESRECOMP_SPC_RUN and the variables plain
+ * the one after the edge that posts the batch (apu_dspEdge: the front end
+ * runs there, and "plain" was found for one batch's reach). */
+static inline uint64_t spc_hle_edge_end(const Apu *apu, uint64_t c) {
+  uint64_t edge = (c + 31u) & ~(uint64_t)31u;   /* (an edge at c itself is not made yet) */
+#if SNESRECOMP_SPC_RUN
+  if (g_apu_vars_plain == 1) {
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 52   /* (planted error 52: the batch's end not looked at) */
+    return UINT64_MAX;
+#else
+    uint32_t k = APU_DSP_MAX_PENDING - apu->dspPending;
+#if SNESRECOMP_DSP_STREAM
+    const uint32_t r = APU_STREAM_RING - (apu->dspEdges & (APU_STREAM_RING - 1));
+    if (r < k) k = r;
+#endif
+    edge += (uint64_t)(k - 1u) * 32u;
+#endif
+  }
+#endif
+  return edge + 1u;
+}
 static void spc_hle_set_stop(void) {
   uint64_t end = s_hle.run_end;
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22)
   if (g_spc_hle_apu) {
-    const uint64_t c = g_spc_hle_apu->cycles;
-    const uint64_t edge = (c + 31u) & ~(uint64_t)31u;   /* (an edge at c itself is not made yet) */
-    if (edge + 1u < end) end = edge + 1u;
+    const uint64_t e = spc_hle_edge_end(g_spc_hle_apu, g_spc_hle_apu->cycles);
+    if (e < end) end = e;
   }
 #endif
   const uint64_t d = end > s_hle.base ? end - s_hle.base : 0;
@@ -282,7 +303,7 @@ int32_t spc_hle_due(int32_t left) {
 #endif
     spc_hle_advance(apu, (uint32_t)n);
 #if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22)
-    uint64_t end = ((to + 31u) & ~(uint64_t)31u) + 1u;   /* (apu->cycles is now `to`: as set_stop) */
+    uint64_t end = spc_hle_edge_end(apu, to);   /* (apu->cycles is now `to`: as set_stop) */
     if (s_hle.run_end < end) end = s_hle.run_end;
     left = (int32_t)(end - to);
     g_spc_hle_mark = cyc + (uint32_t)left;
@@ -295,6 +316,28 @@ int32_t spc_hle_due(int32_t left) {
   spc_hle_sync();
   return g_spc_hle_left;
 }
+#if SNESRECOMP_SPC_RUN
+static inline bool spc_hle_edge_owed(uint64_t to) { return to > ((g_spc_hle_apu->cycles + 31u) & ~(uint64_t)31u); }
+/* A store that something may look at: the edges before it first. */
+int32_t spc_hle_edge(int32_t left) {
+  if (left > 0 && !spc_hle_edge_owed(s_hle.base + (g_spc_hle_mark - (uint32_t)left))) return left;
+  return spc_hle_due(left);
+}
+/* A store to a variable at the end of the catch-up or the batch, or while the
+ * variables are not known to be plain memory (then the edges first, too). */
+int32_t spc_hle_var_store(int32_t left, uint16_t adr, uint8_t val) {
+  Apu *apu = g_spc_hle_apu;
+  if (left <= 0) left = spc_hle_due(left);
+  if (g_apu_vars_plain != 1) left = spc_hle_edge(left);
+  g_spc_hle_changed |= (uint8_t)(apu->ram[adr] ^ val);   /* (a polling loop's turn) */
+  if (g_apu_vars_plain != 1) { apu_varsStore(apu, adr, val); return left; }
+#if SNESRECOMP_SPC_PLAIN == 2
+  apu_varsCheck(apu, adr);
+#endif
+  apu->ram[adr] = val;
+  return left;
+}
+#endif
 bool spc_hle_active(void) { return s_hle.active; }
 bool spc_hle_fell(void) { return s_hle.fell; }
 #if SNESRECOMP_SND_FRAME
@@ -334,7 +377,12 @@ bool spc_hle_fell(void) { return s_hle.fell; }
 #define HLE_IO_PLANT(n) (SNESRECOMP_PLANT == (n))
 #endif
 static inline bool spc_hle_write_free(unsigned adr) {
+#if SNESRECOMP_SPC_RUN
+  /* ($F2 only says which register is next: nothing but the driver looks.) */
+  return adr - 0xf2u < 6u && s_hle.in_pass && g_spc_hle_left > 0 && (adr == 0xf2 || !spc_hle_edge_owed(s_hle.base + spc_hle_cyc()));
+#else
   return adr - 0xf2u < 6u && s_hle.in_pass && (HLE_IO_PLANT(30) || g_spc_hle_left > 0);
+#endif
 }
 static inline bool spc_hle_read_free(unsigned adr) {
   const Apu *apu = g_spc_hle_apu;

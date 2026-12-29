@@ -323,7 +323,8 @@ static void emit_region(uint32_t key) {
         /* (A plain store: the clock up to it, and the pass stops there if
          * the catch-up has ended, HLE_ST; the SPC700 makes it in the next.
          * Planted error 14: no HLE_ST.) */
-        if (o->f & (kSpcRaw | kLiftOpWram)) { cycles(pend); pend = 0; if (g_plant != 14) fprintf(F, "HLE_ST(); "); }
+        if (o->f & (kSpcRaw | kLiftOpWram)) { cycles(pend); pend = 0; const bool var = !(o->f & kSpcRaw) && (o->f & kSpcNoCode) && kadr && cstore[adr];
+          if (g_plant != 14) fprintf(F, "%s(); ", o->f & kSpcRaw ? "HLE_STP" : var ? "HLE_STV" : "HLE_ST"); }   /* (a push; a variable, WMV; any other) */
         if (o->f & kSpcRaw) { fprintf(F, "RAM[%s] = (uint8_t)%s;\n", V(o->a, x), V(o->b, y)); break; }
         if (!(o->f & kLiftOpWram) && g_plant != 13) { cycles(pend); pend = 0; }
         /* (kSpcDummy: the SPC700 reads an I/O register before it writes it;

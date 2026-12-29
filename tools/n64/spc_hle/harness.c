@@ -117,12 +117,15 @@ static void step(void) {
 }
 #if SNESRECOMP_SPC_HLE
 extern bool g_spc_hle_absolute;
+#ifndef HARNESS_CATCHUP
+#define HARNESS_CATCHUP 4096u   /* the longest catch-up, in SPC cycles (a frame is some 17,000) */
+#endif
 /* (The driver as C: in catch-ups like the runtime's, not a cycle at a time.) */
 static void run_to(uint64_t cycle) {
   while (s_apu->cycles < cycle) {
     uint64_t n = cycle - s_apu->cycles;
     if (!spc_hle_active()) { step(); continue; }
-    spc_hle_run(s_apu, n > 4096 ? 4096u : (uint32_t)n);
+    spc_hle_run(s_apu, n > HARNESS_CATCHUP ? HARNESS_CATCHUP : (uint32_t)n);
   }
 }
 /* On towards the last queued port write, in catch-ups of many lengths: one
@@ -134,7 +137,7 @@ static void run_queue(void) {
   const uint64_t to = last > s_apu->portClock ? last - s_apu->portClock : 0;
   if (!spc_hle_active() || to < 2) { step(); return; }
   rnd = rnd * 1664525u + 1013904223u;
-  const uint32_t n = 1u + (rnd >> 16) % ((rnd >> 8 & 3) ? 4096u : 64u);
+  const uint32_t n = 1u + (rnd >> 16) % ((rnd >> 8 & 3) ? HARNESS_CATCHUP : 64u);
   spc_hle_run(s_apu, n < to ? n : (uint32_t)to);
 }
 #else

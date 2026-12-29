@@ -125,12 +125,39 @@ extern uint8_t g_spc_hle_host_transfer;   /* the host does the driver's block tr
 #define HLE_PUT() ((void)0)
 #define HLE_GET() ((void)0)
 #endif
+/* SNESRECOMP_SPC_RUN (SPCRUN=1): a pass does not stop at each sample edge.
+ * While the driver's variables are plain memory (g_apu_vars_plain == 1: no
+ * voice and no echo can come to one before the next batch is posted), a store
+ * to one waits only for the end of the catch-up or the batch, whichever is
+ * first; the edges that went by are made at the next access that can tell: any
+ * other store (spc_hle_edge), a register. 0: every store waits for the
+ * edges before it, the reference. */
+#ifndef SNESRECOMP_SPC_RUN
+#define SNESRECOMP_SPC_RUN 0
+#endif
+#if SNESRECOMP_SPC_RUN && (!SNESRECOMP_SPC_PLAIN || SNESRECOMP_SND_FRAME || SNESRECOMP_SPC_HLE_ATOMIC)
+#error "SNESRECOMP_SPC_RUN needs SNESRECOMP_SPC_PLAIN and the emulated clock"
+#endif
+#if SNESRECOMP_SPC_RUN
+int32_t spc_hle_edge(int32_t left);
+int32_t spc_hle_var_store(int32_t left, uint16_t adr, uint8_t val);
+#define HLE_STP() do { if (__builtin_expect(hle_left <= 0, 0)) hle_left = spc_hle_due(hle_left); } while (0)
+#define HLE_STV() ((void)0)   /* (WMV asks) */
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 53   /* (planted error 53: other stores do not wait for the edges either) */
+#define HLE_ST() HLE_STP()
+#else
+#define HLE_ST() (hle_left = spc_hle_edge(hle_left))
+#endif
+#else
+#define HLE_STP() HLE_ST()
+#define HLE_STV() HLE_ST()
 #if SNESRECOMP_SND_FRAME || SNESRECOMP_SPC_HLE_ATOMIC
 #define HLE_ST() ((void)0)
 #elif defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 25   /* (a store exactly at the mark not looked at) */
 #define HLE_ST() do { if (__builtin_expect(hle_left < 0, 0)) hle_left = spc_hle_due(hle_left); } while (0)
 #else
 #define HLE_ST() do { if (__builtin_expect(hle_left <= 0, 0)) hle_left = spc_hle_due(hle_left); } while (0)
+#endif
 #endif
 #define IOR(a) ({ HLE_PUT(); const uint8_t hle_iv = spc_hle_io_read(a); HLE_GET(); hle_iv; })
 #define IOW(a, v) do { const uint8_t hle_ov = (uint8_t)(v); HLE_PUT(); spc_hle_io_write(a, hle_ov); HLE_GET(); } while (0)
@@ -156,7 +183,14 @@ static inline void spc_hle_wmv(uint16_t a, uint8_t v) {
 #endif
   RAM[a] = v;
 }
+#if SNESRECOMP_SPC_RUN
+/* (Both questions in one place out of line: the driver has hundreds of these.) */
+#define WMV(a, v) do { const uint8_t hle_vv = (uint8_t)(v); \
+    if (__builtin_expect(hle_left <= 0 || g_apu_vars_plain != 1 || SNESRECOMP_SPC_PLAIN == 2, 0)) hle_left = spc_hle_var_store(hle_left, (uint16_t)(a), hle_vv); \
+    else { HLE_NOTE(a, hle_vv); RAM[a] = hle_vv; } } while (0)
+#else
 #define WMV(a, v) spc_hle_wmv((uint16_t)(a), (uint8_t)(v))
+#endif
 #else
 #define WMV(a, v) WMF(a, v)
 #endif

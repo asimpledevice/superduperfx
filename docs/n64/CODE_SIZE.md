@@ -1017,21 +1017,61 @@ saved in those two games becomes waiting, and work moved to the RSP makes it
 longer. With 16 to 17 ms it is itself about a whole frame at 60. Not known: how
 much of it is the scene, sound, or waiting in the queue.
 
-**The driver's pass in one go (2026-12-29; an idea, nothing built).** Of the
-sound's time only 1.19, 0.82 and 1.04 ms (SMW, Joe & Mac 2, Pitfall) is the
-driver's own C; the other 3.4, 3.1 and 4.6 are what keeps the rest of the SNES
-in step around it. Without any sound at all the run stage would be 9.6, 4.4 and
-6.9 ms instead of 14.2, 8.3 and 12.5.
+**The driver's pass in one go (`SPCRUN=1`, 2026-12-29; built, exact, off until
+the owner decides).** The idea was larger than what it gives: 0.2 to 0.6 ms of
+run stage. Of the sound's 4.6, 3.9 and 5.7 ms (SMW, Joe & Mac 2, Pitfall) only
+1.19, 0.82 and 1.04 is the driver's own C, and the driver stopped at each
+sample edge before its next store, so the stops looked like the rest. Counted
+in play, a frame:
 
-The driver stops at each sample edge before its next store, some 250 to 410
-times a frame, so that the S-DSP model and the RSP see each store in its order.
-With each store that matters noted with its time (the undo ledger,
-[DSP_FRONT_END.md](DSP_FRONT_END.md), item 5) nothing has to stop: a pass runs
-through, its cycle count a local number, S-DSP writes go in the log with the
-time worked out from it, and sound time moves once, at the end. It stops only
-for a port or timer read, and a read of ENDX or ENVX. Exact by design: the
-same writes at the same samples. Not known: the ledger's cost for each store,
-and how much of the 3.4, 3.1 and 4.6 ms it reaches.
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Stops at sample edges | 315-390 | 410 | 245 |
+| Stores to the driver's own variables | 450-570 | 485 | 390 |
+| Other stores | 57-65 | 105 | 72 |
+| S-DSP writes | 18-41 | 51 | 43 |
+| Port reads by the driver (needing the 65816 first) | 15 (≤2) | 36 (≤2) | 235 (≤2) |
+| Pass broken off by the 65816 | 3 | 4 | 4 |
+| Stops with `SPCRUN=1` | 39-47 | 64 | 55 |
+
+Nearly all the stops were for variables that no voice and no echo can reach
+before the next batch (`SPCPLAIN`, [DSP_FRONT_END.md](DSP_FRONT_END.md)). With
+`SPCRUN=1` a store to one waits only for the end of the catch-up or of the
+batch. Any other store, and a register the S-DSP answers for, first has the
+edges before it made (`spc_hle_edge`). No ledger is needed.
+
+Milliseconds in ares, play, the same windows; "moved" has the driver's code at
+another place in the instruction cache, to tell the change from the layout:
+
+| | Run stage, 0 → 1 | moved, 0 → 1 | CPU busy, 0 → 1 | Whole frame, 0 → 1 |
+|---|---:|---:|---:|---:|
+| SMW | 12.34 → 11.98 | 12.60 → 12.04 | 18.85 → 18.49 | 21.78 → 21.80 |
+| Joe & Mac 2 | 8.89 → 8.68 | 9.11 → 8.80 | 17.11 → 16.92 | 19.62 → 19.56 |
+| Pitfall | 11.73 → 11.41 | 12.02 → 11.50 | 17.48 → 17.32 | 17.57 → 17.42 |
+
+SMW's and Joe & Mac 2's frames stay as long: the CPU then waits longer for the
+last picture's RSP and RDP work (SMW 2.82 → 3.20 ms). What is left of the
+sound's cost is not the stopping but the work itself: some 530 sample edges a
+frame, the voices followed, the registers.
+
+Checks: state equal to the reference on the three games (207, 307 and 187
+frames). `tools/n64/spc_hle/test/run_edge_test.sh`, a made-up driver whose
+stores race its voices: 3,281 port replies equal, with their cycles; planted
+errors 52 (a pass runs on over a batch's end) and 53 (a store a voice may see
+does not wait for the edges) are caught there, and **not** by the games' state
+in the windows tried. Not covered, as before: a voice that plays the stack page.
+Not run on the console.
+
+**Replies as a list with times (the owner's idea, 2026-12-29; not built).** The
+65816's writes to the sound ports are already one (`portQueue`: value, port and
+the SPC700's cycle). The replies (`outPorts`) are four single values, so a read
+first brings the SPC700 to that moment. With the replies in a list too, the
+driver could run ahead and a read look up what stood there at its time. It can
+be exact if the driver stops at a port read later than the 65816's present,
+since that write may still come. In play it has little to save: the 65816 reads
+the ports 0 to 2 times a frame, and the replies hardly change. In loading,
+where the two talk all the time, the driver would stop at every such read;
+`PORTAHEAD` already covers the waits there.
 
 The other way is sound by the tick, without a clock (not exact). Its first cut
 on `hle-draft` (`SNDFRAME=1`, 2026-12-16) was slower: run stage +0.2, +20 and
