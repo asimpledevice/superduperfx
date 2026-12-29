@@ -3073,6 +3073,9 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
 #if SNESRECOMP_COMPACT
             const BridgeLeanArgs *const up = s_lean_args;   /* (this run can be inside another's step) */
             s_lean_args = a;
+#if SNESRECOMP_COMPACT_RAM
+            if (c8_wram(bpc) != ~0u) s_c8_resume = 0;   /* (an entry for code in RAM not compared here: c8_ram_start) */
+#endif
             const uint32_t jn = c8_run(cpu, in, bpc, a->step_cap - steps - 1);
             s_lean_args = up;
 #elif SNESRECOMP_TIER1
@@ -3436,9 +3439,13 @@ static __attribute__((noinline, section(".text.c8loop"))) int c8_loop(CpuState *
     for (int first = 1, polled = 0;; first = 0) {
         const uint8_t *const pg = cpu_fast_map_page(pc);
         const uint8_t op = pg ? pg[pc & 0x1FFFu] : bridge_peek8(cpu, pc);
-        /* (code in RAM has no list: not worth asking) */
+        /* (code in RAM: no list, not worth asking; or lists of its own) */
         const int ram = pc >> 17 == 0x3Fu || !(pc & 0x408000u);
+#if SNESRECOMP_COMPACT_RAM
+        const uint32_t n = first || polled || lap.n || op == 0x40 || BINP_R(e) || (ram && !c8_ram_start(pc)) ? 0 : c8_run(cpu, in, pc, 1l << 30);
+#else
         const uint32_t n = first || polled || ram || lap.n || op == 0x40 || BINP_R(e) ? 0 : c8_run(cpu, in, pc, 1l << 30);
+#endif
         uint32_t last = pc;
         polled = 0;
         uint64_t m = 0;

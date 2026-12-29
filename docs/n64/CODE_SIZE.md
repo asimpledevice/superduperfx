@@ -395,7 +395,7 @@ Checks: emulated test, 20,000 runs a game, three seeds, 0 failures. State, 0
 frames differ: with `PORTQ=0` SMW 191, Joe & Mac 2 236, Pitfall 187; with
 `PORTQ=1` 195, 238, 187.
 
-**Code in RAM: a design (2026-12-28, not built).** The interpreter makes
+**Code in RAM: a design (2026-12-28; built 2026-12-29, `C8RAM=1`, below).** The interpreter makes
 lists for code in ROM only; code in RAM is stepped by the lean loop, and calls
 into it and out of it go by the big loop. Counted, three games, to about frame
 1,200 to 1,500:
@@ -815,6 +815,51 @@ driver's wait at most. Pitfall's loading windows 660 and 1860: 53.8 to 48.8 and
 52.4 to 48.1 ms with the old loops; with the one loop, window 720: 72 to 60.
 SMW's start is slower with the old loops (208.6 to 218.2).
 
+**Code in RAM, built (`C8RAM=1`, off by default, 2026-12-29).** As designed
+above (`c8_ram_start`, `compact816.inc`). A run's list goes on only after
+immediates, register operations and fixed reads and stores in memory that do not
+reach the list; a transfer to code in RAM leaves the run. Point 4 became one
+budget for all lists: after the first 64, one list may be made for each 16
+times code in RAM is reached; else it is stepped. ares, windows after frame
+480, `C8RAM` 0 to 1, ms a frame:
+
+| | Run stage 0 | 1 |
+|---|---:|---:|
+| SMW, play | 13.83 | 12.96 |
+| Joe & Mac 2, play | 9.34 | 9.35 |
+| Pitfall, play | 12.37 | 12.39 |
+| Pitfall, loading (5 windows) | 50.96 | 52.43 |
+
+SMW gains 0.8 to 0.9 in every window. As with the one loop, it shows no more
+frames for it: the wait for a picture buffer grows by 1.1, and the average
+frame goes from 25.4 to 26.6 (two buffers; TODO.md, section 2, a third).
+Pitfall runs no code in RAM: its 1.5 ms in loading is taken to be the cache
+places of the code that grew (`c8_loop`, 56 bytes), not proven.
+
+The first form cost Pitfall's loading 8.3 ms, none of it work. Worth keeping
+in mind for the next change:
+
+- 6.9 KB of new data moved every table behind it within the 8 KB data cache:
+  2 ms, shown with the same bytes and no new code. Its state is now one block
+  of exactly 8 KB.
+- A second caller of `c8_core` and `c8_flush` took them out of `c8_run`, to
+  places nobody chose. Now the entry is left where `c8_run` looks first, and
+  `c8_run` is unchanged.
+- Four more callers of one small inline function made GCC build
+  `bridge_reg_read` and `bridge_bus_write` 180 and 148 bytes longer. Now there
+  is one more caller, and they are unchanged.
+
+So compare the sizes of all functions with the switch at 0 and 1 before
+measuring (`nm -S`).
+
+Checked: state on the three games (207, 290 and 187 frames, none differ); with
+`C8RAM=0` the code is the same, byte for byte (Pitfall's build). The emulated
+test has a part for code in RAM (`CP_RAM=1`): made-up code whose stores, pushes
+and moves aim at the instructions just ahead, and bytes changed between runs.
+6,000 tests with each game's ROM, no failure. `plants.sh` has six more errors,
+all found; it now takes the larger of the two parts' failure counts. Not run:
+`RENDER=2`, a real N64.
+
 **The run stage again: an audit (2026-12-29).** (Owner's request.) `C8LOOP=1`,
 samples over frames 900 to 1140, ms a frame:
 
@@ -878,7 +923,7 @@ interpreter for MIPS and runs it in an emulator (qemu-user-static) over a
 game's own code, from random registers and memory, against interp816:
 registers, flags, clock, WRAM, hardware accesses and their clocks, the last
 pc, the progress rule and its table. `CP_ONE=1` keeps runs to an instruction
-or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 51
+or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 57
 deliberate errors in, one at a time. Each is caught on at least one game; no
 game shows all (8,000 runs each: SMW 46, Joe & Mac 2 47, Pitfall 47, and one
 in the block moves only since the test also makes them with 8-bit X and Y,

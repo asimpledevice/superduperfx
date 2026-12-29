@@ -23,6 +23,10 @@
  *
  * Compiled also for a test (tools/n64/compact/cp_test.c), which gives the
  * C8_* names below its own meanings. */
+#ifndef SNESRECOMP_COMPACT_RAM
+#define SNESRECOMP_COMPACT_RAM 0   /* 1: lists for code in RAM too (with SNESRECOMP_COMPACT_LOOP) */
+#endif
+#define C8_RAM_FN(name) __attribute__((section(".text.c8ram." #name)))   /* (not among the handlers: their places would move) */
 #ifndef C8_HOST
 #define C8_RAM g_ram
 #define C8_PAGE(a) (g_cpu_fast_read_page[(a) >> kCpuFastMapPageShift])
@@ -321,8 +325,36 @@ static C8_FN uint32_t c8_target(uint32_t pc24) {
 static inline bool c8_backward(uint32_t from, uint32_t to) { return ((from ^ to) & 0xff0000u) || (to & 0xffffu) <= (from & 0xffffu); }
 
 /* the list from key on; its first entry, or 0 */
+#if SNESRECOMP_COMPACT_RAM
+/* Is a fixed store of w bytes, to WRAM at host address v, one that could
+ * reach the list made from key on? */
+static inline bool c8_ram_near(uint32_t key, uint32_t v, uint32_t w) {
+    const uint32_t t = v - C8_K(C8_RAM), a = c8_wram(key & 0xffffffu);
+    return t + w > a && t < a + 4u * kC8List + 4u;
+}
+/* (one more caller for the clocks of an access, not four: with four, GCC puts
+ * them into bridge_reg_read and bridge_bus_write another way, 180 bytes more,
+ * and Pitfall's uploads took 6 ms more) */
+static C8_RAM_FN(speed) __attribute__((noinline)) uint32_t c8_ram_speed(uint32_t a) { return C8_SPEED(a); }
+#define C8_MAY(x) (stop |= ram && (x))
+#define C8_STOP (ram && stop)
+#else
+#define C8_MAY(x) ((void)0)
+#define C8_STOP false
+#endif
+#if SNESRECOMP_COMPACT_RAM   /* (ram, a constant: a list of code in RAM, c8_ram_start's) */
+static inline __attribute__((always_inline)) uint32_t c8_make_in(uint32_t key, const bool ram) {
+#define C8_COST(a) (ram ? c8_ram_speed(a) : C8_SPEED(a))
+#define C8_CODE(a) (ram ? c8_wram(a) != ~0u && ((a) & 0xffffu) >= (key & 0xffffu) : c8_rom(a))
+#define C8_NAMED !ram
+    bool stop = false;   /* (the code after this instruction may not be what it was: the list ends) */
+#else
 static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
-    if (!c8_rom(key)) return 0;
+#define C8_COST(a) C8_SPEED(a)
+#define C8_CODE(a) c8_rom(a)
+#define C8_NAMED true
+#endif
+    if (!C8_CODE(key)) return 0;
     if (s_c8_n + kC8Room > kC8Lists) { s_c8_full = true; return 0; }
     const uint32_t first = s_c8_n, bank = key & 0xff0000u;
     uint32_t cx = key & 0xff000000u, pc = key & 0xffffu;
@@ -332,7 +364,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
     uint8_t part[kC8Room];
     for (int n = 0;; n++) {
         const uint32_t a = bank | pc, k = cx | a;
-        if (n && (n >= kC8List || !c8_rom(a) || c8_find(k))) {   /* another list goes on */
+        if (n && (n >= kC8List || !C8_CODE(a) || C8_STOP || (C8_NAMED && c8_find(k)))) {   /* another list goes on */
             part[s_c8_n - first] = APART; c8_emit(c8_rom(a) ? s_c8_hx[CH_LINK] : s_c8_hx[CH_EXIT], 0, 1, k, false);
             break;
         }
@@ -341,20 +373,20 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
         JitOp o = jit_decode((uint8_t)opc);
         const bool byte = jit_op_x(o.op) ? xf : mf;
         const uint32_t len = (uint32_t)c8_len(o, byte);
-#define C8E(h, clk, v) (part[s_c8_n - first] = IN_RUN, c8_emit(h, clk, v, k, true))
-#define C8X(h, clk, v) (part[s_c8_n - first] = (h) <= CH_EXIT ? APART : (h) == CH_LINK || (h) == CH_RET || (h) == CH_RTL || (h) == CH_PLB ? ENDS_RUN : IN_RUN, c8_emit(s_c8_hx[h], clk, v, k, true))
-        if (!c8_rom(bank | ((pc + len - 1u) & 0xffffu))) { C8X(CH_EXIT, 0, 0); break; }   /* (it runs past the end of its bank) */
+#define C8E(h, clk, v) (part[s_c8_n - first] = IN_RUN, c8_emit(h, clk, v, k, C8_NAMED))
+#define C8X(h, clk, v) (part[s_c8_n - first] = (h) <= CH_EXIT ? APART : (h) == CH_LINK || (h) == CH_RET || (h) == CH_RTL || (h) == CH_PLB ? ENDS_RUN : IN_RUN, c8_emit(s_c8_hx[h], clk, v, k, C8_NAMED))
+        if (!C8_CODE(bank | ((pc + len - 1u) & 0xffffu))) { C8X(CH_EXIT, 0, 0); break; }   /* (it runs past the end of its bank) */
         if (o.op == JO_NONE) {
             /* (no form here: an instruction the lean loop runs is a single step, the rest is its or the big loop's) */
-            if (opc == 0x82 && c8_rom(c8_target(a))) { C8X(CH_LINK, C8_SPEED(a) * 3u + 6u, 0); break; }
+            if (opc == 0x82 && c8_rom(c8_target(a))) { C8X(CH_LINK, C8_COST(a) * 3u + 6u, 0); break; }
             if ((opc == 0x44 || opc == 0x54) && c8_rom(bank | ((pc + 2u) & 0xffffu))) { C8X(CH_MOVE, 0, c8_byte(bank | ((pc + 1u) & 0xffffu)) | c8_byte(bank | ((pc + 2u) & 0xffffu)) << 16); break; }
-            if (opc == 0xd4 || opc == 0xf4 || opc == 0x62) { C8X(CH_GEN, 0, ~0u); pc = (pc + (opc == 0xd4 ? 2u : 3u)) & 0xffffu; continue; }
+            if (opc == 0xd4 || opc == 0xf4 || opc == 0x62) { C8X(CH_GEN, 0, ~0u); C8_MAY(true); pc = (pc + (opc == 0xd4 ? 2u : 3u)) & 0xffffu; continue; }
             if (opc == 0xfc || opc == 0x7c || opc == 0x6c || opc == 0xdc) { C8X(CH_GENX, 0, 1); break; }
             C8X(CH_EXIT, 0, 0); break;
         }
         const uint32_t at = pc, b1 = C8B(1), b2 = C8B(2), b3 = C8B(3);
         uint32_t fetch = 0;
-        for (uint32_t b = 0; b < len; b++) fetch += C8_SPEED(bank | ((pc + b) & 0xffffu));
+        for (uint32_t b = 0; b < len; b++) fetch += C8_COST(bank | ((pc + b) & 0xffffu));
         uint32_t cyc = cyclesPerOpcode[opc];
         const int d = c8_data_op(o.op);
         if (d != CO_N) {
@@ -376,7 +408,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
                 const uint32_t wo = c8_wram(ad);
                 const bool same = w == 1 || (ad & 0x1fffu) != 0x1fffu;
                 if (wo != ~0u && same) { m = CM_S; v = C8_K(C8_RAM + wo); bus = 8u * acc; }
-                else if (wo == ~0u && same && !st && !rmw && C8_PAGE(ad)) { m = CM_S; v = C8_K(C8_PAGE(ad) + (ad & 0x1fffu)); bus = C8_SPEED(ad) * acc; }
+                else if (wo == ~0u && same && !st && !rmw && C8_PAGE(ad)) { m = CM_S; v = C8_K(C8_PAGE(ad) + (ad & 0x1fffu)); bus = C8_COST(ad) * acc; }
                 else if (wo == ~0u && !rmw) {
                     reg = ad;
                     /* (cyclesPerOpcode counts nothing but the bus for these) */
@@ -392,7 +424,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
                 const bool cr = ab && !st && !rmw;   /* the read penalty: a page crossed, or a 16-bit index */
                 const uint32_t wo = c8_wram(ad);
                 if (wo != ~0u) { m = (ad >= 0x7E0000u && ad < 0x800000u) ? CM_XHX : CM_XLX; v = wo; bus = 8u * acc; }
-                else if (!st && !rmw && c8_rom(ad)) { m = CM_XRX; v = ad; bus = C8_SPEED(ad) * acc; }
+                else if (!st && !rmw && c8_rom(ad)) { m = CM_XRX; v = ad; bus = C8_COST(ad) * acc; }
                 if (m != CM_GEN) {
                     if (y) m++;
                     if (cr) { if (xf) m += CM_XLXC - CM_XLX; cyc++; }
@@ -414,6 +446,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
             }
             const uint32_t h = s_c8_hop[d][byte][m];
             const uint32_t ac = len + acc + ptr;
+            C8_MAY(m == CM_GEN || !h || ((st || rmw) && (m != CM_S || c8_ram_near(key, v, w))));
             if (m == CM_GEN || !h) C8X(CH_GEN, 0, st && reg != ~0u ? reg | 1u << 31 : reg);
             else C8E(h, fetch + bus + (cyc > ac ? (cyc - ac) * 6u : 0u), v);
             pc = (pc + len) & 0xffffu; continue;
@@ -476,6 +509,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
         default: C8X(CH_EXIT, 0, 0); goto done;                                /* (SED) */
         }
         if (h >= 0) C8X(h, clk, v);
+        C8_MAY((h == CH_PHP || h == CH_PHK || h == CH_PHD || (h >= CH_PHA8 && h <= CH_PHY8 + 1)) && c8_wram(key) < 0x2000u);
         pc = (pc + len) & 0xffffu;
         if (o.op == JO_BRA) break;
         continue;
@@ -493,6 +527,14 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
     g_c8_stats[1] += s_c8_n - first;
     return first;
 }
+#if SNESRECOMP_COMPACT_RAM
+static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) { return c8_make_in(key, false); }
+#endif
+#undef C8_CODE
+#undef C8_COST
+#undef C8_NAMED
+#undef C8_MAY
+#undef C8_STOP
 static C8_FN uint32_t c8_get(uint32_t key) {
     const uint32_t i = c8_find(key);
     return i ? i : c8_make(key);
@@ -565,6 +607,99 @@ static C8_FN __attribute__((noinline)) const C8Op *c8_slow(const C8Op *op, const
     *o = (C8Op){ s_c8_hx[CH_CONT], 0, C8_OK(op) }; s_c8_key[o - s_c8_ops] = s_c8_key[op - s_c8_ops];
     return to;
 }
+
+#if SNESRECOMP_COMPACT_RAM
+/* Code in RAM (docs/n64/CODE_SIZE.md, "Code in RAM"). Its lists are made as
+ * ROM's, and the bytes a list was made from are kept beside it. Their entries
+ * are in no hash and no return table, so control comes into one only here,
+ * after those bytes, from where it comes in to the list's end, have been
+ * compared with RAM. Within a list nothing changes them: it ends after an
+ * instruction that might (c8_make_in's C8_MAY), and what else writes RAM does
+ * it between runs. A transfer to code in RAM leaves the run. Making a list
+ * costs many entries' worth of what it saves: at most one is made for each
+ * kC8RamPrice times code in RAM is reached, after the first few (debt), so
+ * that code which is different each time, or has too many places to come in,
+ * is mostly stepped. */
+enum { kC8Rams = 32, kC8RamPrice = 16, kC8RamDebt = 64 * kC8RamPrice };
+typedef struct { uint32_t first, n, at, len; uint32_t was[kC8List + 2]; } C8Ram;   /* at: WRAM's offset; was: the bytes, as RAM has them within a word */
+/* All its state, in one block of the data cache's size: what lies after it
+ * keeps its place in the cache (moved, Pitfall's uploads took 2 ms more). */
+static union {
+    struct {
+        uint32_t n, last, next, debt, flush, stats[4];   /* flush: the lists' count of flushes, plus 1; stats: entered, made, made again, left to steps */
+        C8Ram r[kC8Rams];
+    };
+    uint8_t whole[8192];
+} s_c8_ram;
+_Static_assert(sizeof s_c8_ram == 8192, "the data cache's size");
+#define s_c8_rams s_c8_ram.r
+static inline bool c8_ram_same(const C8Ram *r, uint32_t from) {
+    typedef uint32_t __attribute__((may_alias)) W;
+    const uint8_t *p = C8_RAM + from, *q = (const uint8_t *)r->was + (r->at & 3u) + (from - r->at), *const e = C8_RAM + r->at + r->len;
+    for (; ((uintptr_t)p & 3u) && p < e; p++, q++) if (*p != *q) return false;
+    for (; e - p >= 4; p += 4, q += 4) if (*(const W *)p != *(const W *)q) return false;
+    for (; p < e; p++, q++) if (*p != *q) return false;
+    return true;
+}
+static C8_RAM_FN(make) __attribute__((noinline, cold)) bool c8_ram_make(C8Ram *r, uint32_t key) {
+    const uint32_t end = s_c8_n;
+    s_c8_n = r->first;   /* (in its own room) */
+    const uint32_t i = c8_make_in(key, true), n = s_c8_n - r->first;
+    s_c8_n = end;
+    if (!i) { r->n = 0; return false; }
+    /* the instructions: to the entry that only ends the list, or a call's second */
+    uint32_t last = n;
+    while (last > 1 && (s_c8_key[i + last - 1u] == ~0u || (!s_c8_ops[i + last - 1u].clk && s_c8_ops[i + last - 1u].k == 1u && s_c8_ops[i + last - 1u].h == s_c8_hx[CH_EXIT]))) last--;
+    const uint32_t a = key & 0xffffffu, z = s_c8_key[i + last - 1u];
+    const JitOp o = jit_decode((uint8_t)c8_byte(z & 0xffffffu));
+    const uint32_t mx = s_c8_ctx[z >> 24].mx;
+    uint32_t len = (z - a & 0xffffu) + (o.op == JO_NONE ? 4u : (uint32_t)c8_len(o, jit_op_x(o.op) ? mx & 1u : mx & 2u));
+    r->n = last; r->at = c8_wram(a);
+    if (r->at + len > 0x20000u) len = 0x20000u - r->at;
+    r->len = len;
+    memcpy((uint8_t *)r->was + (r->at & 3u), C8_RAM + r->at, len);
+    return true;
+}
+static C8_RAM_FN(entry) uint32_t c8_ram_entry(uint32_t pc24);
+/* Before c8_run at pc24, code in RAM: the entry for it, compared, is left
+ * where c8_start looks first, so c8_run is the same as without this. 0: a
+ * single step. (Not inside another run's step, whose list could be the one
+ * made again. And if c8_run flushes the lists, it finds none, and steps.) */
+static C8_RAM_FN(start) __attribute__((noinline)) uint32_t c8_ram_start(uint32_t pc24) {
+    return s_c8_resume = s_c8_depth || !s_c8_n || s_c8_full || C8_FAST() != s_c8_memsel ? 0 : c8_ram_entry(pc24);
+}
+static uint32_t c8_ram_entry(uint32_t pc24) {
+    if (s_c8_ram.flush != g_c8_stats[2] + 1u) { s_c8_ram.flush = g_c8_stats[2] + 1u; s_c8_ram.n = s_c8_ram.last = s_c8_ram.next = 0; }
+    const uint32_t cx = c8_ctx_of(cpu_mx(), cpu_D(), cpu_DB()), a = pc24 & 0xffffffu, key = cx | a;
+    if (cx == ~0u || c8_wram(a) == ~0u) return 0;
+    if (s_c8_ram.debt) s_c8_ram.debt--;
+    C8Ram *r = NULL;
+    for (uint32_t c = 0, i = s_c8_ram.last; c < s_c8_ram.n; c++, i = i + 1u < s_c8_ram.n ? i + 1u : 0) {
+        const C8Ram *const t = &s_c8_rams[i];
+        if (!t->n) continue;
+        const uint32_t d = a - (s_c8_key[t->first] & 0xffffffu);
+        if (d >= t->len) continue;
+        for (uint32_t e = t->first; e < t->first + t->n; e++) if (s_c8_key[e] == key) {
+            s_c8_ram.last = i; r = &s_c8_rams[i];
+            if (c8_ram_same(r, r->at + d)) { s_c8_ram.stats[0]++; return e; }
+            break;
+        }
+        if (r) break;
+    }
+    if (s_c8_ram.debt > kC8RamDebt) { s_c8_ram.stats[3]++; return 0; }
+    s_c8_ram.debt += kC8RamPrice;
+    if (r) s_c8_ram.stats[2]++;   /* (changed since) */
+    else {
+        if (s_c8_ram.n < kC8Rams) {
+            if (s_c8_n + kC8Room > kC8Lists) { s_c8_full = true; return 0; }
+            s_c8_ram.last = s_c8_ram.n++; r = &s_c8_rams[s_c8_ram.last];
+            r->first = s_c8_n; s_c8_n += kC8Room;
+        } else { s_c8_ram.last = s_c8_ram.next; s_c8_ram.next = (s_c8_ram.next + 1u) % kC8Rams; r = &s_c8_rams[s_c8_ram.last]; }
+        s_c8_ram.stats[1]++;
+    }
+    return c8_ram_make(r, key) ? r->first : 0;
+}
+#endif
 
 /* The assembly's side. The registers are in their homes; the rest of a run's
  * state is here. ip points past the entry being run (CUR). Each c8h_*

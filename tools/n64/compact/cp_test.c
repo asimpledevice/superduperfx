@@ -209,6 +209,76 @@ static void c8_step(uint32_t pc24, uint32_t adr, int w) {
   if (adr != ~0u && !is_hv(adr) && !(is_port(adr) && !w) && (SC.n != n0 + 1 || SC.log[n0].a != adr || !(SC.log[n0].v >> 8) != !!w)) g_quiet_bad++;
 }
 
+#define RND() mix(0x51ED270Bu * ++q)
+#if SNESRECOMP_COMPACT_RAM
+/* Code in RAM that changes under itself: made-up code, most of whose stores,
+ * pushes and block moves aim at the instructions just ahead, run by lists
+ * (c8_ram_start) where there is one and by steps where not, and compared with
+ * the reference after each run. Between runs a byte is changed now and then,
+ * as DMA or an interrupt's handler would. */
+static uint32_t ram_test(int N, uint32_t seed0) {
+  static const uint8_t ops[] = {
+    0x8d,0x8d,0x8d,0x8f,0x8f,0x9d,0x99,0x9f,0x85,0x95,0x91,0x92,0x87,0x97,0x81,0x83,0x93,0x9c,0x9e,0x64,0x74,0x8e,0x8c,0x86,0x84,0x96,0x94,   /* stores */
+    0xee,0xce,0xfe,0xde,0xe6,0xc6,0xf6,0xd6,0x0e,0x4e,0x2e,0x6e,0x1e,0x5e,0x3e,0x7e,0x06,0x46,0x0c,0x1c,0x04,0x14,
+    0x48,0xda,0x5a,0x08,0x4b,0x8b,0x0b,0x68,0xfa,0x7a,0xab,0xf4,0xd4,0x62,0x54,0x44,
+    0xa9,0xa9,0xa2,0xa0,0x69,0xe9,0x29,0x09,0x49,0xc9,0xad,0xaf,0xbd,0xb9,0xa5,0xb1,0xb7,0x6d,0xcd,0xae,0xac,
+    0xea,0xea,0xe8,0xc8,0xca,0x88,0x1a,0x3a,0x0a,0x4a,0xaa,0xa8,0x8a,0x98,0x18,0x38,0xeb,0xc2,0xe2,0xba,
+    0xd0,0xf0,0x90,0xb0,0x10,0x80,0x4c,0x20,0x60 };
+  uint32_t bad = 0; uint64_t by_list = 0, by_step = 0, pokes = 0; s_port_head_mask = 0;
+  for (int t = 0; t < N; t++) {
+    g_seed = seed0 * 7919u + (uint32_t)t + 0x5a000000u; uint32_t q = 0;
+    const uint32_t place = RND() % 4, off = place == 0 ? RND() % 0x1d00 : place == 1 ? 0x2000 + RND() % 0xd000 : place == 2 ? 0x10000 + RND() % 0xf000 : 0x100 + RND() % 0x200;
+    const uint32_t bank = place == 0 || place == 3 ? (RND() & 1 ? 0 : 0x7e0000) : off >= 0x10000 ? 0x7f0000 : 0x7e0000, at = bank | (off & 0xffff);
+    for (uint32_t i = 0; i < 0x20000; i += t % 32 ? 0x20000 : 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
+    for (uint32_t i = 0; i < 0xfd; i += 3) { const uint32_t v = at + RND() % 100; ram_c[i] = (uint8_t)v; ram_c[i + 1] = (uint8_t)(v >> 8); ram_c[i + 2] = (uint8_t)(v >> 16); }
+    Regs r0 = { .a = (uint16_t)RND(), .x = (uint16_t)(RND() % 24), .y = (uint16_t)(RND() % 24), .s = (uint16_t)(off < 0x1f00 && RND() & 1 ? off + 8 + RND() % 90 : 0x140 + RND() % 0x80), .pc = (uint16_t)at,
+                .pb = (uint8_t)(at >> 16), .db = (uint8_t)(at >> 16), .mxid = (uint8_t)(RND() % 4 << 4), .v = RND() & 1, .c = RND() & 1, .d = RND() & 3 ? 0 : off < 0x1f00 ? (uint16_t)off : 0x40 };
+    if (RND() & 1) r0.a &= 0x1f;
+    for (uint32_t k = 0; k < 150;) {
+      uint8_t op = ops[RND() % sizeof ops]; if ((op == 0x54 || op == 0x44) && RND() & 7) op = 0x8d;   /* (a move repeats itself: few) */
+      const uint32_t aim = at + k + RND() % 28, w = (RND() & 3) ? aim - (((op & 0x1f) == 0x1d || (op & 0x1f) == 0x1e || (op & 0x1f) == 0x19 || (op & 0x1f) == 0x1f) ? r0.x : 0) : bank | (0x300 + RND() % 0x1000);
+      uint8_t *const c = ram_c + off + k; const JitOp o = jit_decode(op);
+      c[0] = op; c[1] = (uint8_t)w; c[2] = (uint8_t)(w >> 8); c[3] = (uint8_t)(w >> 16);
+      if (o.mode == JM_IMM) c[1] = (uint8_t)(RND() & 1 ? ops[RND() % sizeof ops] : RND()), c[2] = ops[RND() % sizeof ops];   /* (what is stored is code) */
+      if (op == 0xc2 || op == 0xe2) c[1] = (uint8_t)(RND() & 0x31);
+      if ((op & 0x1f) == 0x10 || op == 0x80) c[1] = (uint8_t)(RND() % 12);
+      if (op == 0x54 || op == 0x44) c[1] = c[2] = (uint8_t)(bank >> 16);
+      k += op == 0x54 || op == 0x44 || op == 0xf4 || op == 0x62 ? 3u : op == 0xd4 || op == 0xc2 || op == 0xe2 ? 2u : (uint32_t)c8_len(o, r0.mxid >> 5 & 1);
+    }
+    r0.nz = RND() & 1; R = r0;
+    memcpy(ram_r, ram_c, sizeof ram_r);
+    g_memsel = memsel_r = 0;
+    if (s_c8_full || g_memsel != s_c8_memsel) c8_flush();
+    SC.n = SR.n = SC.epoch = SR.epoch = 0; g_ret_limit = 0xffffffffu; memcpy(back_r, s_lean_back, sizeof back_r);
+    to_interp(CR, &r0); PUSH();
+    uint32_t pc = at; const char *why = NULL; int64_t clk = 0, clkr = 0; int rounds = 0; uint32_t n = 0;
+    for (; rounds < 60 && !why; rounds++) {
+      if (c8_wram(pc) == ~0u || cpu_flag_D()) break;
+      if (RND() % 8 == 0) { const uint32_t p = c8_wram(pc) + RND() % 40; if (p < 0x20000) { ram_c[p] = ram_r[p] = RND() & 1 ? ops[RND() % sizeof ops] : (uint8_t)RND(); pokes++; } }
+      const uint8_t op = c8_byte(pc);
+      if (op == 0 || op == 2 || op == 0x28 || op == 0x40 || op == 0x42 || op == 0xcb || op == 0xdb || op == 0xf8 || op == 0xfb) break;   /* (left to the loops round it: BRK, COP, PLP, RTI, WDM, WAI, STP, SED, XCE) */
+      if (s_c8_full) c8_flush();
+      if (t & 7) s_c8_ram.debt = 0;   /* (else few lists would be made here) */
+      const uint32_t i = c8_ram_start(pc); uint32_t to = pc, last; n = 0;
+      if (i) { g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 200 : 4000; g_nback = g_nwait = 0; n = c8_core(i, &to, &last); s_c8_resume = 0; PULL(); clk += g_budget - s_c8_left; by_list += n; }
+      if (!n) { PULL(); R.pc = (uint16_t)pc; to_interp(CI, &R); SC.t = 0; clk += step(CI, &SC); from_interp(&R, CI); PUSH(); to = (uint32_t)R.pb << 16 | R.pc; by_step++; }
+      const int64_t c0 = clkr;   /* (a run's clock starts at 0) */
+      for (uint32_t j = 0; j < (n ? n : 1); j++) { SR.t = clkr - c0; clkr += step(CR, &SR); }
+      Regs e; from_interp(&e, CR); PULL();
+      if (((uint32_t)e.pb << 16 | e.pc) != to) why = "pc"; else if (e.a != R.a) why = "A"; else if (e.x != R.x) why = "X"; else if (e.y != R.y) why = "Y"; else if (e.s != R.s) why = "S"; else if (e.d != R.d) why = "D";
+      else if (e.db != R.db) why = "DB"; else if (e.mxid != R.mxid) why = "M/X/D/I"; else if (e.v != R.v || e.c != R.c) why = "V or C"; else if ((e.nz >= 0x8000) != (R.nz >= 0x8000) || !(e.nz & 0xffff) != !(R.nz & 0xffff)) why = "N or Z";
+      else if (clk != clkr) why = "clock"; else if (SC.epoch != SR.epoch) why = "write count"; else if (memcmp(ram_c, ram_r, sizeof ram_r)) why = "WRAM"; else if (SC.n != SR.n || g_memsel != memsel_r) why = "hardware accesses";
+      if (g_memsel) break;
+      pc = to;
+    }
+    if (why && bad++ < 12) printf("RAM test %d: code at $%06X, round %d, %u by list, now at $%06X: %s\n", t, at, rounds, n, pc, why);
+  }
+  printf("code in RAM: %d tests, %u failures; %llu instructions by list, %llu by step, %llu bytes changed between runs; lists entered %u, made %u, made again %u, left to steps %u\n",
+         N, bad, (unsigned long long)by_list, (unsigned long long)by_step, (unsigned long long)pokes, s_c8_ram.stats[0], s_c8_ram.stats[1], s_c8_ram.stats[2], s_c8_ram.stats[3]);
+  return bad;
+}
+#endif
+
 int main(int argc, char **argv) {
   if (argc < 3) { fprintf(stderr, "usage: cp_test ROM cov.bin [N] [SEED]\n"); return 2; }
   const int N = argc > 3 ? atoi(argv[3]) : 20000; const uint32_t seed0 = argc > 4 ? (uint32_t)atoi(argv[4]) : 1;
@@ -238,7 +308,6 @@ int main(int argc, char **argv) {
   for (int t = getenv("CP_FROM") ? atoi(getenv("CP_FROM")) & ~63 : 0; t < N; t++) {   /* (memory is filled anew each 64) */
     if (getenv("CP_SAY")) fprintf(stderr, "%d\n", t);
     g_seed = seed0 * 1000003u + (uint32_t)t; uint32_t q = 0;
-#define RND() mix(0x51ED270Bu * ++q)
     const bool wait = nwk && RND() % 16 == 0;   /* (from a wait on $4212, if the game has one) */
     const bool port = !wait && npk && RND() % 16 == 0;   /* (from a wait for the sound CPU) */
     const bool move = !wait && !port && nmk && RND() % 32 == 0;   /* (from a block move, the same) */
@@ -321,5 +390,8 @@ int main(int argc, char **argv) {
   for (int i = 0; i < CH_N; i++) if (s_c8_hx[i]) { all++; if (!g_hit[s_c8_hx[i]]) { none++; printf(" x%d", i); } }
   for (int i = 0; i < CO_N; i++) for (int w = 0; w < 2; w++) for (int m = 0; m < CM_N; m++) if (s_c8_hop[i][w][m]) { all++; if (!g_hit[s_c8_hop[i][w][m]]) { none++; printf(" %d.%d.%d", i, w, m); } }
   printf("%s%u of %u handlers not reached\n", none ? "\n" : "", none, all);
+#if SNESRECOMP_COMPACT_RAM
+  bad += ram_test(N, seed0);
+#endif
   return bad != 0;
 }

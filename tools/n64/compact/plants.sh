@@ -1,9 +1,10 @@
 #!/bin/bash
 # Deliberate errors in the assembly that run.sh must find: plants.sh ROM cov.bin [N], JOBS (4) at a time.
 H="$(cd "$(dirname "$0")" && pwd)"; T=$(mktemp -d "${TMPDIR:-/tmp}/plants.XXXXXX")
+export CP_RAM=1   # (the errors in lists for code in RAM show only with them)
 one() {
   out=$(OUT="$T/$1" MUTATE="$2" timeout "${LIMIT:-120}" "$H/run.sh" "$3" "$4" "$5" 2>&1); rc=$?
-  f=$(printf '%s\n' "$out" | grep -o '[0-9]* failures' | head -1)
+  f=$(printf '%s\n' "$out" | grep -o '[0-9]* failures' | sort -rn | head -1)   # (two parts, each with its count)
   if [ $rc = 124 ]; then echo "caught (did not end): $2"
   elif [ -n "$f" ] && [ "$f" != "0 failures" ]; then echo "caught ($f): $2"
   elif [ $rc -gt 128 ]; then echo "caught (crashed): $2"; else echo "MISSED (exit $rc): $2"; fi
@@ -65,6 +66,12 @@ s/cpu_set_flag_C((reg \& m) >= v)/cpu_set_flag_C((reg \& m) > v)/
 s/C8_SET_NZ(w ? v : v << 8);$/C8_SET_NZ(v);/
 s/(w == 1 ? 1u : 3u) << (ad \& 3u) | (fetch + 6u \* w)/(w == 1 ? 1u : 3u) << (ad \& 3u) | (fetch + 6u)/
 s/c8_reg(adr | (w ? C8_REG_WORD : 0), 0/c8_reg(adr, 0/
+s/stop |= ram \&\& (x)/stop |= false \&\& (x)/
+s/if (c8_ram_same(r, r->at + d))/if (true)/
+s/return t + w > a \&\& t < a + 4u \* kC8List + 4u;/return t + w > a \&\& t < a + 4u;/
+s/c8_wram(key) < 0x2000u/c8_wram(key) < 0x100u/
+s/\*const e = C8_RAM + r->at + r->len;/*const e = C8_RAM + r->at + r->len - 1;/
+s/(m != CM_S || c8_ram_near(key, v, w))/(m == CM_S \&\& c8_ram_near(key, v, w))/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad

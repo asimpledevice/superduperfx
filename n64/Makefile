@@ -729,6 +729,12 @@ N64_CFLAGS += -DSNESRECOMP_COMPACT=1
 # and the big loop (SNESRECOMP_COMPACT_LOOP, interp_bridge.c). 0 is the reference.
 C8LOOP ?= 1
 N64_CFLAGS += -DSNESRECOMP_COMPACT_LOOP=$(C8LOOP)
+# C8RAM=1 (with C8LOOP=1): lists for code in RAM too, compared with RAM each
+# time they are entered (SNESRECOMP_COMPACT_RAM, compact816.inc). 0: stepped.
+C8RAM ?= 0
+ifeq ($(C8LOOP),1)
+N64_CFLAGS += -DSNESRECOMP_COMPACT_RAM=$(C8RAM)
+endif
 OBJS += $(BUILD_DIR)/runner/snes/compact816_core.o
 JITKB ?= 64
 endif
