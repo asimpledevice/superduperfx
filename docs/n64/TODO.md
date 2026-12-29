@@ -211,6 +211,11 @@ through with the date and the answer once decided.
   4, "A third picture buffer")?~~ Decided 2026-12-29: yes (`PICBUFS=3`; ares:
   SMW 36.8 to 45.9 frames a second, Joe & Mac 2 43.1 to 48.7, Pitfall 53.1 to
   54.4; the owner's console: SMW 31.3 to 38.7).
+- `AUDIORATE=1` as the default ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound
+  sent as it is")? 0.2 to 0.35 ms of the present stage on each game. To be
+  listened to on the console first.
+- Before the front end moves to the RSP: shorten the RSP's 16 ms a picture, or
+  a second set of drawing data (same section)?
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

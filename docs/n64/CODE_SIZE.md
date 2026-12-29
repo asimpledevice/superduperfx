@@ -975,18 +975,47 @@ over frames 900 to 1140, ares, ms a frame:
 | Present: the sound output's resampling (`RtlRenderAudio`) | 0.62 | 0.62 | 0.57 |
 | Present: drawing the timing text | 0.20 | 0.15 | 0.19 |
 
-1. *Resampling the finished sound*: a CPU loop over every output sample. The
-   RSP could do it, or the audio interface's own rate could be trimmed.
+1. ~~*Resampling the finished sound*~~: built (`AUDIORATE=1`), below.
 2. *The front end*: the RSP reads sample blocks from sound RAM itself
    ([DSP_FRONT_END.md](DSP_FRONT_END.md), item 5: "decide after 3", and 3 is
    built). It changes the microcode, and the RSP's load must be measured.
 3. *Sprites by line* on the RSP, or kept while the sprite table is unchanged.
-4. *The timing text* off in ordinary builds.
+4. ~~*The timing text*~~ off in ordinary builds (`STATUSLINE=0`), below.
 
 The SPC700 itself on the RSP was built and removed in November
 ([RED_DESIGN.md](RED_DESIGN.md)); this is not that again. SMW on the console
 has about 22.5 ms of CPU work a frame, 5.8 too many for 60: these do not close
 that alone.
+
+**Sound sent as it is, and no timing text (2026-12-29).** `STATUSLINE=0`, the
+default by owner decision, leaves the two times off the screen (the measuring
+displays bring their own). `AUDIORATE=1`, off until it has been listened to,
+sends every finished sample once, in order, and the same servo as before sets
+`AI_DACRATE` in place of a resampling ratio: steps of 0.066%, about a hundredth
+of a semitone, some 2.6 a second in a model of ten minutes at full speed, with
+the same cushion as the resampler. ares, play windows after 480, ms a frame:
+
+| | Present: with text | `STATUSLINE=0` | and `AUDIORATE=1` | Whole frame, first and last |
+|---|---:|---:|---:|---:|
+| SMW | 3.38 | 2.72 | 2.37 | 21.71, 21.82 |
+| Joe & Mac 2 | 5.88 | 5.42 | 5.13 | 20.32, 20.03 |
+| Pitfall | 2.68 | 2.31 | 2.10 | 17.86, 17.38 |
+
+With `AUDIORATE=1` the run stage is 0.02 to 0.11 longer (Pitfall's loading 0.4;
+not explained). State: 207, 307 and 187 frames compared, none differ. 900,000
+samples compared with the S-DSP's: none differ. Not run: a console, by ear.
+
+**The picture takes the RSP 16 ms, and the CPU waits for it (2026-12-29).** SMW
+gained nothing from the above: the wait before building a picture
+(`n64_ppu_present_sync`) grew from 1.8 to 2.3 ms. It is 2.4 in Joe & Mac 2 and
+nothing in Pitfall. From a picture's first drawing command to its last being
+done takes 13 to 17 ms in SMW, 16 to 17 in Joe & Mac 2 and 8 to 9 in Pitfall,
+in ares, which charges no time for the RDP's pixels; sound batches share the
+RSP. Until that is shorter, or a second set of what the drawing reads (planes,
+palettes, VRAM snapshot) lets the CPU build meanwhile, part of any CPU time
+saved in those two games becomes waiting, and work moved to the RSP makes it
+longer. With 16 to 17 ms it is itself about a whole frame at 60. Not known: how
+much of it is the scene, sound, or waiting in the queue.
 
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.

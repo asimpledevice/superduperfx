@@ -737,6 +737,8 @@ static int host_main(void) {
     char line[64];
 #ifdef N64_HW_LINE
     hw_line(line, sizeof line, frame, t0, (uint32_t)(t1 - t0), (uint32_t)(t2 - t1p));
+#elif !N64_STATUS_LINE && !defined(N64_PRESENT_PROF)
+    line[0] = 0;
 #else
     snprintf(line, sizeof line, "f%lu cpu %lums ppu %lums",
              (unsigned long)frame, (unsigned long)((t1 - t0) / 1000),
