@@ -734,6 +734,38 @@ before it can be used, so the handlers would get slower. A gain is not
 measured; at 14 to 53 instructions a trip it is likely small. It belongs with
 the one loop, which would decide which values those are.
 
+**Its own places in the instruction cache (2026-12-29).** The runtime's hot
+functions lie at fixed positions in the 16 KB cache (`icache_pos.txt`), found
+from traces of builds with Tier 1 and the JIT. The interpreter build used them
+too, though its handlers fill lines those builds had free. It now has positions
+of its own (`icache_pos_compact.txt`), found the same way (`icopt`) from
+thirteen windows of the three games, with the handlers' block held where it is.
+Simulated misses: a quarter fewer. In ares, run stage, ms a frame:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| play (60-frame windows under 28 ms) | 16.01 to 14.81 | 11.14 to 10.25 | 13.58 to 13.07 |
+| starts and loading (the others) | 110.6 to 97.3 | 71.8 to 63.0 | 73.0 to 59.3 |
+
+State: 207, 307 and 187 frames compared, 0 differ. Other builds are untouched.
+
+A game it was not made with: found again with one game left out (one round),
+simulated instruction-cache misses of that game against the positions before:
+
+| Left out | Start | Upload, loading | Play |
+|---|---:|---:|---:|
+| SMW | -16.7% | +1.1% | +2.2%, -3.0% |
+| Joe & Mac 2 | +80.3% | -16.6% | -6.8%, -5.3% |
+| Pitfall | +89.4% | -19.6%, -22.1%, -17.7% | -3.4% |
+
+So another game's loading should gain and its play a little; its first second
+may be slower. (Simulated, instruction misses only; not built.)
+
+The positions hold only while the handlers' block keeps its shape: 40 bytes
+less in `c8_run`, which moves the handlers after it, cost 0.1 to 0.7 ms. So a
+change to the handlers is to be measured with the positions found again, or a
+gain or loss below that says nothing.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most

@@ -901,7 +901,8 @@ ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
 # gaps (profile/layout_pack.py; docs/n64/WORKLOG_2026-11.md, "The layout made
 # by the build"). 0: icache_order.ld as committed.
 LAYOUT ?= 1
-ICACHE_POS ?= icache_pos.txt
+# (The interpreter build, COMPACT=1, has its own.)
+ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact.txt,icache_pos.txt)
 ifeq ($(LAYOUT),1)
 FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
 $(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py
