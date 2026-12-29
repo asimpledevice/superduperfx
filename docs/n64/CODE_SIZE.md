@@ -216,9 +216,16 @@ where the lean loop calls `jit816_run`, with the same contract.
 - Handlers take the plain cases. A hardware register, an address that turns
   out not to be plain, or a rare instruction is one whole step of the
   reference interpreter.
-- Block moves, `RTI`, `XCE`, `SED` and code in RAM go back to the lean loop.
-- Entries, keys and the lookup table take 512 KB. The translator's buffer is
-  cut to 64 KB (it is still compiled in, unused).
+- `RTI`, `XCE`, `SED` and code in RAM go back to the lean loop. Block moves
+  and waits for a sound port have handlers of their own (below).
+- Entries, keys and the lookup table take 512 KB. The translator is not in the
+  build: the linker leaves out all but some 150 bytes of its code.
+- The 65816's A, X, Y, S, D, carry and the N/Z result are in the VR4300's own
+  general registers while handlers run. V, the program bank and P's other bits
+  are in FPU registers. M, X and the data bank are part of the list's key, so
+  handlers need not look at them ("The VR4300's registers", below).
+- A hardware register's access works out the next event in place and the run
+  goes on ("What ends a run", below).
 - The open-bus latch is not kept after a plain access, only by the reference's
   steps; translated code keeps it. The state checks show no difference, but
   whether a game could read a stale one has not been worked out.
@@ -658,6 +665,75 @@ What is left: the wait for the next frame, `RTI` (its time has the return
 from the interrupt and what is due then in it: not taken apart), SMW's calls
 into RAM, and sound ports read outside a wait (Pitfall's `CMP`, 9 a frame).
 
+**The loops around the interpreter: an audit (2026-12-29).** (Owner's
+question: is any of their work wasted, now that everything is interpreted?)
+Around `c8_run` stand the lean loop (`bridge_lean_run`, 2.2 KB), around that
+the big loop (`_interp_run_core`, 7.3 KB), and around that the frame's
+scheduler (`beam_frame_driver.c`). ms a frame, samples some 1 ms apart over
+frames 1020-1080, one run a game, grouped by function name:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| The loops, with entering and leaving the handlers | 1.65 | 0.58 | 1.58 |
+| Working out the next event, and the refresh pauses | 0.70 | 0.20 | 0.48 |
+| Single steps and the general bus | 1.42 | 0.32 | 0.83 |
+| The beam | 0.67 | 0.27 | 0.83 |
+| **Together** | **4.4** | **1.4** | **3.7** |
+| Of a run stage of | 17.0 | 10.8 | 16.1 |
+
+Times a frame, same frames:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Big loop entered (the game / an interrupt) | 1 / 1 | 1 / 1 | 2 / 2 |
+| Its steps | 12.5 | 6.9 | 19.6 |
+| Lean loop entered | 7.5 | 3.2 | 11.6 |
+| Next event worked out (`bridge_jit_event_update`) | 302 | 43 | 146 |
+| Switches to the 65816's thread | 1 | 1 | 2 |
+
+- **Few steps, each dear.** The big loop's own samples (0.37, 0.15 and 0.58 ms)
+  over its steps are some 22 to 30 us a step, entering it included. They are
+  spread over the whole function, with no hot place: most likely code and data
+  that are not in the caches by the time it is needed.
+- **Taking out what these games never use is not enough.** Tried: no
+  coprocessor, hook, declared poll, Star Ocean or diagnostic paths, and no name
+  made for each run. Run stage after frame 480: SMW +0.2 ms, Joe & Mac 2 -0.5,
+  Pitfall +0.1: no gain that holds. (Not kept; state not checked.)
+- **The next event is worked out again when it cannot have changed.** The answer
+  depends only on the lean loop's event and the clock at the last refresh
+  pause, not on the clock now (400,000 random cases, 0 differ). Keeping it: SMW
+  +0.25 ms, Joe & Mac 2 -0.35, Pitfall -0.08: no gain that holds either. (Not
+  kept; state not checked.)
+- **What is left over from translated code** is the division itself: two loops
+  that do the same accounts, each with its own rules for when to hand over, and
+  three forms of the next event (the beam's, the lean loop's, and that one less
+  the refresh pauses). It dates from when the big loop interpreted most
+  instructions and the lean loop was the fast path.
+
+So the work to take away is the going round, not branches within it. A design,
+not built: one small loop for `COMPACT=1` that enters the handlers, settles,
+delivers interrupts and knows the waits, with `RTI` a handler. The big loop
+stays for the rest (coprocessor cartridges, diagnostics) and as the reference.
+At most it could save the first two rows; part of those is needed work, how
+much is not known. Of the third row, SMW's 128 steps a frame in RAM go with
+lists for code in RAM.
+
+**The VR4300's registers (owner's question, 2026-12-29).** The handlers use
+them directly already (above). The FPU's hold two things: the 65816's registers
+between C functions (`$f17`-`$f30`; an entry to or exit from C is seven moves
+each way), and the thread that is not running (`$f5`-`$f11`, `$f14`-`$f16`).
+The second made sense at some 80 switches a frame. Now there are one or two, so
+nine of the ten can be had for nothing: with `SNESRECOMP_PARK_ON_STACK=1`
+(written before, off) the run stage after frame 480 is 16.13 ms against 16.12,
+10.62 against 10.61 and 22.80 against 22.79. (State not checked with it.)
+
+What to put in them: values that C reads from memory at each trip, such as the
+next event, the refresh state and the sound CPU's pending clocks. Not the
+65816's registers: a value in an FPU register has to be moved to a general one
+before it can be used, so the handlers would get slower. A gain is not
+measured; at 14 to 53 instructions a trip it is likely small. It belongs with
+the one loop, which would decide which values those are.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
@@ -665,6 +741,9 @@ into RAM, and sound ports read outside a wait (Pitfall's `CMP`, 9 a frame).
 3. The other single steps: `PLP`, `PLD`, `JML [a]`, `JSR (a,X)`.
 4. ~~The block moves, which go back to the lean loop.~~ Done, above.
 5. Lists for code in WRAM that stays as it is (SMW's 128 `STA`s a frame).
+6. One loop around the interpreter instead of two, with `RTI` a handler (the
+   audit above).
+7. Rows of register writes in one trip.
 
 Today's interpreter alone (`TIER1=0 JIT816=0`) takes about four times the run
 time of the first compact one on SMW and Joe & Mac 2; its Pitfall build

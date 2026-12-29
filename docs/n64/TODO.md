@@ -183,6 +183,10 @@ through with the date and the answer once decided.
 - Code in RAM, and fills and copies as one entry, in the compact interpreter
   ([CODE_SIZE.md](CODE_SIZE.md), section 4; designs, not built). Build them,
   and take loop work up again (put off 2026-12-11)?
+- One small loop around the compact interpreter in place of the lean and the
+  big loop, with the FPU registers that held the parked thread for its state
+  ([CODE_SIZE.md](CODE_SIZE.md), section 4, the audit of 2026-12-29; a design,
+  not built). Build it, and before or after code in RAM?
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?
