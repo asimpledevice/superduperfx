@@ -34,6 +34,11 @@ first step for most of these.
 - Listen: the RSP S-DSP against the C one; `RSPDSP_PMOD_HLE=1` against the
   exact default; SPCHLE ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)).
 - A long soak of `JIT816` per game (the register test passed 2026-11-24).
+- The shaded right side of the mountains in an SMW level flickers fast on the
+  console (owner, 2026-12-29). Not the composed lines below: in ares all 224
+  lines of such levels are the RDP's. The shading is a checkerboard of single
+  pixels, and three pictures taken apart in ares are equal there. Perhaps the
+  video cable and the CRT; does it flicker while nothing moves?
 - Composed lines flicker (EverDrive 2026-11-25); `N64_COMPOSE_POSTCHECK`
   and `N64_COMPOSE_WAIT` were built to find out why and never reported
   ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), [HARDWARE_MAP.md](HARDWARE_MAP.md)).

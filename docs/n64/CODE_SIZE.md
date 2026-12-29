@@ -961,6 +961,33 @@ misses are about 3.9, 2.5 and 3.3 ms of the stage; the driver's C alone 0.71,
 Interpreting the sound driver could still save at most its misses, 0.6 to 0.7
 ms, before its own cost: the answer above stands.
 
+**What could still leave the CPU (2026-12-29; ideas, nothing built).** All
+three stages of the default interpreter build (`C8RAM=1`, `PICBUFS=3`), samples
+over frames 900 to 1140, ares, ms a frame:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Run stage | 14.18 | 8.28 | 12.52 |
+| of it sound (driver, glue, ports, front end) | 4.62 | 3.87 | 5.63 |
+| of that the S-DSP front end | 1.68 | 1.04 | 1.07 |
+| of that moving the sound clock (`due`, `advance`, `sync`, `set_stop`) | 0.89 | 0.73 | 1.00 |
+| PPU stage: which sprites are on which line | 0.83 | 0.35 | 0.89 |
+| Present: the sound output's resampling (`RtlRenderAudio`) | 0.62 | 0.62 | 0.57 |
+| Present: drawing the timing text | 0.20 | 0.15 | 0.19 |
+
+1. *Resampling the finished sound*: a CPU loop over every output sample. The
+   RSP could do it, or the audio interface's own rate could be trimmed.
+2. *The front end*: the RSP reads sample blocks from sound RAM itself
+   ([DSP_FRONT_END.md](DSP_FRONT_END.md), item 5: "decide after 3", and 3 is
+   built). It changes the microcode, and the RSP's load must be measured.
+3. *Sprites by line* on the RSP, or kept while the sprite table is unchanged.
+4. *The timing text* off in ordinary builds.
+
+The SPC700 itself on the RSP was built and removed in November
+([RED_DESIGN.md](RED_DESIGN.md)); this is not that again. SMW on the console
+has about 22.5 ms of CPU work a frame, 5.8 too many for 60: these do not close
+that alone.
+
 **Next**, by what it should give:
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
