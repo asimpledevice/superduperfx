@@ -444,7 +444,7 @@ the same, to know what to test.
 To check: the emulated test with code in RAM that the run itself changes, at
 the next instruction, by each kind of write; state on the three games.
 
-**Fills and copies as one entry: an idea (2026-12-28, not built).** (Owner's
+**Fills and copies as one entry: an idea (2026-12-28; fills built 2026-12-29, `C8FILL=1`, below).** (Owner's
 question: can such a routine become something more idiomatic?) SMW's 128 even
 stores are a loop written out, because a loop's own work is dear on the SNES.
 Here the loop is the cheap form: one entry "store this, n times, so far
@@ -860,6 +860,46 @@ and moves aim at the instructions just ahead, and bytes changed between runs.
 all found; it now takes the larger of the two parts' failure counts. Not run:
 `RENDER=2`, a real N64.
 
+**Fills as one entry, built (`C8FILL=1`, off by default, 2026-12-29); copies
+not.** A short loop that only stores one value at a fixed step is known when
+its closing branch is linked (`c8_fill_look`, `compact816.inc`): tested at its
+top or its end, by `CPX`/`CPY` or the index's own sign or zero; one to four
+`STA`/`STZ` by X or Y. Only the closing branch gets a handler of its own
+(`c8h_fill`); the loop's entries stay. When the branch is taken it does all the
+laps but one that surely go round again, end before the event and write plain
+WRAM. The last is run by its entries, so A, the flags and the way out are
+theirs. Nothing depends on a game or a profile.
+
+ares, run stage, ms a frame, windows after 480, all with `C8LOOP=1`:
+
+| | neither | `C8RAM=1` | `C8RAM=1 C8FILL=1` |
+|---|---:|---:|---:|
+| SMW, play | 13.84 | 12.97 | 13.06 |
+| Joe & Mac 2, play | 9.28 | 9.30 | 9.26 |
+| Pitfall, play | 12.37 | 12.39 | 12.24 |
+| Pitfall, loading | 50.96 | 52.43 | 52.38 |
+
+So 0.15 on Pitfall, next to nothing on Joe & Mac 2, and SMW, which has no such
+loop in play, 0.09 slower in every window (nothing of the interpreter moved;
+taken to be the places of other code). The loops, counted on the N64 (every
+backward branch, after frame 480; instructions of all in lists): hiding the
+unused sprites is 10.4% in Joe & Mac 2 and 11.7% in Pitfall. They are fewer
+milliseconds than that, being the cheapest instructions there are: a few
+handlers, all in the cache. In Pitfall 83,000 of 85,600 laps were done at once.
+
+Copies: one plain copy loop among the largest nine of either game, Joe & Mac
+2's `$80:A75C`, 4.0%, and it counts in memory, not by its index. By what fills
+gave, 0.05 ms at most: not built. Larger than any copy are loops that shift
+bits into two registers of memory (14.1%), search a list (8.5%) and unpack
+(7.4%), each its own kind. SMW's loops were not counted again.
+
+Checked: state on the three games (207, 287, 187 frames, none differ); with
+both switches at 0 the code is the same (Pitfall's build). The emulated test
+has made-up loops (`CP_FILL=1`), a quarter of them not quite fills: 12,000
+tests with each game's ROM, no failure, and 8 more planted errors, all found
+(some need 20,000 tests). It found two errors in the first version. Not run:
+`RENDER=2`, a real N64.
+
 **The run stage again: an audit (2026-12-29).** (Owner's request.) `C8LOOP=1`,
 samples over frames 900 to 1140, ms a frame:
 
@@ -923,7 +963,7 @@ interpreter for MIPS and runs it in an emulator (qemu-user-static) over a
 game's own code, from random registers and memory, against interp816:
 registers, flags, clock, WRAM, hardware accesses and their clocks, the last
 pc, the progress rule and its table. `CP_ONE=1` keeps runs to an instruction
-or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 57
+or two, so that a failure names its own. `plants.sh ROM cov.bin` puts 65
 deliberate errors in, one at a time. Each is caught on at least one game; no
 game shows all (8,000 runs each: SMW 46, Joe & Mac 2 47, Pitfall 47, and one
 in the block moves only since the test also makes them with 8-bit X and Y,

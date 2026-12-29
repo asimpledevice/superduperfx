@@ -11,6 +11,7 @@
   *(.text.compact.hot)
   *(.text.compact.step)
   *(.text.compact.forms)
+  *(.text.compact.fill)
   *(.text.compact)
   . = __c8_text + ALIGN(. - __c8_text, 0x4000);
 }

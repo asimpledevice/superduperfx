@@ -183,10 +183,13 @@ through with the date and the answer once decided.
 - ~~Code in RAM, and fills and copies as one entry, in the compact interpreter
   ([CODE_SIZE.md](CODE_SIZE.md), section 4). Build them, and take loop work up
   again (put off 2026-12-11)?~~ Decided 2026-12-29: yes, code in RAM first,
-  then fills and copies. Code in RAM is built (`C8RAM=1`).
+  then fills and copies. Code in RAM is built (`C8RAM=1`), and fills
+  (`C8FILL=1`); copies are not: too few to matter.
 - `C8RAM=1` as the default of the interpreter build? SMW's run stage 0.9 ms
   less, Joe & Mac 2 and Pitfall the same in play, Pitfall's loading 1.5 ms more
   (of 51).
+- `C8FILL=1`: keep it or remove it? Pitfall 0.15 ms less in play, Joe & Mac 2
+  0.04, SMW 0.09 more ([CODE_SIZE.md](CODE_SIZE.md), section 4).
 - ~~One small loop around the compact interpreter in place of the lean and the
   big loop.~~ Decided 2026-12-29: yes, for the interpreter build only; built
   (`C8LOOP=1`, [CODE_SIZE.md](CODE_SIZE.md), section 4, "One loop").

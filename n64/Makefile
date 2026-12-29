@@ -735,6 +735,11 @@ C8RAM ?= 0
 ifeq ($(C8LOOP),1)
 N64_CFLAGS += -DSNESRECOMP_COMPACT_RAM=$(C8RAM)
 endif
+# C8FILL=1: a short loop that stores one value, step by step, does its laps at
+# once (SNESRECOMP_COMPACT_FILL, compact816.inc). 0: lap by lap.
+C8FILL ?= 0
+N64_CFLAGS += -DSNESRECOMP_COMPACT_FILL=$(C8FILL)
+$(BUILD_DIR)/runner/snes/compact816_core.o: ASFLAGS += -DSNESRECOMP_COMPACT_FILL=$(C8FILL)
 OBJS += $(BUILD_DIR)/runner/snes/compact816_core.o
 JITKB ?= 64
 endif
