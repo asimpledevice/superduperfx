@@ -52,7 +52,7 @@ void RtlApuLock(void) {}
 void RtlApuUnlock(void) {}
 
 static Apu *s_apu;
-/* (With SPCIO=1 the interpreter makes an access without bringing the clock to
+/* (The interpreter makes an access without bringing the clock to
  * it: its cycle is then the pass's.) */
 #if SNESRECOMP_SPC_HLE
 uint64_t spc_hle_now(const Apu *apu);

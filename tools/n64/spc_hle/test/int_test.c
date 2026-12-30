@@ -228,7 +228,7 @@ int main(int argc, char **argv) {
       int32_t put = (int32_t)res[1].nslow * more(0);      /* what the host's calls put back on the clock */
       for (int k = 0; k < 2; k++) for (uint32_t i = 0; i < res[k + 1].nl; i += 3) {
         const uint32_t c = res[k + 1].lg[i];
-        /* (the read an instruction makes of $F2-$F7 before it writes them is left out: SPCIO=1) */
+        /* (the read an instruction makes of $F2-$F7 before it writes them is left out: spc_hle.h) */
         if (c == 'w' && res[k + 1].lg[i + 1] >> 8 == 0xf2) continue;
         if (c == 'w' || (c == 'r' && res[k + 1].lg[i + 1] - 0xf2 >= 6)) w[k][nw[k]++] = res[k + 1].lg[i + 1];
         if (!k && (c == 'r' || c == 'd' || c == 'e' || c == 'v')) put += more(0);

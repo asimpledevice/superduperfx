@@ -773,11 +773,9 @@ static int host_main(void) {
         memset(g_present_rspw, 0, sizeof(uint32_t) * 4); }
 #if N64PPU_SCENE
       { extern uint32_t g_scene_ticks, g_scene_tlut_ticks, g_scene_sync_ticks, g_scene_passes;
-#if N64PPU_SCENE_RSP
         extern uint32_t n64_scene_rsp_room_waits(void);
         n64_platform_log("[scene] scene commands retried for RDP room: %lu (total)\n",
                          (unsigned long)n64_scene_rsp_room_waits());
-#endif
         n64_platform_log("[scene] per frame (us): passes %lu, scene_draw_bg %lu (TLUTs %lu), cache sync %lu\n",
                          (unsigned long)(g_scene_passes / 60), (unsigned long)(g_scene_ticks / 60 / 47),
                          (unsigned long)(g_scene_tlut_ticks / 60 / 47), (unsigned long)(g_scene_sync_ticks / 60 / 47));
@@ -822,17 +820,10 @@ static int host_main(void) {
            * last one, B% of all stores made with a DMA busy (the baseline) */
           extern uint32_t rspq_ring_readback_bad, rspq_ring_lost_dma, rspq_ring_lost_status[2];
           extern uint32_t rspq_ring_stores, rspq_ring_stores_dma;
-          #if N64PPU_SCENE_RSP
           { extern uint32_t n64_scene_rsp_room_waits(void);
             /* r lost DMEM stores, q scene commands retried for RDP room */
             snprintf(g_present_line + o, 48 - o, " r%lu q%lu", (unsigned long)rspq_ring_readback_bad,
                      (unsigned long)n64_scene_rsp_room_waits()); }
-#else
-          snprintf(g_present_line + o, 48 - o, " r%lu D%lu S%lx/%lx B%lu", (unsigned long)rspq_ring_readback_bad,
-                   (unsigned long)rspq_ring_lost_dma, (unsigned long)(rspq_ring_lost_status[0] & 0x1f),
-                   (unsigned long)(rspq_ring_lost_status[1] & 0x1f),
-                   (unsigned long)(rspq_ring_stores ? (uint64_t)rspq_ring_stores_dma * 100 / rspq_ring_stores : 0));
-#endif
         }
         for (int i = 0; i < 3; i++) g_present_rdp[i] = 0;
       }
@@ -1661,7 +1652,6 @@ static int host_main(void) {
                          (unsigned long)(g_dma_stat[3] / 60), (unsigned long)(g_dma_stat[4] / 60), (unsigned long)(g_dma_stat[5] / 60),
                          (unsigned long)((uint64_t)g_dma_stat[6] * 1000000 / 46875000 / 60),
                          (unsigned long)((uint64_t)g_dma_stat[7] * 1000000 / 46875000 / 60));
-#if SNESRECOMP_DMA_BULK
         { extern uint32_t g_dma_bulk_stat[2], g_dma_bulk_why[8];
           n64_platform_log("[dmastat] 60 frames: %lu channels as one run, %lu left to the byte loop (from the B bus %lu, cartridge type %lu, registers %lu, wraps %lu, source %lu)\n",
                            (unsigned long)g_dma_bulk_stat[0], (unsigned long)g_dma_bulk_stat[1], (unsigned long)g_dma_bulk_why[0],
@@ -1669,7 +1659,6 @@ static int host_main(void) {
           n64_platform_log("[dmastat] a frame: %lu bytes a word at a time, %lu a byte at a time; %lu read from the cartridge\n",
                            (unsigned long)(g_dma_bulk_why[5] / 60), (unsigned long)(g_dma_bulk_why[6] / 60), (unsigned long)(g_dma_bulk_why[7] / 60));
           g_dma_bulk_stat[0] = g_dma_bulk_stat[1] = 0; memset(g_dma_bulk_why, 0, sizeof g_dma_bulk_why); }
-#endif
         memset(g_dma_stat, 0, sizeof g_dma_stat); }
 #endif
 #ifdef N64_APU_PORTSTAT
@@ -1682,13 +1671,11 @@ static int host_main(void) {
         n64_platform_log("[frameclk] a frame: %lu master clocks (a field is 357368), %lu SPC cycles (17088)\n",
                          (unsigned long)(g_frame_clk[0] / 60), (unsigned long)(g_frame_clk[1] / 60));
         memset(g_frame_clk, 0, sizeof g_frame_clk); }
-#if SNESRECOMP_PORT_POLL_REPLAY
       { extern uint32_t g_port_replay_stat[5];
         n64_platform_log("[portpoll] 60 frames: laps recorded %lu, replays begun %lu, steps replayed %lu, left for a changed port %lu, otherwise %lu\n",
                          (unsigned long)g_port_replay_stat[0], (unsigned long)g_port_replay_stat[1], (unsigned long)g_port_replay_stat[2],
                          (unsigned long)g_port_replay_stat[3], (unsigned long)g_port_replay_stat[4]);
         memset(g_port_replay_stat, 0, sizeof g_port_replay_stat); }
-#endif
 #endif
 #if defined(N64_T1_REPORT) && defined(SNESRECOMP_TIER1) && SNESRECOMP_TIER1
       { extern uint32_t g_t1_stats[14]; extern unsigned long long g_interp_bridge_steps; static unsigned long long s_t1_steps0;

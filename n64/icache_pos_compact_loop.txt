@@ -1,4 +1,4 @@
-# Instruction-cache positions for the interpreter build (COMPACT=1) with C8LOOP=1, as
+# Instruction-cache positions for the interpreter build (COMPACT=1) with SPCDRV=0, as
 # icache_pos.txt for the others: 32-byte lines (0-511), for
 # profile/layout_pack.py. Found by profile/icsim/icopt from thirteen windows
 # of the three games (starts, sound uploads, loading screens, play), with

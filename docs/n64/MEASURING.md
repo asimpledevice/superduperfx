@@ -28,11 +28,15 @@ apply to this project.
 
 The reference is the **truth build**: the interpret-only build, with every
 speedup under test off. A change that promises exact behaviour must leave
-game state identical to it. (2026-12-13: since the defaults of 2026-12-01 to
-12-04 the plain build is not the truth build; each speedup's reference is
-its `=0`, for example `JIT816=0 SPCDBT=0 DMABULK=0`. The full set of flags
-for the truth build is not written down anywhere: see `TODO.md`, section 2.
-Until it is, name the flags of the reference build with each result.)
+game state identical to it. Its flags (2026-12-30):
+
+    make COMPACT=0 TIER1=0 JIT816=0 SPCDRV=0 SPCDBT=0 RSPDSP=0 FESKIP=0 \
+         SCENE=0 RSPBG=0 COMPOSE_RSP=0 BLUE=0
+
+Usually the reference of the part under test is enough and runs far
+faster ([BUILD_OPTIONS.md](BUILD_OPTIONS.md)), or, for a new step, the build
+before it: a finished step keeps no `=0`. Name the flags of the reference
+build with each result.
 
 - `EXTRA_CFLAGS=-DN64_STATE_HASH` logs WRAM, ARAM and S-DSP output hashes
   every 60 frames (`-DN64_STATE_HASH_PERIOD=1`: every frame); compare the

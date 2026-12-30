@@ -38,7 +38,7 @@ echo "=== PPU sprite limits ==="
     "$ROOT/tests/ppu/ppu_sprite_limit_test.c" \
     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" \
     "$ROOT/runner/src/snes/ppu_legacy.c" \
-    -lm -o "$OUT/ppu_sprite_limit_test"
+    -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_sprite_limit_test"
 "$OUT/ppu_sprite_limit_test"
 
 echo "=== PPU per-line sprite table matches full evaluation ==="
@@ -48,27 +48,27 @@ echo "=== PPU per-line sprite table matches full evaluation ==="
     "$ROOT/tests/ppu/ppu_sprite_lines_test.c" \
     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" \
     "$ROOT/runner/src/snes/ppu_legacy.c" \
-    -lm -o "$OUT/ppu_sprite_lines_test"
+    -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_sprite_lines_test"
 "$OUT/ppu_sprite_lines_test"
 
 echo "=== PPU modes 4-6 fall back to the compatibility renderer ==="
-"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_hires_mode_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_hires_mode_test"
+"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_hires_mode_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_hires_mode_test"
 "$OUT/ppu_hires_mode_test"
 
 echo "=== PPU sprite priority against BG1/BG2 in modes 1-3 ==="
-"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_obj_priority_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_obj_priority_test"
+"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_obj_priority_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_obj_priority_test"
 "$OUT/ppu_obj_priority_test"
 
 echo "=== PPU brightness rounds in the 5-bit domain ==="
-"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_brightness_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_brightness_test"
+"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_brightness_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_brightness_test"
 "$OUT/ppu_brightness_test"
 
 echo "=== PPU widescreen world-mirror band ==="
-"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_world_mirror_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_world_mirror_test"
+"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_world_mirror_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_world_mirror_test"
 "$OUT/ppu_world_mirror_test"
 
 echo "=== PPU widescreen elastic anchor band ==="
-"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_elastic_band_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_elastic_band_test"
+"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_elastic_band_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_elastic_band_test"
 "$OUT/ppu_elastic_band_test"
 
 echo "=== HD Mode 7 sampling and composition ==="
@@ -78,11 +78,11 @@ echo "=== HD Mode 7 sampling and composition ==="
     "$ROOT/tests/ppu/ppu_mode7_hd_test.c" \
     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c" \
     "$ROOT/runner/src/snes/ppu_legacy.c" \
-    -lm -o "$OUT/ppu_mode7_hd_test"
+    -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_mode7_hd_test"
 "$OUT/ppu_mode7_hd_test"
 
 echo "=== PPU raster journal ==="
-"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_raster_journal_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -lm -o "$OUT/ppu_raster_journal_test"
+"$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_raster_journal_test.c"     "$ROOT/runner/src/snes/hd_jobs.c" "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_raster_journal_test"
 "$OUT/ppu_raster_journal_test"
 
 echo "=== DMA / HDMA ==="
@@ -290,8 +290,7 @@ echo "=== APU guest-time pacing ==="
 "$OUT/apu_port_guest_time_test"
 
 echo "=== APU native core vs the clock-by-clock reference (random run splits) ==="
-for cfg in "" "-DSNESRECOMP_APU_DEFER_DSP=1" "-DSNESRECOMP_PORT_POLL_AHEAD=1" \
-           "-DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_PORT_POLL_AHEAD=1"; do
+for cfg in "" "-DSNESRECOMP_APU_DEFER_DSP=1"; do
   "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 $cfg \
       -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
       "$ROOT/tests/audio/apu_native_test.c" \
@@ -364,18 +363,15 @@ for plant in 44 45 46 47; do
   if [ -e "$OUT/spc_echo_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
 
-echo "=== The interpreter, a pass not stopped at the sample edges (SPCRUN=1) ==="
+echo "=== The interpreter, a pass not stopped at the sample edges ==="
 echo "    (a made-up driver whose stores race its voices; planted errors 52 a pass runs on over a batch's end,"
 echo "    53 a store a voice may see does not wait for the edges before it, 54 the byte under \$F2 not looked at,"
-echo "    20 a pass dated at the timer's read, 22 the edges not looked at, 32 ENDX taken for the driver's own; with"
-echo "    SPCRUN=0: 25 a store at the mark itself, 30 a register written with edges owed)"
-RUN=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test" | tail -1
-( if RUN=0 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test0" > /dev/null 2>&1; then rm -f "$OUT/spc_edge_bad0"; else echo differs > "$OUT/spc_edge_bad0"; fi ) &
-for plant in 52 53 54 20 22 32 25 30; do
-  ( if RUN=$([ $plant = 25 -o $plant = 30 ] && echo 0 || echo 1) PLANT=$plant bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test$plant" > "$OUT/spc_edge_out$plant" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out$plant"; then echo caught-not > "$OUT/spc_edge_missed$plant"; else rm -f "$OUT/spc_edge_missed$plant"; fi ) &
+echo "    20 a pass dated at the timer's read, 22 the edges not looked at, 32 ENDX taken for the driver's own)"
+bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test" | tail -1
+for plant in 52 53 54 20 22 32; do
+  ( if PLANT=$plant bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test$plant" > "$OUT/spc_edge_out$plant" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out$plant"; then echo caught-not > "$OUT/spc_edge_missed$plant"; else rm -f "$OUT/spc_edge_missed$plant"; fi ) &
 done
 wait
-if [ -e "$OUT/spc_edge_bad0" ]; then echo "SPCRUN=0 differs from the reference"; exit 1; fi
 echo "    (and a variable learned in a voice's way; planted error 58: taken as plain without asking)"
 GEN=make_learn_test.py bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testn" | tail -1
 if GEN=make_learn_test.py PLANT=58 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test58" > "$OUT/spc_edge_out58" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out58"; then echo "planted error 58 was NOT caught"; exit 1; fi
@@ -389,7 +385,7 @@ wait
 for plant in 55 56 57 19 31; do
   if [ -e "$OUT/spc_swap_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
-for plant in 52 53 54 20 22 32 25 30; do
+for plant in 52 53 54 20 22 32; do
   if [ -e "$OUT/spc_edge_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
 

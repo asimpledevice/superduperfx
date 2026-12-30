@@ -230,6 +230,9 @@ void apu_feCatchUp(Apu* apu);
  * at the first store after the front end was brought up to date, however
  * many times that was.) */
 void apu_feStore(Apu* apu, uint16_t adr);
+#ifndef SNESRECOMP_FE_DEFER
+#define SNESRECOMP_FE_DEFER 1   /* (apu.c, "The front end run late") */
+#endif
 /* SNESRECOMP_SPC_PLAIN (SPCPLAIN=1): the interpreted driver's stores to its own
  * variables (g_spc_vars, fixed addresses) as plain memory writes while the
  * checks of apu_spcWriteRam would all say no for every one of them:
@@ -458,16 +461,11 @@ bool apu_waitForTransferReady(Apu* apu, uint8_t request_port,
                               uint8_t request_value, uint32_t max_cycles);
 bool apu_finishHleTransfer(Apu* apu, uint16_t final_pc,
                            uint32_t max_cycles);
-/* SNESRECOMP_PORT_POLL_AHEAD=1 (needs SNESRECOMP_PORT_POLL_REPLAY and the
- * native SPC loop): while the 65816 does nothing but poll sound ports, the
+/* While the 65816 does nothing but poll sound ports, the
  * SPC runs ahead of it, in one go, until it changes a port that is polled.
  * It cannot tell: what it reads from the 65816 changes only at queued port
- * writes, and a polling 65816 makes none. 0: it is caught up at every poll
- * (the reference). */
-#ifndef SNESRECOMP_PORT_POLL_AHEAD
-#define SNESRECOMP_PORT_POLL_AHEAD 0
-#endif
-#if SNESRECOMP_PORT_POLL_AHEAD
+ * writes, and a polling 65816 makes none. (Needs the native SPC loop.) */
+#if SNESRECOMP_APU_NATIVE
 /* Run to portClock `target`, or to one cycle after the start of the
  * instruction that makes an output port of `mask` differ from what it is now:
  * where a catch-up to the first instant that sees the change stops, so the

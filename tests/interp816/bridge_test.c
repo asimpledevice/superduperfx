@@ -40,6 +40,9 @@ uint64_t g_apu_last_sync_master;
 int g_interp_apu_driving;
 static bool g_frame_timeline, g_extended_frames;
 static unsigned g_absolute_syncs, g_relative_syncs;
+/* No guest time for the SPC here: no port write is queued, no port poll replayed. */
+int rtl_apu_ports_peek(uint8_t out[4]) { (void)out; return 0; }
+unsigned apu_portQueueDepth(const Apu *apu) { (void)apu; return 0; }
 bool rtl_apu_frame_timeline_active(void) { return g_frame_timeline; }
 bool rtl_apu_extended_frame_timing(void) { return g_extended_frames; }
 void rtl_sync_apu_to_cpu_locked(void) { ++g_absolute_syncs; }
@@ -320,7 +323,9 @@ int main(void) {
       g_frame_timeline = true;
       for (unsigned mode = 0; mode < 3; ++mode) {
         bus_clear(); init_cpu();
-        uint8_t c[] = {0xA2,0xFF,0xCA,0xD0,0xFD,0x60};
+        /* (255 x 255 laps: some 2.5 million clocks, several of the 400,000
+         * between catch-ups once the SPC has guest time) */
+        uint8_t c[] = {0xA0,0xFF,0xA2,0xFF,0xCA,0xD0,0xFD,0x88,0xD0,0xF8,0x60};
         load(0x8000, c, sizeof c);
         cpu_push_jsr_return_frame(&g_cpu);
         g_extended_frames = mode != 0;

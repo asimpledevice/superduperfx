@@ -399,12 +399,8 @@ int main(int argc, char **argv) {
 #ifdef N64_SPLITTEST
   { extern uint32_t g_apu_stream_posts, g_apu_stream_waits, g_apu_stream_unsupported, g_snesdsp_rsp_stream_slot_waits;
     extern uint32_t g_snesdsp_rsp_fallbacks;
-#if RSPDSP_VM
     extern uint32_t g_snesdsp_rsp_vm_batches;
     const uint32_t vm = g_snesdsp_rsp_vm_batches;
-#else
-    const uint32_t vm = 0;
-#endif
     printf("stream: %u posts (%u voice-major), %u register waits, %u unsupported, %u slot waits, %u echo conflicts, %u wait fallbacks\n",
            g_apu_stream_posts, vm, g_apu_stream_waits, g_apu_stream_unsupported, g_snesdsp_rsp_stream_slot_waits,
            g_dsp_fe_echo_conflicts, g_snesdsp_rsp_fallbacks); }

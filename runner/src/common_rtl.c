@@ -253,17 +253,14 @@ static uint64_t rtl_apu_guest_cycle_at(bool clamp) {
          within * RTL_APU_CYCLES_PER_FRAME /
              RTL_MASTER_CYCLES_PER_FRAME;
 }
-/* SNESRECOMP_LLE_APU_GUEST_TARGET=1 (build option): guest time runs on past
+/* Guest time runs on past
  * the end of a frame that holds more than a frame of guest work (loaders,
  * handshakes), as the SPC does on hardware, instead of stopping at the frame
  * boundary. The interpreter bridge then catches the SPC up to this time only,
  * without its relative delta, so every caller targets the same function of
  * guest time and how often the SPC is caught up no longer matters. */
-#ifndef SNESRECOMP_LLE_APU_GUEST_TARGET
-#define SNESRECOMP_LLE_APU_GUEST_TARGET 0
-#endif
 static uint64_t rtl_apu_guest_cycle(void) {
-  return rtl_apu_guest_cycle_at(!SNESRECOMP_LLE_APU_GUEST_TARGET);
+  return rtl_apu_guest_cycle_at(false);
 }
 // $420D bit 0 (FastROM / MEMSEL): 1 => $80-$FF:$8000-$FFFF code runs fast (6
 // master clocks/access) instead of slow (8). Tracked here so emitted blocks in
@@ -1931,7 +1928,7 @@ int rtl_apu_ports_peek(uint8_t out[4]) {
   return 1;
 }
 
-#if SNESRECOMP_PORT_POLL_AHEAD
+#if SNESRECOMP_APU_NATIVE
 enum { kRtlAheadK = (int)(RTL_APU_CYCLES_PER_FRAME / 8), kRtlAheadD = (int)(RTL_MASTER_CYCLES_PER_FRAME / 8) };
 #if SNESRECOMP_SPC_HLE
 /* rtl_apu_run_ahead where the driver's interpreter has the SPC: asleep, it changes
@@ -2035,15 +2032,11 @@ static bool RtlUploadSpcImageFromDpInternal(CpuState *cpu,
   uint16_t final_pc = 0;
   int block_count = 0;
 
-#if SNESRECOMP_LLE_APU_GUEST_TARGET
   /* Start the upload's SPC handshake from the SPC's guest-time position, not
    * from wherever its last catch-up left it. */
   { extern void interp_bridge_flush_apu_pending(void); interp_bridge_flush_apu_pending(); }
   RtlApuLock();
   if (g_apu_frame_time_valid && g_snes->apu->portTimeValid) rtl_sync_apu_to_cpu_locked();
-#else
-  RtlApuLock();
-#endif
 #ifdef SNESRECOMP_APU_PORT_TRACE
   { extern void n64_platform_log(const char *fmt, ...);
     n64_platform_log("UP0 %lx %lx %02x:%04x %d %d\n", (unsigned long)g_snes->apu->cycles,

@@ -23,6 +23,12 @@ void wlog_addr_note_direct(uint32_t wa, uint8_t v, const char *via) {
 static uint8_t ram[0x20000];
 static uint8_t ppu_regs[0x40];
 
+/* A DMA in one go (dma_bulk) is the real PPU's: here every byte is written. */
+bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) { (void)bAdr; (void)mode; return false; }
+void ppu_dmaRun(Ppu *ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex, const uint8_t *ram,
+                struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {
+    (void)ppu; (void)bAdr; (void)mode; (void)offIndex; (void)ram; (void)cart; (void)bank; (void)a; (void)step; (void)n;
+}
 uint8_t ppu_read(Ppu *ppu, uint8_t adr) {
     (void)ppu;
     return ppu_regs[adr & 0x3f];

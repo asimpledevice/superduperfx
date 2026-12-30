@@ -134,7 +134,8 @@ game searches its code for 15 minutes (`T1COVSECS`) and keeps the record in
 `~/.cache/superduperfx/coverage` (`T1COVCACHE`); `T1COV=DIR` names a record
 to use instead (and means `COMPACT=0`). Compare builds made from the same
 record. Every other
-option and its default is listed with a comment in `n64/Makefile`.
+option and its default is listed with a comment in `n64/Makefile`, and by kind in
+[`BUILD_OPTIONS.md`](BUILD_OPTIONS.md).
 
 | Option | Meaning |
 |---|---|
@@ -142,7 +143,6 @@ option and its default is listed with a comment in `n64/Makefile`.
 | `T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
 | `SPCDRV=0` | the SPC700 (its translator) in place of the sound driver's interpreter, the reference (`CODE_SIZE.md`, section 4). Compare Pitfall with `FESKIP=0`. The interpreter's tests: `SPC_DRIVER_HLE.md` |
 | `SPCPLAIN=2` | check mode: each plain store of the sound driver is checked, wrong ones counted (`[spcplain]`; `DSP_FRONT_END.md`) |
-| `SPCRUN=0` | the sound driver's pass stops at each sample edge, the reference (`CODE_SIZE.md`, section 4) |
 | `T1OPT=0xff` | Tier 1 passes (bits, `t1opt.h`) |
 | `T1KEEP=990` | Tier 1 functions written, in thousandths of the region entries |
 | `EXTRA_CFLAGS=...` | defines for measurement and checks (below) |

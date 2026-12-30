@@ -3931,15 +3931,11 @@ static inline void ppu_writeData(Ppu* ppu, uint8_t adr, uint8_t val) {
 #ifndef SNESRECOMP_PLANT   /* a planted error, to see the torture test catch it (n64/tools/jit816_torture.sh, PLANT=n): never in a real build */
 #define SNESRECOMP_PLANT 0
 #endif
-#ifndef SNESRECOMP_DMA_BULK
-#define SNESRECOMP_DMA_BULK 0
-#endif
-#if SNESRECOMP_DMA_BULK
 /* A general DMA whose B-bus registers are all data ports, as one run: the
  * same writes in the same order with the same stamps, without the bus, the
  * register switch and the journal's filter around each byte (none of these
  * registers is journaled or in the write log). dma.c asks ppu_dmaRunOk
- * first; SNESRECOMP_DMA_BULK=0 is the byte-at-a-time reference. */
+ * first, and goes a byte at a time where it says no. */
 bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) {
   static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
   if (s_vram_write_log_hook) return false;
@@ -4006,7 +4002,6 @@ void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
     g_ppu_reg_stamp[(uint8_t)(bAdr + off[(offIndex + k) & 3]) & 0x3f] = base + k + 1;
   g_ppu_reg_writes = base + n;
 }
-#endif
 
 void ppu_write_raw(Ppu* ppu, uint8_t adr, uint8_t val) {
   g_ppu_reg_stamp[adr & 0x3f] = ++g_ppu_reg_writes;

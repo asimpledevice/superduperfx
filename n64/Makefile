@@ -38,13 +38,19 @@ OBJS = $(addprefix $(BUILD_DIR)/runner/,$(RUNNER_SRCS:.c=.o)) \
 
 .DEFAULT_GOAL := all
 
+# Options that are gone (docs/n64/BUILD_OPTIONS.md): asking for one stops the
+# build, so that a measurement is not taken for something it is not.
+GONE_OPTIONS = HLEDRAFT JITXSH JITCCONT JITIND JITBLEAN JITSRUN RSPDSP_PREP CPUFPU ROMPAGING \
+	BEAMSPARSE PORTKEEP PORTNOWALK PORTPOLL PORTRETRY PORTAHEAD PORTQ APUBATCH APUFLUSH \
+	DMABULK SPCPORT SPCIO SPCRUN FEDEFER FEPARK FEVARS C8LOOP C8RAM SCENE_RSP RSPDSP_STREAM \
+	RSPDSP_BLOCKS RSPDSP_ECHO_IN_PLACE RSPDSP_VM LAYOUT
+$(foreach v,$(GONE_OPTIONS),$(if $(filter command environment,$(origin $(v))),$(error $(v) is gone (docs/n64/BUILD_OPTIONS.md): leave it out)))
+
 # RSPDSP=1 (default): deferred S-DSP whose batches run on the RSP
 # (n64/rspdsp), the C DSP covering what the RSP path does not.
 RSPDSP ?= 1
 ifeq ($(RSPDSP),1)
-N64_CFLAGS += -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_LAUNCH_HOOK=snesdsp_rsp_apu_launch \
-	-DSNESRECOMP_DSP_JOIN_HOOK=snesdsp_rsp_apu_join -DSNESRECOMP_DSP_HOST_ASYNC=1 \
-	-DN64_RSPDSP=1 -Irspdsp
+N64_CFLAGS += -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_HOST_ASYNC=1 -DN64_RSPDSP=1 -Irspdsp
 OBJS += $(BUILD_DIR)/rspdsp/snesdsp_rsp.o $(BUILD_DIR)/rsp_snesdsp.o $(BUILD_DIR)/rsp_snesdsp_ne.o
 $(BUILD_DIR)/rspdsp/snesdsp_rsp.o: rspdsp/snesdsp_rsp.c
 	@mkdir -p $(dir $@)
@@ -55,43 +61,26 @@ $(BUILD_DIR)/rsp_snesdsp.o $(BUILD_DIR)/rsp_snesdsp_ne.o: rspdsp/rsp_snesdsp.S r
 		rspdsp/snesdsp_rsp_layout.h rspdsp/rsp_snesdsp_tables.inc
 	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspdsp \
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
-# RSPDSP_BLOCKS=1: the S-DSP microcode takes BRR blocks and key-on starts
+# The audio split (docs/n64/RED_DESIGN.md): the S-DSP on Red owns its state
+# and its echo ring inside the live ARAM, takes BRR blocks and key-on starts
 # from records the S-DSP front end makes inline with the SPC
-# (runner/src/snes/dsp_frontend.c), not from ARAM (docs/n64/RED_DESIGN.md).
-# (RSPDSP_STREAM, described below, implies it. Default on, owner decision
-# 2026-12-04; 0 is the reference.)
-RSPDSP_STREAM ?= 1
-ifeq ($(RSPDSP_STREAM),1)
-RSPDSP_BLOCKS := 1
+# (runner/src/snes/dsp_frontend.c), runs from batches Blue posts and never
+# joins, and writes its audio to the ring Green plays from. The voice-major
+# variant (rspdsp/rsp_snesdsp_vm.S) runs the batches with voices untracked by
+# pitch modulation. RSPDSP=0 is the reference for all of it.
+# (SPCDBT_TEST=1 runs two APUs, and the split's S-DSP is one per system: that
+# test ROM has batches the CPU joins instead.)
+ifeq ($(SPCDBT_TEST),1)
+N64_CFLAGS += -DSNESRECOMP_DSP_LAUNCH_HOOK=snesdsp_rsp_apu_launch -DSNESRECOMP_DSP_JOIN_HOOK=snesdsp_rsp_apu_join
+else
+N64_CFLAGS += -DRSPDSP_BLOCKS=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
+	-DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_DSP_RECORDS=1
+N64_RSPASFLAGS += -DRSPDSP_BLOCKS=1 -DRSPDSP_STREAM=1
 endif
-RSPDSP_BLOCKS ?= 0
-ifeq ($(RSPDSP_BLOCKS),1)
-N64_CFLAGS += -DRSPDSP_BLOCKS=1 -DSNESRECOMP_DSP_FRONTEND=1
-N64_RSPASFLAGS += -DRSPDSP_BLOCKS=1
-endif
-# RSPDSP_ECHO_IN_PLACE=1 (needs RSPDSP_BLOCKS=1): the S-DSP owns its echo
-# ring inside the live ARAM; SPC writes into lines it has still to touch are
-# diverted to it, and there is no per-batch ARAM view (docs/n64/RED_DESIGN.md,
-# "Echo in place").
-RSPDSP_ECHO_IN_PLACE ?= 0
-# RSPDSP_STREAM=1: the audio split (docs/n64/RED_DESIGN.md). The S-DSP on Red
-# owns its state, runs from batches Blue posts and never joins, writes its
-# audio to the ring Green plays from. Implies the two options above.
-ifeq ($(RSPDSP_STREAM),1)
-RSPDSP_ECHO_IN_PLACE := 1
-N64_CFLAGS := $(filter-out -DSNESRECOMP_DSP_LAUNCH_HOOK=% -DSNESRECOMP_DSP_JOIN_HOOK=%,$(N64_CFLAGS))
-N64_CFLAGS += -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_DSP_RECORDS=1
-N64_RSPASFLAGS += -DRSPDSP_STREAM=1
-# The voice-major variant (rspdsp/rsp_snesdsp_vm.S) runs the batches with
-# voices untracked by pitch modulation; RSPDSP_VM=0 keeps the stopgap
-# (such voices silenced) for comparison.
-RSPDSP_VM ?= 1
 # RSPDSP_PMOD_HLE=1: pitch modulation as HLE instead (rspdsp/rsp_snesdsp_ph.S:
 # the previous voice's output of the previous sample; not bit-exact, the
 # voice-major variant stays the LLE reference).
 RSPDSP_PMOD_HLE ?= 0
-ifeq ($(RSPDSP_VM),1)
-N64_CFLAGS += -DRSPDSP_VM=1
 ifeq ($(RSPDSP_PMOD_HLE),1)
 N64_CFLAGS += -DRSPDSP_PMOD_HLE=1 -DSNESRECOMP_DSP_PMOD_HLE=1
 OBJS += $(BUILD_DIR)/rsp_snesdsp_ph.o
@@ -113,11 +102,6 @@ $(BUILD_DIR)/rsp_snesdsp_vm.o $(BUILD_DIR)/rsp_snesdsp_vm_pk.o $(BUILD_DIR)/rsp_
 	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspdsp \
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
 	@python3 rspdsp/check_delay_slots.py $(N64_OBJDUMP) $(basename $@).elf
-endif
-endif
-endif
-ifeq ($(RSPDSP_ECHO_IN_PLACE),1)
-N64_CFLAGS += -DSNESRECOMP_ECHO_IN_PLACE=1
 endif
 endif
 # The cartridge reads the SNES ROM through a TLB-mapped window paged in from
@@ -191,30 +175,6 @@ $(BUILD_DIR)/rspcmp/cmp_rsp.o: rspcmp/cmp_rsp.c rspcmp/cmp_rsp.h rspcmp/cmp_rsp_
 $(BUILD_DIR)/rsp_cmp.o: rspcmp/rsp_cmp.S rspcmp/cmp_rsp_layout.h
 	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspcmp \
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
-endif
-
-# FEPARK=1 (with FEDEFER=1): the S-DSP front end parks silent voices (a voice
-# in release at envelope 0 is not stepped through its sample's blocks until
-# its next key on; runner/src/snes/dsp_frontend.h, "Parked voices"). Exact.
-# Only while the front end runs late, since that is when stores are watched.
-# 0: every voice is stepped, the reference. Default since 2026-12-23 (owner).
-FEPARK ?= 1
-N64_CFLAGS += -DSNESRECOMP_FE_PARK=$(FEPARK)
-# FEDEFER=1: the S-DSP front end runs late, once a batch, from the log of
-# register writes, and a store to sound RAM brings it up to date only where
-# a voice may read (runner/src/snes/apu.c, "The front end run late"). 0: it
-# is at the SPC's time at every store and register write, the reference.
-# Default since 2026-12-23 (owner).
-FEDEFER ?= 1
-# SPCIO=1: with the sound driver interpreted (SPCDRV=1), its accesses to the S-DSP's
-# registers and the ports bring SPC time up to date only where they can tell
-# (runner/src/snes/spc_hle.inc, spc_hle_write_free, spc_hle_read_free). Exact.
-# 0: every access does, the reference. Default since 2026-12-23 (owner).
-SPCIO ?= 1
-N64_CFLAGS += -DSNESRECOMP_SPC_IO=$(SPCIO)
-N64_CFLAGS += -DSNESRECOMP_FE_DEFER=$(FEDEFER)
-ifeq ($(FEPARK)$(FEDEFER),10)
-$(warning FEPARK=1 parks no voice without FEDEFER=1)
 endif
 
 # APUTIME=1: log the time spent in SPC catch-ups per frame ("[aputime]"),
@@ -362,55 +322,34 @@ endif
 # driver is there: its main loop and its variables are found as it runs
 # (spc_hle.inc; docs/n64/CODE_SIZE.md, "The sound driver interpreted"). The
 # default (owner decisions 2026-12-25 and 2026-12-30). 0: the SPC700 (the
-# translator, SPCDBT=1), the reference; also what SPCPLAIN=0, FEVARS=0 or
-# FEPARK=0 gives, which the interpreter needs.
-ifeq ($(origin SPCDRV),undefined)
-SPCDRV := $(if $(filter 0,$(SPCPLAIN) $(FEVARS) $(FEPARK)),0,1)
-endif
+# translator, SPCDBT=1), the reference.
+SPCDRV ?= $(if $(filter 1,$(SPCDBT_TEST)),0,1)
 $(foreach v,SPCINT SPCLEARN SPCHLE SPCIR SPCCOV,$(if $(filter command environment,$(origin $(v))),$(error $(v) is gone with the lifted C driver: SPCDRV=1 interprets the sound driver, SPCDRV=0 leaves it to the SPC700)))
 ifeq ($(SPCDRV),1)
-ifneq ($(filter 0,$(SPCPLAIN) $(FEVARS) $(FEPARK)),)
-$(error SPCDRV=1 needs SPCPLAIN, FEVARS and FEPARK)
-endif
 OBJS += $(BUILD_DIR)/runner/snes/spc_int.o $(BUILD_DIR)/runner/snes/spc_int_core.o
-N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1
+N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_FE_VAR_PAGES=1
 endif
 
-# FEVARS=1 (with FEPARK=1 and SPCDRV=1): no voice is parked on a page that
-# holds the sound driver's variables, which the driver's stores would end at
-# once (Pitfall's unused voices "play" them; docs/n64/DSP_FRONT_END.md). The
-# interpreter finds the pages. 0: only the front end's own count of the
-# parks that stores end, the reference.
-FEVARS ?= $(SPCDRV)
-ifeq ($(FEVARS),1)
-ifneq ($(SPCDRV),1)
-$(error FEVARS=1 needs SPCDRV=1)
-endif
-N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
-endif
-# FESKIP=1 (with FEVARS=1; not exact; faster only with SPCDRV=1): a
-# silent voice whose sample would end by the value of one of those variables
+# FESKIP=1 (with SPCDRV=1; not exact): a silent voice whose
+# sample would end by the value of one of the sound driver's variables
 # is not read at all ("Skipped voices", runner/src/snes/dsp_frontend.h). Its
 # ENDX bit differs from the S-DSP's; a silent voice on a real sample stays
 # exact. 0: every silent voice exact, the reference. The default with
 # SPCDRV=1 (owner decisions 2026-12-25 and 2026-12-30).
-FESKIP ?= $(FEVARS)
+FESKIP ?= $(SPCDRV)
 N64_CFLAGS += -DSNESRECOMP_FE_SKIP=$(FESKIP)
-# SPCPLAIN=1 (with SPCDRV=1 and FEVARS=1): the driver's stores
+# SPCPLAIN (with SPCDRV=1), 1: the interpreted driver's stores
 # to its own variables are plain memory writes for as long as no voice and
 # no echo can come to one of them (exact; "The driver owns its variables",
-# docs/n64/DSP_FRONT_END.md). 0: only without the interpreter. 2: plain, and
-# each asks all the same (a check).
-SPCPLAIN ?= $(FEVARS)
+# docs/n64/DSP_FRONT_END.md). 2: plain, and each asks all the same
+# (a check).
+SPCPLAIN ?= $(SPCDRV)
+ifneq ($(if $(filter 0,$(SPCPLAIN)),0,1),$(SPCDRV))
+$(error SPCPLAIN is 1 or 2 with SPCDRV=1, 0 without)
+endif
 N64_CFLAGS += -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN)
-# SPCRUN=1 (with SPCPLAIN=1): those stores do not wait for the sample edges
-# before them either: a pass of the driver runs on to the next access that can
-# tell (exact; SNESRECOMP_SPC_RUN, spc_hle.h). The default with SPCPLAIN
-# (owner decision 2026-12-29). 0: every store waits, the reference.
-SPCRUN ?= $(if $(filter 0,$(SPCPLAIN)),0,1)
-N64_CFLAGS += -DSNESRECOMP_SPC_RUN=$(SPCRUN)
-ifeq ($(FESKIP)$(FEVARS),10)
-$(warning FESKIP=1 skips no voice without FEVARS=1)
+ifeq ($(FESKIP)$(SPCDRV),10)
+$(warning FESKIP=1 skips no voice without SPCDRV=1)
 endif
 
 # SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c).
@@ -421,13 +360,7 @@ ifeq ($(SPCDBT),1)
 N64_CFLAGS += -DSNESRECOMP_SPC_DBT=1
 OBJS += $(BUILD_DIR)/spc_dbt.o
 endif
-# SPCPORT=1 (with SPCDBT=1): translated SPC code reads a CPU port ($F4-$F7)
-# at a fixed address with a load instead of a call into the runtime
-# (SNESRECOMP_SPC_PORT_INLINE, src/spc_dbt.c; step 8b/8c). Default on from
-# 2026-12-04; 0 is the reference.
-SPCPORT ?= 1
-N64_CFLAGS += -DSNESRECOMP_SPC_PORT_INLINE=$(SPCPORT)
-# SPCDBT_TEST=1 (with SPCDBT=1): the ROM runs the translator's differential
+# SPCDBT_TEST=1 (with SPCDBT=1 and SPCDRV=0): the ROM runs the translator's differential
 # test (src/spc_dbt_test.c: random SPC programs, translated against
 # interpreted) and prints the result instead of starting the game.
 SPCDBT_TEST ?= 0
@@ -452,17 +385,12 @@ $(BUILD_DIR)/rsptile/%.o: rsptile/%.c rsptile/tile_cache.h rsptile/tile_cache_la
 $(BUILD_DIR)/rsp_tile.o: rsptile/rsp_tile.S rsptile/tile_cache_layout.h rsptile/rsp_tile_conv.inc
 	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rsptile \
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
-# SCENE_RSP=1 (with SCENE=1): the RSP emits the tile rectangles (rsp_scene.S);
-# SCENE_RSP=0 issues them from the CPU (the reference).
-SCENE_RSP ?= 1
-ifeq ($(SCENE_RSP),1)
-N64_CFLAGS += -DN64PPU_SCENE_RSP=1
+# The RSP emits the tile rectangles (rsp_scene.S).
 OBJS += $(BUILD_DIR)/rsptile/scene_rsp.o $(BUILD_DIR)/rsp_scene.o
 $(BUILD_DIR)/rsptile/scene_rsp.o: rsptile/scene_rsp.h rsptile/scene_layout.h
 $(BUILD_DIR)/rsp_scene.o: rsptile/rsp_scene.S rsptile/scene_layout.h
 	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rsptile \
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
-endif
 endif
 
 N64_CFLAGS += -Iinclude -I$(RUNNER) -I$(RUNNER)/snes -I$(RUNNER)/desktop \
@@ -490,15 +418,6 @@ JIT816 ?= 1
 ifeq ($(JIT816),1)
 INTERPREGS := 1
 N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
-# BEAMSPARSE=1: the beam's next event is an IRQ latch or the start of line
-# 225, not every half line (SNESRECOMP_BEAM_SPARSE_EVENTS, snes.c); 0 is the reference.
-# Default since 2026-12-01 (owner), with PORTKEEP.
-BEAMSPARSE ?= 1
-N64_CFLAGS += -DSNESRECOMP_BEAM_SPARSE_EVENTS=$(BEAMSPARSE)
-# PORTKEEP=1: a replayed port poll keeps the beam's cached next event
-# (SNESRECOMP_PORT_REPLAY_KEEP_EVENT, interp_bridge.c); 0 is the reference.
-PORTKEEP ?= 1
-N64_CFLAGS += -DSNESRECOMP_PORT_REPLAY_KEEP_EVENT=$(PORTKEEP)
 # JITLINE=1: the refresh pause is not an event for translated code; it is
 # put in the clock where the clock is looked at (SNESRECOMP_JIT_LAZY_REFRESH,
 # interp_bridge.c; step 1b's first part). 0 is the reference.
@@ -518,12 +437,6 @@ N64_CFLAGS += -DSNESRECOMP_JIT_BLOCK_TIME=$(JITBT)
 # rule that the proper structure is the default once it is shown exact).
 JITDEAD ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_DEAD_FLAGS=$(JITDEAD)
-# PORTNOWALK=1: a sound port's read does not walk the beam to now first
-# (SNESRECOMP_PORT_READ_NO_WALK, interp_bridge.c); 0 is the reference.
-# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games;
-# Pitfall loading 228, 226 -> 208, 208 and 222, 265 -> 203, 242 ms a frame, play level).
-PORTNOWALK ?= 1
-N64_CFLAGS += -DSNESRECOMP_PORT_READ_NO_WALK=$(PORTNOWALK)
 # JITCHAIN=1: translated blocks jump to the next block at a forward exit
 # when no event is due (docs/n64/CPU_REDESIGN.md step 1a); 0 is the reference.
 # On by default by owner decision, 2026-12-01.
@@ -611,17 +524,6 @@ N64_CFLAGS += -DN64_STATUS_LINE=$(STATUSLINE)
 # is jit816.inc's). A small one makes a test fill it many times.
 ifeq ($(COMPACT),1)
 N64_CFLAGS += -DSNESRECOMP_COMPACT=1
-# C8LOOP=1: one small loop round the compact interpreter in place of the lean
-# and the big loop (SNESRECOMP_COMPACT_LOOP, interp_bridge.c). 0 is the reference.
-C8LOOP ?= 1
-N64_CFLAGS += -DSNESRECOMP_COMPACT_LOOP=$(C8LOOP)
-# C8RAM=1 (with C8LOOP=1): lists for code in RAM too, compared with RAM each
-# time they are entered (SNESRECOMP_COMPACT_RAM, compact816.inc). 0: stepped, the reference.
-# On by default by owner decision, 2026-12-29 (state exact on the three games).
-C8RAM ?= 1
-ifeq ($(C8LOOP),1)
-N64_CFLAGS += -DSNESRECOMP_COMPACT_RAM=$(C8RAM)
-endif
 OBJS += $(BUILD_DIR)/runner/snes/compact816_core.o
 JITKB ?= 64
 endif
@@ -638,42 +540,9 @@ N64_CFLAGS += -DSNESRECOMP_JIT_RING=$(JITRING)
 # On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
 JITDENSE ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
-# With the JIT, both exact and faster on all three test games: the wait
-# detector behind its one-word filter, and the SPC caught up once a field
-# once it has guest time (APUFLUSH master clocks: more than a field's
-# 357,368, so only a port read and the frame's end catch it up; it was
-# 16,384, and 1,024 before that; state hashes are the same for each).
-APUFLUSH ?= 400000
-N64_CFLAGS += -DSNESRECOMP_QUIESCENT_FILTER=1 -DSNESRECOMP_LLE_APU_FLUSH_READY=$(APUFLUSH)
+# The wait detector behind its one-word filter: exact, and faster on all three.
+N64_CFLAGS += -DSNESRECOMP_QUIESCENT_FILTER=1
 endif
-# PORTPOLL=1: a loop that polls a sound port is replayed like a stable wait
-# while the port keeps its value (SNESRECOMP_PORT_POLL_REPLAY,
-# interp_bridge.c; the default); 0 steps every poll (the reference).
-PORTPOLL ?= 1
-N64_CFLAGS += -DSNESRECOMP_PORT_POLL_REPLAY=$(PORTPOLL)
-# PORTRETRY=1 (with PORTPOLL=1): a port poll whose lap did not close at the
-# first try is tried again, at growing intervals, not given up for good
-# (SNESRECOMP_PORT_POLL_RETRY, interp_bridge.c). 0 is the reference. Default
-# since 2026-12-23 (owner).
-PORTRETRY ?= 1
-N64_CFLAGS += -DSNESRECOMP_PORT_POLL_RETRY=$(PORTRETRY)
-# PORTAHEAD=1 (with PORTPOLL=1): in a replayed port poll the sound CPU runs
-# ahead until it changes the port, and the polls in between are skipped
-# (SNESRECOMP_PORT_POLL_AHEAD, apu.h). 0: it is caught up at every poll (the
-# reference).
-PORTAHEAD ?= 1
-N64_CFLAGS += -DSNESRECOMP_PORT_POLL_AHEAD=$(PORTAHEAD)
-# PORTQ=1: a write to a sound port waits in the APU's queue, with its time,
-# for the next catch-up (SNESRECOMP_APU_WRITE_QUEUED, interp_bridge.c). 0: the
-# sound CPU is caught up before and after each write (the reference). Default
-# since 2026-12-28 (owner).
-PORTQ ?= 1
-N64_CFLAGS += -DSNESRECOMP_APU_WRITE_QUEUED=$(PORTQ)
-# DMABULK=1: a general DMA to the PPU's data ports (VRAM, OAM, CGRAM) from
-# work RAM or a plain cartridge runs as one loop (dma_bulk, ppu_dmaRun);
-# 0 is the byte-at-a-time reference. Default since 2026-12-01 (owner).
-DMABULK ?= 1
-N64_CFLAGS += -DSNESRECOMP_DMA_BULK=$(DMABULK)
 INTERPREGS ?= 0
 N64_CFLAGS += -DSNESRECOMP_INTERP_REGS=$(INTERPREGS)
 ifeq ($(INTERPREGS),1)
@@ -723,16 +592,6 @@ N64_CFLAGS += -DSNESRECOMP_COMPACT_INTERP=1
 # No SPC halt trace (runner/src/snes/spc.c): it checks an environment
 # variable on every SPC instruction.
 N64_CFLAGS += -DSNESRECOMP_SPC_HALT_TRACE=0
-# SPC catch-up by guest time only, without the per-checkpoint catch-up in
-# the interpreter bridge (runner/src/snes/interp_bridge.c): the SPC runs in
-# fewer, longer batches and keeps running through overrunning frames. ares,
-# with the I-cache order trained for it: misses SMW -7.5%, Pitfall -40%,
-# Joe & Mac 2 -10% (docs/n64/BRINGUP_NOTES.md). APUBATCH=0 restores the old
-# catch-up.
-APUBATCH ?= 1
-ifeq ($(APUBATCH),1)
-N64_CFLAGS += -DSNESRECOMP_LLE_APU_GUEST_TARGET=1 -DSNESRECOMP_LLE_APU_PROGRESS_FLUSH=0
-endif
 N64_CFLAGS += -ftrivial-auto-var-init=$(AUTOVARINIT)
 N64_CFLAGS += -DN64_RENDER=$(RENDER) $(EXTRA_CFLAGS)
 
@@ -798,14 +657,12 @@ $(BUILD_DIR)/snesrecomp_interp.elf: $(OBJS)
 # the large ones' order (below).
 # ICACHE_ORDER= (empty) links in the default order.
 ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
-# LAYOUT=1: the functions' part is made for this build, from their cache
+# The functions' part is made for this build, from their cache
 # positions (icache_pos.txt) and the sizes they have here, cold code in the
 # gaps (profile/layout_pack.py; docs/n64/WORKLOG_2026-11.md, "The layout made
-# by the build"). 0: icache_order.ld as committed.
-LAYOUT ?= 1
-# (The interpreter build, COMPACT=1, has its own, and with C8LOOP=1 another, and SPCDRV=1 its own.)
-ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact$(if $(filter 1,$(C8LOOP)),$(if $(filter 1,$(SPCDRV)),_spcint,_loop)).txt,icache_pos.txt)
-ifeq ($(LAYOUT),1)
+# by the build").
+# (The interpreter build, COMPACT=1, has its own, and with SPCDRV=0 another.)
+ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact$(if $(filter 1,$(SPCDRV)),_spcint,_loop).txt,icache_pos.txt)
 FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
 $(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py
 	@python3 profile/layout_pack.py $(ICACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a --member-lib $(SDFX_NEWLIB_LIBDIR)/libc.a $(OBJS)
@@ -815,10 +672,6 @@ DCACHE_POS ?= dcache_pos.txt
 DATA_ORDER = $(BUILD_DIR)/data_order.ld
 $(DATA_ORDER): $(DCACHE_POS) $(OBJS) profile/data_pack.py profile/layout_pack.py
 	@python3 profile/data_pack.py $(DCACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a $(OBJS)
-else
-FUNC_ORDER = icache_order.ld
-DATA_ORDER = data_order_big.ld
-endif
 CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(TIER1)),tier1_order.ld) $(if $(filter 1,$(COMPACT)),compact_order.ld) data_order.ld $(DATA_ORDER)
 $(BUILD_DIR)/cache_order.ld: $(CACHE_ORDER_PARTS)
 	@mkdir -p $(dir $@)

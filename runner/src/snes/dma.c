@@ -556,10 +556,6 @@ void dma_hdma_pending_init_set(Dma* dma, uint8_t mask) {
   if(dma) dma->hdmaPendingInit = mask;
 }
 
-#ifndef SNESRECOMP_DMA_BULK
-#define SNESRECOMP_DMA_BULK 0
-#endif
-#if SNESRECOMP_DMA_BULK
 /* General DMA to the PPU's data ports (VRAM, OAM, CGRAM) from work RAM or a
  * plain cartridge, a channel at a time as runs of bytes instead of four
  * dma_cycle calls, a bus read and a register write a byte. Called after
@@ -605,7 +601,6 @@ void dma_bulk(Dma* dma) {
     g_dma_bulk_stat[0]++;
   }
 }
-#endif
 
 bool dma_cycle(Dma* dma) {
   if(dma->dmaBusy) {

@@ -485,7 +485,7 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #endif
 #endif
     }
-#if SNESRECOMP_PORT_POLL_AHEAD
+#if SNESRECOMP_APU_NATIVE
     if (g_apu_ahead_stop) {   /* (apu_runAhead: it has changed a polled port) */
 #if SNESRECOMP_SPC_DBT
       g_spc_dbt_total -= clocks - 1u;
@@ -547,7 +547,7 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #else
         (void)ppc;
 #endif
-#if SNESRECOMP_PORT_POLL_AHEAD
+#if SNESRECOMP_APU_NATIVE
         if (g_apu_ahead_stop) {
 #if SNESRECOMP_SPC_DBT
           g_spc_dbt_total -= clocks - (used + 1u);

@@ -210,7 +210,6 @@ static void c8_step(uint32_t pc24, uint32_t adr, int w) {
 }
 
 #define RND() mix(0x51ED270Bu * ++q)
-#if SNESRECOMP_COMPACT_RAM
 /* Code in RAM that changes under itself: made-up code, most of whose stores,
  * pushes and block moves aim at the instructions just ahead, run by lists
  * (c8_ram_start) where there is one and by steps where not, and compared with
@@ -277,7 +276,6 @@ static uint32_t ram_test(int N, uint32_t seed0) {
          N, bad, (unsigned long long)by_list, (unsigned long long)by_step, (unsigned long long)pokes, s_c8_ram.stats[0], s_c8_ram.stats[1], s_c8_ram.stats[2], s_c8_ram.stats[3]);
   return bad;
 }
-#endif
 
 int main(int argc, char **argv) {
   if (argc < 3) { fprintf(stderr, "usage: cp_test ROM cov.bin [N] [SEED]\n"); return 2; }
@@ -390,8 +388,6 @@ int main(int argc, char **argv) {
   for (int i = 0; i < CH_N; i++) if (s_c8_hx[i]) { all++; if (!g_hit[s_c8_hx[i]]) { none++; printf(" x%d", i); } }
   for (int i = 0; i < CO_N; i++) for (int w = 0; w < 2; w++) for (int m = 0; m < CM_N; m++) if (s_c8_hop[i][w][m]) { all++; if (!g_hit[s_c8_hop[i][w][m]]) { none++; printf(" %d.%d.%d", i, w, m); } }
   printf("%s%u of %u handlers not reached\n", none ? "\n" : "", none, all);
-#if SNESRECOMP_COMPACT_RAM
   bad += ram_test(N, seed0);
-#endif
   return bad != 0;
 }

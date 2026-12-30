@@ -101,9 +101,7 @@ static void init(Apu *apu, unsigned mode) {
 }
 
 int main(int argc, char **argv) {
-#if SNESRECOMP_PORT_POLL_AHEAD
   unsigned ahead[2] = {0, 0};
-#endif
   Apu *reference = apu_init(), *native = apu_init();
   for (unsigned mode = 0; mode < 6; mode++) {
     init(reference, mode); init(native, mode);
@@ -131,7 +129,6 @@ int main(int argc, char **argv) {
       apu_runCycles(native, clocks);
       assert(g_apu_timer0_total_ticks == expected_ticks);
       same(reference, native);
-#if SNESRECOMP_PORT_POLL_AHEAD
       /* Ahead to the first change of a port of the mask, as the clock-by-clock
        * executor finds it: the same clock, the same state there. */
       if (random32() & 1u) {
@@ -151,7 +148,6 @@ int main(int argc, char **argv) {
         same(reference, native);
         ahead[expected]++;
       }
-#endif
     }
   }
   if (argc > 1) {
@@ -169,10 +165,8 @@ int main(int argc, char **argv) {
 #ifdef SNESRECOMP_SPC_PC_PROFILE
   printf("wait skips: %lu (%lu cycles)\n", (unsigned long)g_spc_skip_count, (unsigned long)g_spc_skip_cycles);
 #endif
-#if SNESRECOMP_PORT_POLL_AHEAD
   printf("runs ahead: %u to a changed port, %u to the end\n", ahead[1], ahead[0]);
   assert(ahead[0] > 100 && ahead[1] > 100);
-#endif
   puts("APU NATIVE CONTRACT PASSED");
   return 0;
 }

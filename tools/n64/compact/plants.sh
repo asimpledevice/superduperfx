@@ -1,7 +1,6 @@
 #!/bin/bash
 # Deliberate errors in the assembly that run.sh must find: plants.sh ROM cov.bin [N], JOBS (4) at a time.
 H="$(cd "$(dirname "$0")" && pwd)"; T=$(mktemp -d "${TMPDIR:-/tmp}/plants.XXXXXX")
-export CP_RAM=1   # (the errors in lists for code in RAM show only with them)
 one() {
   out=$(OUT="$T/$1" MUTATE="$2" timeout "${LIMIT:-120}" "$H/run.sh" "$3" "$4" "$5" 2>&1); rc=$?
   f=$(printf '%s\n' "$out" | grep -o '[0-9]* failures' | sort -rn | head -1)   # (two parts, each with its count)

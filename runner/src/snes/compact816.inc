@@ -23,9 +23,6 @@
  *
  * Compiled also for a test (tools/n64/compact/cp_test.c), which gives the
  * C8_* names below its own meanings. */
-#ifndef SNESRECOMP_COMPACT_RAM
-#define SNESRECOMP_COMPACT_RAM 0   /* 1: lists for code in RAM too (with SNESRECOMP_COMPACT_LOOP) */
-#endif
 #define C8_RAM_FN(name) __attribute__((section(".text.c8ram." #name)))   /* (not among the handlers: their places would move) */
 #ifndef C8_HOST
 #define C8_RAM g_ram
@@ -116,10 +113,8 @@ static C8_FN __attribute__((noinline)) bool c8_ind_ok(uint32_t pc24, uint8_t op)
 /* the lean loop's progress rule at a transfer that is not forward (as Tier 1's t1_backv) */
 static C8_STEP_FN __attribute__((noinline)) int c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y) {
 #if SNESRECOMP_LEAN_BACK_LAPS > 0
-#if SNESRECOMP_PORT_POLL_REPLAY
     /* (the mask is of an address's low five bits: other loops share them) */
     if ((s_port_head_mask >> (t & 31u)) & 1u) for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == t) return 0;
-#endif
     const uint32_t fp = (t * 0x9E3779B1u) ^ (uint32_t)(uint16_t)a ^ ((uint32_t)(uint16_t)x << 8) ^ ((uint32_t)(uint16_t)y << 16);
     BridgeLeanBack *const sl = &s_lean_back[(t ^ (t >> 4)) & 15u];
     if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return 1; }
@@ -147,7 +142,7 @@ static C8_STEP_FN __attribute__((noinline)) void c8_step(uint32_t pc24, uint32_t
       g_master_cycles += m; s_apu_pending_master += m; }
     bridge_jit_line_charge();   /* (the step's own pauses, before the event is worked out from the clock) */
 #if SNESRECOMP_JIT_IO_KEEP_EVENT
-    /* (a port's read that did not walk the beam, SNESRECOMP_PORT_READ_NO_WALK,
+    /* (a port's read, which does not walk the beam (bridge_bus_read_slow_body),
      * drops the lean loop's event alone: kept, as JIT_IO_END keeps the two) */
     if (s_c8_poll && !s_lean_event && be_ && s_beam_next_event == be_ && !g_snes->inIrq && g_master_cycles < be_) s_lean_event = le_;
 #endif
@@ -171,7 +166,7 @@ static C8_STEP_FN __attribute__((noinline)) uint32_t c8_reg(uint32_t k, uint32_t
     { const uint64_t m = s_interp_bus_master; g_master_cycles += m; s_apu_pending_master += m; }
     bridge_jit_line_charge();
 #if SNESRECOMP_JIT_IO_KEEP_EVENT
-    /* (a port's read that did not walk the beam, SNESRECOMP_PORT_READ_NO_WALK,
+    /* (a port's read, which does not walk the beam (bridge_bus_read_slow_body),
      * drops the lean loop's event alone: kept, as JIT_IO_END keeps the two) */
     if (s_c8_poll && !s_lean_event && be_ && s_beam_next_event == be_ && !g_snes->inIrq && g_master_cycles < be_) s_lean_event = le_;
 #endif
@@ -202,21 +197,16 @@ static C8_FN __attribute__((noinline)) uint32_t c8_hv_work(uint32_t mask) {
  * And the laps that asked the progress rule at the read (to) do not count:
  * the lean loop has to make one itself to come to the branch. */
 static C8_FN __attribute__((noinline)) void c8_port_head(uint32_t pc, uint32_t to) {
-#if SNESRECOMP_PORT_POLL_REPLAY
     s_lean_back[(to ^ (to >> 4)) & 15u].n = 0;
     for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return;
     bridge_port_poll_new(s_port_head_next & 7u);
     s_port_heads[s_port_head_next++ & 7u] = pc; s_port_head_mask |= 1u << (pc & 31u);
-#else
-    (void)pc; (void)to;
-#endif
 }
 /* A poll of the sound ports in mask was just made. The sound CPU runs ahead
  * while the 65816 does nothing but poll, to its first change of one of them
  * or to the lean loop's next event: the least work before a poll can find
  * another value, or ~0: it cannot run ahead now. */
 static C8_FN __attribute__((noinline)) uint32_t c8_port_work(uint32_t mask) {
-#if SNESRECOMP_PORT_POLL_AHEAD
     extern bool rtl_apu_run_ahead(uint64_t bound, uint8_t mask, const uint8_t val[4], uint64_t *quiet);
     extern int rtl_apu_ports_peek(uint8_t out[4]);
     const uint64_t c = g_master_cycles, bound = s_lean_event;
@@ -228,9 +218,6 @@ static C8_FN __attribute__((noinline)) uint32_t c8_port_work(uint32_t mask) {
     if (quiet <= c) return 0;
     const uint64_t w = bridge_jit_event_calc(quiet, c);
     return w > c ? (uint32_t)(w - c) : 0;
-#else
-    (void)mask; return ~0u;
-#endif
 }
 #endif
 
@@ -325,7 +312,6 @@ static C8_FN uint32_t c8_target(uint32_t pc24) {
 static inline bool c8_backward(uint32_t from, uint32_t to) { return ((from ^ to) & 0xff0000u) || (to & 0xffffu) <= (from & 0xffffu); }
 
 /* the list from key on; its first entry, or 0 */
-#if SNESRECOMP_COMPACT_RAM
 /* Is a fixed store of w bytes, to WRAM at host address v, one that could
  * reach the list made from key on? */
 static inline bool c8_ram_near(uint32_t key, uint32_t v, uint32_t w) {
@@ -338,22 +324,11 @@ static inline bool c8_ram_near(uint32_t key, uint32_t v, uint32_t w) {
 static C8_RAM_FN(speed) __attribute__((noinline)) uint32_t c8_ram_speed(uint32_t a) { return C8_SPEED(a); }
 #define C8_MAY(x) (stop |= ram && (x))
 #define C8_STOP (ram && stop)
-#else
-#define C8_MAY(x) ((void)0)
-#define C8_STOP false
-#endif
-#if SNESRECOMP_COMPACT_RAM   /* (ram, a constant: a list of code in RAM, c8_ram_start's) */
 static inline __attribute__((always_inline)) uint32_t c8_make_in(uint32_t key, const bool ram) {
 #define C8_COST(a) (ram ? c8_ram_speed(a) : C8_SPEED(a))
 #define C8_CODE(a) (ram ? c8_wram(a) != ~0u && ((a) & 0xffffu) >= (key & 0xffffu) : c8_rom(a))
 #define C8_NAMED !ram
     bool stop = false;   /* (the code after this instruction may not be what it was: the list ends) */
-#else
-static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
-#define C8_COST(a) C8_SPEED(a)
-#define C8_CODE(a) c8_rom(a)
-#define C8_NAMED true
-#endif
     if (!C8_CODE(key)) return 0;
     if (s_c8_n + kC8Room > kC8Lists) { s_c8_full = true; return 0; }
     const uint32_t first = s_c8_n, bank = key & 0xff0000u;
@@ -527,9 +502,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) {
     g_c8_stats[1] += s_c8_n - first;
     return first;
 }
-#if SNESRECOMP_COMPACT_RAM
 static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) { return c8_make_in(key, false); }
-#endif
 #undef C8_CODE
 #undef C8_COST
 #undef C8_NAMED
@@ -608,7 +581,6 @@ static C8_FN __attribute__((noinline)) const C8Op *c8_slow(const C8Op *op, const
     return to;
 }
 
-#if SNESRECOMP_COMPACT_RAM
 /* Code in RAM (docs/n64/CODE_SIZE.md, "Code in RAM"). Its lists are made as
  * ROM's, and the bytes a list was made from are kept beside it. Their entries
  * are in no hash and no return table, so control comes into one only here,
@@ -699,7 +671,6 @@ static uint32_t c8_ram_entry(uint32_t pc24) {
     }
     return c8_ram_make(r, key) ? r->first : 0;
 }
-#endif
 
 /* The assembly's side. The registers are in their homes; the rest of a run's
  * state is here. ip points past the entry being run (CUR). Each c8h_*
@@ -1037,20 +1008,14 @@ static C8_FN uint32_t c8_core(uint32_t start, uint32_t *out_pc, uint32_t *out_la
 }
 
 #ifndef C8_HOST
-#if SNESRECOMP_COMPACT_LOOP   /* (out of c8_run; without that loop it stays, as the code's positions were found so) */
 static __attribute__((cold, noinline)) void c8_first(void) { uint32_t u; c8_core(0, &u, &u); s_c8_full = true; }
-#endif
 /* Where the lean loop would call jit816_run, with its contract: the
  * instructions run (0: none, interpret one step), pc and g_jit816_prev set. */
 static C8_STEP_FN __attribute__((noinline)) uint32_t c8_run(CpuState *cpu, Interp816 *in, uint32_t pc24, long room) {
     s_jit_cpu = cpu; s_jit_in = in;
     if (s_c8_depth == kC8Depth) return 0;
     if (room <= 8 * kC8Run || cpu_flag_D() || !cpu_wram_store_plain()) return 0;
-#if SNESRECOMP_COMPACT_LOOP
     if (!s_c8_n) c8_first();
-#else
-    if (!s_c8_n) { uint32_t u; c8_core(0, &u, &u); s_c8_full = true; }
-#endif
     if (s_c8_full || C8_FAST() != s_c8_memsel) {
         if (s_c8_depth) return 0;   /* (a run inside another's step: its lists are in use) */
         c8_flush();

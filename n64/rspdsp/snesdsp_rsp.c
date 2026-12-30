@@ -20,13 +20,13 @@
 
 DEFINE_RSP_UCODE(rsp_snesdsp);
 DEFINE_RSP_UCODE(rsp_snesdsp_ne);   /* no-echo variant (rsp_snesdsp_ne.S) */
-#if RSPDSP_VM && RSPDSP_PMOD_HLE
+#if RSPDSP_PMOD_HLE
 /* Pitch modulation as HLE (rsp_snesdsp_ph.S, build-time choice): the
  * batches that would go to the voice-major variant go to it instead. */
 DEFINE_RSP_UCODE(rsp_snesdsp_ph);
 static uint32_t s_overlay_vm_id;
 uint32_t g_snesdsp_rsp_vm_batches;  /* batches run on the pitch-modulation variant */
-#elif RSPDSP_VM
+#else
 DEFINE_RSP_UCODE(rsp_snesdsp_vm);   /* voice-major variant (rsp_snesdsp_vm.S) */
 static uint32_t s_overlay_vm_id;
 uint32_t g_snesdsp_rsp_vm_batches;  /* batches run on the voice-major variant */
@@ -104,7 +104,6 @@ static void stream_init(void);
 void snesdsp_rsp_init(void) {
   s_overlay_id = rspq_overlay_register(&rsp_snesdsp);
   s_overlay_ne_id = rspq_overlay_register(&rsp_snesdsp_ne);
-#if RSPDSP_VM
 #if RSPDSP_PMOD_HLE
   s_overlay_vm_id = rspq_overlay_register(&rsp_snesdsp_ph);
 #else
@@ -114,7 +113,6 @@ void snesdsp_rsp_init(void) {
   /* The voice-major variant's snapshot area is written by the RSP only: no
    * line of it may stay dirty in the cache from the startup BSS clear. */
   data_cache_hit_writeback_invalidate(s_block.vm_snap, sizeof s_block.vm_snap);
-#endif
   s_run_overlay = s_overlay_id;
   view_init();
   /* Launches invalidate only the samples a batch writes: no line of the
@@ -162,7 +160,7 @@ static void pack_coefficients(const Dsp *dsp, RspDspState *s) {
 
 void snesdsp_rsp_pack(const Dsp *dsp, RspDspState *s) {
   memset(s->bytes, 0, sizeof s->bytes);   /* (vm_snap is the RSP's: never in the cache) */
-#if RSPDSP_VM && !RSPDSP_PMOD_HLE
+#if !RSPDSP_PMOD_HLE
   *(uint32_t *)(s->bytes + RSPDSP_P_PAGES) = PhysicalAddr(s_vm_pages);
 #endif
   for (int c = 0; c < 8; c++) {
@@ -306,25 +304,17 @@ static bool pmod_used(const Dsp *d) {
   return false;
 }
 /* Pitch modulation at the batch's start or after a logged write: the batch
- * runs on the voice-major variant (RSPDSP_VM), else on the CPU. */
+ * runs on the voice-major variant. */
 static bool s_batch_pmod;
 static inline bool pmod_ok(const Dsp *d) {
   if (!pmod_used(d)) return true;
-#if RSPDSP_VM
   s_batch_pmod = true;
   return true;
-#else
-  return false;
-#endif
 }
-#if RSPDSP_VM
 #ifdef RSPDSP_VM_ALL   /* test only: every batch voice-major */
 #define VM_CHOOSE() (s_run_overlay = s_overlay_vm_id, g_snesdsp_rsp_vm_batches++)
 #else
 #define VM_CHOOSE() (s_batch_pmod ? (s_run_overlay = s_overlay_vm_id, g_snesdsp_rsp_vm_batches++) : 0)
-#endif
-#else
-#define VM_CHOOSE() ((void)0)
 #endif
 
 /* Emit stores for every state field register `reg` assigns, taken from
@@ -958,7 +948,7 @@ static uint32_t s_posted, s_done_end, s_published;
 static bool s_running;
 static int16_t s_ring[APU_STREAM_RING * 4 + 8] __attribute__((aligned(16)));
 /* Untracked voices (apu_dsp_batch.h). Those untracked by pitch modulation
- * run exactly on the voice-major variant (RSPDSP_VM): a batch with any of
+ * run exactly on the voice-major variant: a batch with any of
  * them goes there, reading every voice's directory entries and blocks from
  * ARAM through the ledger (its records unused). Those untracked by an echo
  * conflict get the stopgap (documented in RED_DESIGN.md), on either
@@ -967,8 +957,7 @@ static int16_t s_ring[APU_STREAM_RING * 4 + 8] __attribute__((aligned(16)));
  * envelope is put in release at gain 0, and KON writes (and the handover)
  * leave its key-on latch clear. A latch already set when it is untracked
  * may still key it on: harmless, its decode buffer is cleared and it never
- * decodes, so it stays silent. Without RSPDSP_VM every untracked voice gets
- * the stopgap. */
+ * decodes, so it stays silent. */
 static uint8_t s_untracked, s_silenced;
 static bool s_vm_mode;              /* the last batch posted was voice-major */
 static uint32_t s_ledger_seen;      /* ledger entries whose lines were written back */
@@ -1049,9 +1038,6 @@ void apu_yellow_start(const Dsp *dsp, uint8_t *aram, uint32_t at, uint8_t untrac
                       uint8_t conflict) {
   wait_all();
   snesdsp_rsp_pack(dsp, &s_block);
-#if !RSPDSP_VM
-  conflict = untracked;
-#endif
   s_untracked = untracked;
   s_silenced = conflict;   /* (see untrack) */
   s_vm_mode = false;
@@ -1087,12 +1073,8 @@ void apu_yellow_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
       dsp_write(&s_shadow, r, log[i].val);
       o = emit_reg(o, log[i].tag, r);
       if (r == 0x2d && (log[i].val & 0xfe & ~s_untracked)) {
-#if RSPDSP_VM   /* the voice-major variant (Blue starts a batch at such a write) */
         s_untracked |= (uint8_t)(log[i].val & 0xfe);
         vm = true;
-#else
-        o = untrack(o, log[i].tag, (uint8_t)(log[i].val & 0xfe & ~s_untracked));
-#endif
       }
       /* The stopgap for silenced voices (see untrack). */
       else if (r == 0x4c && s_silenced)   /* key ons skip them */
@@ -1122,7 +1104,6 @@ void apu_yellow_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   memset(sl->keyons + nk, 0, 32 * RSPDSP_KON_REC);
   g_snesdsp_rsp_blocks += nb;
   uint8_t *aram = s_shadow.apu_ram;
-#if RSPDSP_VM
   /* A voice-major batch reads ARAM at its own samples: every SPC write
    * before the batch's end must be in RDRAM (later ones are undone through
    * the ledger). Entering the mode, all of ARAM; then the lines of the
@@ -1140,7 +1121,6 @@ void apu_yellow_post(const ApuDspLogEntry *log, uint32_t n, uint32_t samples) {
   }
   s_vm_mode = vm;
   s_ledger_seen = g_apu_ledger_tail;
-#endif
   /* The batch's echo lines: the SPC's writes there to RDRAM, none left in
    * the cache (the RSP writes them). */
   if (r->nruns > 16) {

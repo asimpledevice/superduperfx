@@ -269,11 +269,8 @@ enum { FRAME = 176, F_END = 112, F_LIMIT = 116, F_T8 = 120, F_T9 = 124, F_FE = 1
        F_TMP = 132, F_RET = 136, F_SAVE0 = 140, F_SAVE3 = 144, F_FLAG = 148, F_TMP2 = 152, F_RET2 = 156,
        F_K3 = 164, F_K4 = 168 /* t3 and t4 across the edge routine: an instruction may hold an operand there */ };
 
-/* SNESRECOMP_SPC_PORT_INLINE=1: a read of a CPU port ($F4-$F7) at a fixed
- * address is a load, not a call into the runtime (rd). 0 is the reference. */
-#ifndef SNESRECOMP_SPC_PORT_INLINE
-#define SNESRECOMP_SPC_PORT_INLINE 0
-#endif
+/* A read of a CPU port ($F4-$F7) at a fixed
+ * address is a load, not a call into the runtime (rd). */
 
 static bool s_full;
 static void put(uint32_t w) {
@@ -1061,7 +1058,7 @@ static void rd(Ctx *c, const Addr *a, int dst) {
   } else if (a->dyn) {
     ADDU(T1, RRAM, T0);
     LBU(dst, -0x8000, T1);
-#if SNESRECOMP_SPC_PORT_INLINE && !defined(N64_APU_PORTSTAT)
+#ifndef N64_APU_PORTSTAT
   } else if (a->adr >= 0xf4 && a->adr <= 0xf7) {
     /* A CPU port: the byte the 65816 last wrote (apu_cpuRead). It changes
      * only at a queued port write, which is where a run ends: no sample
@@ -1125,7 +1122,6 @@ static void wr_dummy(Ctx *c, const Addr *a, int src, bool dummy) {
     st(c, 1, 0, src);
   } else if (is_io(a->adr)) {
     edge_sync(c);
-#if SNESRECOMP_PORT_POLL_AHEAD
     if (is_port(a->adr)) {   /* the SPC is running ahead: the interpreter makes the write, and stops after it */
       const uint32_t m = (uint32_t)(uintptr_t)&g_apu_ahead_mask;
       LUI(T1, (m + 0x8000) >> 16);
@@ -1134,7 +1130,6 @@ static void wr_dummy(Ctx *c, const Addr *a, int src, bool dummy) {
       NOP();
       c->bail_used = true;
     }
-#endif
     MOVE(A2, src);
     li(A1, a->adr);
     c->io = true;
@@ -1314,10 +1309,8 @@ static bool emit_generic(Ctx *c, uint8_t op, int *len) {
   const bool ok = addr_of(c, mode, &a, len, flag);
   c->io_ok = false;
   if (!ok) return false;
-#if SNESRECOMP_PORT_POLL_AHEAD
   /* (Its flags are set before its store, which could then not be left.) */
   if (rmw && !a.dyn && is_port(a.adr)) return false;
-#endif
   switch (o) {
     case O_MOV: case O_MOVX: case O_MOVY: {
       const int r = o == O_MOV ? RA_ : o == O_MOVX ? RX : RY;
@@ -1395,9 +1388,7 @@ static bool emit_dp2(Ctx *c, uint8_t op, int *len) {
   Addr s = { false, imm ? (uint16_t)(c->pc + 1) : (uint16_t)(pg | b1), false, false };
   Addr d = { false, (uint16_t)(pg | b2), false, false };
   const bool store = k != 3;
-#if SNESRECOMP_PORT_POLL_AHEAD
   if (store && is_port(d.adr)) return false;   /* (as the read-modify-writes) */
-#endif
   if (store) fe_check(c);
   if (!imm) add_range(c->b, s.adr, s.adr, 1);
   add_range(c->b, d.adr, d.adr, store ? 3 : 1);

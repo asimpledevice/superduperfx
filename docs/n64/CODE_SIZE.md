@@ -739,7 +739,7 @@ the one loop, which would decide which values those are.
 functions lie at fixed positions in the 16 KB cache (`icache_pos.txt`), found
 from traces of builds with Tier 1 and the JIT. The interpreter build used them
 too, though its handlers fill lines those builds had free. It now has positions
-of its own (`icache_pos_compact.txt`), found the same way (`icopt`) from
+of its own (`icache_pos_compact.txt`; since 2026-12-29 the one loop's, `icache_pos_compact_spcint.txt`), found the same way (`icopt`) from
 thirteen windows of the three games, with the handlers' block held where it is.
 Simulated misses: a quarter fewer. In ares, run stage, ms a frame:
 
@@ -775,7 +775,7 @@ at its `RTI`, and knows the waits: where the progress rule or the port learner
 says there may be one, it records a lap by stepping and hands it to the same
 replay the big loop uses. The old loops still have the first second or so, until
 the sound clock is set up, waits that may not be replayed, cartridges with a
-coprocessor and the diagnostic builds; `C8LOOP=0` is the reference. The loop is
+coprocessor and the diagnostic builds; `C8LOOP=0` was the reference until 2026-12-30. The loop is
 2.4 KB and its waits 2.0 KB (the target was 2 KB in all), against 9.5 KB.
 
 Run stage, ms a frame, each build at positions found for it, both with the
@@ -887,7 +887,7 @@ measuring (`nm -S`).
 
 Checked: state on the three games (207, 290 and 187 frames, none differ); with
 `C8RAM=0` the code is the same, byte for byte (Pitfall's build). The emulated
-test has a part for code in RAM (`CP_RAM=0` leaves it out): made-up code whose stores, pushes
+test has a part for code in RAM: made-up code whose stores, pushes
 and moves aim at the instructions just ahead, and bytes changed between runs.
 6,000 tests with each game's ROM, no failure. `plants.sh` has six more errors,
 all found; it now takes the larger of the two parts' failure counts. Not run:

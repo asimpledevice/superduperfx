@@ -50,6 +50,12 @@ void snes_writeBBus(Snes *snes, uint8_t adr, uint8_t val) {
  * only when ppu.c would skip it. */
 uint32_t g_ppu_reg_stamp[0x40];
 static uint32_t ppu_reg_writes;
+/* A DMA in one go (dma_bulk) is the real PPU's: here every byte is written. */
+bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) { (void)bAdr; (void)mode; return false; }
+void ppu_dmaRun(Ppu *ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex, const uint8_t *ram,
+                struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {
+    (void)ppu; (void)bAdr; (void)mode; (void)offIndex; (void)ram; (void)cart; (void)bank; (void)a; (void)step; (void)n;
+}
 void ppu_write(Ppu *ppu, uint8_t adr, uint8_t val) {
     (void)ppu;
     g_ppu_reg_stamp[adr & 0x3f] = ++ppu_reg_writes;

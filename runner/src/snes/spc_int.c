@@ -70,7 +70,7 @@ void spci_forget(void) {
 /* A store to any address; `dummy`: the instruction reads it first. */
 static __attribute__((noinline)) void st(uint16_t adr, uint8_t v, bool dummy) {
   if (HLE_IO(adr)) { if (dummy) IORD(adr); IOW(adr, v); return; }
-  if (g_spci_vars[adr >> 3] >> (adr & 7) & 1) { HLE_STV(); WMV(adr, v); return; }
+  if (g_spci_vars[adr >> 3] >> (adr & 7) & 1) { WMV(adr, v); return; }
   HLE_ST();
   WMF(adr, v);     /* (the code may be stored to: it is read as it is) */
   learn(adr);

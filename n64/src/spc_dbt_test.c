@@ -25,7 +25,7 @@
 #if SNESRECOMP_SPC_DBT
 
 #if SNESRECOMP_DSP_STREAM
-#error "SPCDBT_TEST runs two APUs; the audio split's S-DSP (Yellow, its records and ledger) is one per system. Test without RSPDSP_STREAM=1."
+#error "SPCDBT_TEST runs two APUs; the audio split's S-DSP (Yellow, its records and ledger) is one per system. The makefile builds the test without it."
 #endif
 
 extern void n64_platform_log(const char *fmt, ...);

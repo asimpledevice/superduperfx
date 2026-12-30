@@ -73,21 +73,11 @@ typedef struct SpcHleDriver {
  * anything: a byte of sound RAM, an I/O register. */
 extern uint8_t g_spc_hle_changed;
 
-/* SNESRECOMP_SPC_IO (SPCIO=1): an access to $F2-$F7 brings SPC time up to
+/* An access to $F2-$F7 brings SPC time up to
  * date only where it can tell (spc_hle.inc, spc_hle_write_free, spc_hle_read_free), and the read
  * an instruction makes of $F2-$F7 before it writes them is left out: it
- * gives nothing back and changes nothing. 0: every access does, the
- * reference. */
-#ifndef SNESRECOMP_SPC_IO
-#define SNESRECOMP_SPC_IO 0
-#endif
-#if SNESRECOMP_SPC_IO
-#define HLE_IO_LEAN 1
+ * gives nothing back and changes nothing. */
 #define HLE_DUMMY_FREE(a) ((unsigned)((a) - 0xf2u) < 6u)
-#else
-#define HLE_IO_LEAN 0
-#define HLE_DUMMY_FREE(a) 0
-#endif
 #ifdef SPC_HLE_CODE   /* (for spc_int.c only: short names) */
 #define A g_spc_hle_regs.a
 #define X g_spc_hle_regs.x
@@ -98,37 +88,22 @@ extern uint8_t g_spc_hle_changed;
 #define fN g_spc_hle_regs.n
 #define fV g_spc_hle_regs.v
 #define RAM (g_spc_hle_apu->ram)
-/* SNESRECOMP_SPC_RUN (SPCRUN=1): a pass does not stop at each sample edge.
+/* A pass does not stop at each sample edge.
  * While the driver's variables are plain memory (g_apu_vars_plain == 1: no
  * voice and no echo can come to one before the next batch is posted), a store
  * to one waits only for the end of the catch-up or the batch, whichever is
  * first; the edges that went by are made at the next access that can tell: any
- * other store (spc_hle_edge), a register. 0: every store waits for the
- * edges before it, the reference. */
-#ifndef SNESRECOMP_SPC_RUN
-#define SNESRECOMP_SPC_RUN 0
+ * other store (spc_hle_edge), a register. */
+#if !SNESRECOMP_SPC_PLAIN
+#error "the sound driver's interpreter needs SNESRECOMP_SPC_PLAIN"
 #endif
-#if SNESRECOMP_SPC_RUN && !SNESRECOMP_SPC_PLAIN
-#error "SNESRECOMP_SPC_RUN needs SNESRECOMP_SPC_PLAIN and the emulated clock"
-#endif
-#if SNESRECOMP_SPC_RUN
 int32_t spc_hle_edge(int32_t left);
 int32_t spc_hle_var_store(int32_t left, uint16_t adr, uint8_t val);
 #define HLE_STP() do { if (__builtin_expect(g_spc_hle_left <= 0, 0)) g_spc_hle_left = spc_hle_due(g_spc_hle_left); } while (0)
-#define HLE_STV() ((void)0)   /* (WMV asks) */
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 53   /* (planted error 53: other stores do not wait for the edges either) */
 #define HLE_ST() HLE_STP()
 #else
 #define HLE_ST() (g_spc_hle_left = spc_hle_edge(g_spc_hle_left))
-#endif
-#else
-#define HLE_STP() HLE_ST()
-#define HLE_STV() HLE_ST()
-#if   defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 25   /* (a store exactly at the mark not looked at) */
-#define HLE_ST() do { if (__builtin_expect(g_spc_hle_left < 0, 0)) g_spc_hle_left = spc_hle_due(g_spc_hle_left); } while (0)
-#else
-#define HLE_ST() do { if (__builtin_expect(g_spc_hle_left <= 0, 0)) g_spc_hle_left = spc_hle_due(g_spc_hle_left); } while (0)
-#endif
 #endif
 #define IOR(a) ({ const uint8_t hle_iv = spc_hle_io_read(a); hle_iv; })
 #define IOW(a, v) do { const uint8_t hle_ov = (uint8_t)(v); spc_hle_io_write(a, hle_ov); } while (0)
@@ -141,25 +116,9 @@ static inline void spc_hle_wmf(uint16_t a, uint8_t v) {
 }
 #define WMF(a, v) spc_hle_wmf((uint16_t)(a), (uint8_t)(v))
 /* A store to a variable (g_spc_vars): apu.h, SNESRECOMP_SPC_PLAIN. */
-#if SNESRECOMP_SPC_PLAIN
-static inline void spc_hle_wmv(uint16_t a, uint8_t v) {
-  HLE_NOTE(a, v);
-  if (__builtin_expect(g_apu_vars_plain != 1, 0)) { apu_varsStore(g_spc_hle_apu, a, v); return; }
-#if SNESRECOMP_SPC_PLAIN == 2
-  apu_varsCheck(g_spc_hle_apu, a);
-#endif
-  RAM[a] = v;
-}
-#if SNESRECOMP_SPC_RUN
 #define WMV(a, v) do { const uint8_t hle_vv = (uint8_t)(v); \
     if (__builtin_expect(g_spc_hle_left <= 0 || g_apu_vars_plain != 1 || SNESRECOMP_SPC_PLAIN == 2, 0)) g_spc_hle_left = spc_hle_var_store(g_spc_hle_left, (uint16_t)(a), hle_vv); \
     else { HLE_NOTE(a, hle_vv); RAM[a] = hle_vv; } } while (0)
-#else
-#define WMV(a, v) spc_hle_wmv((uint16_t)(a), (uint8_t)(v))
-#endif
-#else
-#define WMV(a, v) WMF(a, v)
-#endif
 static inline uint8_t spc_hle_rdm(uint16_t a) {
   /* (The boot ROM, while $F1 has it mapped: Pitfall reads its last byte
    * through a pointer of $FFFD.) */

@@ -130,9 +130,7 @@ static void use_tlut(const N64PpuFrame *f, int t) {
 #include "snes/ppu.h"
 #include "tile_cache.h"
 #include "scene_layout.h"
-#if N64PPU_SCENE_RSP
 #include "scene_rsp.h"
-#endif
 
 static bool s_scene_init;
 static uint32_t s_scene_vram_count = ~0u;
@@ -158,9 +156,7 @@ static uint32_t s_scene_cgcopy_of[N64PPU_DESC_MAX_CGRAMS], s_scene_frame;
 static void scene_frame_begin(void) {
   if (!s_scene_init) {
     n64_tile_cache_init(TC_FMT_2BPP | TC_FMT_4BPP);
-#if N64PPU_SCENE_RSP
     n64_scene_rsp_init();
-#endif
     s_scene_init = true;
   }
   s_scene_ntlut = 0;
@@ -331,7 +327,6 @@ static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, u
     rdpq_tex_upload_tlut((uint16_t *)tl, 0, 256);
     s_loaded_tlut = -1;
     const uint8_t *cache = bpp == 4 ? n64_tile_cache_c4() : n64_tile_cache_c2();
-#if N64PPU_SCENE_RSP
     /* The RSP reads the tilemaps and emits the rectangles, at most 32 rows
      * a command: at most five tile rows of 33 tiles at 56 bytes, ~9.3 KB of
      * RDP commands, under RSPQ_RDP_ROOM, so a command never waits for the
@@ -354,7 +349,6 @@ static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, u
                        bpp == 4 ? n64_tile_cache_empty4() : n64_tile_cache_empty2(), bg.hs, bg.vs,
                        bg.xsc, bpp, bg.big, bg.tileadr, c0, c0 + 32 < r1 ? c0 + 32 : r1, hi, sx0, sx1, kOx, kOy);
     continue;
-#endif
     const int n = n64_scene_bg(&bg, s_scene_vram, r0, r1, q, (int)(sizeof q / sizeof q[0]));
     for (int i = 0; i < n; ++i) {
       if (!(q[i].flags & N64SCENE_PRIO) != !hi) continue;
@@ -398,7 +392,6 @@ static unsigned s_obj_next;
 uint32_t g_scene_obj_rects;
 
 static void scene_obj_flush(uint8_t *recs, int n) {
-#if N64PPU_SCENE_RSP
 #ifdef N64_SCENE_LOADSTAT
   { const uint8_t *em = (const uint8_t *)((uintptr_t)n64_tile_cache_empty4() | 0xA0000000u);
     ls_begin(1);
@@ -409,19 +402,6 @@ static void scene_obj_flush(uint8_t *recs, int n) {
 #endif
   data_cache_hit_writeback(recs, (size_t)n * 8);
   n64_scene_rsp_tiles(recs, n, n64_tile_cache_c4(), n64_tile_cache_empty4(), kOx, kOy);
-#else
-  const uint8_t *cache = n64_tile_cache_c4();
-  for (int i = 0; i < n; ++i) {
-    const uint8_t *r = recs + 8 * i;
-    const unsigned tile = (unsigned)r[0] << 8 | r[1];
-    surface_t t = surface_make((void *)(cache + (size_t)tile * TC_CI4_TILE), FMT_CI4, 16, 8, 8);
-    rdpq_tex_upload(TILE0, &t, &(rdpq_texparms_t){.palette = r[7] >> 4});
-    const bool v = (r[6] & 0x80) != 0;
-    __rdpq_texture_rectangle_raw_fx(TILE0, (kOx + r[2]) * 4, (kOy + r[4]) * 4,
-                                    (kOx + r[3] + 1) * 4, (kOy + r[5] + 1) * 4,
-                                    (r[6] & 0x7f) * 32, (r[7] & 7) * 32, 1024, v ? -1024 : 1024);
-  }
-#endif
 }
 
 static bool scene_draw_obj(const N64PpuFrame *f, int prio, unsigned first, int a, int b,

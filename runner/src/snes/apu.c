@@ -814,14 +814,9 @@ static inline void apu_cycle_reference(Apu* apu) {
   apu->timerSyncCycle = apu->cycles;  /* timers are current (eager) */
 }
 
-#if SNESRECOMP_PORT_POLL_AHEAD
-#if !SNESRECOMP_APU_NATIVE
-#error SNESRECOMP_PORT_POLL_AHEAD needs SNESRECOMP_APU_NATIVE
-#endif
+#if SNESRECOMP_APU_NATIVE
 uint8_t g_apu_ahead_mask;
 bool g_apu_ahead_stop;
-#endif
-#if SNESRECOMP_APU_NATIVE
 #include "apu_native.inc"
 #endif
 #if SNESRECOMP_DSP_STREAM
@@ -873,7 +868,7 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
   tcat_leave(tcat_prev);
 }
 
-#if SNESRECOMP_PORT_POLL_AHEAD
+#if SNESRECOMP_APU_NATIVE
 #if SNESRECOMP_SPC_HLE
 bool apu_driver_active(void) { return s_hle.active; }
 bool apu_asleep(Apu *apu, uint64_t *wake) {
@@ -1022,13 +1017,9 @@ static inline bool apu_echoLate(const Apu* apu, uint32_t stamp) {
  * apu_dspMark does for the batches' marks). */
 #if SNESRECOMP_SPC_PLAIN
 extern uint8_t g_spc_var_pages[32];   /* (the pages of g_spc_vars, a bit each) */
-/* (With SNESRECOMP_SPC_RUN the byte under $F2 is one more of them: a write to
+/* (The byte under $F2 is one more of them: a write to
  * the register stores there too, and does not wait for the sample edges.) */
-#if SNESRECOMP_SPC_RUN
 #define APU_VAR_PAGES(k) ((uint32_t)g_spc_var_pages[k] | ((k) == 0))
-#else
-#define APU_VAR_PAGES(k) ((uint32_t)g_spc_var_pages[k])
-#endif
 #endif
 static void apu_streamSetSlow(Apu* apu, uint32_t p, bool reads) {
   const uint8_t bit = (uint8_t)(1u << (p & 7));
@@ -1552,11 +1543,8 @@ static void apu_feEchoLogReg(Apu* apu, uint8_t r, uint8_t v) {
  * own events between them). So the same things happen at the same samples;
  * what changes is when the CPU does them. Not while the echo writes, a
  * line is still the echo's to write, or a voice is untracked: then it is
- * kept at the SPC's time as before (feLag false). 0: never late, the
- * reference. */
-#ifndef SNESRECOMP_FE_DEFER
-#define SNESRECOMP_FE_DEFER 1
-#endif
+ * kept at the SPC's time as before (feLag false). SNESRECOMP_FE_DEFER=0,
+ * for the host tests: never late, their reference. */
 uint32_t g_apu_fe_lag_stat[3];   /* writes left to the log; runs; of them for a store to a watched line (apu_dsp_watch.h counts those) */
 #if SNESRECOMP_DSP_STREAM
 static void apu_feWatchRange(Apu* apu, uint16_t from, uint32_t bytes) {
@@ -1759,7 +1747,7 @@ static uint32_t apu_varsAheadTable(uint16_t adr) {
 }
 static uint32_t apu_varsAhead(uint16_t adr) {
   const uint32_t d = apu_varsAheadTable(adr);
-#if SNESRECOMP_SPC_RUN && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 54)   /* (planted error 54: the byte under $F2 not looked at) */
+#if SNESRECOMP_SPC_HLE && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 54)   /* (planted error 54: the byte under $F2 not looked at) */
   const uint32_t f2 = (uint16_t)(0xf2u - adr);
   if (f2 < d) return f2;
 #endif
@@ -2283,7 +2271,7 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val) {
 #ifdef N64_PHASE0
       { extern uint32_t g_apu_outport_changes; if (apu->outPorts[adr - 0xf4] != val) g_apu_outport_changes++; }
 #endif
-#if SNESRECOMP_PORT_POLL_AHEAD
+#if SNESRECOMP_APU_NATIVE
       if ((g_apu_ahead_mask >> (adr - 0xf4) & 1) && apu->outPorts[adr - 0xf4] != val) g_apu_ahead_stop = true;
 #endif
       apu->outPorts[adr - 0xf4] = val;

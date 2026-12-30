@@ -21,7 +21,7 @@ def main():
                    str(root / 'runner/src/snes/ppu.c'),
                    str(root / 'runner/src/snes/hd_jobs.c'),
                    str(root / 'runner/src/snes/ppu_legacy.c'),
-                   '-lm', '-o', str(binary)]
+                   '-ffunction-sections', '-Wl,--gc-sections', '-lm', '-o', str(binary)]
         subprocess.run(command, check=True)
         subprocess.run([str(binary)], check=True)
 

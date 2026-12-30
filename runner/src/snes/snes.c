@@ -653,22 +653,19 @@ uint32_t snes_master_clocks_until_irq(const Snes *snes) {
  * beam before any access that can observe it (MMIO) and before handing
  * control back to their scheduler. Walking in larger steps then produces the
  * same beam state, IRQ latch points and HDMA as walking every instruction. */
-/* SNESRECOMP_BEAM_SPARSE_EVENTS=1 (CPU_REDESIGN step 2): the half-line
+/* (CPU_REDESIGN step 2) The half-line
  * stops above exist for HDMA the beam runs itself and for the split the walk
  * keeps while the automatic pad read's timer runs. A host that walks HDMA in
  * its own render pass (hdmaBeamOff) has neither outside lines 225-228, so
  * the next thing the beam does that anything can see without first walking
  * it (every register access walks it) is an IRQ latch -- bounded below --
  * and the start of line 225, where the timer starts and the old stops take
- * over until it has run out. 0 is the reference: a stop every half line. */
-#ifndef SNESRECOMP_BEAM_SPARSE_EVENTS
-#define SNESRECOMP_BEAM_SPARSE_EVENTS 0
-#endif
+ * over until it has run out. */
 uint32_t snes_master_clocks_to_next_beam_event(const Snes *snes) {
   if (!snes || snes->inIrq) return 0;
   const uint32_t h = snes->hPos, v = snes->vPos;
   uint32_t d = (v < 225u && h < 1024u) ? 1024u - h : 1364u - h;
-  if (SNESRECOMP_BEAM_SPARSE_EVENTS && snes->hdmaBeamOff && !snes->autoJoyTimer && !(v == 225u && h == 0u))
+  if (snes->hdmaBeamOff && !snes->autoJoyTimer && !(v == 225u && h == 0u))
     d = (v < 225u ? 225u - v : 262u - v + 225u) * 1364u - h;
   if (snes->hIrqEnabled || snes->vIrqEnabled) {
     const uint32_t i = snes_master_clocks_until_irq(snes);
@@ -998,9 +995,7 @@ void snes_writeReg_raw(Snes* snes, uint16_t adr, uint8_t val) {
       uint32_t dma_t0; __asm__ volatile("mfc0 %0, $9" : "=r"(dma_t0));
 #endif
       dma_startDma(snes->dma, val, false);
-#if SNESRECOMP_DMA_BULK
       { extern void dma_bulk(Dma* dma); dma_bulk(snes->dma); }
-#endif
       while (dma_cycle(snes->dma)) {}
 #ifdef N64_DMA_STAT
       { extern uint32_t g_dma_stat[8]; uint32_t t1; __asm__ volatile("mfc0 %0, $9" : "=r"(t1)); g_dma_stat[6] += t1 - dma_t0; }
@@ -1106,9 +1101,6 @@ void snes_write(Snes* snes, uint32_t adr, uint8_t val) {
   cart_write(snes->cart, bank, adr, val);
 }
 
-#ifndef SNESRECOMP_DMA_BULK
-#define SNESRECOMP_DMA_BULK 0
-#endif
 #ifdef N64_DMA_STAT
 uint32_t g_dma_stat[8];   /* bytes to VRAM, OAM, CGRAM, WRAM, other; transfers; ticks */
 #endif

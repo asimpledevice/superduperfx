@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A made-up sound driver whose stores race its voices, for testing that a
-pass which does not stop at each sample edge (SPCRUN=1, spc_hle.h) still
+pass which does not stop at each sample edge (spc_hle.h) still
 stores everything a voice can see at its sample. No game's data.
 
   make_edge_test.py OUTDIR  ->  edge.sfc, edgeN.trace

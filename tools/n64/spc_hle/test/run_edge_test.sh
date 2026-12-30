@@ -3,8 +3,7 @@
 # run_int_test.sh's) beside a late S-DSP, its stores racing the voices
 # (make_edge_test.py): the port replies, with their times, must be those of
 # the SPC700 and an S-DSP run in step.
-#   run_edge_test.sh [WORKDIR]   (RUN=0: SPCRUN=0. With RUN=1, the default,
-#   planted errors must fail: PLANT=52 a pass runs on over a batch's end, 53 a
+#   run_edge_test.sh [WORKDIR]   (planted errors must fail: PLANT=52 a pass runs on over a batch's end, 53 a
 #   store a voice may see does not wait for the sample edges before it, 54 the
 #   byte of sound RAM under $F2 not looked at. With GEN=make_learn_test.py, a
 #   variable first stored to in a voice's way: 58, one taken as plain without
@@ -19,7 +18,7 @@ SRC="$T/harness.c $S/spc.c $S/dsp.c $S/dsp_shadow.c $S/audio_shadow.c $ROOT/runn
 $CC $SRC -o "$W/edge_ref" &
 $CC -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
     -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_SPC_HLE=1 \
-    -DSNESRECOMP_SPC_IO=1 -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 -DSNESRECOMP_SPC_RUN=${RUN:-1} \
+    -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 \
     -DHARNESS_CATCHUP=40000u ${PLANT:+-DSNESRECOMP_PLANT=$PLANT} $SRC "$S/dsp_frontend.c" "$S/dsp_yellow_c.c" "$W/cache.c" "$S/spc_int.c" -o "$W/edge_c"
 wait
 bad=0; total=0; ends=0

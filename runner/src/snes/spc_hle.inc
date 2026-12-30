@@ -177,12 +177,11 @@ uint64_t g_spc_hle_ticks[2];
  * instruction runs after the edges before its cycle. Planted error 22: the
  * edges not looked at.) */
 /* The cycle up to which a store may go without the edges after c: the one
- * after the next edge, or with SNESRECOMP_SPC_RUN and the variables plain
+ * after the next edge, or with the variables plain
  * the one after the edge that posts the batch (apu_dspEdge: the front end
  * runs there, and "plain" was found for one batch's reach). */
 static inline uint64_t spc_hle_edge_end(const Apu *apu, uint64_t c) {
   uint64_t edge = (c + 31u) & ~(uint64_t)31u;   /* (an edge at c itself is not made yet) */
-#if SNESRECOMP_SPC_RUN
   if (g_apu_vars_plain == 1) {
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 52   /* (planted error 52: the batch's end not looked at) */
     return UINT64_MAX;
@@ -195,7 +194,6 @@ static inline uint64_t spc_hle_edge_end(const Apu *apu, uint64_t c) {
     edge += (uint64_t)(k - 1u) * 32u;
 #endif
   }
-#endif
   return edge + 1u;
 }
 static void spc_hle_set_stop(void) {
@@ -280,7 +278,6 @@ int32_t spc_hle_due(int32_t left) {
   spc_hle_sync();
   return g_spc_hle_left;
 }
-#if SNESRECOMP_SPC_RUN
 static inline bool spc_hle_edge_owed(uint64_t to) { return to > ((g_spc_hle_apu->cycles + 31u) & ~(uint64_t)31u); }
 /* A store that something may look at: the edges before it first. */
 int32_t spc_hle_edge(int32_t left) {
@@ -301,16 +298,11 @@ int32_t spc_hle_var_store(int32_t left, uint16_t adr, uint8_t val) {
   apu->ram[adr] = val;
   return left;
 }
-#endif
 bool spc_hle_active(void) { return s_hle.active; }
 bool spc_hle_fell(void) { return s_hle.fell; }
 #define HLE_SYNC_READ(adr) spc_hle_sync()
 #define HLE_SYNC_WRITE(adr) spc_hle_sync()
-#ifndef HLE_IO_LEAN
-#error "spc_hle.h must say whether accesses may do without the clock"
-#endif
-#if HLE_IO_LEAN
-/* Can this access do without SPC time brought up to it? (SPCIO=1; $F2-$F7
+/* Can this access do without SPC time brought up to it? ($F2-$F7
  * only, the timers and $F1 always need it.)
  * A write: when no sample edge is owed before it and the catch-up goes on
  * past it, which is what a countdown above 0 says (spc_hle_set_stop). The
@@ -319,19 +311,14 @@ bool spc_hle_fell(void) { return s_hle.fell; }
  * A read: $F2 is the driver's own. $F3 is too, except ENVX, OUTX and ENDX.
  * A port, when the catch-up goes on past the read and none of the CPU's
  * writes lands before it.
- * Planted errors: 30, a write with edges owed; 31, a port read before the
- * CPU's write; 32, ENVX, OUTX and ENDX taken for the driver's own. */
+ * Planted errors: 31, a port read before the CPU's write; 32, ENVX, OUTX and ENDX taken for the driver's own. */
 #ifndef SNESRECOMP_PLANT
 #define HLE_IO_PLANT(n) 0
 #else
 #define HLE_IO_PLANT(n) (SNESRECOMP_PLANT == (n))
 #endif
 static inline bool spc_hle_write_free(unsigned adr) {
-#if SNESRECOMP_SPC_RUN
   return adr - 0xf2u < 6u && s_hle.in_pass && g_spc_hle_left > 0 && !spc_hle_edge_owed(s_hle.base + spc_hle_cyc());
-#else
-  return adr - 0xf2u < 6u && s_hle.in_pass && (HLE_IO_PLANT(30) || g_spc_hle_left > 0);
-#endif
 }
 static inline bool spc_hle_read_free(unsigned adr) {
   const Apu *apu = g_spc_hle_apu;
@@ -349,10 +336,6 @@ static inline bool spc_hle_read_free(unsigned adr) {
   return HLE_IO_PLANT(31) || apu->portQHead == apu->portQTail ||
          apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)].target_cycle > apu->portClock + (to - apu->cycles);
 }
-#else
-#define spc_hle_write_free(adr) false
-#define spc_hle_read_free(adr) false
-#endif
 /* The SPC cycle the driver is at, brought up to date or not (the host's log). */
 uint64_t spc_hle_now(const Apu *apu) { return s_hle.in_pass ? s_hle.base + spc_hle_cyc() : apu->cycles; }
 /* For the interpreter's own ways to the registers (spc_int_core.S). */
@@ -361,14 +344,13 @@ void spc_hle_int_io(SpciIo *io) {
   Apu *apu = g_spc_hle_apu;
   io->port_min = INT32_MAX;
   io->dsp_adr = &apu->dspAdr; io->dsp_regs = NULL; io->fe = &none;   /* (0: the registers are not asked) */
-#if HLE_IO_LEAN && SNESRECOMP_DSP_FRONTEND && SNESRECOMP_DSP_STREAM && SNESRECOMP_FE_DEFER && !SNESRECOMP_DSP_FRONTEND_CHECK
+#if SNESRECOMP_DSP_FRONTEND && SNESRECOMP_DSP_STREAM && SNESRECOMP_FE_DEFER && !SNESRECOMP_DSP_FRONTEND_CHECK
   io->dsp_regs = apu->dspRegs; io->fe = (const uint8_t *)&apu->feValid;
 #endif
 }
 /* spc_hle_read_free's answer for a port, as a countdown: with
  * g_spc_hle_left above it, and no call of the host in between, it is yes. */
 int32_t spc_hle_ports_min(void) {
-#if HLE_IO_LEAN
   const Apu *apu = g_spc_hle_apu;
   if (!s_hle.in_pass || s_hle.base + spc_hle_cyc() < apu->cycles) return INT32_MAX;
   uint64_t end = s_hle.run_end;
@@ -380,9 +362,6 @@ int32_t spc_hle_ports_min(void) {
   /* (to < end, with to = base + mark - left) */
   const int64_t m = (int64_t)(s_hle.base + g_spc_hle_mark - end);
   return m < INT32_MIN ? INT32_MIN : m > INT32_MAX ? INT32_MAX : (int32_t)m;
-#else
-  return INT32_MAX;
-#endif
 }
 uint8_t spc_hle_io_read(unsigned adr) {
   if (!spc_hle_read_free(adr)) HLE_SYNC_READ(adr);
@@ -404,7 +383,6 @@ uint8_t spc_hle_io_read(unsigned adr) {
   return v;
 }
 void spc_hle_io_write(unsigned adr, uint8_t val) {
-#if SNESRECOMP_SPC_RUN
   /* $F2 says which register is next, which nothing but the driver sees; the
    * byte of sound RAM under it is stored too, and is as plain as a variable
    * (apu_varsAhead counts it as one). */
@@ -417,7 +395,6 @@ void spc_hle_io_write(unsigned adr, uint8_t val) {
     apu->dspAdr = apu->ram[0xf2] = val;
     return;
   }
-#endif
   if (!spc_hle_write_free(adr)) HLE_SYNC_WRITE(adr);
   g_spc_hle_changed = 1;
   apu_cpuWrite(g_spc_hle_apu, (uint16_t)adr, val);
@@ -703,14 +680,11 @@ static void spc_hle_lle(Apu *apu) {
  * long, thousands a frame, and the way through spc_hle_run to the same
  * answer cost Pitfall's a tenth of the frame. (Yes: exactly where
  * spc_hle_rejoin does nothing and spc_hle_lle makes the one plain run.) */
-#if SNESRECOMP_PORT_POLL_AHEAD
 /* (The same question without the eighths, for apu_runAhead, which is no
  * catch-up of its own: those are still made, and counted, where a wait ends.) */
 static inline bool spc_hle_lle_now(const Apu *apu) {
   return s_hle.fell && !s_hle.seek && apu->spc->pc != s_hle_drv.wait;
 }
-#endif
-#if SNESRECOMP_PORT_POLL_AHEAD
 static inline bool spc_hle_at_wait(const Apu *apu) {
   return apu->spc->pc == s_hle_drv.wait && !apu->cpuCyclesLeft;
 }
@@ -719,7 +693,6 @@ static inline bool spc_hle_seeking(const Apu *apu) {
   return s_hle.fell && !s_hle.active && s_hle.seek && apu->spc->pc != s_hle_drv.wait;
 }
 static inline void spc_hle_sought(uint32_t n) { s_hle.seek = s_hle.seek > n ? s_hle.seek - n : 1; }   /* (0 would count tries) */
-#endif
 static inline bool spc_hle_lle_only(const Apu *apu) {
   if (!s_hle.fell || s_hle.seek || apu->spc->pc == s_hle_drv.wait || !((s_hle.tries + 1u) & 7u)) return false;
   s_hle.tries++;   /* (counted here only if it is yes: every eighth is stepped, in spc_hle_lle, which counts it) */
@@ -754,7 +727,6 @@ static int spc_hle_poll_due(Apu *apu, uint64_t *wake) {
   }
   return 0;
 }
-#if SNESRECOMP_PORT_POLL_AHEAD
 static bool spc_hle_fire(Apu *apu, uint64_t *at);
 /* Is the driver's C at rest, with nothing to do before cycle *at (UINT64_MAX:
  * before the 65816 writes a port), as spc_hle_run would find it? */
@@ -772,7 +744,6 @@ static bool spc_hle_asleep(Apu *apu, uint64_t *at) {
   }
   return *at > apu->cycles;
 }
-#endif
 static void spc_hle_poll_turn(Apu *apu) {
   const SpcHleDriver *d = &s_hle_drv;
   g_spc_hle_changed = 0;

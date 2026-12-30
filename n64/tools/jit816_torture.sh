@@ -1,7 +1,7 @@
 #!/bin/bash
 # The 65816 JIT's differential test: a generated torture ROM (random 65816
 # programs, no game code or data; jit816_torture.py) runs in ares under the
-# interpreter (JIT816=0, the reference) and under the JIT, and the WRAM hash
+# interpreter (COMPACT=0 TIER1=0 JIT816=0, the reference) and under the JIT, and the WRAM hash
 # of every second frame must be the same in both.
 #
 #   n64/tools/jit816_torture.sh [SEED] [SECONDS] [EXTRA MAKE FLAGS FOR THE JIT BUILD]
@@ -20,7 +20,9 @@ mkdir -p "$OUT"
 # TORTURE_IO=1: the generator's --io (I/O registers, DMA, NMI and IRQ handlers that
 # record where they struck, waits); video memory, sprite table, palette and the
 # data ports are then compared too ([ppumem]). REF_FLAGS: make flags of the
-# reference build (default JIT816=0 DMABULK=0), to compare two translator builds.
+# reference build (default COMPACT=0 TIER1=0 JIT816=0), to compare two
+# translator builds. (COMPACT=1 in the extra flags: the compact interpreter
+# in the translator's place.)
 IOFLAG=; [ "${TORTURE_IO:-0}" = 1 ] && IOFLAG=--io
 # TORTURE_IND=1: the generator's --ind (indirect jumps and calls).
 [ "${TORTURE_IND:-0}" = 1 ] && IOFLAG="$IOFLAG --ind"
@@ -39,8 +41,8 @@ run() {   # run NAME "MAKE FLAGS"
 # (1 a timed read's value, 2 a DMA's data, 3 an interrupt noticed late): the test
 # must then FAIL, which is how its new cases are shown to see anything.
 # REUSE_REF=1: keep the reference run of an earlier call with the same TORTURE_DIR.
-[ "${REUSE_REF:-0}" = 1 ] && [ -s "$OUT/interp.states" ] || run interp "${REF_FLAGS:-JIT816=0 DMABULK=0}" ""
-run jit "JIT816=1 $JITFLAGS" "${PLANT:+-DSNESRECOMP_PLANT=$PLANT}"
+[ "${REUSE_REF:-0}" = 1 ] && [ -s "$OUT/interp.states" ] || run interp "${REF_FLAGS:-COMPACT=0 TIER1=0 JIT816=0}" ""
+run jit "COMPACT=0 TIER1=0 JIT816=1 $JITFLAGS" "${PLANT:+-DSNESRECOMP_PLANT=$PLANT}"
 
 n=$(wc -l < "$OUT/interp.states"); m=$(wc -l < "$OUT/jit.states"); [ "$m" -lt "$n" ] && n=$m
 if [ "$n" -lt 20 ]; then echo "FAILED: only $n frames sampled (see $OUT)"; exit 1; fi

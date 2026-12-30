@@ -419,7 +419,7 @@ static void jfix_all(void) {
  *   - both times were known before the access and are unknown after it;
  *   - the register is on the list below (jit_io_quiet);
  *   - no IRQ is latched, and the walk to now has not reached the beam's
- *     event (the same two tests as SNESRECOMP_PORT_REPLAY_KEEP_EVENT).
+ *     event (the same two tests as bridge_wait_replay's).
  * A time kept too early is harmless (the settle tests each thing that may
  * be due for itself); one kept too late would not be, which is why the
  * list names what is known not to move anything and leaves the rest out:
@@ -660,12 +660,10 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
             { const int lfwd = jlabel(), lsame = jlabel();
               jbr(5, JT0, JZERO, lfwd);                       /* forward */
               J_OR(JT6, JT2, JT8);                            /* the address arrived at */
-#if SNESRECOMP_PORT_POLL_REPLAY
               { const int lo = jaddr_at(&s_port_head_mask); J_LW(JT0, lo, JAT); }
               jR(JT6, JT0, JT0, 0, 6);                        /* srlv t0, t0, t6 */
               J_ANDI(JT0, JT0, 1);
               jbr(5, JT0, JZERO, CH_NO(1));                   /* (maybe) a port poll's head: the big loop's */
-#endif
               J_LUI(JT1, 0x9E37);
               J_ORI(JT1, JT1, 0x79B1);
               jR(JT6, JT1, 0, 0, 0x19);                       /* multu t6, t1 */

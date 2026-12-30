@@ -176,9 +176,8 @@ through with the date and the answer once decided.
   -7.1%; state equal on the three games (SMW 236 frames, JM2 209,
   Pitfall 192).
 - The project rules, reviewed 2026-12-13 (`AGENTS.md`, `MEASURING.md`):
-  - The truth build's flags. Since the defaults changed, `make` alone is
-    not the reference; write the `=0` set down once (or add one make
-    switch for it) so every exactness check uses the same reference.
+  - ~~The truth build's flags.~~ 2026-12-30: written down
+    ([MEASURING.md](MEASURING.md), "Exactness first").
   - ~~The HLE policy in another repository, unreachable from here.~~
     2026-12-13: removed from `AGENTS.md`, with the references to it; to be
     set up again if needed.

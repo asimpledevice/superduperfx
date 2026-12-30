@@ -233,9 +233,7 @@ T1_REG_WR(t1_rw, 1, 0) T1_REG_WR(t1_rw_q, 1, 1) T1_REG_WR(t1_rw_p, 2, 0) T1_REG_
  * No: the C leaves with the target as pc, and the lean loop decides. */
 static inline __attribute__((always_inline)) int t1_backv(uint32_t t, uint32_t a, uint32_t x, uint32_t y) {
 #if SNESRECOMP_JIT_CHAIN_BACK && SNESRECOMP_LEAN_BACK_LAPS > 0
-#if SNESRECOMP_PORT_POLL_REPLAY
     if ((s_port_head_mask >> (t & 31u)) & 1u) return 0;
-#endif
     const uint32_t fp = (t * 0x9E3779B1u) ^ (uint32_t)(uint16_t)a ^ ((uint32_t)(uint16_t)x << 8) ^ ((uint32_t)(uint16_t)y << 16);
     BridgeLeanBack *const sl = &s_lean_back[(t ^ (t >> 4)) & 15u];
     if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return 1; }
