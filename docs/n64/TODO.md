@@ -45,7 +45,7 @@ first step for most of these.
 - A CPU store to DMEM that is lost: cause unknown, read-back workaround in
   place (`rspq_ring_readback_bad`; [BRINGUP_NOTES.md](BRINGUP_NOTES.md),
   "Hardware freeze").
-- `ROMPAGING`: off until it runs on hardware; re-measure its +3.5 ms run
+- ROM paging (always on since 2026-12-30): re-measure its +3.5 ms run
   stage ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "ROM paging").
 - hwtest v3 and redtest v2: no results recorded
   ([BRINGUP_NOTES.md](BRINGUP_NOTES.md), "Red step 1", "Red phase 1").

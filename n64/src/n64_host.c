@@ -513,27 +513,6 @@ static void heap_anchor(long color) {
 #define N64_ROM_PATH "rom:/game.sfc"
 #endif
 
-static uint8_t *load_rom(const char *path, int *size_out) {
-  FILE *f = fopen(path, "rb");
-  if (!f) return NULL;
-  fseek(f, 0, SEEK_END);
-  long size = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  uint8_t *data = malloc((size_t)size);
-  if (data && fread(data, 1, (size_t)size, f) != (size_t)size) {
-    free(data);
-    data = NULL;
-  }
-  fclose(f);
-  /* Strip a 512-byte copier header if present. */
-  if (data && (size & 0x3ff) == 0x200) {
-    memmove(data, data + 0x200, (size_t)size - 0x200);
-    size -= 0x200;
-  }
-  *size_out = (int)size;
-  return data;
-}
-
 /* ---- Main loop ------------------------------------------------------- */
 
 /* The main loop runs on its own stack, placed so the stack's hot lines
@@ -589,20 +568,15 @@ int main(void) {
 #endif
 }
 
-/* ROM paging (N64_ROM_PAGING=1): N64_ROM_PAGE_SLOTS slots of 8 KB. */
-#ifndef N64_ROM_PAGING
-#define N64_ROM_PAGING 0
-#endif
+/* ROM paging: N64_ROM_PAGE_SLOTS slots of 8 KB. */
 #ifndef N64_ROM_PAGE_SLOTS
 #define N64_ROM_PAGE_SLOTS 24
 #endif
 static uint8_t *s_rom_window;
-#if N64_ROM_PAGING
 static uint8_t *rom_window_provider(const uint8_t *data, int length) {
   (void)length;
   return data == s_rom_window ? s_rom_window : NULL;
 }
-#endif
 
 #ifdef N64_PHASE0
 static char s_p0_line[40];   /* Red sizing summary for the status line */
@@ -624,23 +598,14 @@ static int host_main(void) {
 #endif
 
   int rom_size = 0;
-  uint8_t *rom = NULL;
-#if N64_ROM_PAGING
   /* ROM paging: the cartridge reads its ROM through a window that pages
    * from the cartridge on demand (n64_platform_rom_window), so no copy of
    * the ROM is kept in RAM. */
-  rom = s_rom_window = n64_platform_rom_window(N64_ROM_PATH, &rom_size, N64_ROM_PAGE_SLOTS);
-  if (rom) {
-    cart_set_rom_provider(rom_window_provider);
-    n64_platform_log("[n64] ROM paged: %d bytes, %d slots of %d KB\n", rom_size,
-                     N64_ROM_PAGE_SLOTS, N64_ROM_PAGE_BYTES / 1024);
-  }
-#endif
-  if (!rom) {
-    rom = load_rom(N64_ROM_PATH, &rom_size);
-    if (!rom) Die("Could not read rom:/game.sfc. Rebuild with ROM=path/to/game.sfc.");
-    n64_platform_log("[n64] ROM loaded: %d bytes\n", rom_size);
-  }
+  s_rom_window = n64_platform_rom_window(N64_ROM_PATH, &rom_size, N64_ROM_PAGE_SLOTS);
+  if (!s_rom_window) Die("Could not read rom:/game.sfc. Rebuild with ROM=path/to/game.sfc.");
+  cart_set_rom_provider(rom_window_provider);
+  n64_platform_log("[n64] ROM paged: %d bytes, %d slots of %d KB\n", rom_size,
+                   N64_ROM_PAGE_SLOTS, N64_ROM_PAGE_BYTES / 1024);
 
   s_pixels = calloc(kSnesW * kSnesH, sizeof(uint32_t));
   if (!s_pixels) Die("Out of memory for the PPU frame buffer.");
@@ -658,8 +623,7 @@ static int host_main(void) {
    * stage 17% slower through new cache conflicts between them. */
   heap_anchor(N64_HEAP_COLOR);
 #endif
-  if (!SnesInit(rom, rom_size)) Die("SnesInit failed: unsupported or damaged ROM.");
-  if (rom != s_rom_window) free(rom);  /* else the cartridge reads the window */
+  if (!SnesInit(s_rom_window, rom_size)) Die("SnesInit failed: unsupported or damaged ROM.");
   n64_platform_log("[heap] snes %p ppu %p apu %p cart rom %p\n", (void *)g_snes, (void *)g_ppu,
                    (void *)g_snes->apu, (void *)g_snes->cart->rom);
   /* The RAM left above the heap's break once the machine is set up. What is
@@ -1767,11 +1731,9 @@ static int host_main(void) {
                        (unsigned long)frame, (unsigned long)(acc_run / 60),
                        (unsigned long)(acc_draw / 60), (unsigned long)(acc_present / 60));
       acc_run = acc_draw = acc_present = 0;
-#if N64_ROM_PAGING
-      if (s_rom_window && frame % 600 == 0)
+      if (frame % 600 == 0)
         n64_platform_log("[n64] ROM pages copied in: %lu\n",
                          (unsigned long)n64_platform_rom_window_misses());
-#endif
     }
   }
 }

@@ -1371,7 +1371,7 @@ on `hle-draft` (`SNDFRAME=1`, 2026-12-16) was slower: run stage +0.2, +20 and
 
 Today's interpreter alone (`TIER1=0 JIT816=0`) takes about four times the run
 time of the first compact one on SMW and Joe & Mac 2; its Pitfall build
-stops while loading the ROM (`ROMPAGING` is 0 there; memory, most likely).
+stops while loading the ROM (the ROM was not paged there; it is in every build since 2026-12-30).
 
 **Tests.** `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` builds the
 interpreter for MIPS and runs it in an emulator (qemu-user-static) over a

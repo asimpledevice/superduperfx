@@ -120,13 +120,13 @@ ifeq ($(RSPDSP_ECHO_IN_PLACE),1)
 N64_CFLAGS += -DSNESRECOMP_ECHO_IN_PLACE=1
 endif
 endif
-# ROMPAGING=1: the cartridge reads the SNES ROM through a TLB-mapped window
-# paged in from the N64 cartridge on demand (n64_platform_rom_window), so no
-# copy of the ROM stays in RAM; ROMPAGE_SLOTS 8 KB slots (default 24 = 192 KB).
-# Off by default until checked on hardware; 0 loads the whole ROM into RAM.
-# With Tier 1 (TIER1=1, below) it is 1 by default: SMW's ROM does not fit
-# whole beside Tier 1's code (owner decision 2026-12-17, Tier 1 the
-# default on main).
+# The cartridge reads the SNES ROM through a TLB-mapped window paged in from
+# the N64 cartridge on demand (n64_platform_rom_window), so no copy of the ROM
+# stays in RAM: a 2 MB game does not fit whole (always on, owner decision
+# 2026-12-30). ROMPAGE_SLOTS: its 8 KB slots (24 = 192 KB).
+ROMPAGE_SLOTS ?= 24
+N64_CFLAGS += -DN64_ROM_PAGE_SLOTS=$(ROMPAGE_SLOTS)
+
 # TIER1's default: 1 when there is a coverage record to make it from
 # (owner decision 2026-12-17), else 0. T1COV=<dir> gives one; without it,
 # for a cartridge Tier 1 takes (plain LoROM: tools/t1_romid.py), the build
@@ -158,14 +158,6 @@ endif
 TIER1 := 0
 endif
 TIER1 ?= $(if $(T1COV),1,0)
-ifneq ($(filter 1,$(TIER1) $(COMPACT)),)
-ROMPAGING ?= 1
-endif
-ROMPAGING ?= 0
-ROMPAGE_SLOTS ?= 24
-ifeq ($(ROMPAGING),1)
-N64_CFLAGS += -DN64_ROM_PAGING=1 -DN64_ROM_PAGE_SLOTS=$(ROMPAGE_SLOTS)
-endif
 
 # RSPBG=1 (default): background layers are expanded on the RSP (n64/rspbg);
 # RSPBG=0 keeps the CPU expansion (the reference).

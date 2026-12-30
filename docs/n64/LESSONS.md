@@ -8,7 +8,7 @@ only: its code cannot be used in this repository.
 Status (2026-12-13): notes from 2026-11-09. Several ideas are built since:
 BG expansion on the RSP pipelined with emulation and the tile cache with
 the scene builder (`RSPBG=1`, `SCENE=1`; [PPU_DESIGN.md](PPU_DESIGN.md)),
-TLB paging of the ROM (`ROMPAGING=1`, off by default), lazy N/Z in the
+TLB paging of the ROM (always on), lazy N/Z in the
 65816 JIT (`JITNZ=1`; [CPU_REDESIGN.md](CPU_REDESIGN.md)) and an SPC700
 translator (`SPCDBT=1`; [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)). The work
 list is [TODO.md](TODO.md).

@@ -67,7 +67,7 @@ block 540 times a frame, about 10 us a trip), against about 1 ms for the
 | SNES feature | N64 counterpart | Class | Status | Left to do |
 |---|---|---|---|---|
 | WRAM, 128 KB | RDRAM; inline loads and stores from blocks | - | native | Unpinned in the data cache (first pages share positions with other hot data) |
-| Cartridge ROM (LoROM, HiROM, mirrors) | Cart ROM through a TLB-paged window (`ROMPAGING`) or linked in | - | native | - |
+| Cartridge ROM (LoROM, HiROM, mirrors) | Cart ROM through a TLB-paged window | - | native | - |
 | Save RAM | A block of RDRAM (`cart->ram`); nothing in `n64/src` writes it to a save device (since written: `n64_save.c` with `SAVE=1`, default 0, never run; section 10) | - | **gap**: saves are lost at power-off | Owner decision: which N64 save type (SRAM 32 KB fits most carts; FlashRAM 128 KB the rest), then write-back on change |
 | Open bus | Last bus value kept by the CPU core | T | exact, generic path | Only matters for reads of unmapped addresses |
 | WRAM port ($2180-$2183) | Generic bus function | L / B | exact, generic path | Inline; as a DMA target, one copy |
