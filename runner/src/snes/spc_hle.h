@@ -53,7 +53,15 @@ extern uint16_t g_spc_hle_ret;       /* where the last RET returned to (the addr
 /* The pages the C uses straight from sound RAM (spcir lists them): the S-DSP
  * must owe them nothing while it has the driver. g_spc_hle_echo: the echo
  * has begun to write one of them. */
+#ifndef SNESRECOMP_SPC_INT
+#define SNESRECOMP_SPC_INT 0
+#endif
+#if SNESRECOMP_SPC_INT
+extern uint8_t g_spc_hle_pages[32];
+void spci_iter(void);   /* the interpreter, from g_spci_iter to g_spci_wait */
+#else
 extern const uint8_t g_spc_hle_pages[32];
+#endif
 extern uint8_t g_spc_hle_echo;
 extern uint8_t g_spc_hle_dirty;      /* a store has changed the driver's code */
 extern const uint8_t *g_spc_hle_lines;   /* a bit for each 32-byte line of sound RAM that holds driver code */

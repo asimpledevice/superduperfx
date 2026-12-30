@@ -190,7 +190,9 @@ bra:	lb    a0, 0(ip)
 	addiu left, left, -2
 taken2:	addiu left, left, -2
 taken:
-	addu  ip, ip, a0
+	slti  at, left, -32000      /* (kSpciFar) */
+	bnez  at, far
+	 addu ip, ip, a0
 	bne   ip, wt, next1
 	 lbu  op, 0(ip)
 	b     done
@@ -797,7 +799,9 @@ ioread:                           /* (at: the register, from $F0) */
 3:	jr    ra
 	 nop
 1:	li    t0, 1
-ldany:	lui   at, %hi(g_spci_ports)
+ldany:	addiu at, ip, -1          /* the wait's read, come to from the instruction before it (Joe & Mac 2's driver, */
+	beq   at, wt, done        /* when a tick is longer than the timer's: it never turns back there) */
+	 lui  at, %hi(g_spci_ports)
 	lw    at, %lo(g_spci_ports)(at)
 	blez  at, gen
 	 nop
@@ -839,6 +843,15 @@ ldslow:
 	lui   at, %hi(g_spc_hle_left)
 	sw    left, %lo(g_spc_hle_left)(at)
 .endm
+far:
+	beq   ip, wt, done
+	 nop
+	SAVE
+	sw    chg, F_CHG(sp)
+	jal   spci_far
+	 subu a0, ip, ram
+	b     enter
+	 nop
 gen:
 	addiu a0, ip, -1
 	beq   a0, wt, done        /* (the wait, come to from the instruction before it) */

@@ -42,7 +42,6 @@ static int g_plant;
 enum { NK = 0x20000, kAll = kSpcRegs };
 static uint8_t mem[0x10000], cyc[256], stop[NK], live[0x10000], lines[256], code[0x10000], starts[0x10000], cstore[0x10000];
 static uint8_t direct[32];
-static bool g_only;   /* "int": the description and the tables alone, for the interpreter (spc_int.c) */
 static uint8_t is_yield[0x10000], is_lost[0x10000], lostkey[NK], wanted[NK], reach[NK];
 static char *hook[0x10000];
 typedef struct { uint32_t pc, n, t[128]; } Table;
@@ -481,7 +480,7 @@ static uint32_t root_pc(const char *name) {
  * on the SPC700 while the S-DSP owes them a byte (spc_hle.inc,
  * spc_hle_echo_near). */
 static void write_direct(void) {
-  direct[0] |= g_only ? 3 : 2;   /* (the interpreter reads the direct page so) */
+  direct[0] |= 2;
   for (uint32_t a = 0; a < 0x10000; a++) if (cstore[a]) direct[a >> 11] |= (uint8_t)(1u << ((a >> 8) & 7));
   fprintf(F, "const uint8_t g_spc_hle_pages[32] = { ");
   for (int i = 0; i < 32; i++) fprintf(F, "0x%02x, ", direct[i]);
@@ -529,7 +528,6 @@ int main(int argc, char **argv) {
   lift_all();
   if (argc > 4 && !strcmp(argv[4], "pages")) return write_pages(argv[3]);
 
-  g_only = argc > 4 && !strcmp(argv[4], "int");
   T1OptStats st = {0};
   const uint32_t topt = (g_opt & SPO_CLASS ? OPT_MEM_CLASS : 0) | (g_opt & SPO_GVN ? OPT_GVN : 0);
   uint32_t ops_in = 0;
@@ -561,13 +559,8 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 256; i++) fprintf(F, "%u, ", lines[i]);
   fprintf(F, "};\n");
   char b[8];
-  if (g_only) {
-    fprintf(F, "void spci_iter_at(uint32_t pc);\n");
-    for (uint32_t k = 0; k < NK; k++) if (is_root(k)) fprintf(F, "static void f_%s(void) { spci_iter_at(0x%04x); }\n", nm(k, b), k & 0xffff);
-  } else
   for (uint32_t k = 0; k < NK; k++) if (wanted[k] || is_root(k)) { fprintf(F, "static void f_%s(void);\n", nm(k, b)); nfn++; }
-  if (g_only) ;
-  else if (g_hits && (g_opt & SPO_LAYOUT)) {
+  if (g_hits && (g_opt & SPO_LAYOUT)) {
     /* the routines that ran, most often first; then the others */
     static uint8_t done[NK];
     for (;;) {

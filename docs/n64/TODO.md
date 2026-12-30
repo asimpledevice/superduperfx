@@ -227,10 +227,11 @@ through with the date and the answer once decided.
 - ~~The sound driver interpreted, `SPCINT=1`: keep it, or out?~~ 2026-12-30,
   decided: the default, the lifted C off (`SPCINT=0`). It is 0.04 to 0.47 ms a frame
   slower in play, but can become independent of the driver, which the C cannot.
-- The next step of that ([CODE_SIZE.md](CODE_SIZE.md), section 4, "A driver the
-  build does not know"): the interpreter still runs only the driver the build
-  has a description of. Take that condition out, with the wait loop found
-  while the game runs?
+- ~~The next step of that ([CODE_SIZE.md](CODE_SIZE.md), section 4, "A driver the
+  build does not know"): any driver, its wait loop found while the game runs?~~
+  2026-12-30, decided: yes, and built. Play the same; Pitfall's loading 0.8 ms
+  longer. Open from it: a game without a record is 0.5 to 2.3 ms a frame slower,
+  for want of the list of the driver's variables. Find those as it runs, too?
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count
   them by default?~~ 2026-12-30, decided: yes.
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;

@@ -25,7 +25,7 @@ extern const uint32_t g_spc_vars_n;
 /* A bit for each address of sound RAM: one of the driver's variables. */
 uint8_t g_spci_vars[0x2000];
 uint32_t g_spci_p;              /* the direct page: 0 or 0x100 */
-extern const SpcHleDriver SNESRECOMP_SPC_HLE_DRIVER;
+uint16_t g_spci_wait, g_spci_iter;   /* the main loop's wait, and where a turn starts (spc_hle_look) */
 
 static const uint8_t k_cyc[256] = {
   2, 8, 4, 5, 3, 4, 3, 6, 2, 6, 5, 4, 5, 4, 6, 8,  2, 8, 4, 5, 4, 5, 5, 6, 5, 5, 6, 5, 2, 2, 4, 6,
@@ -321,12 +321,29 @@ jump:
   return to;
 }
 
+/* A long way with neither an access that looks at the clock nor the wait: a
+ * delay, or a loop that never ends (a driver that has stopped itself). The
+ * catch-up's end is looked for here, so that it ends too. */
+enum { kSpciFar = -32000 };   /* (spc_int_core.S, taken) */
+#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 57   /* (planted error 57) */
+#define SPCI_FAR_NOW 0
+#else
+#define SPCI_FAR_NOW (g_spc_hle_left < kSpciFar)
+#endif
+uint32_t spci_far(uint32_t pc) {
+  if (g_spci_ports <= 0) HLE_LOST(pc | g_spci_p << 8);
+  g_spci_io.port_min = INT32_MAX;
+  g_spc_hle_left = spc_hle_due(g_spc_hle_left);
+  return pc;
+}
 /* From pc to where the main loop is back at its wait. */
 #if defined(__mips__) && !defined(SPCI_C_ONLY)
 void spci_core(uint32_t pc, uint32_t wait, uint8_t *ram, const uint8_t *watch);
 #define spci_core(pc, wait) spci_core(pc, wait, RAM, g_spc_hle_apu->spc->dspWatchSync)
 #else
-static void spci_core(uint32_t pc, uint32_t wait) { do pc = spci_step(pc); while (pc != wait); }
+static void spci_core(uint32_t pc, uint32_t wait) {
+  do { pc = spci_step(pc); if (pc != wait && SPCI_FAR_NOW) pc = spci_far(pc); } while (pc != wait);
+}
 #endif
 static void run(uint32_t pc) {
   static bool made;
@@ -337,7 +354,7 @@ static void run(uint32_t pc) {
   g_spci_ports = SPCI_PORTS;
   spc_hle_int_io(&g_spci_io);
   g_spci_p = 0;                /* (the host takes the driver over, and starts a turn, with P clear) */
-  const uint32_t wait = SNESRECOMP_SPC_HLE_DRIVER.wait;
+  const uint32_t wait = g_spci_wait;
 #if defined(__mips__) && !defined(SPCI_C_ONLY)
   pc = spci_step(pc);          /* (a polling loop's turn starts at its wait) */
   if (pc == wait) goto end;
@@ -348,5 +365,4 @@ end:
 #endif
   if (g_spci_p) HLE_LOST(wait | 0x10000u);
 }
-/* The routines a driver's description names (spcir --ir=int). */
-void spci_iter_at(uint32_t pc) { run(pc); }
+void spci_iter(void) { run(g_spci_iter); }

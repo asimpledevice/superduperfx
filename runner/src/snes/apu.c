@@ -839,7 +839,7 @@ void apu_cycle(Apu* apu) {
 #if SNESRECOMP_SPC_HLE
   if (!spc_hle_owed(1)) return;
   spc_hle_rejoin(apu);
-  if (spc_hle_active()) { spc_hle_run(apu, 1); return; }
+  if (spc_hle_active() || (SNESRECOMP_SPC_INT && spc_hle_fell())) { spc_hle_run(apu, 1); return; }
 #endif
 #if SNESRECOMP_APU_NATIVE
   apu_runCycles_native(apu, 1);
@@ -902,7 +902,7 @@ static __attribute__((noinline)) bool spc_hle_seek_ahead(Apu *apu, uint64_t targ
   g_apu_ahead_stop = false;
   while (apu->portClock < target && !g_apu_ahead_stop) {
     const uint64_t was = apu->cycles;
-    apu_runCycles_native(apu, 1);
+    spc_hle_step(apu);
     if (apu->cycles == was || spc_hle_at_wait(apu)) break;
   }
   *changed = g_apu_ahead_stop;

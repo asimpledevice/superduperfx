@@ -1227,22 +1227,54 @@ The driver itself is the smaller part of the sound's cost: 1.1 to 1.9 ms of
 SPC time moved forward, the ports, stores checked, the front end of the S-DSP
 (`dsp_fe_run` 1.0 ms in Super Mario World, 0.13 to 0.15 in the others).
 
-**A driver the build does not know (2026-12-30; not built).** With the C, other
-code in sound RAM than it was made from means the SPC700's translator, or its
-interpreter, runs it (`spc_hle_code_ok`, a hash). `SPCINT=1` has kept that condition, though
-it reads the live bytes and does not need it. What it does take from the
-build's record:
-1. where the main loop waits, and for which timer (or that it polls): without
-   it a driver can be interpreted, but its wait not skipped;
-2. the list of the driver's variables (plain stores): a wrong list is slow and
-   not wrong, as what is asked is whether a voice or the echo can read
-   those addresses;
-3. the pages it uses, asked when it is taken over near the echo.
+**A driver the build does not know (2026-12-30, built).** The interpreter takes
+nothing from the build's record but the list of variables, and that only for
+speed. No description is made for it any more; a game without a record gets it
+too. What the description said is found while the game runs (`spc_hle.inc`):
+1. *Where the main loop waits* (`spc_hle_watch`). While the SPC700 has the
+   driver, it is stepped now and then, as it was before; the wait is a place
+   come back to by a branch with every register as it was less than 1,000
+   cycles before, a timer's count having been read as 0 in between. Without the
+   1,000 cycles, Joe & Mac 2's was taken for a search loop run once a tick.
+2. *What it is* (`spc_hle_look`), looked at each time the driver is back there:
+   the read of a count into Y and a `BEQ` back is not run at all, only its end
+   worked out; any other is a loop that polls, run a turn at a time and skipped
+   while nothing it read changes.
+3. *That it is the wrong one, or gone.* A wrong one is slow and not wrong: a
+   pass goes from there until it is back there, whatever it does. One not back
+   within 200,000 cycles is given up, the SPC700 goes on, and is watched again.
+   So a driver loaded over another needs nothing said.
 
-So: drop the hash; look for the wait while the SPC700 has the driver (a read of a
-timer's counter and a branch back to it, or a turn that changes nothing); take
-over there. Then a second driver, or a game with no record, would run as well as
-one with. The description from the record could remain as a first guess, or go.
+Two faults came to light on the way:
+- The assembly saw the wait only where a branch led to it. Joe & Mac 2's
+  driver falls into its wait and, when a tick takes longer than the timer's
+  period, never turns back there: a pass then went on through all the ticks
+  that followed, until it was handed over, 26 times in 1,800 frames. Now the read
+  of the count itself looks (a slow way already, so free for the others): 0.
+- A driver that stops itself in a loop with no access would have kept the
+  interpreter in it for good (`spci_far`: the catch-up's end is looked for).
+
+Exact: state 0 differ on the three games (207, 307, 187 frames). Frame, before
+and after: SMW 21.77 and 21.81 ms, Joe & Mac 2 20.64 and 20.62, Pitfall 18.37 and
+18.31, its loading 72.21 and 72.99. With no record at all: 22.57, 21.14, 20.63 and
+74.75: every store then waits for the sample edges before it, as no address is
+known to be a variable. State the same as the SPC700's there too (Pitfall's
+against `SPCDRV=0`: `FESKIP` skips nothing without the list, and so `$53` is as
+the S-DSP has it). To find the variables while the game runs, as the wait is
+found, would close that; not built.
+
+Not covered: code run from a page the echo writes. The interpreter reads
+instructions straight from sound RAM, where the S-DSP's newest bytes may still
+be missing. A driver would have to run its own echo as code.
+
+**Is the SPC700 emulator still needed? (the owner's question, 2026-12-30.)** Yes,
+for what is left to it: the boot ROM and the upload; a driver's start-up, until
+its main loop is found; a pass that reads the ports over 1,024 times (a transfer);
+`PUSH PSW`, `POP PSW`, `DAA`, `DAS`, `RETI`, `BRK`, `SLEEP`, `STOP` and code in the boot
+ROM's place; and while the echo is on the direct page, the stack or the wait.
+To do without it the interpreter needs those opcodes, the boot ROM, a start
+from any address and the emulator's quick ways through a transfer (its
+translator, and the 65816 and it run in turns), or loading gets slower.
 
 **One interpreter for both processors? (the owner's question, 2026-12-30.)**
 No: merging the code would save next to nothing, and what it promises is had by
@@ -1260,9 +1292,10 @@ placing the two together.
   joint layout helps, and that is what the new positions are.
 
 Tests: `tools/n64/spc_hle/test/run_int_test.sh [CASES] [SEED]` (in a MIPS
-emulator: assembly, C and SPC700 over made-up code), `plants_int.sh` (38
+emulator: assembly, C and SPC700 over made-up code), `plants_int.sh` (41
 deliberate errors in it, all caught), `INT=1 run_edge_test.sh` (the C half in
-the host, on the developer's machine; part of `tests/run_c_tests.sh`).
+the host, on the developer's machine) and `run_swap_test.sh` (the same with four
+drivers loaded one over the other; both part of `tests/run_c_tests.sh`).
 
 **Replies as a list with times (the owner's idea, 2026-12-29; not built).** The
 65816's writes to the sound ports are already one (`portQueue`: value, port and

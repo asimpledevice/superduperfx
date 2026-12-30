@@ -124,7 +124,7 @@ extern bool g_spc_hle_absolute;
 static void run_to(uint64_t cycle) {
   while (s_apu->cycles < cycle) {
     uint64_t n = cycle - s_apu->cycles;
-    if (!spc_hle_active()) { step(); continue; }
+    if (!spc_hle_active()) { if (SNESRECOMP_SPC_INT) apu_runCycles(s_apu, n > 61 ? 61 : (uint32_t)n); else step(); continue; }
     spc_hle_run(s_apu, n > HARNESS_CATCHUP ? HARNESS_CATCHUP : (uint32_t)n);
   }
 }
@@ -135,7 +135,10 @@ static void run_queue(void) {
   static uint32_t rnd = 1;
   const uint64_t last = s_apu->portQueue[(s_apu->portQTail - 1u) & (APU_PORT_QUEUE_LEN - 1)].target_cycle;
   const uint64_t to = last > s_apu->portClock ? last - s_apu->portClock : 0;
-  if (!spc_hle_active() || to < 2) { step(); return; }
+  if (!spc_hle_active() || to < 2) {   /* (the interpreter: watched for the main loop, which takes more than a cycle here and there) */
+    if (SNESRECOMP_SPC_INT && to >= 2) apu_runCycles(s_apu, to > 61 ? 61 : (uint32_t)to); else step();
+    return;
+  }
   rnd = rnd * 1664525u + 1013904223u;
   const uint32_t n = 1u + (rnd >> 16) % ((rnd >> 8 & 3) ? HARNESS_CATCHUP : 64u);
   spc_hle_run(s_apu, n < to ? n : (uint32_t)to);

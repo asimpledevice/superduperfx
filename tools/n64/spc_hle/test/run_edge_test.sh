@@ -13,7 +13,7 @@ W="${1:-$(mktemp -d)}"; mkdir -p "$W"
 PYTHONDONTWRITEBYTECODE=1 python3 "$HERE/make_edge_test.py" "$W"
 CC="gcc -std=gnu11 -O2 -w -I $ROOT/runner/src -I $S"
 $CC -I "$ROOT/tools/n64/t1" "$T/spcir.c" "$T/liftspc.c" "$ROOT/tools/n64/t1/t1opt.c" -o "$W/spcir"
-SPCIR_TOOL="$W/spcir" python3 "$T/spc2c.py" --ir=$([ -n "${INT:-}" ] && echo int || echo 15) "$W/edge.bin" "$W/edge.json" "$W/edge_drv.c" > "$W/lift.txt" 2>&1
+[ -n "${INT:-}" ] || SPCIR_TOOL="$W/spcir" python3 "$T/spc2c.py" --ir=15 "$W/edge.bin" "$W/edge.json" "$W/edge_drv.c" > "$W/lift.txt" 2>&1
 SPCIR_TOOL="$W/spcir" python3 "$T/spc2c.py" --ir=pages "$W/edge.bin" "$W/edge.json" "$W/edge_vars.c" >> "$W/lift.txt" 2>&1
 printf '#include <stdint.h>\nvoid apu_echo_cache_drop(const void *p, uint32_t n) {}\nuint8_t apu_echo_read_uncached(const uint8_t *p) { return *p; }\n' > "$W/cache.c"
 SRC="$T/harness.c $S/spc.c $S/dsp.c $S/dsp_shadow.c $S/audio_shadow.c $ROOT/runner/src/audio_trace.c"
@@ -21,7 +21,7 @@ $CC $SRC -o "$W/edge_ref" &
 $CC -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
     -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=spc_edge_test \
     -DSNESRECOMP_SPC_IO=1 -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 -DSNESRECOMP_SPC_RUN=${RUN:-1} \
-    -DHARNESS_CATCHUP=40000u ${PLANT:+-DSNESRECOMP_PLANT=$PLANT} ${INT:+-DSNESRECOMP_SPC_INT=1} $SRC "$S/dsp_frontend.c" "$S/dsp_yellow_c.c" "$W/cache.c" "$W/edge_drv.c" "$W/edge_vars.c" ${INT:+"$S/spc_int.c"} -o "$W/edge_c"
+    -DHARNESS_CATCHUP=40000u ${PLANT:+-DSNESRECOMP_PLANT=$PLANT} ${INT:+-DSNESRECOMP_SPC_INT=1} $SRC "$S/dsp_frontend.c" "$S/dsp_yellow_c.c" "$W/cache.c" $([ -n "${INT:-}" ] && echo "$S/spc_int.c" || echo "$W/edge_drv.c") "$W/edge_vars.c" -o "$W/edge_c"
 wait
 bad=0; total=0; ends=0
 for n in 0 1 2 3 4 5 6 7; do

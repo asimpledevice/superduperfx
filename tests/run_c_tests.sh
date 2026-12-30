@@ -375,6 +375,16 @@ wait
 if [ -e "$OUT/spc_edge_bad0" ]; then echo "SPCRUN=0 differs from the reference"; exit 1; fi
 echo "    (and the driver interpreted, SPCINT=1: its C half; the assembly's test is run_int_test.sh)"
 INT=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testi" | tail -1
+echo "=== The interpreter with drivers loaded one over the other (planted: 55 the wait not looked at again,"
+echo "    56 a wrong loop kept, 57 a loop with no end not left) ==="
+bash "$ROOT/tools/n64/spc_hle/test/run_swap_test.sh" "$OUT/spc_swap_test" | tail -1
+for plant in 55 56 57; do
+  ( if PLANT=$plant SWAP_LIMIT=10 bash "$ROOT/tools/n64/spc_hle/test/run_swap_test.sh" "$OUT/spc_swap_test$plant" > "$OUT/spc_swap_out$plant" 2>&1 || ! grep -q "differ$\|its end$" "$OUT/spc_swap_out$plant"; then echo caught-not > "$OUT/spc_swap_missed$plant"; else rm -f "$OUT/spc_swap_missed$plant"; fi ) &
+done
+wait
+for plant in 55 56 57; do
+  if [ -e "$OUT/spc_swap_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
+done
 for plant in 52 53 54; do
   if [ -e "$OUT/spc_edge_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done

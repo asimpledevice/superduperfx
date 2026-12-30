@@ -37,6 +37,9 @@ M=('s/^\tMOVR 0x7d, rA, rX/\tMOVR 0x7d, rA, rY/'                 # a wrong regis
    's/^\tmfhi  rY$/\tnop/'                                         # and its remainder
    's/^\t li   a2, 7$/\t nop/'                                     # DBNZ: the clocks of the jump
    's/^\tbeq   t1, wt, gen$/\tnop/'                                # and one to the wait loop
+   's/^\tbeq   at, wt, done  .*$/\tnop/'                            # the wait fallen into
+   's/^\tbeq   ip, wt, done$/\tnop/'                                # and come to far past the mark
+   's/^\tslti  at, left, -32000 .*$/\tli at, 0/'                     # never far past it
    's/STDR 0xd9, rY, rX, 5/STDR 0xd9, rX, rX, 5/'                  # MOV d+Y,X by X
    's/case 0x9e: hle_div/case 0x9e: hle_mul/'                     # (the C)
    's/if (HLE_IO(adr)) { if (dummy) IORD(adr);/if (HLE_IO(adr)) {/')

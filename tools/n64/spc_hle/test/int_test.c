@@ -22,7 +22,6 @@ extern uint8_t g_spci_vars[0x2000]; extern uint32_t g_spci_p; extern int32_t g_s
 SpcHleRegs g_spc_hle_regs; Apu *g_spc_hle_apu; int32_t g_spc_hle_left; uint8_t g_spc_hle_changed;
 uint8_t g_apu_vars_plain; uint16_t g_spc_hle_ret; uint8_t g_spc_hle_dirty; const uint8_t *g_spc_hle_lines;
 const uint16_t g_spc_vars[1] = {0}; const uint32_t g_spc_vars_n = 0;
-const SpcHleDriver SNESRECOMP_SPC_HLE_DRIVER;
 
 static uint32_t rs = 1;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs; }
@@ -61,7 +60,10 @@ uint8_t spc_hle_io_read(unsigned a) {
 void spc_hle_io_write(unsigned a, uint8_t v) {
   if (a == 0xf2) { M.dspAdr = M.ram[0xf2] = v; g_spc_hle_changed = 1; if (g_apu_vars_plain == 1 && g_spc_hle_left > 0) return; }
   pmin = INT32_MAX; note('w', a << 8 | v, (uint32_t)g_spc_hle_left); g_apu_vars_plain ^= seed >> 13 & 1; }
-int32_t spc_hle_due(int32_t left) { pmin = INT32_MAX; note('d', 0, (uint32_t)left); return more(left); }
+static uint32_t nfar;          /* (the assembly's calls of spci_far, which show nothing else) */
+uint32_t __real_spci_far(uint32_t pc);
+uint32_t __wrap_spci_far(uint32_t pc) { nfar++; return __real_spci_far(pc); }
+int32_t spc_hle_due(int32_t left) { if (left < -32000) return left;  pmin = INT32_MAX; note('d', 0, (uint32_t)left); return more(left); }
 int32_t spc_hle_edge(int32_t left) { pmin = INT32_MAX; note('e', 0, (uint32_t)left); return more(left); }
 int32_t spc_hle_var_store(int32_t left, uint16_t a, uint8_t v) {
   pmin = INT32_MAX; note('v', a << 8 | v, (uint32_t)left); g_spc_hle_changed |= g_spc_hle_apu->ram[a] ^ v; g_spc_hle_apu->ram[a] = v; return more(left); }
@@ -106,7 +108,7 @@ int main(int argc, char **argv) {
     const bool regs = (seed >> 17 & 7) == 0;   /* (nothing but accesses to registers) */
     const uint32_t p0 = regs && (seed & 0x80) ? 0 : rnd() & 0x100, len = 1 + rnd() % 5;
     const uint16_t pc0 = (uint16_t)(0x300 + rnd() % 0xf800);
-    const int32_t left0 = (int32_t)(rnd() % 60) - 6;
+    const int32_t left0 = (int32_t)(rnd() % 60) - ((seed >> 21 & 15) ? 6 : 32030);   /* (or far past the mark: spci_far) */
     const uint8_t plain = rnd() % 5 ? 1 : (uint8_t)(rnd() % 3);
     if (seed >> 20 & 1) {      /* registers, more often than chance has them */
       base[(uint16_t)(pc0 + 1)] = (uint8_t)(0xe8 + rnd() % 24);
@@ -125,12 +127,13 @@ int main(int argc, char **argv) {
     /* the SPC700: `len` instructions; then a jump to the wait is put where it is */
     uint16_t at = 0, wait = 0; uint32_t cyc = 0; uint8_t ops[8] = {0};
     bool ok = true; uint8_t keep[3];
+    const bool fall = (seed >> 9 & 3) == 0;   /* (the wait is the next instruction, a timer's read) */
     for (int pass = 0; pass < 2 && ok; pass++) {
       memcpy(M.ram, base, 0x10000); M.dspAdr = adr0;
       S.a = r.a; S.x = r.x; S.y = r.y; S.sp = r.sp; S.pc = pc0; S.c = r.c; S.z = r.z == 0; S.n = r.n >> 7; S.v = r.v;
       S.p = p0 != 0; S.h = S.i = S.b = S.stopped = false;
       who = 2; nl = 0; cyc = 0;
-      for (uint32_t i = 0; i < len + (uint32_t)pass; i++) {
+      for (uint32_t i = 0; i < len + (uint32_t)(pass && !fall); i++) {
         if (i < len) {
           const uint8_t op = M.ram[S.pc]; ops[i] = op;
           if (S.pc >= 0xffb0 || S.pc < 0x300) { ok = false; break; }
@@ -138,7 +141,7 @@ int main(int argc, char **argv) {
           if (op == 0x0d || op == 0x8e || op == 0xdf || op == 0xbe || op == 0x7f || op == 0x0f || op == 0xef || op == 0xff) goto unlifted;
         }
         cyc += (uint32_t)spc_runOpcode(&S);
-        if (pass && i < len && S.pc == wait) { ok = false; break; }
+        if (pass && i < len - fall && S.pc == wait) { ok = false; break; }
       }
       if (!ok) break;
       if (!pass) {
@@ -146,6 +149,13 @@ int main(int argc, char **argv) {
         if (at < 0x300 || at >= 0xffb0) { ok = false; break; }
         do wait = (uint16_t)(0x300 + rnd() % 0xf800); while ((uint16_t)(wait - at + 8) < 16 || (uint16_t)(wait - pc0 + 32) < 64);
         memcpy(keep, base + at, 3);
+        if (fall) {
+          if (at == pc0) { ok = false; break; }   /* (a turn from the wait: its first instruction is the C's, run()) */
+          static const uint8_t rd[6] = { 0xec, 0xe5, 0xe9, 0xeb, 0xe4, 0xf8 };
+          const uint32_t k = rnd() % (S.p ? 3 : 6);
+          wait = at; base[at] = rd[k]; base[at + 1] = (uint8_t)(0xfd + rnd() % 3); if (k < 3) base[at + 2] = 0;
+          continue;
+        }
         base[at] = 0x5f; base[at + 1] = (uint8_t)wait; base[at + 2] = (uint8_t)(wait >> 8);
         if (rnd() % 3 == 0) {   /* or a branch there, which counts where it is taken */
           static const uint8_t br[] = { 0x2f, 0xf0, 0xd0, 0x90, 0xb0, 0x10, 0x30, 0x50, 0x70, 0xfe, 0x6e, 0x2e, 0xde, 0x03, 0x13 };
@@ -156,7 +166,7 @@ int main(int argc, char **argv) {
             wait = to; base[at] = (uint8_t)(br[k] | (k > 12 ? (rnd() & 7) << 5 : 0)); base[at + 1] = (uint8_t)rnd(); base[at + n - 1] = (uint8_t)rel;
           }
         }
-      } else if (S.pc != wait) ok = false;
+      } else if (S.pc != wait || (fall && memcmp(M.ram + at, base + at, 3))) ok = false;   /* (or the wait was written over: no timer's read now, and gone past) */
     }
     if (0) {
   unlifted:
@@ -225,7 +235,7 @@ int main(int argc, char **argv) {
       else if (left0 + put - (int32_t)cyc != res[1].left) bad = "the C and the SPC700: cycles";
     }
     if (bad) {
-      printf("DIFFERENT, case %u: %s\n  from $%04x:", (unsigned)t, bad, pc0);
+      printf("DIFFERENT, case %u: %s\n  from $%04x to %04x:", (unsigned)t, bad, pc0, wait);
       for (int i = 0; i < 14; i++) printf(" %02x", base[(uint16_t)(pc0 + i)]);
       for (int i = 0; i < 3; i++) printf("\n  a %02x x %02x y %02x sp %02x c %d z %d n %d v %d p %03x left %d lost %x", res[i].r.a, res[i].r.x, res[i].r.y, res[i].r.sp,
                                        res[i].r.c, res[i].r.z, res[i].r.n, res[i].r.v, (unsigned)res[i].p, (int)res[i].left, (unsigned)res[i].lost);
@@ -238,6 +248,6 @@ int main(int argc, char **argv) {
   }
   int never = 0;
   for (int i = 0; i < 256; i++) if (!runs[i] && !(i == 0x0d || i == 0x8e || i == 0xdf || i == 0xbe || i == 0x7f || i == 0x0f || i == 0xef || i == 0xff)) { n >= 20000 && printf("opcode %02x never ran\n", i); never++; }
-  printf("same: %u cases, %u left to the SPC700, %u at the end of the port reads\n", (unsigned)done, (unsigned)lost, (unsigned)over);
-  return never != 0;
+  printf("same: %u cases, %u left to the SPC700, %u at the end of the port reads, %u far past the mark\n", (unsigned)done, (unsigned)lost, (unsigned)over, (unsigned)nfar);
+  return never != 0 || !nfar;
 }
