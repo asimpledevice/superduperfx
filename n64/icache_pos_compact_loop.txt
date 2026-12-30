@@ -324,6 +324,7 @@ libc_a-memset.o:.text 175
 .text.__rdpq_fill_rectangle_offline 106
 .text.RtlRunFrame 341
 .text.n64_ppu_build_line 473
+.text.n64_ppu_build_line_full 493
 .text.spc_hle_code_store 330
 .text.env_catch_up_jump 478
 .text.apu_echoDivert.part.0 104

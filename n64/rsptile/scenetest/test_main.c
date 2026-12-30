@@ -127,7 +127,7 @@ int main(void) {
       const uint8_t *empty = p.bg.bpp == 4 ? n64_tile_cache_empty4() : n64_tile_cache_empty2();
       for (int c0 = p.r0; c0 < p.r1; c0 += 32)
         n64_scene_rsp_bg(s_vram, cache, empty, p.bg.hs, p.bg.vs, p.bg.xsc, p.bg.bpp, p.bg.big, p.bg.tileadr,
-                         c0, c0 + 32 < p.r1 ? c0 + 32 : p.r1, p.prio, p.sx0, p.sx1, kOx, kOy);
+                         c0, c0 + 32 < p.r1 ? c0 + 32 : p.r1, p.prio, p.sx0, p.sx1, kOx, kOy, false);
       rdpq_detach_wait();
 
       reference(&p);

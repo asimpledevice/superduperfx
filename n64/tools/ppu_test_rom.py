@@ -353,6 +353,28 @@ def scenes(n):
         f.b(0x2130, 0x02); f.b(0x2131, [0x61, 0x21, 0xA1][k % 3])
         return f
 
+    # The same layers on both screens but one, half-add: that background is
+    # blended at 50% by the RDP (line_blend, n64_ppu_build.c). The last
+    # three are near misses, which are composed: two layers missing from the
+    # subscreen, less than full brightness, a fixed colour.
+    @add('math-blend')
+    def _(k):
+        mode, tm, ts, math = [(0x01, 0x17, 0x15, 0x52), (0x09, 0x17, 0x15, 0x52), (0x01, 0x17, 0x16, 0x71),
+                              (0x01, 0x17, 0x13, 0x44), (0x00, 0x1F, 0x17, 0x7F), (0x11, 0x17, 0x15, 0x42),
+                              (0x01, 0x17, 0x15, 0x52), (0x01, 0x03, 0x01, 0x42), (0x01, 0x17, 0x17, 0x7F),
+                              (0x01, 0x17, 0x14, 0x53), (0x01, 0x17, 0x15, 0x52), (0x01, 0x17, 0x15, 0x52)][k % 12]
+        f = Frame(); base(f, mode, tm, ts)
+        for i, r in enumerate((0x210D, 0x210F, 0x2111, 0x2113)):
+            f.w2(r, (2 + i) * k + 7 * i); f.w2(r + 1, (3 - i) * k + 50 * i)
+        f.b(0x2130, 0x02); f.b(0x2131, math)
+        if k % 12 == 6:                                                    # windows: BG2's own, and the colour window's
+            f.b(0x2123, 0x20); f.b(0x212E, 0x02); f.b(0x212F, 0x00)
+            f.b(0x2125, 0x80); f.b(0x2130, 0x12)
+            f.b(0x2126, 41); f.b(0x2127, 150); f.b(0x2128, 99); f.b(0x2129, 222)
+        if k % 12 == 10: f.b(0x2100, 0x0A)
+        if k % 12 == 11: f.b(0x2132, 0xE5)
+        return f
+
     @add('mode3-direct')
     def _(k):
         f = Frame(); base(f, 3, 0x13)

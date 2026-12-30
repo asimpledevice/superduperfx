@@ -285,10 +285,10 @@ static bool ls_empty(const uint8_t *e, unsigned tile) { return e && (e[tile >> 3
 /* Draws BG layer `layer`'s tiles of priority `hi` over rows [a, b) (within
  * the current scissor). Returns false when it cannot (the caller draws the
  * plane). */
-static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, unsigned mode);
-static bool scene_draw_bg(int layer, bool hi, int a, int b, int sx0, int sx1, unsigned mode) {
+static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, unsigned mode, bool blend);
+static bool scene_draw_bg(int layer, bool hi, int a, int b, int sx0, int sx1, unsigned mode, bool blend) {
   const uint32_t t0 = TICKS_READ();
-  const bool r = scene_draw_bg_(layer, hi, a, b, sx0, sx1, mode);
+  const bool r = scene_draw_bg_(layer, hi, a, b, sx0, sx1, mode, blend);
   if (r) g_scene_mode_passes[mode & 7]++;
   else {
     static int n;
@@ -298,7 +298,7 @@ static bool scene_draw_bg(int layer, bool hi, int a, int b, int sx0, int sx1, un
   g_scene_ticks += TICKS_READ() - t0;
   return r;
 }
-static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, unsigned tmode) {
+static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, unsigned tmode, bool blend) {
   if (!s_scene_vram) return false;
   const N64PpuDesc *d = n64_ppu_desc();
   static N64SceneQuad q[33 * 29];
@@ -320,8 +320,19 @@ static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, u
     const uint16_t *tl = scene_tlut(band, bpp == 4 ? TC_TLUT_16 : TC_TLUT_2BPP, pal_base, tmode);
     if (!tl) return false;
     if (!copy_mode) {
-      rdpq_set_mode_copy(true);
-      rdpq_mode_tlut(TLUT_RGBA16);
+      if (blend) {
+        /* 50% over the framebuffer: alpha 128 where the texel is opaque. */
+        rdpq_set_mode_standard();
+        rdpq_mode_tlut(TLUT_RGBA16);
+        rdpq_mode_filter(FILTER_POINT);
+        rdpq_mode_alphacompare(1);
+        rdpq_mode_combiner(RDPQ_COMBINER1((ZERO, ZERO, ZERO, TEX0), (TEX0, ZERO, PRIM, ZERO)));
+        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+        rdpq_set_prim_color(RGBA32(255, 255, 255, 128));
+      } else {
+        rdpq_set_mode_copy(true);
+        rdpq_mode_tlut(TLUT_RGBA16);
+      }
       copy_mode = true;
     }
     rdpq_tex_upload_tlut((uint16_t *)tl, 0, 256);
@@ -347,7 +358,7 @@ static bool scene_draw_bg_(int layer, bool hi, int a, int b, int sx0, int sx1, u
     for (int c0 = r0; c0 < r1; c0 += 32)
       n64_scene_rsp_bg(s_scene_vram, cache,
                        bpp == 4 ? n64_tile_cache_empty4() : n64_tile_cache_empty2(), bg.hs, bg.vs,
-                       bg.xsc, bpp, bg.big, bg.tileadr, c0, c0 + 32 < r1 ? c0 + 32 : r1, hi, sx0, sx1, kOx, kOy);
+                       bg.xsc, bpp, bg.big, bg.tileadr, c0, c0 + 32 < r1 ? c0 + 32 : r1, hi, sx0, sx1, kOx, kOy, blend);
     continue;
     const int n = n64_scene_bg(&bg, s_scene_vram, r0, r1, q, (int)(sizeof q / sizeof q[0]));
     for (int i = 0; i < n; ++i) {
@@ -513,7 +524,7 @@ static void draw_rdp_band(const N64PpuFrame *f, int a, int b) {
         if (L->scene_bg & 2) {
           const uint32_t st = SPLIT_T();
           const bool done = scene_draw_bg(layer, (*o & N64PPU_HI) != 0, a, b, sp->x0, sp->x1,
-                                          sp->clip ? N64PPU_SCENE_TL_MATH_CLIP : N64PPU_SCENE_TL_MATH);
+                                          sp->clip ? N64PPU_SCENE_TL_MATH_CLIP : N64PPU_SCENE_TL_MATH, false);
           SPLIT_ADD(0, st);
           RSPW(1);
           if (done) continue;
@@ -529,6 +540,14 @@ static void draw_rdp_band(const N64PpuFrame *f, int a, int b) {
         RSPW(3);
       }
     }
+#if N64PPU_SCENE
+    /* The background this span blends at 50%: opaque first, so that where
+     * nothing else is below it the blend is with itself (line_blend). */
+    const int blend = (sp->math & N64PPU_SPAN_BLEND) ? L->blend - 1 : -1;
+    if (blend >= 0)
+      for (int hi = 0; hi < 2; ++hi)
+        scene_draw_bg(blend, hi != 0, a, b, sp->x0, sp->x1, N64PPU_SCENE_TL_PLAIN, false);
+#endif
     /* Main screen. */
     for (const int8_t *o = kN64PpuOrder[L->order]; *o >= 0; ++o) {
       const int p = *o & 0xf;
@@ -542,7 +561,7 @@ static void draw_rdp_band(const N64PpuFrame *f, int a, int b) {
                                : (sp->clip ? N64PPU_SCENE_TL_BLACK : N64PPU_SCENE_TL_PLAIN);
       if (p <= N64PPU_BG4 && (L->scene_bg & 1)) {
         const uint32_t st = SPLIT_T();
-        const bool done = scene_draw_bg(p, (*o & N64PPU_HI) != 0, a, b, sp->x0, sp->x1, mode);
+        const bool done = scene_draw_bg(p, (*o & N64PPU_HI) != 0, a, b, sp->x0, sp->x1, mode, p == blend);
         SPLIT_ADD(0, st);
         RSPW(1);
         if (done) continue;

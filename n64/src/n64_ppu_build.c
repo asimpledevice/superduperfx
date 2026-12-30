@@ -1065,6 +1065,47 @@ static uint32_t line_unsupported(const Ppu *ppu, const Spans *s, int r, bool *ba
   return why;
 }
 
+#if N64PPU_SCENE
+/* Two-screen half-add that is one background blended at 50%: the usual
+ * see-through water or mist. The registers then have every layer on both
+ * screens but one background T, which is on the main screen only, with math.
+ * Where another layer is on top of the main screen it is on top of the
+ * subscreen too, the same pixel, and (c + c) / 2 is c: math or not, no
+ * change. Where T is on top, the subscreen's pixel is the top one of the
+ * layers below T: what the painter's order has in the framebuffer when T's
+ * turn comes. Where the subscreen is empty the SNES adds the fixed colour
+ * and does not halve; with a fixed colour of 0 that is T's own colour, so T
+ * is drawn first of all, opaque, and is then blended with itself
+ * (draw_rdp_band). The RDP's 50% blend is floor((a + b) / 2) for every pair
+ * (rdptest page 5, on hardware). At full brightness only: the SNES dims the
+ * halved colour, not the two it halves.
+ *
+ * Returns 0 when the line is not of this kind; else 1 + T, or 0x10 when no
+ * math shows on it at all; *spans has bit k set where T blends in span k. */
+static __attribute__((noinline)) unsigned line_blend(const Ppu *ppu, const Spans *s, unsigned *spans) {
+  *spans = 0;
+  if (PPU_mode(ppu) > 1 || !PPU_halfColor(ppu) || PPU_subtractColor(ppu) || !PPU_addSubscreen(ppu) ||
+      (ppu->fixedColor & 0x7fff) || PPU_brightness(ppu) != 15)
+    return 0;
+  const unsigned lmask = PPU_mode(ppu) == 0 ? 0x1f : 0x17;
+  const unsigned main = ppu->screenEnabled[0] & lmask, sub = ppu->screenEnabled[1] & lmask;
+  if (PPU_mosaicSize(ppu) > 1 && (ppu->mosaic & (main | sub) & 0xf)) return 0;   /* (drawn from planes) */
+  unsigned t = 0;
+  for (int k = 0; k < s->n; ++k) {
+    if (!s->math[k]) continue;
+    if (s->clip[k]) return 0;
+    const unsigned m = main & ~s->mask_main[k], b = sub & ~s->mask_sub[k];
+    if (b & ~m) return 0;
+    const unsigned only = m & ~b;
+    if (!(only & PPU_mathEnabled(ppu))) continue;      /* no math shows here */
+    if ((only & (only - 1)) || only == 0x10 || (t && t != only)) return 0;
+    t = only;
+    *spans |= 1u << k;
+  }
+  return t ? 1u + (unsigned)__builtin_ctz(t) : 0x10;
+}
+#endif
+
 /* Clear a line's sprite rows (BG runs for it are flushed first). BG rows
  * need no clearing: they are written whole wherever their layer is drawn. */
 static void clear_line(N64PpuFrame *f, int r) {
@@ -1780,6 +1821,13 @@ static __attribute__((noinline)) void bg_mosaic_row(N64PpuFrame *f, const Ppu *p
   g_n64ppu_mosaic_rows++;
 }
 
+/* Any line but the RDP line that repeats the one above (n64_ppu_build_line).
+ * A function of its own so that the other, which runs on nearly every line,
+ * stays short and keeps its cache position whatever this one grows to
+ * (inside one function, 92 bytes more here moved it onto dma_doHdma, which
+ * runs every line too: 0.8 to 1.2 ms a frame). */
+bool n64_ppu_build_line_full(const Ppu *ppu, int line);
+
 bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
   N64PpuFrame *f = s_state.frame;
   s_state.ppu = ppu;
@@ -1815,7 +1863,15 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
   }
 #else
   (void)same_regs;
+  (void)L;
 #endif
+  return n64_ppu_build_line_full(ppu, line);
+}
+
+__attribute__((noinline)) bool n64_ppu_build_line_full(const Ppu *ppu, int line) {
+  N64PpuFrame *f = s_state.frame;
+  const int r = line - 1;
+  N64PpuLine *L = &f->line[r];
   memset(L, 0, sizeof *L);
   if (PPU_forcedBlank(ppu)) {
     flush_all(f);
@@ -1835,6 +1891,16 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
   /* Colour math with a colour from each screen (and nothing else in the
    * way): composed on the CPU (N64PPU_LINE_COMPOSE). */
   bool compose = false;
+  unsigned blend = 0, blend_spans = 0;
+#if N64PPU_SCENE
+  if (why && !(why & ~(uint32_t)(N64PPU_WHY_COLOR_MATH | N64PPU_WHY_SUB_OBJ)) &&
+      (blend = line_blend(ppu, s, &blend_spans)) != 0) {
+    why = 0;
+    backdrop_math = false;
+    lmath = 0;
+    blend &= 0xf;
+  }
+#endif
 #if N64PPU_COMPOSE
   if (why && !(why & ~(uint32_t)(N64PPU_WHY_COLOR_MATH | N64PPU_WHY_SUB_OBJ))) { compose = true; why = 0; }
 #endif
@@ -1890,6 +1956,7 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
                                                     : (PPU_directColor(ppu) ? N64PPU_ORDER_MODE7_DIRECT : N64PPU_ORDER_MODE7))
            : PPU_mode(ppu) == 0 ? N64PPU_ORDER_MODE0
            : (PPU_bg3priority(ppu) ? N64PPU_ORDER_MODE1_BG3TOP : N64PPU_ORDER_MODE1);
+  L->blend = (uint8_t)blend;
   L->nspans = (uint8_t)s->n;
   for (int k = 0; k < s->n; ++k) {
     L->spans[k].x0 = s->x0[k];
@@ -1897,6 +1964,7 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
     L->spans[k].clip = s->clip[k];
     /* bit 0: backdrop math here; bit 1: layer math (L->lmath) here */
     L->spans[k].math = (uint8_t)(s->math[k] ? (compose ? 3 : (backdrop_math ? 1 : 0) | (lmath ? 2 : 0)) : 0);
+    if (blend_spans >> k & 1) L->spans[k].math = N64PPU_SPAN_BLEND;
     L->spans[k].hide = s->mask_main[k];
     L->spans[k].hide_sub = s->mask_sub[k];
     if (m8) {   /* "BG3" is BG1's priority-1 pixels (N64PPU_ORDER_MODE3, _MODE4) */

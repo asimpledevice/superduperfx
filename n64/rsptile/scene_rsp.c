@@ -18,7 +18,9 @@ typedef struct __attribute__((packed, aligned(16))) {
   uint8_t r0, r1, prio, big;
   uint16_t sx0, sx1, ox, oy;
   uint32_t result;
-  uint32_t empty, pad2[3];
+  uint32_t empty;
+  uint8_t blend, pad1[3];
+  uint32_t pad2[2];
 } SceneJob;
 _Static_assert(sizeof(SceneJob) == SCJ_SIZE, "scene job layout");
 /* A command covers at most 32 rows (n64_ppu_draw.c): five tile rows of 33
@@ -51,7 +53,7 @@ void n64_scene_rsp_init(void) {
 void n64_scene_rsp_bg(const uint16_t *vram, const uint8_t *cache, const uint8_t *empty,
                       uint16_t hs, uint16_t vs,
                       uint8_t xsc, int bpp, int big, uint16_t tileadr, int r0, int r1, int prio,
-                      int sx0, int sx1, int ox, int oy) {
+                      int sx0, int sx1, int ox, int oy, bool blend) {
   SceneJob *j = UncachedAddr(&s_jobs[s_next++ % kJobs]);
   j->vram = PhysicalAddr(vram);
   j->cache = PhysicalAddr(cache);
@@ -64,6 +66,7 @@ void n64_scene_rsp_bg(const uint16_t *vram, const uint8_t *cache, const uint8_t 
   j->r1 = (uint8_t)r1;
   j->prio = (uint8_t)prio;
   j->big = big ? 1 : 0;
+  j->blend = blend ? 1 : 0;
   j->sx0 = (uint16_t)sx0;
   j->sx1 = (uint16_t)sx1;
   j->ox = (uint16_t)ox;

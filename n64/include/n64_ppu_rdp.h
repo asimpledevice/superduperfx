@@ -102,10 +102,12 @@ enum {
  * selector, for main-screen pixels clipped to black. */
 enum { N64PPU_TLUT_BLACK = 0 };
 
+enum { N64PPU_SPAN_BLEND = 4 };   /* N64PpuSpan.math, beside its bits 0 and 1 */
+
 typedef struct N64PpuSpan {
   uint16_t x0, x1;           /* [x0, x1) in 0..256 */
   uint8_t clip;              /* colour window clips main pixels to black */
-  uint8_t math;              /* backdrop math applies here */
+  uint8_t math;              /* backdrop math applies here; N64PPU_SPAN_BLEND: N64PpuLine.blend does */
   uint8_t hide;              /* main screen: bit L = layer L windowed out (4 = OBJ) */
   uint8_t hide_sub;          /* subscreen: bit L = BG layer L windowed out */
 } N64PpuSpan;
@@ -142,6 +144,8 @@ typedef struct N64PpuLine {
   uint8_t tl_cgram;                           /* CGRAM itself, 256 15-bit colours (the RSP's table: n64/rspcmp) */
   uint16_t c_backdrop, c_fixed;
   uint8_t c_math, c_flags, c_bright;
+  uint8_t blend;                              /* 1 + the BG layer blended at 50% over what is below it, in spans with
+                                               * N64PPU_SPAN_BLEND; 0: none (line_blend, n64_ppu_build.c) */
 } __attribute__((aligned(4))) N64PpuLine;   /* (n64_mem_eq compares words only when both are aligned) */
 
 /* A sprite's 8x8 tile over a run of rows (the scene builder's sprites,

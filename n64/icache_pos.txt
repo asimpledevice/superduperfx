@@ -313,6 +313,7 @@ spc_hle_driver.o:* 0
 .text.n64_ppu_build_end 216
 .text.n64_ppu_build_finish 211
 .text.n64_ppu_build_line 373
+.text.n64_ppu_build_line_full 393
 .text.n64_ppu_build_release_vram 89
 .text.n64_ppu_build_take_vram_dirty 228
 .text.n64_ppu_desc 380

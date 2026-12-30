@@ -233,6 +233,13 @@ Row_loop:
     addiu t3, t0, -1
     sll t3, t3, 14
     addu t8, t2, t3                 # w0 = t8 + (x1 << 14), x1 exclusive
+    lbu t3, %lo(JOB + SCJ_BLEND)
+    beqz t3, 1f
+    nop
+    addiu t8, t8, (1 << 2)          # 1-cycle mode: lower right exclusive
+    li t3, (1 << 14)
+    addu t8, t8, t3
+1:
     addu t2, t1, s1
     sll t2, t2, 2                   # Y0
     sll t3, t0, 14
@@ -366,6 +373,9 @@ Tile_loop:
     addiu t3, t3, 8
 1:  andi t6, t5, 0x8000
     lui t4, 0x1000                  # DsDx 4.0
+    lbu t2, %lo(JOB + SCJ_BLEND)
+    sll t2, t2, 1
+    srlv t4, t4, t2                 # 1-cycle mode: 1.0
     beqz t6, 1f
     ori t4, t4, 0x0400              # DtDy +1.0
     xori t7, t7, 7                  # 7 - row

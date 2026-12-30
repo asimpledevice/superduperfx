@@ -21,6 +21,7 @@
 #define SCJ_OY      26   /* u16 screen position of row 0 */
 #define SCJ_RESULT  28   /* u32 written by the RSP: rectangles emitted */
 #define SCJ_EMPTY   32   /* u32 the cache's empty-tile bitmap (512 bytes read), 0: none */
+#define SCJ_BLEND   36   /* u8 1: rectangles for 1-cycle mode (the caller blends the pass), 0: copy mode */
 #define SCJ_SIZE    48
 
 /* Tile list job (SceneCmd_Tiles), in the same 48-byte job slots: draw a
