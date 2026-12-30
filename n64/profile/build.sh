@@ -10,8 +10,8 @@ OUT="$HERE/build"
 mkdir -p "$OUT"
 SRCS=$(sed -n '/^RUNNER_SRCS = /,/^$/p' "$N64/Makefile" | sed 's/RUNNER_SRCS = //; s/\\//' | tr -s ' \t\n' ' ')
 DIAG=$(sed -n '/^N64_CFLAGS += -DSNESRECOMP_AUDIO_TRACE_HISTORY/,/^$/p' "$N64/Makefile" | sed 's/N64_CFLAGS += //; s/\\//' | tr -s ' \t\n' ' ')
-CFLAGS=(-std=gnu17 -O2 -g -ffunction-sections -fdata-sections "-I$N64/include" "-I$N64/rsptile" "-I$RUNNER" "-I$RUNNER/snes" "-I$RUNNER/desktop"
-  -DSNESRECOMP_TRACE=0 -DSNESRECOMP_EXECUTION_DEFAULT_MODE=SNESRECOMP_EXECUTION_MODE_OFF
+CFLAGS=(-std=gnu17 -O2 -g -ffunction-sections -fdata-sections "-I$N64/include" "-I$N64/rsptile" "-I$RUNNER" "-I$RUNNER/snes"
+  -DSNESRECOMP_TRACE=0
   '-DN64_ROM_PATH=getenv("N64_PROFILE_ROM")' -include stdlib.h $DIAG "$@")
 OBJS=()
 for s in $SRCS; do

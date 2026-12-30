@@ -14,7 +14,6 @@
 #include <unistd.h>
 #include "recomp_hw.h"
 #include "framedump.h"
-#include "util.h"
 #include "snes/snes.h"
 #include "snes/apu.h"
 #include "snes/joypad.h"

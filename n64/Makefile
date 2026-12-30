@@ -15,17 +15,12 @@ RUNNER = ../runner/src
 # OSD, save-state menu, netplay, Lua, debug server, trace/replay writers,
 # host report, MSU-1 and render workers.
 RUNNER_SRCS = \
-	common_cpu_infra.c common_rtl.c widescreen.c recomp_hw.c framedump.c \
-	state_dump.c host_paths.c rom_image_verify.c rom_identity.c sha1.c \
-	crc32.c snapshot_guard.c sha256.c snes_overlay_draw.c snes_runahead.c \
-	snes_rewind.c cpu_state.c rom_patch.c \
-	generic_frame_driver.c beam_frame_driver.c beam_frame_driver_state.c blue_thread.c \
-	cpu_trace.c audio_trace.c \
-	ppu_dma_trace.c execution_mode.c mod_audio.c host_mesh.c cpu_fast_map.c \
-	host_mesh_builder.c guarded_patch.c util.c \
+	common_cpu_infra.c common_rtl.c recomp_hw.c framedump.c crc32.c snapshot_guard.c \
+	snes_runahead.c cpu_state.c beam_frame_driver.c beam_frame_driver_state.c blue_thread.c \
+	audio_trace.c ppu_dma_trace.c mod_audio.c cpu_fast_map.c \
 	snes/apu.c snes/cart.c snes/cpu.c snes/dma.c snes/dsp.c snes/dsp_frontend.c snes/dsp1.c \
 	snes/dsp1_hle.c snes/joypad.c snes/audio_shadow.c snes/dsp_shadow.c \
-	snes/color_lut.c snes/ppu.c snes/hd_jobs.c snes/ppu_legacy.c snes/sa1.c \
+	snes/ppu.c snes/hd_jobs.c snes/ppu_legacy.c snes/sa1.c \
 	snes/sdd1.c snes/ws_shadow.c snes/snes.c snes/snes_other.c snes/spc.c \
 	snes/superfx.c snes/interp816.c snes/interp816_main.c snes/interp_bridge.c \
 	snes/cx4.c
@@ -393,10 +388,9 @@ $(BUILD_DIR)/rsp_scene.o: rsptile/rsp_scene.S rsptile/scene_layout.h
 		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
 endif
 
-N64_CFLAGS += -Iinclude -I$(RUNNER) -I$(RUNNER)/snes -I$(RUNNER)/desktop \
+N64_CFLAGS += -Iinclude -I$(RUNNER) -I$(RUNNER)/snes \
 	-include include/n64_compat.h \
 	-DSNESRECOMP_TRACE=0 \
-	-DSNESRECOMP_EXECUTION_DEFAULT_MODE=SNESRECOMP_EXECUTION_MODE_OFF \
 	-Wno-error -Wno-unused-parameter -Wno-unused-variable \
 	-Wno-unused-function -Wno-sign-compare -Wno-unused-but-set-variable
 N64_CFLAGS += -O2

@@ -9,7 +9,6 @@
 #include "snes/snes.h"
 #include "snes/msu1.h"
 #include "snes/interp_bridge.h"
-#include "util.h"
 #include "cpu_trace.h"
 #include "debug_server.h"
 #include "cpu_state.h"

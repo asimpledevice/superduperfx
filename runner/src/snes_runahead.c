@@ -17,8 +17,8 @@ static int      s_unrewindable;
 static SnesRunaheadCapture s_capture;
 static void    *s_capture_ctx;
 
-/* Generous first-probe ceiling; the real snapshot size replaces it, exactly
- * as snes_rewind.c does. */
+/* Generous first-probe ceiling; the real snapshot size replaces it once the
+ * first has been taken. */
 #define RA_PROBE_CAP (2u * 1024u * 1024u)
 
 void snes_runahead_set_frames(int frames)

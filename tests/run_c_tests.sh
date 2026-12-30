@@ -14,17 +14,6 @@ case "$(uname -s)" in
     Darwin) GC_SECTIONS_LINKER="-Wl,-dead_strip" ;;
 esac
 
-echo "=== ROM identity (wrong revision / unknown dump / archive messages) ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
-    -I "$ROOT/runner/src" \
-    "$ROOT/tests/rom_identity/rom_identity_test.c" \
-    "$ROOT/runner/src/rom_identity.c" \
-    "$ROOT/runner/src/crc32.c" \
-    "$ROOT/runner/src/sha1.c" \
-    "$ROOT/runner/src/sha256.c" \
-    -o "$OUT/rom_identity_test"
-(cd "$OUT" && ./rom_identity_test)
-
 echo "=== DSP capture cursor ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src" "$ROOT/tests/audio_capture_cursor_test.c" \
@@ -639,17 +628,6 @@ for mode in 0 1 2 3; do
         "./audio_trace_clock_gate_test_$mode" open-fail)
 done
 
-echo "=== rewind ring (ordering, clamping, what commit discards) ==="
-# The snapshot API is stubbed, so this tests the ring rather than re-testing
-# the save format the save-state menu already exercises.
-"$CC" -std=gnu11 -Wall -Wextra -O1 -D_GNU_SOURCE \
-    -I "$ROOT/runner/src" \
-    "$ROOT/tests/rewind/rewind_test.c" \
-    "$ROOT/runner/src/snes_rewind.c" \
-    "$ROOT/runner/src/snes_overlay_draw.c" \
-    -o "$OUT/rewind_test"
-"$OUT/rewind_test"
-
 echo "=== Super FX state and presentation isolation ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -I "$ROOT/runner/src" \
@@ -657,15 +635,6 @@ echo "=== Super FX state and presentation isolation ==="
     "$ROOT/runner/src/snes/superfx.c" \
     -o "$OUT/superfx_state_test"
 "$OUT/superfx_state_test"
-
-echo "=== ROM patch (IPS/BPS) ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
-    -I "$ROOT/runner/src" \
-    "$ROOT/tests/rom_patch/rom_patch_test.c" \
-    "$ROOT/runner/src/rom_patch.c" \
-    "$ROOT/runner/src/crc32.c" \
-    -o "$OUT/rom_patch_test"
-"$OUT/rom_patch_test"
 
 echo "=== Super FX PC hooks ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
@@ -723,19 +692,6 @@ if [ "$rc" -ne 1 ]; then echo "FAIL: c_test planted error: exit $rc, want 1" >&2
 
 # Formerly run only by Windows PowerShell scripts (removed with the desktop
 # targets).
-echo "=== guarded patches ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -I "$ROOT/runner/src" \
-    "$ROOT/tests/guarded_patch/guarded_patch_test.c" \
-    "$ROOT/runner/src/guarded_patch.c" -o "$OUT/guarded_patch_test"
-"$OUT/guarded_patch_test"
-
-echo "=== host mesh ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -O2 -I "$ROOT/runner/src" \
-    "$ROOT/tests/host_mesh/host_mesh_test.c" \
-    "$ROOT/runner/src/host_mesh.c" "$ROOT/runner/src/host_mesh_builder.c" \
-    -lm -o "$OUT/host_mesh_test"
-"$OUT/host_mesh_test"
-
 echo "=== mod audio mixer ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -I "$ROOT/runner/src" \
     "$ROOT/tests/mod_audio/mod_audio_test.c" \

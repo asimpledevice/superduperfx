@@ -116,11 +116,4 @@ static inline PairU16 MakePairU16(uint16 k, uint16 j) {
   return r;
 }
 
-typedef struct MemBlk {
-  const uint8 *ptr;
-  size_t size;
-} MemBlk;
-MemBlk FindIndexInMemblk(MemBlk data, size_t i);
-const uint8 *FindAddrInMemblk(MemBlk data, uint32 addr);
-
 #endif  // SM_TYPES_H_

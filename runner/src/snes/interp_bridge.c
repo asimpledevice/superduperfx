@@ -1056,8 +1056,8 @@ unsigned long long g_interp_bridge_steps = 0;
 void (*g_interp_bridge_pc_hook)(uint32_t pc24, int m_flag, int x_flag) = 0;
 
 /* PC of the opcode the interpreter is executing, published before it
- * executes; 0 between runs. Write-site attribution reads it: the WRAM-watch
- * recorder (cpu_trace.c), the address write-log (cpu_state.c) and the
+ * executes; 0 between runs. Write-site attribution reads it: the address
+ * write-log (cpu_state.c) and the
  * off-rails report (common_rtl.c). */
 uint32_t g_interp_wlog_pc24 = 0;
 
