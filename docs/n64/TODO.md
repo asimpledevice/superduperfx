@@ -228,6 +228,10 @@ through with the date and the answer once decided.
   4, "The sound driver interpreted"): exact, 72 to 138 KB smaller, but the run stage
   1.0, 1.2 and 2.7 ms longer and the whole frame 0.15, 0.25 and 1.9. One more
   round (slots, the layout; near the C at best), or out?
+- ares leaves out some instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md),
+  "Misses ares does not count"): 0.2 to 0.6 ms a frame in play, 11 in Pitfall's
+  loading. The patch as the default for measuring, as the console clock was?
+  Figures before and after could then not be compared directly.
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

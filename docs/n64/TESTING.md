@@ -80,7 +80,10 @@ RDP with Vulkan, so `mesa-vulkan-drivers` (lavapipe) is needed as well.
 **Cache profilers (optional).** Build a second ares from the same v148
 checkout with the profiler patches added on top of the timing patch:
 - `n64/profile/ares-icache-profiler.patch`;
-- `n64/profile/ares-dcache-profiler.patch`.
+- `n64/profile/ares-dcache-profiler.patch`;
+- `n64/profile/ares-icache-entry.patch`: counts instruction-cache misses the
+  recompiler leaves out, with `ARES_ICACHE_ENTRY=1` (`ARES_TIMING.md`, "Misses
+  ares does not count"). Traces for the layout search need it.
 
 Each patch's header says what to add by hand (one line in the IS-Viewer
 handler) and which environment variables turn it on (`ARES_ICPROF`,

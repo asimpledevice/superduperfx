@@ -296,3 +296,34 @@ trading instructions for spaced-out loads or stores looked worse than it is.
 Not done: none of the three games has been timed with the switch (no ROMs
 here), and the RDP's time is not modelled in ares at all. (The switch became
 the default of `ares_run.sh` later on 2026-12-08, commit bfd4aa5; see above.)
+
+## Misses ares does not count (2026-12-30)
+
+ares's recompiler looks at the instruction-cache tag at the first instruction
+of a block and at each line's start. A block can also be entered in the middle
+of a line: where a call returns to, and where a branch goes. There it does not
+look. If the called function has thrown the line out, a console fetches it
+again; ares goes on for nothing. ares's interpreter looks at every fetch.
+
+`n64/profile/ares-icache-entry.patch` (after the timing patch) makes the
+recompiler look there too, with `ARES_ICACHE_ENTRY=1`; without it nothing
+changes. Checked against ares's interpreter over the same frames: with it the two
+agree to 0.1 to 0.7 ms a frame, without it the recompiler is 1 to 13 ms below. The
+console itself has not been asked.
+
+What it adds (the default interpreter build as of e364ac6, ms):
+
+| | run stage, as before | with the check | whole frame, as before | with it |
+|---|---|---|---|---|
+| Super Mario World, play | 12.61 | 13.35 | 21.72 | 22.03 |
+| Joe & Mac 2, play | 9.00 | 9.54 | 20.52 | 20.72 |
+| Pitfall, play | 11.74 | 12.48 | 17.76 | 18.31 |
+| Pitfall, loading (2 windows) | 56.67 | 67.56 | 63.36 | 74.77 |
+
+Two things follow. Figures recorded before this are too low by about that
+much, and by an amount that depends on the layout. And the traces that the layout
+search (`icopt`) worked from lacked exactly these entries, so it could not see
+two functions that throw each other out when one calls the other. In one layout
+`host_main`, `ppu_rasterApplyLine`, `dma_doHdma` and `ppu_rasterTakeHdmaen` did
+so 224 times a frame: 0.69 ms that no run showed. The positions are now found
+from traces with every entry in them.
