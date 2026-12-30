@@ -21,7 +21,7 @@ $CC $SRC -o "$W/edge_ref" &
 $CC -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
     -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=spc_edge_test \
     -DSNESRECOMP_SPC_IO=1 -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 -DSNESRECOMP_SPC_RUN=${RUN:-1} \
-    -DHARNESS_CATCHUP=40000u ${PLANT:+-DSNESRECOMP_PLANT=$PLANT} $SRC "$S/dsp_frontend.c" "$S/dsp_yellow_c.c" "$W/cache.c" "$W/edge_drv.c" "$W/edge_vars.c" ${INT:+"$S/spc_int.c"} -o "$W/edge_c"
+    -DHARNESS_CATCHUP=40000u ${PLANT:+-DSNESRECOMP_PLANT=$PLANT} ${INT:+-DSNESRECOMP_SPC_INT=1} $SRC "$S/dsp_frontend.c" "$S/dsp_yellow_c.c" "$W/cache.c" "$W/edge_drv.c" "$W/edge_vars.c" ${INT:+"$S/spc_int.c"} -o "$W/edge_c"
 wait
 bad=0; total=0; ends=0
 for n in 0 1 2 3 4 5 6 7; do

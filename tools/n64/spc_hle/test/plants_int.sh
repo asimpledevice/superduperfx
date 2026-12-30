@@ -16,6 +16,28 @@ M=('s/^\tMOVR 0x7d, rA, rX/\tMOVR 0x7d, rA, rY/'                 # a wrong regis
    's/^\tor    chg, chg, t1/\tnop/'                               # whether anything changed
    's/^\tmove  a2, v1$/\tli a2, 1/'                             # a register read that is not made
    's/^\tlw    v1, F_V1(sp)$/\tnop/'                             # what a register read must keep
+   's/^\tslt   t1, t1, left$/\tli t1, 1/'                           # a port read after its mark
+   's/^\tlbu   t1, IO_SEEN(t0)$/\tli t1, 1/'                        # a port the turn has not read
+   's/^\taddiu at, at, -1$/\tnop/'                                 # a port read not counted
+   's/^\txori  t0, t0, 8$/\tli t0, 1/'                              # ENVX, OUTX taken for the driver'"'"'s own
+   's/^\txori  t0, t1, 0x7c$/\tli t0, 1/'                           # ENDX the same
+   's/^\tlbu   t0, 0(t0)$/\tli t0, 1/'                              # the front end not started
+   's/^\tbne   dp, ram, stslow$/\tnop/'                            # $01F2 taken for $F2
+   's/^\tbne   dp, ram, 3f$/\tnop/'                                # $01F3 for $F3
+   's/^\tbnez  t2, stslow$/\tnop/'                                 # $F2 while the variables are not plain
+   's/^\t sb   a1, 0(t2)$/\t nop/'  # $F2 not told to the host
+   's/^\tli    chg, 1$/\tnop/'                                     # a register is a change
+   's/{ g_spci_io.port_min = INT32_MAX; st(/{ st(/'               # ports after a call of the host: a store,
+   '/^uint32_t spci_step/,/HLE_LOST/s/g_spci_io.port_min = INT32_MAX;//'   # an instruction in C,
+   '/^uint32_t spci_load/,/ld(/s/g_spci_io.port_min = INT32_MAX;//'        # another read
+   's/if (!stands) memset/if (0) memset/'                         # the other ports, SPC time having moved
+   's/^\txori  v1, v1, 0xff$/\tnop/'                               # SBC in memory adds
+   's/^\tsb    t1, %lo(g_spc_hle_regs + R_V)(at)$/\tnop/'          # V not set
+   's/^\txori  a2, at, 1$/\tli a2, 0/'                             # DIV: a quotient over 255
+   's/^\tmfhi  rY$/\tnop/'                                         # and its remainder
+   's/^\t li   a2, 7$/\t nop/'                                     # DBNZ: the clocks of the jump
+   's/^\tbeq   t1, wt, gen$/\tnop/'                                # and one to the wait loop
+   's/STDR 0xd9, rY, rX, 5/STDR 0xd9, rX, rX, 5/'                  # MOV d+Y,X by X
    's/case 0x9e: hle_div/case 0x9e: hle_mul/'                     # (the C)
    's/if (HLE_IO(adr)) { if (dummy) IORD(adr);/if (HLE_IO(adr)) {/')
 n=${#M[@]}; missed=0

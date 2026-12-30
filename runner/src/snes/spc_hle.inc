@@ -405,6 +405,37 @@ static inline bool spc_hle_read_free(unsigned adr) {
 #endif
 /* The SPC cycle the driver is at, brought up to date or not (the host's log). */
 uint64_t spc_hle_now(const Apu *apu) { return s_hle.in_pass ? s_hle.base + spc_hle_cyc() : apu->cycles; }
+#if SNESRECOMP_SPC_INT
+/* For the interpreter's own ways to the registers (spc_int_core.S). */
+void spc_hle_int_io(SpciIo *io) {
+  static const uint8_t none = 0;
+  Apu *apu = g_spc_hle_apu;
+  io->port_min = INT32_MAX;
+  io->dsp_adr = &apu->dspAdr; io->dsp_regs = NULL; io->fe = &none;   /* (0: the registers are not asked) */
+#if HLE_IO_LEAN && SNESRECOMP_DSP_FRONTEND && SNESRECOMP_DSP_STREAM && SNESRECOMP_FE_DEFER && !SNESRECOMP_DSP_FRONTEND_CHECK
+  io->dsp_regs = apu->dspRegs; io->fe = (const uint8_t *)&apu->feValid;
+#endif
+}
+/* spc_hle_read_free's answer for a port, as a countdown: with
+ * g_spc_hle_left above it, and no call of the host in between, it is yes. */
+int32_t spc_hle_ports_min(void) {
+#if HLE_IO_LEAN
+  const Apu *apu = g_spc_hle_apu;
+  if (!s_hle.in_pass || s_hle.base + spc_hle_cyc() < apu->cycles) return INT32_MAX;
+  uint64_t end = s_hle.run_end;
+  if (apu->portQHead != apu->portQTail) {
+    const uint64_t t = apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)].target_cycle;
+    if (t <= apu->portClock) return INT32_MAX;
+    if (t - apu->portClock < end - apu->cycles) end = apu->cycles + (t - apu->portClock);
+  }
+  /* (to < end, with to = base + mark - left) */
+  const int64_t m = (int64_t)(s_hle.base + g_spc_hle_mark - end);
+  return m < INT32_MIN ? INT32_MIN : m > INT32_MAX ? INT32_MAX : (int32_t)m;
+#else
+  return INT32_MAX;
+#endif
+}
+#endif
 uint8_t spc_hle_io_read(unsigned adr) {
   if (!spc_hle_read_free(adr)) HLE_SYNC_READ(adr);
   const uint8_t v = apu_cpuRead(g_spc_hle_apu, (uint16_t)adr);

@@ -59,6 +59,17 @@ extern uint8_t g_spc_hle_dirty;      /* a store has changed the driver's code */
 extern const uint8_t *g_spc_hle_lines;   /* a bit for each 32-byte line of sound RAM that holds driver code */
 void spc_hle_code_store(unsigned adr);   /* a store to such a line */
 
+/* SPCINT=1 (spc_int.c): the registers its assembly answers itself. */
+typedef struct SpciIo {
+  int32_t port_min;            /* seen ports read as val while g_spc_hle_left is above this */
+  uint8_t val[4], seen[4];     /* the ports $F4-$F7 */
+  uint8_t *dsp_adr;            /* $F2 */
+  const uint8_t *dsp_regs;     /* $F3, but for ENVX, OUTX and ENDX... */
+  const uint8_t *fe;           /* ...while this byte is not 0 */
+} SpciIo;
+void spc_hle_int_io(SpciIo *io);
+int32_t spc_hle_ports_min(void);
+
 /* One driver, as generated: NAME_boot, NAME_iter, ... and its description. */
 typedef struct SpcHleDriver {
   const char *name;

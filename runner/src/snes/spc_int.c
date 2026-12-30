@@ -56,13 +56,34 @@ static __attribute__((noinline)) uint8_t ld(uint16_t adr) {
   if ((adr & 0xfffc) == 0xf4) g_spci_ports--;
   return RD(adr);
 }
+/* What the assembly needs to answer the commonest registers itself. A port
+ * the turn has read reads the same again while g_spc_hle_left is above
+ * port_min: the host says up to when nothing of the 65816's lands and the
+ * catch-up goes on (spc_hle_ports_min), and whatever may move SPC time in
+ * between takes that back. */
+SpciIo g_spci_io;
+_Static_assert(sizeof(void *) != 4 ||   /* (the edge test's is a 64-bit host, without the assembly) */
+               (offsetof(SpciIo, val) == 4 && offsetof(SpciIo, seen) == 8 && offsetof(SpciIo, dsp_adr) == 12 &&
+                offsetof(SpciIo, dsp_regs) == 16 && offsetof(SpciIo, fe) == 20), "spc_int_core.S, IO_*");
 /* The assembly's: a store and a read its own paths do not make. */
-void spci_store(uint32_t adr, uint32_t v, uint32_t dummy) { st((uint16_t)adr, (uint8_t)v, dummy != 0); }
+void spci_store(uint32_t adr, uint32_t v, uint32_t dummy) { g_spci_io.port_min = INT32_MAX; st((uint16_t)adr, (uint8_t)v, dummy != 0); }
 void spci_storew(uint32_t adr, uint32_t lo, uint32_t hi) {
+  g_spci_io.port_min = INT32_MAX;
   st((uint16_t)adr, (uint8_t)lo, true);
   st((uint16_t)((adr & 0xff00) | ((adr + 1) & 0xff)), (uint8_t)hi, false);
 }
-uint32_t spci_load(uint32_t adr) { return ld((uint16_t)adr); }
+uint32_t spci_load(uint32_t adr) {
+  const unsigned k = adr - 0xf4u;
+  const bool stands = g_spc_hle_left > g_spci_io.port_min;   /* (this read finds SPC time brought up to it) */
+  g_spci_io.port_min = INT32_MAX;
+  const uint8_t v = ld((uint16_t)adr);
+  if (k < 4) {
+    if (!stands) memset(g_spci_io.seen, 0, sizeof g_spci_io.seen);
+    g_spci_io.seen[k] = 1; g_spci_io.val[k] = v;
+    g_spci_io.port_min = spc_hle_ports_min();
+  }
+  return v;
+}
 static void push(uint8_t v) { HLE_STP(); PUSH(v); }
 #define NZ(v) (fZ = fN = (uint8_t)(v))
 #define NZ16(v) do { const uint16_t w_ = (uint16_t)(v); fN = (uint8_t)(w_ >> 8); fZ = w_ != 0; } while (0)
@@ -131,6 +152,7 @@ uint32_t spci_step(uint32_t pc) {
   uint32_t cyc = k_cyc[op], to = 0;
   bool go = false;             /* a branch taken, by the last operand byte */
   uint16_t a, b; uint8_t v;
+  g_spci_io.port_min = INT32_MAX;
   if (pc >= 0xffc0u || g_spci_ports <= 0) HLE_LOST(pc | P << 8);
   if (col == 1 || col == 17) {                                   /* TCALL */
     push((uint8_t)((pc + 1) >> 8)); push((uint8_t)(pc + 1));
@@ -313,6 +335,7 @@ static void run(uint32_t pc) {
     for (uint32_t i = 0; i < g_spc_vars_n; i++) g_spci_vars[g_spc_vars[i] >> 3] |= (uint8_t)(1u << (g_spc_vars[i] & 7));
   }
   g_spci_ports = SPCI_PORTS;
+  spc_hle_int_io(&g_spci_io);
   g_spci_p = 0;                /* (the host takes the driver over, and starts a turn, with P clear) */
   const uint32_t wait = SNESRECOMP_SPC_HLE_DRIVER.wait;
 #if defined(__mips__) && !defined(SPCI_C_ONLY)

@@ -225,9 +225,11 @@ through with the date and the answer once decided.
 - The sound driver's register accesses made in place ([CODE_SIZE.md](CODE_SIZE.md),
   section 4, "What the drivers spend their instructions on"): next?
 - The sound driver interpreted, `SPCINT=1` ([CODE_SIZE.md](CODE_SIZE.md), section
-  4, "The sound driver interpreted"): exact, 72 to 138 KB smaller, but the run stage
-  1.0, 1.2 and 2.7 ms longer and the whole frame 0.15, 0.25 and 1.9. One more
-  round (slots, the layout; near the C at best), or out?
+  4, "The sound driver interpreted" and "Second round"): exact, 74 to 139 KB
+  smaller. After a second round the run stage is 0.4, 0.5 and 0.7 ms longer than
+  with the lifted C and the whole frame 0.13, 0.04 and 0.47 (first: 1.0, 1.2, 2.7 and
+  0.15, 0.25, 1.9). Still slower on all three: keep it for the memory and for
+  code no record has seen, or out?
 - ares leaves out some instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md),
   "Misses ares does not count"): 0.2 to 0.6 ms a frame in play, 11 in Pitfall's
   loading. The patch as the default for measuring, as the console clock was?

@@ -1115,7 +1115,7 @@ to 1.2 ms a frame, so half of it gone is 0.4 to 0.6. What could be made simpler:
 **The sound driver interpreted (`SPCINT=1`, a trial, 2026-12-30; off).** The
 driver's own bytes, read from sound RAM an instruction at a time, in place of
 the C the lifter makes of them. 159 of the 256 opcodes are assembly
-(`spc_int_core.S`: 8.3 KB and a table of 512 bytes; a handler ends by going
+(`spc_int_core.S`: 8.3 KB and a table of 512 bytes at first; now 188 and 12.7 KB, below; a handler ends by going
 straight to the next one), and every opcode is in C once (`spc_int.c`, 7 KB),
 where a handler goes with what is not plain. A, X, Y, SP, the flags, the clock
 and the place in the code stay in registers. The host (`spc_hle.inc`) is the
@@ -1148,13 +1148,67 @@ interpreter; the cache is part of it: the block lies on lines the sound
 functions share (0 to 203), as the 65816's handlers have the others. Two other
 places for it (lines 250 and 380) were worse by 0.1 to 1.0 ms.
 
-What could still be had, not tried: handlers in slots of a cache line each,
-found from the opcode without a table (about 5 cycles an instruction, 0.2
-ms), and the pinned functions placed anew around the block. By that estimate
-it would come near the C, not past it. Items 1 and 2 above help either form.
+**Second round (2026-12-30): a third fewer cycles.** The figures above were
+taken by sampling, and too low. Counted at every instruction (ares's
+interpreter, frames 900 to 960), cycles per SPC700 instruction in the
+assembly:
+
+| | first version | now | of which instructions | I-cache | D-cache | other |
+|---|---|---|---|---|---|---|
+| Super Mario World | 44.0 | 33.7 | 20.0 | 8.4 | 4.2 | 1.2 |
+| Joe & Mac 2 | 47.8 | 33.8 | 22.1 | 6.3 | 4.2 | 1.2 |
+| Pitfall | 60.1 | 40.6 | 23.7 | 9.3 | 6.3 | 1.3 |
+
+What was done:
+- **Slots.** Each opcode's handler is one cache line at `spci_base + 32 *
+  opcode`: no table (a load, its stall and its data-cache line), and one line
+  to fetch instead of two halves. What does not fit goes on in shared endings.
+- **Registers answered in place.** A port already read in the turn reads the
+  same until the host says otherwise (`spc_hle_ports_min`); `$F2` and most of
+  `$F3` are plain bytes. Pitfall reads registers 540 times a frame, 241 of them
+  a port it has just read; each took over 100 instructions in C.
+- **29 more opcodes** in assembly (188 of 256): none of the three games goes to
+  C for one more than about 5 times a frame.
+- **Positions of its own** (`n64/icache_pos_compact_spcint.txt`), searched with
+  the block in the picture and with every miss counted (`ARES_TIMING.md`,
+  "Misses ares does not count").
+
+Against the lifted C, both with newly searched positions, with
+`ARES_ICACHE_ENTRY=1` (ms a frame, the same frames):
+
+| | run stage, C | interpreted | whole frame, C | interpreted |
+|---|---|---|---|---|
+| Super Mario World, play | 13.09 | 13.47 | 21.72 | 21.85 |
+| Joe & Mac 2, play | 9.23 | 9.74 | 20.61 | 20.65 |
+| Pitfall, play | 12.01 | 12.73 | 17.91 | 18.38 |
+| Pitfall, loading (2 windows) | 63.84 | 65.46 | 70.65 | 72.21 |
+
+So the distance went from 1.0, 1.2 and 2.7 ms of run stage to 0.4, 0.5 and 0.7. It
+is still behind, and the C did not get slower: it simply does less for each
+SPC700 instruction, and what runs of it in a pass is small enough for the cache.
+
+What is left, small: the test for the register page in each direct-page
+access; stores that are not to the driver's variables (100 to 180 a frame, about 100
+instructions each in the host, which must ask whether a voice or the echo may
+read the byte: the lifted C pays that too); the V flag in a register.
+
+**One interpreter for both processors? (the owner's question, 2026-12-30.)**
+No: merging the code would save next to nothing, and what it promises is had by
+placing the two together.
+- They have little to share. The 65816's handlers work on lists decoded ahead,
+  16-bit registers and banks; the SPC700's on raw bytes, 8-bit registers and one
+  64 KB page. A handler for both would have to ask which processor it is.
+- They are not in each other's way. Control passes between them about 3 times
+  a frame, so each has the cache for thousands of instructions at a time.
+- The whole of both does not fit (9 KB and 12.7 KB in 16), but only what runs
+  counts: in 60 frames the SPC700's block touches 84 to 123 of the cache's 512
+  lines, the 65816's 115 to 262.
+- What threw the SPC700's lines out was neither: it was the C both call (port
+  writes, the front end of the sound chip, the host's clock). Against that a
+  joint layout helps, and that is what the new positions are.
 
 Tests: `tools/n64/spc_hle/test/run_int_test.sh [CASES] [SEED]` (in a MIPS
-emulator: assembly, C and SPC700 over made-up code), `plants_int.sh` (16
+emulator: assembly, C and SPC700 over made-up code), `plants_int.sh` (38
 deliberate errors in it, all caught), `INT=1 run_edge_test.sh` (the C half in
 the host, on the developer's machine; part of `tests/run_c_tests.sh`).
 
