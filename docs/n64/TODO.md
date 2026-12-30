@@ -231,7 +231,10 @@ through with the date and the answer once decided.
   build does not know"): any driver, its wait loop found while the game runs?~~
   2026-12-30, decided: yes, and built. Play the same; Pitfall's loading 0.8 ms
   longer. Open from it: a game without a record is 0.5 to 2.3 ms a frame slower,
-  for want of the list of the driver's variables. Find those as it runs, too?
+  for want of the list of the driver's variables. Find those as it runs, too, and
+  keep them in the save memory ("The driver's variables learned while it runs")?
+- ~~Which cartridges?~~ 2026-12-30, decided: LoROM only at first. HiROM and the
+  others wait.
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count
   them by default?~~ 2026-12-30, decided: yes.
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;

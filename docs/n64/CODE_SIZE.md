@@ -1261,11 +1261,43 @@ and after: SMW 21.77 and 21.81 ms, Joe & Mac 2 20.64 and 20.62, Pitfall 18.37 an
 known to be a variable. State the same as the SPC700's there too (Pitfall's
 against `SPCDRV=0`: `FESKIP` skips nothing without the list, and so `$53` is as
 the S-DSP has it). To find the variables while the game runs, as the wait is
-found, would close that; not built.
+found, would close that; not built ("The driver's variables learned", below).
 
 Not covered: code run from a page the echo writes. The interpreter reads
 instructions straight from sound RAM, where the S-DSP's newest bytes may still
 be missing. A driver would have to run its own echo as code.
+
+**The driver's variables learned while it runs (the owner's question, 2026-12-30;
+not built).** The build finds them already, where its explorer has a record
+(LoROM games, which is all that is aimed at for now): 79, 67 and 135 addresses on
+the three games. Learning is for what the build missed.
+- *What is learned*: an address that a store names in the instruction itself
+  (`d` or `!a`), the build's own rule. One sighting is enough: it is a fact, not
+  a weight.
+- *What it costs*: nothing in the quick path. A store to an address not on the
+  list goes through C already (`spci_store`, `st`), and that is where it is noted.
+  Once known it does not come there for that reason again.
+- *Taking it up*: the additions are put in between two passes (list, page bits,
+  `g_spci_vars`), and `g_apu_vars_plain` goes back to "not known", so that whether
+  a voice or the echo can reach the new ones is asked before the next plain store.
+- *Taking out*: one address a voice often reads near keeps every variable's
+  stores from being plain. The game can see that and drop it; the build cannot.
+- *Another driver*: a list each, told apart by the main loop's place and bytes.
+- *`FESKIP=1` must keep to the build's list.* It is the one use that changes the
+  result (a silent voice's end bit), which would then depend on when an address
+  was learned, or on what a save held.
+
+Kept in a save? It would be safe (a wrong list is slow, not wrong) and small (2
+bytes an address), but save little: most of a list should be there within
+seconds of a driver's start. Better reasons for such a save are the weights
+("Who learns it", above). One file for both: the build's number, a checksum, a
+list for each driver, the handlers' counts. In the way: `SAVE=1` has never
+run, and the N64's 32 KB of SRAM is the game's own, wholly so for a cartridge
+with 32 KB of save RAM. What was learned could also go back into the next build,
+from a log: then it is in the ROM for everybody.
+
+First to measure: how many stores a frame go to fixed addresses that the build's
+list lacks, on the three games. If next to none, there is nothing to learn.
 
 **Is the SPC700 emulator still needed? (the owner's question, 2026-12-30.)** Yes,
 for what is left to it: the boot ROM and the upload; a driver's start-up, until
