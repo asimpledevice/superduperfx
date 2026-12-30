@@ -2,7 +2,6 @@
 #include "common_rtl.h"
 #include "save_state_slots.h"
 #include "apu_frame_clock.h"
-#include "audio_capture_cursor.h"
 #include "common_cpu_infra.h"
 #include "snes/interp_bridge.h"
 #include <setjmp.h>
@@ -13,7 +12,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "recomp_hw.h"
-#include "framedump.h"
 #include "snes/snes.h"
 #include "snes/apu.h"
 #include "snes/joypad.h"
@@ -25,7 +23,6 @@
 #include "snes/cx4.h"
 #include "snes/sa1.h"
 #include "snes/msu1.h"
-#include "mod_audio.h"
 #include "snes/ws_shadow.h"
 #include "cpu_state.h"
 #include "cpu_trace.h"
@@ -467,7 +464,6 @@ void rtl_reset_host_pacing(void) {
   // g_cpu); anchor the sync pointer to its current value so the first post-reset
   // catch-up sees a zero delta rather than the whole run's accumulated cycles.
   g_apu_last_sync_master = g_master_cycles;
-  snes_mod_audio_stop_all();
 
   /* The DRAM refresh tax carries a SUB-SCANLINE remainder across frames, and
    * that remainder decides where the next refresh boundary falls -- so it
@@ -521,55 +517,6 @@ void RtlReset(int mode) {
   /* After the hardware, so the title reboots against the reset machine. */
   if (g_rtl_game_info && g_rtl_game_info->hardware_reset)
     g_rtl_game_info->hardware_reset();
-}
-
-/* Native DSP output-stream capture (co-sim audio hunt). Reads the samples the
- * S-DSP PRODUCED this frame straight from dsp->sampleBuffer (the always-on ring,
- * per CLAUDE.md ring-buffer rule) using the monotonic sampleWrite counter, and
- * appends them as raw s16 stereo PCM (~32040 Hz, pre-host-resample) — the exact
- * game-agnostic audio the recomp generates, to align against bsnes's
- * BSNES_COSIM_DSPOUT stream. Env-gated (SNESRECOMP_DSPOUT). */
-static int s_dspout_enabled = -1;
-static AudioCaptureCursor s_dspout_cursor;
-static void recomp_dspout_begin_frame(void) {
-    if (g_rtl_speculative_frame) return;
-    if (s_dspout_enabled < 0) {
-        const char *p = getenv("SNESRECOMP_DSPOUT");
-        s_dspout_enabled = p && p[0];
-    }
-    if (s_dspout_enabled && g_snes && g_snes->apu && g_snes->apu->dsp)
-        audio_capture_begin(&s_dspout_cursor, RtlStateGeneration(),
-                            g_snes->apu->dsp->sampleWrite);
-}
-static void recomp_dspout_capture(void) {
-    static FILE *f;
-    if (g_rtl_speculative_frame || !s_dspout_enabled ||
-        !g_snes || !g_snes->apu || !g_snes->apu->dsp) return;
-    if (!f) { f = fopen(getenv("SNESRECOMP_DSPOUT"), "wb"); if (!f) {
-        fprintf(stderr, "[dsp_capture] cannot open requested output\n");
-        exit(EXIT_FAILURE);
-    } }
-    Dsp *dsp = g_snes->apu->dsp;
-    uint32_t first, count;
-    if (!audio_capture_span(&s_dspout_cursor, RtlStateGeneration(),
-                            dsp->sampleWrite, DSP_SAMPLE_RING, &first, &count)) {
-        fprintf(stderr, "[dsp_capture] invalid epoch or overwritten sample span: %u\n", count);
-        exit(EXIT_FAILURE);
-    }
-    for (uint32_t n = 0; n < count; ++n) {
-        uint32_t idx = ((first + n) & (DSP_SAMPLE_RING - 1)) * 2;
-        int16 pair[2] = { dsp->sampleBuffer[idx], dsp->sampleBuffer[idx + 1] };
-        if (fwrite(pair, sizeof(int16), 2, f) != 2) {
-            fprintf(stderr, "[dsp_capture] sample write failed\n");
-            exit(EXIT_FAILURE);
-        }
-    }
-    /* Detect buffered I/O errors before a qualification run can accept a
-     * truncated capture. This diagnostic is opt-in; failure is a failed run. */
-    if (fflush(f) != 0) {
-        fprintf(stderr, "[dsp_capture] sample flush failed\n");
-        exit(EXIT_FAILURE);
-    }
 }
 
 /* ── Multiplayer seats ───────────────────────────────────────────────────
@@ -638,7 +585,6 @@ static void RtlApplyMultitapEnv(void) {
 bool RtlRunFrame(uint32 inputs) {
   s_guest_main_thread = true;
   if (g_rtl_game_info->frame_begin && !g_rtl_game_info->frame_begin(&inputs)) return false;
-  recomp_dspout_begin_frame();
   // Avoid up/down and left/right from being pressed at the same time.
   // SNESRECOMP_ALLOW_OPPOSING_DIRECTIONS=1 passes them through, as the
   // hardware does (needed to replay movies recorded on an accurate emulator).
@@ -671,18 +617,10 @@ bool RtlRunFrame(uint32 inputs) {
   g_recomp_stack_top = 0;
   g_rtl_game_info->run_frame();
   apu_dspFrameSync(g_snes->apu);
-  if (g_framedump_callback)
-    g_framedump_callback(snes_frame_counter, g_ram);
-  {
-    extern void debug_server_record_frame(int);
-    debug_server_record_frame(snes_frame_counter);
-  }
 
   /* Always-on PPU/DMA observability: snapshot the live PPU once per frame
    * (forced-blank/brightness, screen-enable, CGRAM/VRAM occupancy). */
   ppudma_frame_snapshot(snes_frame_counter);
-
-  recomp_dspout_capture();    /* native DSP output-stream capture (env-gated) */
 
   /* Axis-7 diagnostic determinism fingerprint. */
 #if SNESRECOMP_FRAME_FINGERPRINTS
@@ -917,7 +855,6 @@ bool RtlLoadSnapshotFromMemory(const void *data, size_t size) {
   RtlApuUnlock();
   if (memory.error) return false;
   g_snes->beamMasterLast = g_master_cycles;
-  if(!s_rollback_load) snes_mod_audio_stop_all();
   PpuResetWidescreenOamHistory(g_snes->ppu);
   if (g_rtl_game_info && g_rtl_game_info->on_state_loaded)
     g_rtl_game_info->on_state_loaded(hdr[1]);
@@ -2586,10 +2523,6 @@ void RtlRenderAudio(int16 *audio_buffer, int samples, int channels) {
    * lock we already hold, which serialises it against MSU register
    * writes on the CPU thread (msu1_read/msu1_write take the same lock). */
   msu1_mix(audio_buffer, samples);
-  /* Overlay follows the native+MSU mix and precedes recovery fade, so trusted
-   * one-shots share the final discontinuity smoothing. */
-  snes_mod_audio_mix(audio_buffer, samples,
-                      (uint32_t)RtlAudioOutputRate(), channels);
   for (int i = 0; i < samples && g_audio_recovery_remaining != 0; i++) {
     uint32_t progressed = RTL_AUDIO_RECOVERY_RAMP -
                           g_audio_recovery_remaining + 1;

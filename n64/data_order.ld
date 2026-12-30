@@ -116,7 +116,6 @@
   *(.sbss.g_spc_dbt_exit_o)
   *(.sbss.g_sram)
   *(.sbss.s_state_extra_bound)
-  *(.sbss.g_framedump_callback)
   *(.sbss.s_fe)
   *(.sbss.s_enter)
   *(.sbss.s_link)

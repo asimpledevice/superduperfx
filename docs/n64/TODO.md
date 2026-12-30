@@ -143,7 +143,9 @@ through with the date and the answer once decided.
   [WORKLOG](WORKLOG_2026-11.md), "The whole stack together"), code-cache
   module placement, a 1 MB JIT buffer.
 - `THIRD_PARTY_ATTRIBUTION.md` names removed code (`keybinds.c`,
-  `glsl_shader.c`, `snes/dsp_regs.h`, CMake targets, the CLI package tools,
+  `glsl_shader.c`, `snes/dsp_regs.h`, since 2026-12-30 `util.{c,h}`, `widescreen.h` and
+  `snes/color_lut.{c,h}`, whose licence texts are still in
+  `third_party/psxrecomp_color_lut/`; CMake targets, the CLI package tools,
   the debug server's `cx4_state`; since 2026-12-27 also `recompiler-rs/` and
   the native analyzer), and has no section for
   `third_party/newlib`, which is built into every ROM. A licence text:
@@ -246,6 +248,9 @@ through with the date and the answer once decided.
   3. The interpreter (`COMPACT=1`) becomes the default build. Tier 1 and the JIT
      stay, for reference: there may be lessons left in them, or a way back.
   4. The `0` of the 22 finished steps: dropped. A reference is kept for each part.
+- After the audit of 2026-12-30 (last section): the SPC700's translator out, with
+  `SPCDBT` and `SPCDRV=0`'s use of it? And Tier 1 and the JIT out of the tree, kept
+  as a tag? (Decided the same day, before the audit: they stay.)
 - ~~Which cartridges?~~ 2026-12-30, decided: LoROM only at first. HiROM and the
   others wait.
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count
@@ -466,32 +471,61 @@ benchmark tools, and the desktop-era notes. The N64 build links the same
 functions at the same addresses and sizes as before (synthetic PPU test
 ROM, default options; checked again after `n64-bringup` was merged).
 
-**Still compiled into the N64 build, and possibly desktop-only.** Removing
-any of these changes the N64 build's code, so each needs the three games
-run against the reference ([MEASURING.md](MEASURING.md)) first. Most are discarded by the
-linker in the default interpreter-only build, but some may be used by
-build options; check before removing.
+**Removed 2026-12-30** (the clean-up put off on 2026-12-18), in two steps:
 
-| Unit | What it is | In the default N64 link |
+- Units and tools nothing in any N64 build called: `widescreen`, `state_dump`,
+  `host_paths`, `rom_image_verify`, `rom_identity`, `sha1`, `snes_overlay_draw`,
+  `snes_rewind`, `rom_patch`, `execution_mode`, `host_mesh`, `host_mesh_builder`,
+  `guarded_patch`, `generic_frame_driver`, `color_lut`, `util`, `cpu_trace.c`,
+  their tests, and the host tools `align_scan.py`, `fp_compare.py`, `snes.py` and
+  `rom_identity.py`. The six builds compared (default, JIT, Tier 1,
+  `RENDER=0`, `SPCDRV=0`, all three picture options 0) have the same functions with
+  the same instructions but for addresses.
+- Hooks that ran every frame or every sound buffer and could not be switched on:
+  `framedump`, `mod_audio`, the S-DSP capture to a file, the debug server's frame
+  record. Exact on the three games (207, 307 and 187 frames, 0 differ).
+  Whole frame, both steps together, in ares: play SMW 19.86 -> 19.99 ms, Joe & Mac 2
+  17.53 -> 17.51, Pitfall 18.03 -> 18.08; frames up to 480 0.1 to 2.8 ms slower,
+  Pitfall's loading 73.5 -> 76.3. Nothing was added there: the layout fills the gaps
+  between the placed functions with other rarely run ones than before.
+
+**Still in the build, from the desktop project** (what ran was looked at in the
+three games, to about frame 1800, by the cache lines each function touched):
+
+| Unit | What it is | In the default build |
 |---|---|---|
-| `widescreen.c`, `snes/ws_shadow.c` | widescreen | hooks in `ppu.c` and `common_rtl.c` kept; the rest discarded |
-| `snes/hd_jobs.c`, `snes/mode7_hd.h` | HD Mode 7 sampling | partly kept |
-| `snes_rewind.c`, `snes_runahead.c` | rewind, run-ahead | run-ahead hook kept |
-| `snes_overlay_draw.c` | on-screen panels for a desktop host | discarded |
-| `framedump.c`, `state_dump.c` | per-frame dumps for offline tools | discarded |
-| `host_mesh.c`, `host_mesh_builder.c` | mesh blobs ("N64MESHB"; check what uses them) | discarded |
-| `rom_patch.c`, `guarded_patch.c` | ROM patches | discarded |
-| `mod_audio.c` | mixer for mod audio | partly kept |
-| `snes/color_lut.c` | screen colour models | discarded |
-| `msu1.h`, the stubs in `n64/src/n64_stubs.c` | MSU-1 interface, stubbed off | calls kept |
-| `SNESRECOMP_DSP_MIX_IMPL=NATIVE` | alternative mixer, never selected by `n64/Makefile` | not built |
-| `tools/sdk_*.py`, `regen_project.*`, `--json-progress` | the desktop launcher's generate contract | host tools |
-| `recomp_dspout_capture` and its begin hook in `common_rtl.c` | the S-DSP output stream to a file named by an environment variable (bsnes co-simulation) | called every frame; never on, the N64 has no environment |
-| `debug_server_record_frame`, `ppudma_frame_snapshot`, `g_framedump_callback` (`common_rtl.c`, end of frame) | desktop debug server, PPU/DMA snapshot, frame dumps | called every frame; what each keeps in RAM not checked |
+| `snes/ws_shadow.c`, the wide forms in `ppu.c` | widescreen | linked, never ran |
+| `snes/hd_jobs.c`, `snes/mode7_hd.h`, `mode7_reconstruct.h` | HD Mode 7 | linked, never ran |
+| `snes_runahead.c` | run-ahead | one hook, always off |
+| `snes/ppu_legacy.c`, most of `ppu.c`'s drawing | the software picture | linked, never ran; `RENDER=0` and `RENDER=2` need it |
+| `snes/dsp_shadow.c`, `snes/audio_shadow.c` | checks of the S-DSP | stubs |
+| `cpu_trace.h`, `debug_server.h`, `SNESRECOMP_TRACE=1` | tracing; no code is left behind it | empty macros |
+| `ppu_dma_trace.c`, `audio_trace.c` | records for the debug server | stubs |
+| `RecompStackPush`, `interp_scope_name` | names of compiled functions, for reports | run at every entry of the interpreter; 5 KB |
+| `msu1.h`, the stubs in `n64/src/n64_stubs.c` | MSU-1, stubbed off | calls kept |
 
-Removed 2026-12-18 (owner direction): the three differential traces of
-work RAM, sound RAM and the S-DSP registers (`recomp_*_trace_tick` in
-`common_rtl.c`), 72 KB of RAM; nothing set their environment variables.
-Owner direction 2026-12-18: the rest of this list is cleaned up later,
-each removal checked on the three games against the reference.
+## The audit after the interpreter (2026-12-30)
 
+What the default build still has of Tier 1, the JIT and what came before them.
+In ares, three games, to about frame 1800.
+
+- **The old loops round the interpreter** (`_interp_run_core`, `bridge_lean_run`,
+  7 and 2 KB) run only until the sound clock is set up, the first second or so
+  (`c8_loop_ok`), and for cartridges with a coprocessor. In Joe & Mac 2's and
+  Pitfall's first 60 frames they and the single-step interpreter are 18 and 31%
+  of what runs. If `c8_loop` could start at power-on, the default build would
+  need them for coprocessors only.
+- **The SPC700's translator** (`SPCDBT=1`, `spc_dbt.c`) is a JIT and in the default
+  build: 48 KB of code and 450 KB of RAM, for the little the sound interpreter
+  hands over (boot ROM, uploads). Without it (`SPCDBT=0`; whole frame, ms, the
+  positions not searched for again): first 120 frames SMW 84.2 -> 81.6, Joe &
+  Mac 2 86.7 -> 93.7, Pitfall 101.5 -> 100.0; frames 121 to 480 33.0 -> 33.6,
+  40.5 -> 45.1, 45.2 -> 45.0; play 19.4 -> 20.4, 17.3 -> 17.5, 18.0 -> 18.4. The
+  play figures may be layout: not looked into, nor was the state compared.
+- **Tier 1 and the JIT themselves** are not in the default build. The interpreter
+  shares the opcode table and a few variables with `jit816.inc` (2,965 lines).
+  In the tree they are some 14,000 lines with their tools and tests, and
+  `third_party/z3` (28 MB, 690,000 lines), which only Tier 1's explorer uses.
+- **The coprocessors** (SuperFX, SA-1, CX4, DSP-1, S-DD1, and a second copy of the
+  65816 interpreter for the SA-1): some 64 KB of code that no LoROM game without
+  one runs.

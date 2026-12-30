@@ -313,7 +313,6 @@ libc_a-memset.o:.text 175
 .text.rom_exception_handler 220
 .text.ppu_dmaRunOk 190
 .text.red_dispatch 168
-.text.snes_mod_audio_mix 106
 .text.audio_callback 354
 .text.history_send 349
 .text.n64_run_frame 357

@@ -15,9 +15,9 @@ RUNNER = ../runner/src
 # OSD, save-state menu, netplay, Lua, debug server, trace/replay writers,
 # host report, MSU-1 and render workers.
 RUNNER_SRCS = \
-	common_cpu_infra.c common_rtl.c recomp_hw.c framedump.c crc32.c snapshot_guard.c \
+	common_cpu_infra.c common_rtl.c recomp_hw.c crc32.c snapshot_guard.c \
 	snes_runahead.c cpu_state.c beam_frame_driver.c beam_frame_driver_state.c blue_thread.c \
-	audio_trace.c ppu_dma_trace.c mod_audio.c cpu_fast_map.c \
+	audio_trace.c ppu_dma_trace.c cpu_fast_map.c \
 	snes/apu.c snes/cart.c snes/cpu.c snes/dma.c snes/dsp.c snes/dsp_frontend.c snes/dsp1.c \
 	snes/dsp1_hle.c snes/joypad.c snes/audio_shadow.c snes/dsp_shadow.c \
 	snes/ppu.c snes/hd_jobs.c snes/ppu_legacy.c snes/sa1.c \

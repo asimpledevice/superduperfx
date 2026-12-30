@@ -34,7 +34,6 @@ static bool watch_audio;
 static DspOutputRing expected_audio;
 static unsigned audio_observations;
 static void rtl_reset_audio_delivery(void) { ++audio_resets; }
-void snes_mod_audio_stop_all(void) {}
 const RtlGameInfo *g_rtl_game_info;
 
 void RtlApuLock(void) { ++locks; }

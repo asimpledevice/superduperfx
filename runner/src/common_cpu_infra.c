@@ -1,7 +1,6 @@
 #include "common_cpu_infra.h"
 #include "cpu_fast_map.h"
 #include "audio_trace.h"
-#include "framedump.h"
 #include "types.h"
 #include "common_rtl.h"
 #include "recomp_hw.h"

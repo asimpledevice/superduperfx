@@ -410,7 +410,6 @@ spc_hle_driver.o:* 0
 .text.snes_master_clocks_to_next_beam_event 381
 .text.snes_master_clocks_until_irq 206
 .text.snes_master_clocks_until_line 133
-.text.snes_mod_audio_mix 89
 .text.snes_read 163
 .text.snes_readBBus 105
 .text.snes_readReg 131

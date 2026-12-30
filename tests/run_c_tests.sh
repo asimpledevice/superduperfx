@@ -14,12 +14,6 @@ case "$(uname -s)" in
     Darwin) GC_SECTIONS_LINKER="-Wl,-dead_strip" ;;
 esac
 
-echo "=== DSP capture cursor ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
-    -I "$ROOT/runner/src" "$ROOT/tests/audio_capture_cursor_test.c" \
-    -o "$OUT/audio_capture_cursor_test"
-"$OUT/audio_capture_cursor_test"
-
 echo "=== PPU sprite limits ==="
 "$CC" -std=c11 -Wall -Wextra -O1 \
     -DSNESRECOMP_REVERSE_DEBUG=0 \
@@ -689,14 +683,6 @@ export T1_INC="$ROOT/tools/n64/t1" T1_TMP="$OUT/t1c"
 # 1 counts as caught.)
 set +e; "$OUT/c_test" 10 1 1 >/dev/null 2>&1; rc=$?; set -e
 if [ "$rc" -ne 1 ]; then echo "FAIL: c_test planted error: exit $rc, want 1" >&2; exit 1; fi
-
-# Formerly run only by Windows PowerShell scripts (removed with the desktop
-# targets).
-echo "=== mod audio mixer ==="
-"$CC" -std=c11 -Wall -Wextra -Werror -I "$ROOT/runner/src" \
-    "$ROOT/tests/mod_audio/mod_audio_test.c" \
-    "$ROOT/runner/src/mod_audio.c" -o "$OUT/mod_audio_test"
-"$OUT/mod_audio_test"
 
 echo "=== DSP trace gate (trace undefined, 0, 1, cosim) ==="
 for variant in "" "-DSNESRECOMP_TRACE=0" "-DSNESRECOMP_TRACE=1" "-DSNES_COSIM=1 -DSNESRECOMP_TRACE=0"; do
