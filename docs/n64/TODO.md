@@ -224,16 +224,15 @@ through with the date and the answer once decided.
   picture. ~~As the default?~~ Decided the same day: yes.
 - The sound driver's register accesses made in place ([CODE_SIZE.md](CODE_SIZE.md),
   section 4, "What the drivers spend their instructions on"): next?
-- The sound driver interpreted, `SPCINT=1` ([CODE_SIZE.md](CODE_SIZE.md), section
-  4, "The sound driver interpreted" and "Second round"): exact, 74 to 139 KB
-  smaller. After a second round the run stage is 0.4, 0.5 and 0.7 ms longer than
-  with the lifted C and the whole frame 0.13, 0.04 and 0.47 (first: 1.0, 1.2, 2.7 and
-  0.15, 0.25, 1.9). Still slower on all three: keep it for the memory and for
-  code no record has seen, or out?
-- ares leaves out some instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md),
-  "Misses ares does not count"): 0.2 to 0.6 ms a frame in play, 11 in Pitfall's
-  loading. The patch as the default for measuring, as the console clock was?
-  Figures before and after could then not be compared directly.
+- ~~The sound driver interpreted, `SPCINT=1`: keep it, or out?~~ 2026-12-30,
+  decided: the default, the lifted C off (`SPCINT=0`). It is 0.04 to 0.47 ms a frame
+  slower in play, but can become independent of the driver, which the C cannot.
+- The next step of that ([CODE_SIZE.md](CODE_SIZE.md), section 4, "A driver the
+  build does not know"): the interpreter still runs only the driver the build
+  has a description of. Take that condition out, with the wait loop found
+  while the game runs?
+- ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count
+  them by default?~~ 2026-12-30, decided: yes.
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

@@ -47,9 +47,11 @@ What changed most in December 2026:
 - **65816 routines as C** (Tier 1): the build finds the game's code itself,
   lifts it to C and loads it through a code cache
   ([`TIER1_C.md`](docs/n64/TIER1_C.md)).
-- **The sound driver as C**, with cycle counting, in place of the SPC700
-  translator, which stays for comparison and for drivers that cannot be
-  lifted ([`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md)).
+- **The sound driver interpreted** by a small interpreter in assembly, with
+  cycle counting ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4). Before it,
+  and for comparison (`SPCINT=0`): the driver as C
+  ([`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md)). The SPC700 translator stays for
+  drivers the build has no description of.
 - **A cheaper S-DSP front end**: it runs late, silent voices are parked, and
   the driver's stores to its own variables are plain memory writes while
   nothing can read them ([`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md)).
@@ -189,7 +191,7 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`BACKPORT.md`](docs/n64/BACKPORT.md) | what came from `hle-draft` to `main` (2026-12-16), with its numbers |
 | [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT`) |
 | [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the sound driver as C, the first form (a trial); how games deliver it |
-| [`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md) | the sound driver as C through Tier 1's IR: `main`'s default (`SPCDRV=1`) |
+| [`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md) | the sound driver as C through Tier 1's IR (`SPCINT=0`), and its description (`SPCDRV=1`), which the interpreter uses too |
 | [`ARES_TIMING.md`](docs/n64/ARES_TIMING.md) | how far ares's clock can be trusted |
 | [`LESSONS.md`](docs/n64/LESSONS.md) | ideas from other N64 projects |
 

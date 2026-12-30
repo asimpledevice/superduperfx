@@ -1112,7 +1112,8 @@ to 1.2 ms a frame, so half of it gone is 0.4 to 0.6. What could be made simpler:
    one's manner, in place of the lifted C. 90% of what runs is 220 to 300
    SPC700 instructions. Built 2026-12-30, next.
 
-**The sound driver interpreted (`SPCINT=1`, a trial, 2026-12-30; off).** The
+**The sound driver interpreted (`SPCINT=1`, 2026-12-30; the default since the same
+day, by owner decision: see "Second round").** The
 driver's own bytes, read from sound RAM an instruction at a time, in place of
 the C the lifter makes of them. 159 of the 256 opcodes are assembly
 (`spc_int_core.S`: 8.3 KB and a table of 512 bytes at first; now 188 and 12.7 KB, below; a handler ends by going
@@ -1173,8 +1174,8 @@ What was done:
   the block in the picture and with every miss counted (`ARES_TIMING.md`,
   "Misses ares does not count").
 
-Against the lifted C, both with newly searched positions, with
-`ARES_ICACHE_ENTRY=1` (ms a frame, the same frames):
+Against the lifted C, both with newly searched positions, every miss counted
+(ms a frame, the same frames):
 
 | | run stage, C | interpreted | whole frame, C | interpreted |
 |---|---|---|---|---|
@@ -1182,6 +1183,10 @@ Against the lifted C, both with newly searched positions, with
 | Joe & Mac 2, play | 9.23 | 9.74 | 20.61 | 20.65 |
 | Pitfall, play | 12.01 | 12.73 | 17.91 | 18.38 |
 | Pitfall, loading (2 windows) | 63.84 | 65.46 | 70.65 | 72.21 |
+
+(Those are the interpreter build, `COMPACT=1`. In the Tier 1 build the same default
+costs 0.5 to 0.8 ms of run stage in play, and the whole frame 0.6 in Joe & Mac 2 and
+Pitfall; the block has no place of its own in that build's layout.)
 
 So the distance went from 1.0, 1.2 and 2.7 ms of run stage to 0.4, 0.5 and 0.7. It
 is still behind, and the C did not get slower: it simply does less for each
@@ -1191,6 +1196,53 @@ What is left, small: the test for the register page in each direct-page
 access; stores that are not to the driver's variables (100 to 180 a frame, about 100
 instructions each in the host, which must ask whether a voice or the echo may
 read the byte: the lifted C pays that too); the V flag in a register.
+
+**Why the C is still faster (the owner's question, 2026-12-30).** It does miss
+the instruction cache more, 1.5 to 2 times as often. It makes up for that by running a third as many
+instructions. Per SPC700 instruction, in the driver's own code (frames 900 to
+960, both with their new positions):
+
+| | cycles | instructions | I-cache | D-cache | lines touched | size |
+|---|---|---|---|---|---|---|
+| Super Mario World, C | 28.0 | 7.5 | 17.2 | 1.9 | 1,263 | 110 KB |
+| interpreted | 33.7 | 20.0 | 8.4 | 4.2 | 211 | 12 KB |
+| Joe & Mac 2, C | 18.2 | 6.8 | 9.6 | 1.1 | 179 | 89 KB |
+| interpreted | 33.8 | 22.1 | 6.3 | 4.2 | 122 | 12 KB |
+| Pitfall, C | 24.0 | 7.6 | 13.6 | 2.1 | 1,308 | 149 KB |
+| interpreted | 40.6 | 23.7 | 9.3 | 6.3 | 216 | 12 KB |
+
+- The lifter has done at build time what the interpreter does each time: the
+  opcode fetched and jumped to, operands read, the address made, the question
+  whether it is a register, flags kept that nothing reads, cycles counted
+  (the C counts them once for a stretch).
+- The driver's code is data to the interpreter, so it adds D-cache misses.
+- The interpreter's cache misses do not go to zero either: other code (the host's C, the
+  65816) runs between its passes and takes its lines, so each pass starts partly cold.
+- Unlike the 65816, where the same exchange was worth it: a sound driver
+  is small and spends its time in a few routines. 90% of what the C runs is in
+  104 to 297 lines (3 to 9 KB), which a 16 KB cache mostly holds.
+
+The driver itself is the smaller part of the sound's cost: 1.1 to 1.9 ms of
+3.8 to 5.0 in that profile. The other 2.7 to 3.1 ms is the host, the same for either form:
+SPC time moved forward, the ports, stores checked, the front end of the S-DSP
+(`dsp_fe_run` 1.0 ms in Super Mario World, 0.13 to 0.15 in the others).
+
+**A driver the build does not know (2026-12-30; not built).** With the C, other
+code in sound RAM than it was made from means the SPC700's translator, or its
+interpreter, runs it (`spc_hle_code_ok`, a hash). `SPCINT=1` has kept that condition, though
+it reads the live bytes and does not need it. What it does take from the
+build's record:
+1. where the main loop waits, and for which timer (or that it polls): without
+   it a driver can be interpreted, but its wait not skipped;
+2. the list of the driver's variables (plain stores): a wrong list is slow and
+   not wrong, as what is asked is whether a voice or the echo can read
+   those addresses;
+3. the pages it uses, asked when it is taken over near the echo.
+
+So: drop the hash; look for the wait while the SPC700 has the driver (a read of a
+timer's counter and a branch back to it, or a turn that changes nothing); take
+over there. Then a second driver, or a game with no record, would run as well as
+one with. The description from the record could remain as a first guess, or go.
 
 **One interpreter for both processors? (the owner's question, 2026-12-30.)**
 No: merging the code would save next to nothing, and what it promises is had by
