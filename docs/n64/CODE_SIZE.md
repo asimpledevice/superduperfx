@@ -956,8 +956,21 @@ misses are about 3.9, 2.5 and 3.3 ms of the stage; the driver's C alone 0.71,
 4. *Pitfall's register reads*: 464 a frame through `spc_hle_io_read`, 385 of
    them by one routine of its driver; with `apu_cpuRead` 0.62 ms. Which
    registers, and whether a shorter path is exact, not looked at. About 0.3.
-5. *The front end in SMW*: `dsp_fe_run` 1.0 ms for 20 calls and some 180 voice
-   steps, few instruction misses. Not explained yet; the data cache is a guess.
+5. *The front end in SMW*: `dsp_fe_run` 1.0 ms. Explained 2026-12-30: it is the
+   work, not a fault. A block of a voice that sounds costs about 8.8 us (820 CPU
+   cycles, timers included), and SMW's music plays 76 to 136 of them a
+   frame against 2 to 17 in Joe & Mac 2 (`-DN64_FE_PROF`, the first 720 and 780 frames;
+   Pitfall not measured this way). Nearly all are audible (0 to 18 a
+   frame are not), so parking has nothing left to take. Reading a sample's headers at
+   a key on (`walk_make`) and looking for the driver's variables in it, the first
+   guesses, are 3 to 20 us a frame. Of a block's time the parts with a timer of their
+   own (the record, the envelope, the voice's next event, the first look at the
+   block) are half; the rest is the turn round the eight voices for each event and
+   the moves between voices. What could still go, not built or measured: a run
+   takes some 6 blocks of several voices in the order of their samples; taken
+   voice by voice, with the records sorted after, each voice's state would be
+   loaded once a run and not once a block. The other way is the S-DSP reading
+   the blocks from sound RAM itself, without records.
 
 Interpreting the sound driver could still save at most its misses, 0.6 to 0.7
 ms, before its own cost: the answer above stands.
@@ -1227,7 +1240,8 @@ instructions. Per SPC700 instruction, in the driver's own code (frames 900 to
 The driver itself is the smaller part of the sound's cost: 1.1 to 1.9 ms of
 3.8 to 5.0 in that profile. The other 2.7 to 3.1 ms is the host, the same for either form:
 SPC time moved forward, the ports, stores checked, the front end of the S-DSP
-(`dsp_fe_run` 1.0 ms in Super Mario World, 0.13 to 0.15 in the others).
+(`dsp_fe_run` 1.0 ms in Super Mario World, whose music plays more blocks, 0.13 to
+0.15 in the others).
 
 **A driver the build does not know (2026-12-30, built).** The interpreter takes
 nothing from the build's record but the list of variables, and that only for

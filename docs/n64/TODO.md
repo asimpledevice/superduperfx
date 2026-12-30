@@ -333,7 +333,8 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   below where the translator works.
 - Translated SPC code: keep blocks off the cache lines of the helpers they
   call (step 8b); density items of about 2% each; the buffer still flushes
-  whole; why `dsp_fe_run` costs what it does in SMW
+  whole; ~~why `dsp_fe_run` costs what it does in SMW~~ (2026-12-30: 120 blocks a
+  frame that sound, 9 us each: [CODE_SIZE.md](CODE_SIZE.md), section 4)
   ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)).
 - Live bytes and BBS/BBC on I/O (2026-12-07): on by default, never run on
   the three games ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md), "Live bytes").
