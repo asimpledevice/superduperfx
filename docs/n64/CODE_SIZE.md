@@ -1097,6 +1097,20 @@ to 1.2 ms a frame, so half of it gone is 0.4 to 0.6. What could be made simpler:
    lifter. About 0.1 ms on SMW, against 512 bytes and more of data cache.
 3. A driver written again by hand, for each family of drivers: not general, and
    not exact.
+4. **Assembly in place of the C (owner's question, 2026-12-30; not built).**
+   Little by itself. The lifted drivers are 112, 92 and 153 KB of MIPS code
+   (Joe & Mac 2's from some 3.6 KB of SPC700 code seen), but the bytes are checks,
+   not GCC's waste: about a third of the instructions load and store, 12% are
+   branches. Tried before in C ([SPC_LIFT_IR.md](SPC_LIFT_IR.md)): fixed
+   registers for A, X, Y, SP and the RAM base -2 to +2% of the size, `-Os` 39
+   to 43% smaller and slower on two games of three. What would help either way
+   is leaving checks out: an indexed read asks if the address is a register
+   and if the echo owns the page, 16 to 21% of the instructions run. The
+   lifter could prove the first away (SMW's loops have X from 0 to 14), and
+   "plain" could cover the reads as it does the stores.
+5. Where assembly would save space: a small SPC700 interpreter in the compact
+   one's manner, in place of the lifted C. 90% of what runs is 220 to 300
+   SPC700 instructions. Its speed against the C is not known.
 
 **Replies as a list with times (the owner's idea, 2026-12-29; not built).** The
 65816's writes to the sound ports are already one (`portQueue`: value, port and
