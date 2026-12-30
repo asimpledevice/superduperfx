@@ -6,6 +6,10 @@ goal is SNES pictures drawn the way an N64 program draws 2D, with the
 software PPU (`RENDER=0`) kept as the build-time reference
 (`RENDER=2` compares against it).
 
+(2026-12-30: still so; `SCENE_RSP=1` is plain code now, and there are three
+picture buffers, `PICBUFS=3`. Pitfall's waterfall scene takes some 45 ms to draw,
+why is open: [TODO.md](TODO.md), section 5.)
+
 Status (2026-12-13): the default build is `RENDER=1` with `RSPBG=1`,
 `SCENE=1` and `SCENE_RSP=1` (default on since 2026-12-04) and
 `COMPOSE_RSP=1`. Of the work plan below, steps 0, 1, 3 and 4 (BG layers,

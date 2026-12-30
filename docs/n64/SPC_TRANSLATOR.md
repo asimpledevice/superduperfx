@@ -3,6 +3,11 @@
 Runs the SPC700 sound driver as MIPS code generated at run time, exactly:
 the state hashes (WRAM, ARAM, S-DSP output) match the interpreter's.
 
+Status (2026-12-30): the sound driver runs on an interpreter of its own now
+(`SPCDRV=1`; [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). This translator is still in the
+default build for what runs outside it (the boot, a driver's start-up, long
+transfers); with `SPCDRV=0` it runs everything.
+
 Status (2026-12-13): on by default since 2026-12-04 (`SPCDBT ?= 1`, owner
 decision; `SPCDBT=0` is the reference, the SPC interpreter), with CPU port
 reads inline (`SPCPORT ?= 1`). No EverDrive run is recorded. Later steps

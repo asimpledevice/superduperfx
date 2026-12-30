@@ -1,8 +1,10 @@
 # Smaller code, and keeping time: measurements and ideas
 
 2026-12-28, from a discussion with the owner. The compact interpreter (section
-4) is built, and the default since 2026-12-30; the rest here is not. It says
-what the instruction cache costs in play now, which ideas for smaller code
+4) is built, and the default since 2026-12-30; the rest here is not. Its frame
+times against Tier 1 are at the end of that section. Sections 1 to 3 are about the
+build of 2026-12-28, Tier 1 with the JIT: they say
+what the instruction cache cost in play then, which ideas for smaller code
 and cheaper time-keeping are open, and which other structures were weighed.
 
 Numbers are from ares (console clock), the build of `e622d82`, frames

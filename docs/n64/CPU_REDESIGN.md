@@ -9,6 +9,12 @@ loop between blocks" in [WORKLOG_2026-11.md](WORKLOG_2026-11.md) (the old TODO).
 Nothing here is built. Each step states how it is proved and what would
 make us stop.
 
+Status (2026-12-30): the default build no longer uses this translator. The 65816
+runs on the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4); the JIT
+described here is kept for reference (`COMPACT=0 TIER1=0`). Of the options named
+below, `BEAMSPARSE`, `PORTKEEP` and `SPCPORT` are plain code now
+([BUILD_OPTIONS.md](BUILD_OPTIONS.md)).
+
 Status (2026-12-13): that line was true on 2026-12-01 only. Built and on by
 default in `n64/Makefile` (0 selects each reference): step 1a (`JITCHAIN`,
 `JITBACK`), 1b (`JITLINE`, `JITBT=2`), step 2's first pieces (`BEAMSPARSE`,
@@ -1135,6 +1141,9 @@ of free space in small steps apart from block-making.
   hardware (52 cycles); the miss counts are not.
 
 ## 10. Where the CPU emulation time goes (2026-12-26)
+
+(The default was Tier 1 then. The interpreter build's: [CODE_SIZE.md](CODE_SIZE.md),
+section 4.)
 
 The default options (commit `7afcf49`), `-DN64_TIME_CATS`, ares with the
 console clock, milliseconds a frame, averages of the 60-frame windows in

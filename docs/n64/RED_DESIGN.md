@@ -9,11 +9,11 @@ Status (2026-12-13): the SPC on the RSP (`n64/rspspc`, the RSPSPC options)
 was built and removed on 2026-11-15; the SPC runs on the CPU ("The SPC
 belongs on the CPU"), so "The APU on Red" and Phases 3-4 below are history.
 The audio split ("The audio split, as built") is the N64 default since
-2026-12-04 (`RSPDSP_STREAM ?= 1` in `n64/Makefile`, with the voice-major
-variant, `RSPDSP_VM=1`); `RSPDSP_PMOD_HLE` is off by default, and
+2026-12-04, with the voice-major variant (since 2026-12-30 both are part of
+`RSPDSP=1`, without switches of their own); `RSPDSP_PMOD_HLE` is off by default, and
 `RSPDSP_PREP` (2a below), which no longer built with the split, was removed on
 2026-12-30. Phase 2 scheduling is not built; of Phase G, only the RSP
-writing the scene's texture rectangles into rdpq's stream (`SCENE_RSP=1`,
+writing the scene's texture rectangles into rdpq's stream (part of `SCENE=1`,
 [PPU_DESIGN.md](PPU_DESIGN.md)). Open audio items are in
 [TODO.md](TODO.md).
 

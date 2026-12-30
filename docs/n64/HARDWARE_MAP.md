@@ -15,7 +15,10 @@ Since then, on by default: bulk general DMA to VRAM, OAM and CGRAM
 through register-only bus functions that keep the slice when they cannot
 move an event (`JITREG=1`, `JITIOKEEP=1`, 2026-12-01/02; see
 [CPU_REDESIGN.md](CPU_REDESIGN.md) steps 2 and 3). Rows still reading
-"generic path" for those cases are older than that.
+"generic path" for those cases are older than that. Since 2026-12-30 the
+default build runs the 65816 on the compact interpreter, whose handlers do such
+accesses ([CODE_SIZE.md](CODE_SIZE.md), section 4); where a row says "translated
+block" or "compiled block", that is the JIT or Tier 1, kept for reference.
 
 ## How to read it
 

@@ -30,11 +30,10 @@ Pitfall: The Mayan Adventure. Builds are checked in the
   reference, not developed further): game logic runs as one step a frame and
   sound-port traffic is handled as messages, without the emulated timing.
   Its notes are in `docs/n64/HLE_DRAFT.md` on that branch. What it taught
-  that stays exact, such as 65816 routines lifted to C (`TIER1=1`), is on
-  `main` ([`BACKPORT.md`](docs/n64/BACKPORT.md)).
+  that stays exact came to `main` in December ([`BACKPORT.md`](docs/n64/BACKPORT.md)).
 
-Average frame times in play, 2026-12-30 (`aabbdb1`), in ares with its console-calibrated
-clock (not yet repeated on the EverDrive; ares does not time the RDP):
+Average frame times in play, 2026-12-30 (`aabbdb1`), in ares with its
+console-calibrated clock (ares does not time the RDP):
 
 | | CPU emulation | Drawing | Display | Whole frame |
 |---|---:|---:|---:|---:|
@@ -45,15 +44,23 @@ clock (not yet repeated on the EverDrive; ares does not time the RDP):
 Pitfall's without its loading (65.6 ms) and its waterfall scene, whose drawing
 takes some 45 ms ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), "Against Tier 1").
 
-CPU emulation by part (the game's code, sound, the rest) is in
-[`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md), section 10.
+On the console, only Super Mario World has been run with the interpreter: 25.8 ms
+a frame (38.7 frames a second) on the owner's EverDrive on 2026-12-29, against
+22.0 for the same ROM in ares. What was built on 2026-12-30 (the sound driver's
+interpreter as the default) has not been on the console yet, nor listened to.
+
+CPU emulation by part (the game's code, sound, the rest), as of 2026-12-29, is in
+[`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4 ("The run stage again:
+an audit").
 
 What changed most in December 2026:
 
 - **The game's code interpreted** (the default since 2026-12-30): a compact
   interpreter in assembly ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4).
   The recompiled code was fast by itself, but so large that the 16 KB
-  instruction cache kept missing.
+  instruction cache kept missing. Against it, same source and frames, the
+  whole frame in play went from 31.0 to 21.9 ms in Super Mario World, 23.9 to
+  21.7 in Joe & Mac 2 and 26.8 to 20.5 in Pitfall.
 - **65816 routines as C** (Tier 1, the default before it; `COMPACT=0`): the
   build finds the game's code itself, lifts it to C and loads it through a code
   cache ([`TIER1_C.md`](docs/n64/TIER1_C.md)).
@@ -69,10 +76,10 @@ What changed most in December 2026:
   nothing can read them ([`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md)).
 - **A code layout made by each build**, which keeps the runtime's hot
   functions at fixed places in the instruction cache.
-
-The sound driver (as C then) with its plain stores and the build's layout took the whole
-frame from 36.8 to 32.3 ms in Super Mario World, 31.5 to 29.7 in Joe & Mac 2
-and 27.1 to 24.1 in Pitfall (same frames, against the translator).
+- **Three picture buffers**: the CPU waits less for the RDP. On the console
+  Super Mario World went from 31.3 to 38.7 frames a second.
+- **Fewer build options**: finished steps are plain code, and one reference build
+  is kept for each part ([`BUILD_OPTIONS.md`](docs/n64/BUILD_OPTIONS.md)).
 
 The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 
@@ -91,7 +98,7 @@ The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
   S-DD1), and the interpreter.
 - **N64 host** (`n64/`): boot, video, audio and input on libdragon; the RDP
   renderer; RSP microcode for the S-DSP (`rspdsp/`) and BG line building
-  (`rspbg/`); the SPC700 translator; ROM paging and the code cache.
+  (`rspbg/`); the SPC700 translator; ROM paging; Tier 1's code cache.
 - **libdragon** (`third_party/libdragon/`): SuperDuperFX's own copy of the N64
   library, built by the N64 Makefiles.
 
@@ -195,7 +202,7 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) | bring-up to 2026-11-25: toolchain, the first build options, the measurements behind them |
 | [`WORKLOG_2026-11.md`](docs/n64/WORKLOG_2026-11.md) | the old TODO: measurements and decisions, 2026-11-13 to 12-01 |
 | [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |
-| [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core, translator first; the steps since 2026-12-01 |
+| [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core as a translator (the JIT, now `COMPACT=0 TIER1=0`); the steps from 2026-12-01 |
 | [`TIER1_C.md`](docs/n64/TIER1_C.md) | 65816 routines as C (Tier 1, `COMPACT=0`; for reference), the code cache, and their numbers on `main` |
 | [`CODE_SIZE.md`](docs/n64/CODE_SIZE.md) | what the instruction cache costs in play; ideas for smaller code and cheaper time-keeping; the compact interpreter, which runs the game's code |
 | [`COVERAGE_RECOVERY.md`](docs/n64/COVERAGE_RECOVERY.md) | how the build finds a game's code: the coverage explorer |

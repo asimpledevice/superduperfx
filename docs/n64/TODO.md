@@ -14,26 +14,26 @@ ares does not time the RDP.
 
 ## 1. On the EverDrive
 
-The defaults of 2026-12-01 to 12-04 (hash, `DMABULK`, `BEAMSPARSE`,
-`PORTKEEP`, the JIT options, `SPCDBT`, `SPCPORT`, `RSPDSP_STREAM`, `SCENE`)
-have been measured only in ares. So have those since: Tier 1 with its code
-cache, the lifted sound driver with `FEDEFER`, `FEPARK`, `FESKIP` and
-`SPCPLAIN`, `LAYOUT` and the 64 KB stacks. A new ROM set of the three games is the
-first step for most of these.
+Only Super Mario World has been run there with the compact interpreter (2026-12-29,
+the last item below; it played well, but slowly). Not run there: Joe & Mac 2 and
+Pitfall with it, and what came on 2026-12-30: the sound driver's interpreter as
+the default, the variables it learns, ROM paging without a switch. A new ROM set of
+the three games from `main` is the first step for most of these.
 
 - Whole-frame time of the default build, per game, against ares's console
   clock ([ARES_TIMING.md](ARES_TIMING.md)).
 - RDP and RSP time of the scene: `p` and `t` on the status line, per-tile
   against groups of 8 (ROMs sent 2026-11-24; [WORKLOG](WORKLOG_2026-11.md),
   "PPU"), and present's `[present] waited` with `N64_PRESENT_ASYNC`.
-- The audio split (`RSPDSP_STREAM`) and the SPC translator (`SPCDBT`):
-  correctness and frame time against `=0` ([RED_DESIGN.md](RED_DESIGN.md),
+- The audio split (against `RSPDSP=0 SPCDRV=0 SPCDBT=0`) and the SPC translator
+  (`SPCDRV=0`, against `SPCDBT=0` with it): correctness and frame time ([RED_DESIGN.md](RED_DESIGN.md),
   [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)).
 - Echo prefetch: voice-major with and without `RSPDSP_VM_ECHO_SYNC`, with
   the `RSPDSP_SCREEN` test ROM ([RED_DESIGN.md](RED_DESIGN.md)).
 - Listen: the RSP S-DSP against the C one; `RSPDSP_PMOD_HLE=1` against the
   exact default; the sound driver interpreted (`SPCDRV=1`).
-- A long soak of `JIT816` per game (the register test passed 2026-11-24).
+- A long soak of the default build per game. (The register test passed 2026-11-24
+  with the JIT, which is kept for reference only now.)
 - The shaded right side of the mountains in an SMW level flickers fast on the
   console (owner, 2026-12-29). Not the composed lines below: in ares all 224
   lines of such levels are the RDP's. The shading is a checkerboard of single
@@ -290,7 +290,13 @@ through with the date and the answer once decided.
   the same; whether another game could read a stale one is not worked out.
 - It has run only plain LoROM games. HiROM and the coprocessors have not been
   tried on it (not aimed at for now: section 2, "Which cartridges?").
-See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
+- Handlers for `PLP`, `PLD`, `JML [a]` and `JSR (a,X)`, which are single steps of the
+  reference interpreter now.
+- Hints and what a session learns: section 2.
+
+The rest of this section is about the JIT and the steps of
+[CPU_REDESIGN.md](CPU_REDESIGN.md), which are kept for reference (`COMPACT=0`) and
+not worked on.
 
 - Chaining through indirect jumps (`JSR (a,X)`, `JMP (a)`, `JMP (a,X)`,
   `JML [a]`; step 1a). `JSR (a,X)` is the most frequent transfer left in
@@ -318,7 +324,7 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 ## 4. Sound
 
 - The S-DSP front end made cheap instead of removed (2026-12-14): parked
-  voices built (`FEPARK=1`, exact since 2026-12-23: section 2),
+  voices built (exact since 2026-12-23: section 2),
   and a five-step plan for the rest, in
   [DSP_FRONT_END.md](DSP_FRONT_END.md). It supersedes steps (1) and (2)
   of the item below: ENDX and ENVX stay answered by the front end.
@@ -353,7 +359,7 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   after its sample. Pitfall's unused voices do now and then (493 blocks of
   244,788 in a recorded run; none in the others). No state difference seen
   (773 frames compared). Parking refuses such samples.
-- Red: phase 2 scheduling and phase G beyond `SCENE_RSP`, deferred until
+- Red: phase 2 scheduling and phase G beyond the scene's rectangles, deferred until
   the RSP is loaded; RSP dual-issue interleaving of the tile conversion,
   the scene command and the S-DSP mix ([RED_DESIGN.md](RED_DESIGN.md)).
 
@@ -433,7 +439,7 @@ in the sections above.
 ## 9. Build, tests, tools
 
 - Build options documented only in `n64/Makefile`'s comments:
-  `PORTNOWALK`, `JITKB`, `INTERPREGS`.
+  `JITKB`, `INTERPREGS`.
 - Tetris Attack: a BRK at boot whose handler's wait loop hits the step cap
   ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
 - libdragon's `rspq_set_syncpoint_hook` is unused since the RSP SPC was
