@@ -2,7 +2,7 @@
 # The sound driver's interpreter (runner/src/snes/spc_int.c, spc_int_core.S)
 # against the SPC700, built for MIPS and run in an emulator (Debian and
 # Ubuntu: qemu-user-static): int_test.c.   run_int_test.sh [CASES] [SEED]
-# MUTATE='s/a/b/': a deliberate error, put by sed into copies of the two
+# (LEARN=0: SPCLEARN=0.) MUTATE='s/a/b/': a deliberate error, put by sed into copies of the two
 # files; the test must then fail.
 set -eu
 H="$(cd "$(dirname "$0")" && pwd)"; R="$H/../../../../runner/src"; T="${N64_INST:-/opt/libdragon}/bin/mips64-elf"; C="$H/../../compact"
@@ -11,7 +11,7 @@ same=1
 for f in spc_int.c spc_int_core.S; do sed "${MUTATE:-}" "$R/snes/$f" > "$O/$f"; cmp -s "$R/snes/$f" "$O/$f" || same=0; done
 [ -z "${MUTATE:-}" ] || [ $same = 0 ] || { echo "MUTATE changes nothing"; exit 3; }
 D="-DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1
- -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_INT=1 -DSNESRECOMP_SPC_IO=1 -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 -DSNESRECOMP_SPC_RUN=1"
+ -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_INT=1 -DSNESRECOMP_SPC_IO=1 -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 -DSNESRECOMP_SPC_RUN=1 -DSNESRECOMP_SPC_LEARN=${LEARN:-1}"
 F="-march=vr4300 -mtune=vr4300 -mabi=o64 -mno-abicalls -G0 -w $D -I$R -I$R/snes"
 $T-gcc $F -c "$O/spc_int_core.S" -o "$O/core.o"
 $T-gcc $F -std=gnu2x -O2 -c "$O/spc_int.c" -o "$O/spc_int.o"

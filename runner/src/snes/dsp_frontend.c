@@ -397,11 +397,11 @@ static bool walk_in_page1(uint16_t from, uint32_t bytes) {   /* does [from, from
 #define SNESRECOMP_FE_VAR_PAGES 0
 #endif
 #if SNESRECOMP_FE_VAR_PAGES
-extern const uint8_t g_spc_var_pages[32];
+extern SPC_VARS_CONST uint8_t g_spc_var_pages[32];
 #endif
 #if SNESRECOMP_FE_VAR_PAGES && SNESRECOMP_FE_SKIP
-extern const uint16_t g_spc_vars[];   /* the variables' addresses, in order */
-extern const uint32_t g_spc_vars_n;
+extern SPC_VARS_CONST uint16_t g_spc_vars[];   /* the variables' addresses, in order */
+extern SPC_VARS_CONST uint32_t g_spc_vars_n;
 static bool var_page(uint16_t adr) { return g_spc_var_pages[adr >> 11] >> ((adr >> 8) & 7) & 1; }
 static bool is_var(uint16_t adr) {
   if (!var_page(adr)) return false;

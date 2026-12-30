@@ -1261,43 +1261,55 @@ and after: SMW 21.77 and 21.81 ms, Joe & Mac 2 20.64 and 20.62, Pitfall 18.37 an
 known to be a variable. State the same as the SPC700's there too (Pitfall's
 against `SPCDRV=0`: `FESKIP` skips nothing without the list, and so `$53` is as
 the S-DSP has it). To find the variables while the game runs, as the wait is
-found, would close that; not built ("The driver's variables learned", below).
+found, closes that: built next ("The driver's variables learned", below).
 
 Not covered: code run from a page the echo writes. The interpreter reads
 instructions straight from sound RAM, where the S-DSP's newest bytes may still
 be missing. A driver would have to run its own echo as code.
 
-**The driver's variables learned while it runs (the owner's question, 2026-12-30;
-not built).** The build finds them already, where its explorer has a record
-(LoROM games, which is all that is aimed at for now): 79, 67 and 135 addresses on
-the three games. Learning is for what the build missed.
+**The driver's variables learned while it runs (`SPCLEARN=1`, the default with
+`SPCINT=1`; owner decision 2026-12-30).** The build made the list of them from its
+explorer's record. It was the last thing an interpreter build (`COMPACT=1`) took
+from the explorer: such a build now runs no explorer and needs no record.
+`SPCLEARN=0` is the build's list, the reference.
 - *What is learned*: an address that a store names in the instruction itself
   (`d` or `!a`), the build's own rule. One sighting is enough: it is a fact, not
   a weight.
 - *What it costs*: nothing in the quick path. A store to an address not on the
-  list goes through C already (`spci_store`, `st`), and that is where it is noted.
-  Once known it does not come there for that reason again.
-- *Taking it up*: the additions are put in between two passes (list, page bits,
-  `g_spci_vars`), and `g_apu_vars_plain` goes back to "not known", so that whether
-  a voice or the echo can reach the new ones is asked before the next plain store.
-- *Taking out*: one address a voice often reads near keeps every variable's
-  stores from being plain. The game can see that and drop it; the build cannot.
-- *Another driver*: a list each, told apart by the main loop's place and bytes.
-- *`FESKIP=1` must keep to the build's list.* It is the one use that changes the
-  result (a silent voice's end bit), which would then depend on when an address
-  was learned, or on what a save held.
+  list goes through C already (`spci_store`, `st`), and `learn` (`spc_int.c`) notes
+  it there. Once known it does not come there for that reason again.
+- *Why a wrong one is slow, not wrong*: with each new one `g_apu_vars_plain` goes
+  back to "not known", so whether a voice or the echo can reach any of them is
+  asked before the next plain store.
+- *Another driver*: the list is emptied when the wait loop is found elsewhere.
+- *Not built*: taking out an address a voice often reads near, which keeps every
+  variable's stores from being plain; keeping the list in a save.
 
-Kept in a save? It would be safe (a wrong list is slow, not wrong) and small (2
-bytes an address), but save little: most of a list should be there within
-seconds of a driver's start. Better reasons for such a save are the weights
-("Who learns it", above). One file for both: the build's number, a checksum, a
-list for each driver, the handlers' counts. In the way: `SAVE=1` has never
-run, and the N64's 32 KB of SRAM is the game's own, wholly so for a cartridge
-with 32 KB of save RAM. What was learned could also go back into the next build,
-from a log: then it is in the ROM for everybody.
+| | Super Mario World | Joe & Mac 2 | Pitfall |
+|---|---|---|---|
+| on the build's list | 79 | 67 | 135 |
+| learned in 75 s | 66 | 59 | 115 |
+| of them not on the build's list | 0 | 1 | 2 |
+| seconds from the first to 90 % / all | 6.8 / 12.3 | 10.6 / 11.9 | 12.3 / 16.7 |
+| frame in play, the build's list | 21.81 ms | 19.89 | 17.82 |
+| frame in play, learned, no record | 21.82 ms | 19.94 | 17.91 |
 
-First to measure: how many stores a frame go to fixed addresses that the build's
-list lacks, on the three games. If next to none, there is nothing to learn.
+The seconds are mostly the game's: a variable is met when the driver first uses
+it, with the first music or effect. Window by window no stretch at the start is
+slower than with the build's list, so nothing would be won by a save. (With the
+list empty for good, play took 22.57, 21.14 and 20.63 ms.)
+
+State with no record: 207, 307 and 187 frames, none differ from the usual
+reference, sound RAM included; with `FESKIP=0` Pitfall is as `SPCDRV=0` in 316 of
+316. With `SPCPLAIN=2` none of 1.7 million plain stores was wrong.
+
+*`FESKIP=1` goes by the learned list too.* It is the one use that changes a
+result (a silent voice's end bit: Pitfall's `$53`), and that now depends on when an
+address was first stored to. It is the same in every run of a ROM, for nothing is
+kept between runs, and was the same as with the build's list in the frames
+compared. `FESKIP=0` is exact, and costs Pitfall 3.1 ms a frame in play (20.85
+against 17.77 with the build's list; 21.02 against 17.86 learned) and 2.1 in its
+loading; the other two games nothing. Open: [TODO.md](TODO.md), section 2.
 
 **Is the SPC700 emulator still needed? (the owner's question, 2026-12-30.)** Yes,
 for what is left to it: the boot ROM and the upload; a driver's start-up, until
@@ -1324,9 +1336,10 @@ placing the two together.
   joint layout helps, and that is what the new positions are.
 
 Tests: `tools/n64/spc_hle/test/run_int_test.sh [CASES] [SEED]` (in a MIPS
-emulator: assembly, C and SPC700 over made-up code), `plants_int.sh` (41
+emulator: assembly, C and SPC700 over made-up code), `plants_int.sh` (42
 deliberate errors in it, all caught), `INT=1 run_edge_test.sh` (the C half in
-the host, on the developer's machine) and `run_swap_test.sh` (the same with four
+the host, on the developer's machine; with `LEARN=1 GEN=make_learn_test.py`, a
+variable learned in a voice's way) and `run_swap_test.sh` (the same with four
 drivers loaded one over the other; both part of `tests/run_c_tests.sh`).
 
 **Replies as a list with times (the owner's idea, 2026-12-29; not built).** The

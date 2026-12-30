@@ -230,9 +230,17 @@ through with the date and the answer once decided.
 - ~~The next step of that ([CODE_SIZE.md](CODE_SIZE.md), section 4, "A driver the
   build does not know"): any driver, its wait loop found while the game runs?~~
   2026-12-30, decided: yes, and built. Play the same; Pitfall's loading 0.8 ms
-  longer. Open from it: a game without a record is 0.5 to 2.3 ms a frame slower,
-  for want of the list of the driver's variables. Find those as it runs, too, and
-  keep them in the save memory ("The driver's variables learned while it runs")?
+  longer.
+- ~~Find the driver's variables as it runs, too?~~ 2026-12-30, decided: yes, and
+  built (`SPCLEARN=1`; [CODE_SIZE.md](CODE_SIZE.md), section 4, "The driver's
+  variables learned while it runs"). Play is within 0.1 ms, and an interpreter
+  build needs no explorer. A save for them would win nothing.
+- `FESKIP=1` with the learned list: keep it? It is the one thing in the sound
+  that is not exact (a silent voice's end bit, Pitfall's `$53`), and now goes by
+  what the interpreter has seen so far. `FESKIP=0` is exact and costs Pitfall
+  3.1 ms a frame, the other two nothing.
+- The lifted C driver and its tools (`SPCINT=0`; `spcir`, `spc2c.py`, `liftspc`,
+  `auto.py`): remove them? Nothing in a default interpreter build uses them.
 - ~~Which cartridges?~~ 2026-12-30, decided: LoROM only at first. HiROM and the
   others wait.
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count

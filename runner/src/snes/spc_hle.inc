@@ -83,6 +83,7 @@ static SpcHleDriver s_hle_drv;                 /* (wait 0: not known) */
 static uint8_t s_hle_spin = 8, s_hle_read = 6; /* a turn of a timer wait; the read that ends it and the branch */
 extern uint16_t g_spci_wait, g_spci_iter;
 extern int32_t g_spci_ports;
+void spci_forget(void);
 #define HLE_DRV (&s_hle_drv)
 #define HLE_SPIN s_hle_spin
 #define HLE_READ s_hle_read
@@ -571,6 +572,9 @@ static __attribute__((noinline)) void spc_hle_watch(Apu *apu, uint16_t pc0) {
   while (i < 4 && s_hle_heads[i].at != pc) i++;
   if (i == 4) i = s_hle_head_n++ & 3;
   else if (s_hle_heads[i].counts != s_hle_counts && (uint32_t)apu->cycles - s_hle_heads[i].cycle < kHleTurn && !memcmp(s_hle_heads[i].r, r, sizeof r)) {
+#if SNESRECOMP_SPC_LEARN
+    if (pc != g_spci_wait) spci_forget();   /* (back at the same place: the same driver, or nothing lost) */
+#endif
     s_hle_drv.wait = g_spci_wait = pc;
     memset(g_spc_hle_pages, 0, sizeof g_spc_hle_pages);
     g_spc_hle_pages[0] = 3;
@@ -666,6 +670,9 @@ void spc_hle_reset(void) {
   s_hle_drv.wait = 0;
   s_hle_drv.iter = spci_iter;
   memset(s_hle_heads, 0, sizeof s_hle_heads);
+#if SNESRECOMP_SPC_LEARN
+  spci_forget();
+#endif
 #endif
   /* The driver starts on the SPC700 (the boot loader, a loader of its own,
    * its start-up) and is taken over at its main loop, unless spc_hle_boot

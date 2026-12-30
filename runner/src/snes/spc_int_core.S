@@ -740,6 +740,10 @@ stslow:
 1:	PUTL
 	sw    a2, F_CYC(sp)
 	move  a2, v1
+#if SNESRECOMP_SPC_LEARN              /* (op is still where the store's own handler is) */
+	subu  a3, op, hb
+	srl   a3, a3, 5
+#endif
 	jal   spci_store
 	 subu a0, a0, ram
 stsame:	GETL

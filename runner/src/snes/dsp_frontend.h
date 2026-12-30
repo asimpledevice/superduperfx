@@ -37,6 +37,16 @@
 #ifndef SNESRECOMP_DSP_FRONTEND_H
 #define SNESRECOMP_DSP_FRONTEND_H
 
+/* SNESRECOMP_SPC_LEARN (SPCLEARN=1): the sound driver's variables are found by
+ * its interpreter as it runs (spc_int.c, learn). 0: the build's list of them. */
+#ifndef SNESRECOMP_SPC_LEARN
+#define SNESRECOMP_SPC_LEARN 0
+#endif
+#if SNESRECOMP_SPC_LEARN
+#define SPC_VARS_CONST
+#else
+#define SPC_VARS_CONST const
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 

@@ -375,6 +375,10 @@ wait
 if [ -e "$OUT/spc_edge_bad0" ]; then echo "SPCRUN=0 differs from the reference"; exit 1; fi
 echo "    (and the driver interpreted, SPCINT=1: its C half; the assembly's test is run_int_test.sh)"
 INT=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testi" | tail -1
+echo "    and its variables learned as it runs (SPCLEARN=1; planted: 58 a new one taken as plain without asking)"
+INT=1 LEARN=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testl" | tail -1
+INT=1 LEARN=1 GEN=make_learn_test.py bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testn" | tail -1
+if INT=1 LEARN=1 GEN=make_learn_test.py PLANT=58 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test58" > "$OUT/spc_edge_out58" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out58"; then echo "planted error 58 was NOT caught"; exit 1; fi
 echo "=== The interpreter with drivers loaded one over the other (planted: 55 the wait not looked at again,"
 echo "    56 a wrong loop kept, 57 a loop with no end not left) ==="
 bash "$ROOT/tools/n64/spc_hle/test/run_swap_test.sh" "$OUT/spc_swap_test" | tail -1

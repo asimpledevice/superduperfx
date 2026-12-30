@@ -402,19 +402,30 @@ SPCDRV ?= 1
 # SPCINT=1 (with SPCDRV=1): the sound driver's own bytes are interpreted from
 # sound RAM (runner/src/snes/spc_int_core.S, in assembly, and spc_int.c for
 # the rest), exact all the same, whatever driver is there: its main loop is
-# found as it runs (spc_hle.inc), and no description or record is needed
-# (with a record its variables' stores are cheaper: FEVARS, SPCPLAIN).
+# found as it runs (spc_hle.inc), and no description or record is needed.
 # docs/n64/CODE_SIZE.md, "The sound driver interpreted". The default (owner
 # decision 2026-12-30). 0: the C made from the description below.
 ifeq ($(origin SPCINT),undefined)
 SPCINT := $(if $(filter 1,$(SPCDRV)),$(if $(SPCHLE)$(filter 0,$(SPCPLAIN))$(filter 0,$(FEVARS))$(filter 0,$(FEPARK)),0,1),0)
+endif
+# SPCLEARN=1 (with SPCINT=1): the interpreter finds the driver's variables as
+# it runs (docs/n64/CODE_SIZE.md, "The driver's variables learned"): the build
+# makes no list of them, and the interpreter build (COMPACT=1) needs no
+# coverage record and does not run the explorer. The default with SPCINT=1
+# (owner decision 2026-12-30). 0: the list made from the record (SPCCOV).
+SPCLEARN ?= $(if $(filter 1,$(SPCINT)),1,0)
+ifeq ($(SPCLEARN)$(if $(filter 1,$(SPCINT)),1),1)
+$(error SPCLEARN=1 needs SPCINT=1)
+endif
+ifeq ($(SPCLEARN),1)
+N64_CFLAGS += -DSNESRECOMP_SPC_LEARN=1
 endif
 SPCCOV ?= $(T1COV)
 ifeq ($(SPCHLE)$(SPCDRV),1)
 # (The record is looked for as this file is read, and the first build of a
 # game makes it: then it is made first, and make reads this file again, as it
 # does whenever a file it includes was made.)
-ifeq ($(T1COV_AUTO)$(wildcard $(SPCCOV)/spc_cov.bin)$(filter clean,$(MAKECMDGOALS)),1)
+ifeq ($(if $(filter 1,$(SPCLEARN)),,$(T1COV_AUTO)$(wildcard $(SPCCOV)/spc_cov.bin)$(filter clean,$(MAKECMDGOALS))),1)
 -include $(BUILD_DIR)/spc_cov.mk
 $(BUILD_DIR)/spc_cov.mk: $(T1COV)/cov.bin
 	@mkdir -p $(dir $@); echo "# ($(T1COV)/spc_cov.bin is there)" > $@
@@ -471,6 +482,7 @@ $(BUILD_DIR)/spcir: $(SPCIR_SRC) ../tools/n64/spc_hle/liftspc.h ../tools/n64/t1/
 # driver, the C or the SPC700's. Without the record, or where the driver
 # cannot be lifted, the table is empty and the front end only counts the
 # parks that stores end. 0: no table, the reference.
+# (With SPCLEARN=1 the table is filled as the driver runs.)
 FEVARS ?= $(if $(filter 1,$(FEPARK)),$(if $(SPCCOV)$(filter 1,$(SPCINT)),1,0),0)
 # FESKIP=1 (with FEVARS=1; not exact; faster only with SPCDRV=1): a
 # silent voice whose sample would end by the value of one of those variables
@@ -500,7 +512,9 @@ endif
 ifeq ($(FESKIP)$(FEVARS),10)
 $(warning FESKIP=1 skips no voice without FEVARS=1)
 endif
-ifeq ($(FEVARS),1)
+ifeq ($(FEVARS)$(SPCLEARN),11)
+N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
+else ifeq ($(FEVARS),1)
 N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
 OBJS += $(BUILD_DIR)/spc_var_pages.o
 $(BUILD_DIR)/spc_var_pages.c: $(if $(filter 1,$(TIER1)),$(T1COV)/cov.bin) $(wildcard $(SPCCOV)/spc_cov.bin) $(BUILD_DIR)/spcir ../tools/n64/spc_hle/spc2c.py ../tools/n64/spc_hle/auto.py
@@ -927,7 +941,7 @@ $(BUILD_DIR)/runner/%.o: $(RUNNER)/%.c
 $(BUILD_DIR)/runner/snes/spc_int_core.o: $(RUNNER)/snes/spc_int_core.S
 	@mkdir -p $(dir $@)
 	@echo "    [AS] $<"
-	$(CC) -c $(ASFLAGS) -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN) -o $@ $<
+	$(CC) -c $(ASFLAGS) -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN) -DSNESRECOMP_SPC_LEARN=$(SPCLEARN) -o $@ $<
 
 $(BUILD_DIR)/runner/snes/compact816_core.o: $(RUNNER)/snes/compact816_core.S $(RUNNER)/snes/compact816_hot.inc $(RUNNER)/snes/compact816_ids.h
 	@mkdir -p $(dir $@)

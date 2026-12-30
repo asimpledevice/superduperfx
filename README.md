@@ -51,7 +51,9 @@ What changed most in December 2026:
   cycle counting ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4). Before it,
   and for comparison (`SPCINT=0`): the driver as C
   ([`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md)). It runs any driver, its main loop
-  found as the game runs; the SPC700 emulator stays for the boot, a driver's
+  and variables
+  found as the game runs, so the interpreter build (`COMPACT=1`) needs no
+  explorer; the SPC700 emulator stays for the boot, a driver's
   start-up and long transfers.
 - **A cheaper S-DSP front end**: it runs late, silent voices are parked, and
   the driver's stores to its own variables are plain memory writes while

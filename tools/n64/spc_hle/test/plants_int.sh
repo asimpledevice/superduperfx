@@ -27,7 +27,7 @@ M=('s/^\tMOVR 0x7d, rA, rX/\tMOVR 0x7d, rA, rY/'                 # a wrong regis
    's/^\tbnez  t2, stslow$/\tnop/'                                 # $F2 while the variables are not plain
    's/^\t sb   a1, 0(t2)$/\t nop/'  # $F2 not told to the host
    's/^\tli    chg, 1$/\tnop/'                                     # a register is a change
-   's/{ g_spci_io.port_min = INT32_MAX; st(/{ st(/'               # ports after a call of the host: a store,
+   's/OP_IS(op); g_spci_io.port_min = INT32_MAX; st(/OP_IS(op); st(/'               # ports after a call of the host: a store,
    '/^uint32_t spci_step/,/HLE_LOST/s/g_spci_io.port_min = INT32_MAX;//'   # an instruction in C,
    '/^uint32_t spci_load/,/ld(/s/g_spci_io.port_min = INT32_MAX;//'        # another read
    's/if (!stands) memset/if (0) memset/'                         # the other ports, SPC time having moved
@@ -39,6 +39,7 @@ M=('s/^\tMOVR 0x7d, rA, rX/\tMOVR 0x7d, rA, rY/'                 # a wrong regis
    's/^\tbeq   t1, wt, gen$/\tnop/'                                # and one to the wait loop
    's/^\tbeq   at, wt, done  .*$/\tnop/'                            # the wait fallen into
    's/^\tbeq   ip, wt, done$/\tnop/'                                # and come to far past the mark
+   's/^\tsrl   a3, a3, 5$/\tsrl a3, a3, 6/'                         # whose store a variable is learned from
    's/^\tslti  at, left, -32000 .*$/\tli at, 0/'                     # never far past it
    's/STDR 0xd9, rY, rX, 5/STDR 0xd9, rX, rX, 5/'                  # MOV d+Y,X by X
    's/case 0x9e: hle_div/case 0x9e: hle_mul/'                     # (the C)

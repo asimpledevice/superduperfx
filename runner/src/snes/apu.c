@@ -1029,7 +1029,7 @@ static inline bool apu_echoLate(const Apu* apu, uint32_t stamp) {
  * are checked again, and translations of code on it are dropped (as
  * apu_dspMark does for the batches' marks). */
 #if SNESRECOMP_SPC_PLAIN
-extern const uint8_t g_spc_var_pages[32];   /* (the pages of g_spc_vars, a bit each) */
+extern SPC_VARS_CONST uint8_t g_spc_var_pages[32];   /* (the pages of g_spc_vars, a bit each) */
 /* (With SNESRECOMP_SPC_RUN the byte under $F2 is one more of them: a write to
  * the register stores there too, and does not wait for the sample edges.) */
 #if SNESRECOMP_SPC_RUN
@@ -1741,8 +1741,8 @@ void apu_feStore(Apu* apu, uint16_t adr) {
 #endif
 }
 #if SNESRECOMP_SPC_PLAIN
-extern const uint16_t g_spc_vars[];   /* (in order of address) */
-extern const uint32_t g_spc_vars_n;
+extern SPC_VARS_CONST uint16_t g_spc_vars[];   /* (in order of address) */
+extern SPC_VARS_CONST uint32_t g_spc_vars_n;
 uint8_t g_apu_vars_plain;
 uint16_t g_apu_vars_dir;
 uint32_t g_apu_vars_entry[8];
