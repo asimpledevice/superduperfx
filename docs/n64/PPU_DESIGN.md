@@ -7,8 +7,8 @@ software PPU (`RENDER=0`) kept as the build-time reference
 (`RENDER=2` compares against it).
 
 (2026-12-30: still so; `SCENE_RSP=1` is plain code now, and there are three
-picture buffers, `PICBUFS=3`. Pitfall's waterfall scene takes some 45 ms to draw,
-why is open: [TODO.md](TODO.md), section 5.)
+picture buffers, `PICBUFS=3`. See-through backgrounds are blended by the RDP:
+"One background at 50%", at the end.)
 
 Status (2026-12-13): the default build is `RENDER=1` with `RSPBG=1`,
 `SCENE=1` and `SCENE_RSP=1` (default on since 2026-12-04) and
@@ -689,7 +689,8 @@ fixed-colour maths, the subscreen, mosaic, EXTBG, direct colour; modes 0-6;
 mode 1 with mosaic; mode 2 with 16x16 tiles and windows; modes 4-6 with
 mosaic, windows and colour math; 16x16 tiles in mode 3 and under a mosaic;
 direct colour in modes 3 and 4; SETINI's bits; two-screen colour math in
-modes 0-3 and 7). `n64/tools/ppu_test.sh`
+modes 0-3 and 7; since 2026-12-30 a 32nd, the blended background).
+`n64/tools/ppu_test.sh`
 builds the runner around it with RENDER=2 and prints, a scene, the RDP
 lines, the software lines with their reasons, and the frames that differ.
 
@@ -1078,6 +1079,10 @@ subtract first, checked by RENDER=2 on the test ROM's math scenes; the
 default follows the measured times. No test game needs it today, so the
 facts (F1-F5) are the work worth doing now; the rest waits for them.
 
+(2026-12-30: Pitfall's waterfall did need two-screen math, but only the half-add
+that is one blended background: "One background at 50%", at the end. B2 is for
+the rest: plain add, subtract, less than full brightness, a fixed colour.)
+
 ## A sweep of outside PPU test ROMs (2026-12-07)
 
 `n64/profile/ppu_sweep.sh WORKDIR SECS ROM.sfc...` builds each SNES ROM with
@@ -1110,3 +1115,65 @@ modes, tile sizes, map sizes, HDMA, windows, mosaic and Mode 7. Both were
 written here, so an error they share is invisible to this check. A sample of
 the pictures was looked at by eye and looked right; none was compared with a
 real SNES or a reference emulator.
+
+## One background at 50% (2026-12-30)
+
+Pitfall's waterfall (its attract sequence, from about frame 4620 without input) took
+some 95 ms a frame. Every line of it has CGWSEL `02`, CGADSUB `52`, main screen
+`17`, subscreen `15`: half-add with the subscreen, for BG2 and the sprites,
+and the two screens the same but for BG2. All 224 lines went the way of any
+two-screen math: every layer of both screens as plane rows (15 to 20 ms of
+RSP after the CPU was done, sprite rows 7 ms on the CPU), then the composer
+(180 us a line on the RSP, some 40 ms a screen), the CPU waiting for
+both.
+
+But that picture is BG2 drawn at 50% over the rest, which is what the RDP's
+blender does, and its 50% is exact (rdptest page 5, on hardware).
+`line_blend` (n64_ppu_build.c) recognises it from the registers, span by span:
+
+- half-add with the subscreen, fixed colour 0, full brightness, modes 0 and 1,
+  no mosaic;
+- everything on the subscreen is on the main screen too, windows included;
+- of the layers on the main screen only, none has math (then no math shows),
+  or there is one, a background T, and it has.
+
+Where a layer other than T is on top, it is on top of both screens and
+`(c + c) / 2 = c`. Where T is on top, the subscreen's pixel is what the painter's
+order has put below T. Where the subscreen is empty the SNES does not halve:
+T is therefore drawn opaque first of all and again, blended, at its place, so that
+there it is blended with itself. No Z, no second buffer and nothing read back;
+the cost is T drawn twice. The scene command got a flag for it
+(`SCJ_BLEND`: rectangles for 1-cycle mode, since copy mode cannot blend).
+What does not fit is composed as before.
+
+Checked with `RENDER=2`: the test ROM (32 scenes, the new `math-blend` among
+them with its near misses: 502 frames) and the waterfall itself (14 frames), no
+pixel differing. **Not on the console yet**: page 5 showed the blend with flat
+colours, this one has palette textures; and ares does not time the RDP, so
+what T's two passes cost there (page 6: about 3 ms for a full layer) is not
+in the numbers below.
+
+**Spans that are one (same day).** The registers of a window nothing uses still
+hold positions, 0 and 0 as a rule, and `compute_spans` cut every line there:
+[0, 1) and [1, 256), so every layer was drawn twice, once for a column of one pixel.
+Neighbours with the same state are one span now.
+
+**The build's short path.** `n64_ppu_build_line` is only the line that repeats the
+one above now, the rest is `n64_ppu_build_line_full`. As one function, the
+92 bytes `line_blend`'s call added moved the short path onto `dma_doHdma`'s
+cache lines, both run on every line, and drawing took 0.8 to 1.2 ms more in all
+three games.
+
+Frame times, ares, run / drawing / display / whole frame, ms, the 60-frame
+windows both builds reached after frame 480 (without Pitfall's loading):
+
+| | windows | before (as `3a80eac`) | after |
+|---|---:|---:|---:|
+| SMW | 21 | 13.9 / 5.4 / 2.7 / 22.0 | 13.9 / 4.6 / 1.9 / 20.4 |
+| Joe & Mac 2 | 28 | 10.0 / 5.8 / 5.6 / 21.4 | 10.1 / 4.5 / 3.2 / 17.8 |
+| Pitfall, play | 63 | 14.9 / 4.0 / 2.4 / 21.3 | 14.9 / 4.1 / 1.7 / 20.7 |
+| Pitfall, the waterfall (4680 to 4920) | 5 | 17.9 / 43.9 / 31.4 / 93.2 | 18.2 / 5.0 / 2.2 / 25.4 |
+
+The spans are what gained outside the waterfall. The blend and the split alone
+had drawing 0.3 to 0.5 ms longer there than before, on lines that do not blend:
+code that moved, by all signs, not looked into.

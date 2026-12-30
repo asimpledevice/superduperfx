@@ -1424,8 +1424,11 @@ looked at (the two builds place the drawing code differently).
 and display some 30 in the interpreter build, 31 to 35 and some 30 in Tier 1's:
 88 to 99 ms a frame against 84 to 95, the only windows where Tier 1 is
 ahead. The interpreter build logs 17 to 18 ms a frame of waiting for the last
-frame's RSP and RDP work there, against 0 before the scene. Which path draws it,
-and why its drawing costs the interpreter build 10 to 13 ms more, is not known yet.
+frame's RSP and RDP work there, against 0 before the scene. (Later that day: it was
+the composer of two-screen colour math, the CPU waiting for the RSP; Tier 1's longer
+run stage probably hid part of that wait. Such a scene is blended by the RDP
+now: [PPU_DESIGN.md](PPU_DESIGN.md), "One background at 50%", which also has
+newer frame times than the table above.)
 
 ## 5. Tier 1 made smaller: what was measured
 

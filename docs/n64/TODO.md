@@ -367,9 +367,11 @@ not worked on.
 
 See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
 
-- Pitfall's waterfall scene (from about frame 4620 without input): drawing 38 to
-  46 ms and display some 30 a frame, 10 to 13 ms of it more than in Tier 1's build.
-  Find which path draws it ([CODE_SIZE.md](CODE_SIZE.md), "Against Tier 1").
+- Pitfall's waterfall (its attract sequence, from about frame 4620 without input), now
+  blended by the RDP, on the console: that it looks right, and the RDP's time
+  ([PPU_DESIGN.md](PPU_DESIGN.md), "One background at 50%").
+- Two-screen colour math other than that is still composed, some 40 ms for a full
+  screen: plan B2 there.
 - Never wait on the RDP: double-buffered tile caches and TLUTs (`rdpq_fence`
   is still there), frame pacing in Green, an RDP watchdog; step 5 (Green as
   the closer only).

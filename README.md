@@ -32,17 +32,18 @@ Pitfall: The Mayan Adventure. Builds are checked in the
   Its notes are in `docs/n64/HLE_DRAFT.md` on that branch. What it taught
   that stays exact came to `main` in December ([`BACKPORT.md`](docs/n64/BACKPORT.md)).
 
-Average frame times in play, 2026-12-30 (`aabbdb1`), in ares with its
+Average frame times in play, 2026-12-30, in ares with its
 console-calibrated clock (ares does not time the RDP):
 
 | | CPU emulation | Drawing | Display | Whole frame |
 |---|---:|---:|---:|---:|
-| Super Mario World | 13.8 ms | 5.4 | 2.7 | **21.9 ms** |
-| Joe & Mac 2 | 10.0 ms | 5.9 | 5.7 | **21.7 ms** |
-| Pitfall | 14.2 ms | 4.0 | 2.4 | **20.5 ms** |
+| Super Mario World | 13.9 ms | 4.6 | 1.9 | **20.4 ms** |
+| Joe & Mac 2 | 10.1 ms | 4.5 | 3.2 | **17.8 ms** |
+| Pitfall | 14.9 ms | 4.1 | 1.7 | **20.7 ms** |
 
-Pitfall's without its loading (65.6 ms) and its waterfall scene, whose drawing
-takes some 45 ms ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), "Against Tier 1").
+Pitfall's without its loading (65.6 ms, measured earlier that day). Its waterfall scene
+takes 25.4 ms, down from 93.2, now that the RDP blends it
+([`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md), "One background at 50%").
 
 On the console, only Super Mario World has been run with the interpreter: 25.8 ms
 a frame (38.7 frames a second) on the owner's EverDrive on 2026-12-29, against

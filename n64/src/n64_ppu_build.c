@@ -428,7 +428,8 @@ static inline bool cw_keep(unsigned mode, bool bit) {
   }
 }
 
-/* Window edges split the line into at most five spans with constant state. */
+/* Window edges split the line into at most five spans with constant state,
+ * neighbours with the same state made one. */
 static void compute_spans(const Ppu *ppu, Spans *s) {
   const int edges[6] = {0, 256, ppu->window1left, ppu->window1right + 1,
                         ppu->window2left, ppu->window2right + 1};
@@ -458,6 +459,14 @@ static void compute_spans(const Ppu *ppu, Spans *s) {
     const bool cbit = window_bit(ppu, 5, x);
     s->clip[k] = !cw_keep(PPU_clipMode(ppu), cbit);
     s->math[k] = cw_keep(PPU_preventMathMode(ppu), cbit);
+    /* An edge at which nothing changes is no edge: the window registers of
+     * a window nothing uses still hold positions, and every span costs a
+     * pass over every layer. */
+    if (k && s->mask_main[k] == s->mask_main[k - 1] && s->mask_sub[k] == s->mask_sub[k - 1] &&
+        s->clip[k] == s->clip[k - 1] && s->math[k] == s->math[k - 1]) {
+      s->x1[k - 1] = s->x1[k];
+      s->n--;
+    }
   }
 }
 
