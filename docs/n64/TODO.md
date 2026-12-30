@@ -129,9 +129,7 @@ through with the date and the answer once decided.
   2026-12-27, decided: yes.
 - The rule of 2026-12-04 ("a proper design becomes the default; one that
   measures slower is fixed or removed, not left as an option") against the
-  options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
-  CPU_REDESIGN step 10), `RSPDSP_PREP` (faster in 2026-11, unclear under the
-  split), `RSPDSP_PMOD_HLE` (waits on listening). Also
+  options still off: `RSPDSP_PMOD_HLE` (waits on listening). Also
   the coprocessor options with no N64 consumer: `SNESRECOMP_DSP1_HLE`,
   `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
@@ -242,15 +240,13 @@ through with the date and the answer once decided.
   `auto.py`): remove them?~~ 2026-12-30, decided: yes. Done the same day, with
   `SPCHLE`, `SPCIR`, `SPCCOV`, `SPCINT` and `SPCLEARN`
   ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)).
-- The build options, after an audit ([BUILD_OPTIONS.md](BUILD_OPTIONS.md)), four
-  questions:
-  1. Remove what is broken or out of reach (`HLEDRAFT` and the five `JIT*` only it
-     turns on, `RSPDSP_PREP`, `CPUFPU=0`, the macros no option sets)?
-  2. `ROMPAGING` always 1? With 0, `TIER1=0` crashes at start for a 2 MB game.
-  3. The interpreter (`COMPACT=1`) as the default build, once compared with Tier 1
-     again on the three games? Tier 1's and the JIT's options can go only then.
-  4. `0` as the reference of a whole part only (`SPCDRV`, `SPCDBT`, `RSPDSP`, `SCENE`
-     and the like), not of each finished step (22 options)?
+- ~~The build options, after an audit ([BUILD_OPTIONS.md](BUILD_OPTIONS.md)), four
+  questions~~, all decided 2026-12-30:
+  1. What is broken or out of reach: removed.
+  2. ROM paging: always on.
+  3. The interpreter (`COMPACT=1`) becomes the default build. Tier 1 and the JIT
+     stay, for reference: there may be lessons left in them, or a way back.
+  4. The `0` of the 22 finished steps: dropped. A reference is kept for each part.
 - ~~Which cartridges?~~ 2026-12-30, decided: LoROM only at first. HiROM and the
   others wait.
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count

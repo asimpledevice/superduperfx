@@ -10,8 +10,9 @@ was built and removed on 2026-11-15; the SPC runs on the CPU ("The SPC
 belongs on the CPU"), so "The APU on Red" and Phases 3-4 below are history.
 The audio split ("The audio split, as built") is the N64 default since
 2026-12-04 (`RSPDSP_STREAM ?= 1` in `n64/Makefile`, with the voice-major
-variant, `RSPDSP_VM=1`); `RSPDSP_PREP` and `RSPDSP_PMOD_HLE` are off by
-default. Phase 2 scheduling is not built; of Phase G, only the RSP
+variant, `RSPDSP_VM=1`); `RSPDSP_PMOD_HLE` is off by default, and
+`RSPDSP_PREP` (2a below), which no longer built with the split, was removed on
+2026-12-30. Phase 2 scheduling is not built; of Phase G, only the RSP
 writing the scene's texture rectangles into rdpq's stream (`SCENE_RSP=1`,
 [PPU_DESIGN.md](PPU_DESIGN.md)). Open audio items are in
 [TODO.md](TODO.md).
@@ -363,8 +364,7 @@ stays as the reference, and each is hash-identical to the C core.
   USEGAIN/DIRECTGAIN masks), which the CPU passes. The CPU still decides
   whether a batch runs on the RSP (pitch modulation, the echo window,
   operation count) with a scan that applies decode's rules to the few
-  registers they read. `RSPDSP_PREP=1`; `n64/rspdsp/preptest` compares the
-  two decoders.
+  registers they read. (`RSPDSP_PREP=1`; removed 2026-12-30.)
 - **2b. The view on the RSP: tried and dropped (2026-11-15).** Prep copied
   the marked stale pages by DMA and undid the batch's writes. The random
   test passed (300 of 300 against the CPU algorithm), but SMW and JM2

@@ -728,7 +728,9 @@ scene (frames 1800-2400, 85 ms a frame) runs its SPC code from the direct
 page ($003C-$0059), which the translator does not cover (below $0200):
 1,700 interpreted instructions a frame there.
 
-### Step 10: idle passes (2026-12-06; built, exact, off by default)
+### Step 10: idle passes (2026-12-06; built, exact, off by default; removed 2026-12-30)
+
+The code was last in commit `a4880ed`.
 
 `SNESRECOMP_SPC_IDLE_SKIP` (apu.h, default 0; the code is in
 `runner/src/snes/apu_native.inc`).

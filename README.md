@@ -155,7 +155,7 @@ python3 -m pytest
 ```
 
 The first runs the emulation core's C tests on your PC in seconds; the second
-runs the tools' and contract tests. The test ROMs in `n64/rspdsp/test`, `n64/rspdsp/preptest`,
+runs the tools' and contract tests. The test ROMs in `n64/rspdsp/test`,
 `n64/rspbg/test` and `n64/hwtest` check the RSP microcode and CPU/RSP
 signalling in ares or on hardware.
 

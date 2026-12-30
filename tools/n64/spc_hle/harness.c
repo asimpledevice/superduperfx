@@ -17,7 +17,7 @@
  *                                    up to C cycles per frame at each frame
  *                                    boundary of the trace. A trial of delivering
  *                                    port writes by order, not by time
- *                                    (docs/n64/HLE_DRAFT.md).
+ *                                    (docs/n64/HLE_DRAFT.md on the hle-draft branch).
  * Built with -DSNESRECOMP_SPC_HLE=1 and spc_int.c, the first form runs the
  * runtime's interpreter for the driver (spc_hle.inc) on the trace.
  */

@@ -31,7 +31,7 @@
  * nine above are then free. */
 #define FPU_PARK_SP "$f16"
 
-/* The 65816 registers (runner/src/cpu_regs.h, CPUFPU=1 builds): one each,
+/* The 65816 registers (runner/src/cpu_regs.h): one each,
  * held zero-extended. Compiled code reaches them through GCC global register
  * variables, so these slots are not limited to SDFX_FPU_OWNERS
  * (n64/fpu_reserve.mk, SDFX_FPU_SHARED); code compiled without cpu_regs.h,
@@ -44,7 +44,7 @@
 #define FPU_CPU_DB "$f22"
 #define FPU_CPU_PB "$f23"
 #define FPU_CPU_P_MXID "$f24" /* P's M, X, I and D bits (the rest are 0) */
-#define FPU_CPU_E "$f25"   /* the emulation bit, 0 or 1; free with SNESRECOMP_CPU_E_PACKED=1 (D's high half) */
+#define FPU_CPU_E "$f25"   /* the emulation bit, 0 or 1 */
 
 /* The master clocks (64-bit; cpu_regs.h g_master_cycles). */
 #define FPU_MASTER_CYCLES "$f26"

@@ -250,9 +250,6 @@ static inline uint32_t fp_count(void) { uint32_t c; __asm__ volatile("mfc0 %0, $
 #define FP_T() 0u
 #define FP_ADD(i, t0) ((void)(t0))
 #endif
-#ifndef SNESRECOMP_FE_BLOCK_COPY
-#define SNESRECOMP_FE_BLOCK_COPY 0
-#endif
 /* SNESRECOMP_FE_SKIP=1 (needs FE_VAR_PAGES): a silent voice that "plays" the
  * driver's variables is not read at all, "Skipped voices" in the header. */
 #ifndef SNESRECOMP_FE_SKIP
@@ -294,12 +291,11 @@ static void decode(DspFrontEnd *fe, int i, uint32_t s) {
     fe->endx |= (uint8_t)(1u << i);
   }
   /* The block's nine bytes: read where they are (the record is the one
-   * copy), through a copy only when they wrap at the end of ARAM.
-   * SNESRECOMP_FE_BLOCK_COPY=1: always through the copy (the reference). */
+   * copy), through a copy only when they wrap at the end of ARAM. */
   uint8_t wrap[9];
   const uint8_t *b = ram + v->offset;
   ft = FP_T();
-  if (SNESRECOMP_FE_BLOCK_COPY || v->offset > 0xfff7) {
+  if (v->offset > 0xfff7) {
     for (int k = 0; k < 9; k++) wrap[k] = ram[(uint16_t)(v->offset + k)];
     b = wrap;
   }

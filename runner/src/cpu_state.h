@@ -6,7 +6,7 @@
  * There is one CPU, g_cpu. Its registers and flags are reached through the
  * accessors in cpu_regs.h (cpu_A(), cpu_set_A(v), cpu_flag_C(),
  * cpu_set_nz8(v), ...), which decide where each one lives: in reserved FPU
- * registers on N64 (CPUFPU=1), in g_cpu's reg_* fields otherwise. A CpuState
+ * registers on N64, in g_cpu's reg_* fields in host tests. A CpuState
  * record also serves as a saved copy of the whole state (cpu_regs_store /
  * cpu_regs_load).
  *

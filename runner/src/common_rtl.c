@@ -703,11 +703,8 @@ bool RtlRunFrame(uint32 inputs) {
    * guest time there (apu_schedulePortWrite), and a game that writes a port
    * every frame ran its SPC two frames for each one of its own (measured on
    * the N64: 34,154 SPC cycles a frame in Super Mario World and Joe & Mac 2,
-   * against 17,088). SNESRECOMP_APU_FLUSH_AFTER_FRAME=1 keeps the old order. */
-#ifndef SNESRECOMP_APU_FLUSH_AFTER_FRAME
-#define SNESRECOMP_APU_FLUSH_AFTER_FRAME 0
-#endif
-  if (!SNESRECOMP_APU_FLUSH_AFTER_FRAME && !g_rtl_speculative_frame) {
+   * against 17,088). */
+  if (!g_rtl_speculative_frame) {
     extern void interp_bridge_flush_apu_pending(void);
     interp_bridge_flush_apu_pending();
   }
@@ -728,10 +725,6 @@ bool RtlRunFrame(uint32 inputs) {
    * frames in 1,200. Not running it is both the correct answer and the
    * cheaper one -- the audio from those frames was discarded regardless. */
   if (!g_rtl_speculative_frame) {
-    if (SNESRECOMP_APU_FLUSH_AFTER_FRAME) {
-      extern void interp_bridge_flush_apu_pending(void);
-      interp_bridge_flush_apu_pending();
-    }
     rtl_sync_apu_frame_boundary();
   }
 
@@ -758,9 +751,6 @@ bool RtlRunFrame(uint32 inputs) {
 
 
   apu_dspFrameSync(g_snes->apu);  /* host code between frames sees a current DSP */
-#if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
-  apu_idleFrame();
-#endif
   if (g_rtl_game_info->frame_end) g_rtl_game_info->frame_end();
   return false;
 }

@@ -30,7 +30,7 @@ def main():
     ap.add_argument("--objdump", required=True)
     ap.add_argument("--allow", action="append", default=[])
     ap.add_argument("--shared", action="store_true",
-                    help="any function may use SDFX_FPU_SHARED (CPUFPU=1 builds)")
+                    help="any function may use SDFX_FPU_SHARED")
     ap.add_argument("files", nargs="+")
     a = ap.parse_args()
     reserved = {int(x) for x in mk_list("SDFX_FPU_RESERVED")}

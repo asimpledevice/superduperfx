@@ -4,7 +4,7 @@
 # Writes OUTDIR/build.log, OUTDIR/game.z64, OUTDIR/game.map, OUTDIR/game.elf
 # (for profile/symbolize.py) and the ares run
 # (stdout.log, isviewer.log, screenshot) in OUTDIR. Example:
-#   n64/profile/build_run.sh smw.sfc /tmp/r_on "HLEDRAFT=1 TIER1=1 T1COV=/tmp/cov/r_smw" \
+#   n64/profile/build_run.sh smw.sfc /tmp/r_on "PICBUFS=2" \
 #     "-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1" 81 40
 # The copy lets several builds run at once (BUILD_DIR= does not: it breaks the
 # RSP objects). Give each run that is going at the same time its own XDISP.

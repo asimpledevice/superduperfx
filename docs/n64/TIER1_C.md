@@ -6,7 +6,7 @@ IR, optimized, lowered to C at recompile time, compiled by GCC for the VR4300
 and shipped in the N64 ROM. This page covers the back end that writes C from
 the IR, the whole-program builder and the eight optimization passes, checked
 on the host against the IR evaluator and interp816, and then the N64 binding
-(`make HLEDRAFT=1 TIER1=1`, from "The N64 contract" on).
+(on the `hle-draft` branch, `make HLEDRAFT=1 TIER1=1`, from "The N64 contract" on).
 
 **Where it stands (2026-12-13).** On the N64 (ares, HLE draft, all passes,
 `T1KEEP=990` because all of a game's covered code does not fit in memory):
@@ -1074,7 +1074,7 @@ on the three games against `main` without Tier 1, then speed.
 ### Built and checked (2026-12-17)
 
 - **Emitter** (`g_t1c_master`, t1gen with `T1_MASTER=1`, which the
-  Makefile passes without `HLEDRAFT=1`): `t1_mc` sums an instruction's
+  Makefile on `main` always passes): `t1_mc` sums an instruction's
   price (6 x its cycles; each data access's `T1_SUR`, 2 for proved WRAM;
   each fetched byte's, the lifter keeping each instruction's length in
   `insn_pc` bits 24-27); `t1_left` falls by it at the instruction's end

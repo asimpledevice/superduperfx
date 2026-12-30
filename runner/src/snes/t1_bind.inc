@@ -9,11 +9,10 @@
  * (the contract: docs/n64/TIER1_C.md, "The N64 contract"):
  * - the registers stay in their FPU homes: T1_IN reads one, T1_OUT writes
  *   one at an exit (N and Z in the lazy nz form, M/X/D/I in P_mxid);
- * - in the HLE draft no clock (the 65816's work costs none); else main's
- *   clock (t1c.h, g_t1c_master): t1_left is the JIT's JR, the clock is
+ * - the clock (t1c.h, g_t1c_master): t1_left is the JIT's JR, the clock is
  *   written out before a C bus function and the time taken again after,
  *   and the open-bus latch follows plain RAM and ROM accesses as
- *   translated code keeps it (JIT_LATCH);
+ *   translated code keeps it;
  * - WRAM the lifter proved is g_ram itself; other reads go through the
  *   fast page map, then the JIT's bus functions (jit_rd8, jit_wr8);
  * - a hardware register at a constant address calls the register-only bus
@@ -89,14 +88,13 @@ static inline __attribute__((always_inline)) void t1_set_nz(uint32_t v) { __asm_
 #define T1_OUT_NZRAW(r) t1_set_nz(r)
 #define T1_OUT_P(m, x, d, i) cpu_set_P_mxid(((m) & 1u) << 5 | ((x) & 1u) << 4 | ((d) & 1u) << 3 | ((i) & 1u) << 2)
 
-/* main's clock (not in the HLE draft; docs/n64/TIER1_C.md, "Tier 1 on
+/* The clock (docs/n64/TIER1_C.md, "Tier 1 on
  * main"): t1_left is the time before what translated code counts down to
  * (its JR), lowered by the C at each instruction's end. Around a C bus
  * function the clock is written out from it and it is taken again after
  * (jit_syncout_body, jit_syncin): DMA moves the clock, a register the
  * event. T1_SUR: an access's speed over 6, as bridge_timing_bus charges
- * it. T1_LV: the open-bus latch after a plain access (JIT_LATCH). */
-#if !SNESRECOMP_HLE_DRAFT
+ * it. T1_LV: the open-bus latch after a plain access. */
 #ifdef T1_COLD_UNIT
 extern T1_DATA int64_t t1_left;   /* (its section, so a unit reaches it by its address, not by $gp) */
 #else
@@ -115,11 +113,6 @@ static inline __attribute__((always_inline)) void t1_clk_in(void) {
 }
 #define T1_SUR(a) (cpu_region_speed_inline(a) - 6u)
 #define T1_LV(v) (g_open_bus = (uint8_t)(v))
-#else
-static inline __attribute__((always_inline)) void t1_clk_out(void) {}
-static inline __attribute__((always_inline)) void t1_clk_in(void) {}
-#define T1_LV(v) ((void)0)
-#endif
 
 /* memory */
 #define T1_PAGE(a) ((a) >> kCpuFastMapPageShift)
@@ -167,12 +160,8 @@ static T1_FN T1_KEPT void t1_wr_o(uint32_t a, uint32_t v) { t1_wr(a, v); }
 #define T1_RDR(a) t1_rdr(a)
 #define T1_WR(a, v) t1_wr(a, v)
 #endif
-#if SNESRECOMP_HLE_DRAFT
-#define T1_RDW(a) ((uint32_t)T1_WRAM(a))
-#else
 static inline __attribute__((always_inline)) uint32_t t1_rdw(uint32_t a) { const uint32_t v = T1_WRAM(a); T1_LV(v); return v; }
 #define T1_RDW(a) t1_rdw(a)
-#endif
 /* the halves of a word access (kLiftOpWord): one access where the bus takes
  * the pair as one (bridge_hw_word: the hardware registers), as interp816's
  * readWord and writeWord and translated code make it; else two bytes, low

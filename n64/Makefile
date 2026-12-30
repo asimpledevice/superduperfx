@@ -119,19 +119,7 @@ endif
 ifeq ($(RSPDSP_ECHO_IN_PLACE),1)
 N64_CFLAGS += -DSNESRECOMP_ECHO_IN_PLACE=1
 endif
-# RSPDSP_PREP=1 (audio ownership step 2a): register writes are decoded on the
-# RSP (rspdsp/rsp_snesdsp_prep.S, run on Red's ring just before each batch);
-# 0 keeps the C decode (the reference; rspdsp/preptest compares the two).
-RSPDSP_PREP ?= 0
-ifeq ($(RSPDSP_PREP),1)
-N64_CFLAGS += -DRSPDSP_PREP=1
-OBJS += $(BUILD_DIR)/rsp_snesdsp_prep.o
-$(BUILD_DIR)/rsp_snesdsp_prep.o: rspdsp/rsp_snesdsp_prep.S rspdsp/snesdsp_rsp_layout.h
-	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rspdsp \
-		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
 endif
-endif
-
 # ROMPAGING=1: the cartridge reads the SNES ROM through a TLB-mapped window
 # paged in from the N64 cartridge on demand (n64_platform_rom_window), so no
 # copy of the ROM stays in RAM; ROMPAGE_SLOTS 8 KB slots (default 24 = 192 KB).
@@ -255,21 +243,16 @@ T1OPT ?= 0xff
 # region entries (t1gen KEEP; 1000: all). The rest is the JIT's: all of SMW's
 # or JM2's covered code does not fit beside the runtime in 8 MB, nor SMW's
 # at 999 (its ROM is loaded whole).
-# (main, without HLEDRAFT=1: 990 with T1OOL=1 and 64 KB stacks, owner
+# (990 with T1OOL=1 and 64 KB stacks, owner
 # decision 2026-12-18; at 990 without them JM2 had 484 KB left at start, too
 # little for its first frames. docs/n64/TIER1_C.md, "Why the code cache is
 # slower on main".)
 T1KEEP ?= 990
 # T1OOL=1: Tier 1's general reads and writes call one shared copy of the
 # fast path instead of inlining it at each access (SNESRECOMP_T1_OOL,
-# t1_bind.inc): smaller code. On main the default (owner decision
-# 2026-12-18), so that 99% fits; on the draft a trial, off. 0 is the
-# reference.
-ifeq ($(HLEDRAFT),1)
-T1OOL ?= 0
-else
+# t1_bind.inc): smaller code. The default by owner decision
+# 2026-12-18, so that 99% fits. 0 is the reference.
 T1OOL ?= 1
-endif
 N64_CFLAGS += -DSNESRECOMP_T1_OOL=$(T1OOL)
 # T1OS=1: Tier 1's generated functions compiled with -Os
 # (SNESRECOMP_T1_OS, t1_bind.inc; docs/n64/CODE_SIZE.md). 0 is the reference.
@@ -288,7 +271,7 @@ $(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RU
 		$(T1SRC)/t1opt.c $(RUNNER)/snes/lift816.c $(RUNNER)/snes/interp816.c
 $(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
 	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
-	$(if $(filter 1,$(HLEDRAFT)),,T1_MASTER=1 T1_RUN=$(T1RUN) )$(if $(filter 1,$(T1FAR)),T1_FAR=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
+	T1_MASTER=1 T1_RUN=$(T1RUN) $(if $(filter 1,$(T1FAR)),T1_FAR=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
 		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
 $(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
 # (only when the record is missing: with one there, neither the explorer nor
@@ -345,8 +328,8 @@ $(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/sn
 # by owner decision 2026-12-14, although it measured slower on SMW and
 # Pitfall (units come and go every frame): it is how the left-out code is
 # to run, and it grows when RAM allows. With 0 the pack is not read and the
-# program runs as with T1COLD=0, which skips the compile. On main (without
-# HLEDRAFT=1) both were 0 by owner decision 2026-12-17 (the cache measured
+# program runs as with T1COLD=0, which skips the compile. Both
+# were 0 by owner decision 2026-12-17 (the cache measured
 # slower at T1KEEP=950); with T1KEEP=990, T1OOL=1 and far calls they are 1
 # and 256 by owner decision 2026-12-18 (docs/n64/TIER1_C.md).
 # T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
@@ -355,16 +338,12 @@ T1COLD ?= 1
 T1CACHE ?= 256
 T1UNIT ?= 1
 T1CWAIT ?= 0
-# T1FAR=1 (a trial, 2026-12-18; with T1COLD=1): a call or jump from Tier 1's
+# T1FAR=1 (with T1COLD=1): a call or jump from Tier 1's
 # C to a function left out of RAM, or in another load unit, looks it up
 # (t1_far, t1_bind.inc) and calls it if it is in RAM, where with 0 it leaves
-# to the lean loop. On main the default (owner decision 2026-12-18); on the
-# draft a trial, off. 0 is the reference.
-ifeq ($(HLEDRAFT),1)
-T1FAR ?= 0
-else
+# to the lean loop. The default by owner decision 2026-12-18.
+# 0 is the reference.
 T1FAR ?= 1
-endif
 N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
 ifeq ($(T1COLD),1)
 # (after the program is linked: the unit needs what the build makes first.
@@ -502,10 +481,9 @@ N64_CFLAGS += -O2
 # Green (the frame driver and the rest) on the main stack; the 65816 pauses at
 # deadlines instead of unwinding. BLUE=0 runs everything on one stack.
 BLUE ?= 1
-# CPUFPU=1 (default): the 65816 registers A..P live in reserved FPU
-# registers (runner/src/cpu_regs.h); CPUFPU=0 keeps them in g_cpu.
-CPUFPU ?= 1
-N64_CFLAGS += -DSNESRECOMP_CPU_REGS_FPU=$(CPUFPU)
+# The 65816 registers A..P live in reserved FPU registers
+# (runner/src/cpu_regs.h).
+N64_CFLAGS += -DSNESRECOMP_CPU_REGS_FPU=1
 # INTERPREGS=1: the main CPU's interpreter core and the bridge keep the
 # 65816 registers in those FPU registers too (runner/src/snes/interp816_main.c).
 # The main core takes the struct core's place in the I-cache order; the
@@ -570,55 +548,6 @@ N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
 # (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 0 is the reference)
 JITXFER ?= 1
 N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_XFER=$(JITXFER)
-# JITXSH=1 (HLE draft, with JITXFER=1): calls and returns jump to shared
-# routines with their constants in the block, not forty words inline
-# (SNESRECOMP_JIT_XFER_SHARED, jit816.inc). 0 is the reference. On by default
-# in the draft (2026-12-10, owner's rule of 2026-12-03: equal on the three games
-# and the I/O torture ROM in the draft; SMW's translated code 235,000 -> 189,000
-# words; run time SMW -1,172, JM2 -90, Pitfall -120 us a frame).
-ifeq ($(HLEDRAFT)$(JITXFER),11)
-JITXSH ?= 1
-else
-JITXSH ?= 0
-endif
-N64_CFLAGS += -DSNESRECOMP_JIT_XFER_SHARED=$(JITXSH)
-# JITCCONT=1 (HLE draft, with JITXFER): a block goes on past JSR and JSL
-# with what the call returns to (SNESRECOMP_JIT_CALL_CONT, jit816.inc). On
-# in the draft with JITXFER; 0 is the reference.
-ifeq ($(HLEDRAFT)$(JITXFER),11)
-JITCCONT ?= 1
-else
-JITCCONT ?= 0
-endif
-N64_CFLAGS += -DSNESRECOMP_JIT_CALL_CONT=$(JITCCONT)
-# JITIND=1 (HLE draft, with JITXFER): JSR (a,X), JMP (a), JMP (a,X), JML [a]
-# translated (SNESRECOMP_JIT_INDIRECT, jit816.inc). On in the draft with
-# JITXFER; 0 is the reference.
-ifeq ($(HLEDRAFT)$(JITXFER),11)
-JITIND ?= 1
-else
-JITIND ?= 0
-endif
-N64_CFLAGS += -DSNESRECOMP_JIT_INDIRECT=$(JITIND)
-# JITBLEAN=1 (HLE draft): a forward branch is the flag's test and one MIPS
-# branch (SNESRECOMP_JIT_BRANCH_LEAN, jit816.inc). On in the draft; 0 is the
-# reference.
-ifeq ($(HLEDRAFT),1)
-JITBLEAN ?= 1
-else
-JITBLEAN ?= 0
-endif
-N64_CFLAGS += -DSNESRECOMP_JIT_BRANCH_LEAN=$(JITBLEAN)
-# JITSRUN=1 (HLE draft): the step count added once per straight run instead
-# of after every instruction (SNESRECOMP_JIT_STEP_RUN, jit816.inc;
-# docs/n64/CPU_REGISTERS.md R3). On in the draft (with JITBLEAN); 0 is the
-# reference.
-ifeq ($(HLEDRAFT)$(JITBLEAN),11)
-JITSRUN ?= 1
-else
-JITSRUN ?= 0
-endif
-N64_CFLAGS += -DSNESRECOMP_JIT_STEP_RUN=$(JITSRUN)
 # JITCHASH=1: the chain table's slot from the address folded, not its low
 # bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
 # by default in the draft (2026-12-10: equal on the three games, torture seed 3;
@@ -927,7 +856,7 @@ snesrecomp_interp.z64: $(BUILD_DIR)/fpu_reserved.check
 $(BUILD_DIR)/fpu_reserved.check: $(BUILD_DIR)/snesrecomp_interp.elf fpu_reserve.mk \
 		../tools/n64/check_fpu_reserved.py
 	@echo "    [FPUCHECK] $<"
-	@python3 ../tools/n64/check_fpu_reserved.py --objdump $(N64_OBJDUMP) $(if $(filter 1,$(CPUFPU)),--shared) \
+	@python3 ../tools/n64/check_fpu_reserved.py --objdump $(N64_OBJDUMP) --shared \
 		$<
 	@touch $@
 

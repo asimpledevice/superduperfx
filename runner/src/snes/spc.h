@@ -48,9 +48,6 @@ struct Spc {
   bool stopped;
   // internal use
   uint8_t cyclesUsed; // indicates how many cycles an opcode used
-  /* A pass is being recorded (apu_native.inc's idle passes): reads and
-   * writes are reported. Host state, after the saved fields. */
-  uint8_t idleRec;
 };
 
 Spc* spc_init(Apu* apu);

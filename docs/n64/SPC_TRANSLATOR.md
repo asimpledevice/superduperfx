@@ -385,7 +385,7 @@ themselves do is about a fifth.
   machinery (edges every 32 cycles, the front end, the budget, linking),
   and that is the design, not slack.
 
-## Idle passes and block ends (2026-12-06)
+## Idle passes and block ends (2026-12-06; removed 2026-12-30)
 
 `SNESRECOMP_SPC_IDLE_SKIP` (default 0) skips a driver's main-loop passes
 that change nothing; see Step 10 in [CPU_REDESIGN.md](CPU_REDESIGN.md).

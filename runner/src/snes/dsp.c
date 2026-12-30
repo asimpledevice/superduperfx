@@ -12,13 +12,6 @@
 #include "apu.h"
 #include "../audio_trace.h"
 
-#ifndef SNESRECOMP_DSP_NATIVE_MIX
-#define SNESRECOMP_DSP_NATIVE_MIX 0
-#endif
-#if SNESRECOMP_DSP_NATIVE_MIX != 0 && SNESRECOMP_DSP_NATIVE_MIX != 1
-#error SNESRECOMP_DSP_NATIVE_MIX must be 0 or 1
-#endif
-
 static const int rateValues[32] = {
   0, 2048, 1536, 1280, 1024, 768, 640, 512,
   384, 320, 256, 192, 160, 128, 96, 80,
@@ -125,14 +118,6 @@ static void output_voices(Dsp *dsp, int *left, int *right) {
     int right = (channel->sampleOut * channel->volumeR) >> 6;
     l += left;
     r += right;
-#if SNESRECOMP_DSP_NATIVE_MIX
-    if (channel->echoEnable) {
-      echoL += left;
-      echoR += right;
-      echoL = echoL < -32768 ? -32768 : echoL > 32767 ? 32767 : echoL;
-      echoR = echoR < -32768 ? -32768 : echoR > 32767 ? 32767 : echoR;
-    }
-#endif
     l = l < -32768 ? -32768 : l > 32767 ? 32767 : l;
     r = r < -32768 ? -32768 : r > 32767 ? 32767 : r;
   }
@@ -275,23 +260,8 @@ void dsp_cycle(Dsp* dsp) {
 #endif
   for(int i = 0; i < 8; i++) {
     dsp_cycleChannel(dsp, i);
-#if SNESRECOMP_DSP_NATIVE_MIX
-    /* A voice's scaled contribution is shared by the dry and echo buses.
-     * Accumulate each bus in voice order, with its original saturation. */
-    int left = (dsp->channel[i].sampleOut * dsp->channel[i].volumeL) >> 6;
-    int right = (dsp->channel[i].sampleOut * dsp->channel[i].volumeR) >> 6;
-    totalL += left;
-    totalR += right;
-    if (dsp->channel[i].echoEnable) {
-      echoL += left;
-      echoR += right;
-      echoL = echoL < -0x8000 ? -0x8000 : (echoL > 0x7fff ? 0x7fff : echoL);
-      echoR = echoR < -0x8000 ? -0x8000 : (echoR > 0x7fff ? 0x7fff : echoR);
-    }
-#else
     totalL += (dsp->channel[i].sampleOut * dsp->channel[i].volumeL) >> 6;
     totalR += (dsp->channel[i].sampleOut * dsp->channel[i].volumeR) >> 6;
-#endif
     totalL = totalL < -0x8000 ? -0x8000 : (totalL > 0x7fff ? 0x7fff : totalL); // clamp 16-bit
     totalR = totalR < -0x8000 ? -0x8000 : (totalR > 0x7fff ? 0x7fff : totalR); // clamp 16-bit
   }
@@ -379,7 +349,6 @@ static void dsp_handleEcho(Dsp* dsp, int* outputL, int* outputR, bool audit,
   *outputL = outL < -0x8000 ? -0x8000 : (outL > 0x7fff ? 0x7fff : outL); // clamp 16-bit
   *outputR = outR < -0x8000 ? -0x8000 : (outR > 0x7fff ? 0x7fff : outR); // clamp 16-bit
   // get echo input
-#if !SNESRECOMP_DSP_NATIVE_MIX
   inL = 0; inR = 0;
   for(int i = 0; i < 8; i++) {
     if(dsp->channel[i].echoEnable) {
@@ -389,7 +358,6 @@ static void dsp_handleEcho(Dsp* dsp, int* outputL, int* outputR, bool audit,
       inR = inR < -0x8000 ? -0x8000 : (inR > 0x7fff ? 0x7fff : inR); // clamp 16-bit
     }
   }
-#endif
   // write this to ram
   inL += (sumL * dsp->feedbackVolume) >> 7;
   inR += (sumR * dsp->feedbackVolume) >> 7;

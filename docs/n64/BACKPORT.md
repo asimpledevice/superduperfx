@@ -58,7 +58,8 @@ switch reads as 0 outside the draft (`interp_bridge.c`).
 Five switches refuse to build without the draft (`#error`): `JITXSH`,
 `JITIND`, `JITCCONT`, `JITBLEAN`, `JITSRUN`. They were written for
 translated code that keeps no time; on `main` each needs a version that
-keeps cycles. Not done.
+keeps cycles. Not done; removed from `main` on 2026-12-30, they are on
+`hle-draft`.
 
 With `JITXFER=1 JITMEMO=1 JITCHASH=1 JITCSLOTS=512` (all four; defaults
 unchanged):

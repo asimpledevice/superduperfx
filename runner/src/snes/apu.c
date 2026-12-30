@@ -68,9 +68,6 @@ void apu_reset(Apu* apu) {
 #if SNESRECOMP_APU_DEFER_DSP
   apu_dspJoin(apu);
 #endif
-#if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
-  apu_idleCancel();
-#endif
 #if SNESRECOMP_SPC_HLE
   spc_hle_reset();
 #endif
@@ -747,9 +744,6 @@ void apu_saveload(Apu *apu, SaveLoadInfo *sli) {
   sli->func(sli, apu->ram, sizeof apu->ram);
   sli->func(sli, &apu->romReadable, offsetof(Apu, pad) + 6 - offsetof(Apu, romReadable));
   apu_dspViewStale(apu);  /* a load replaced ARAM */
-#if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
-  apu_idleCancel();
-#endif
 #if SNESRECOMP_SPC_DBT
   spc_dbt_flush();
 #endif

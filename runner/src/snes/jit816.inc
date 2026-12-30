@@ -102,22 +102,6 @@ static uint32_t s_jit_rd8, s_jit_rd16;   /* word indexes of the shared read rout
  * out -- and JR is taken again from them after a C function (which may
  * move the clock, as DMA does, or the event). */
 #define JR JS8
-/* The HLE draft (SNESRECOMP_HLE_DRAFT): the 65816's work costs no clock, so
- * what translated code did only to keep time is not emitted --
- * JIT_TIME: an access's speed added up in s4, an instruction's fixed cost,
- *   the time tests between instructions that cannot reach C (the clock
- *   moves only inside a C bus function, and the instruction that calls one
- *   still tests after it);
- * JIT_LATCH: the open-bus latch after an access to plain RAM or ROM (a
- *   slow access still finds the instruction's last byte there, which is
- *   what an absolute read of an unmapped register returns; after indirect
- *   addressing the latch can differ from the SNES's -- a documented
- *   difference of the draft);
- * s_jit_busadr: the cartridge's bus address after such an access, which
- *   only the SA-1 looks at (kept with an SA-1 cartridge). */
-#define JIT_TIME (!SNESRECOMP_HLE_DRAFT)
-#define JIT_LATCH (!SNESRECOMP_HLE_DRAFT)
-static bool s_jit_busadr = true;
 static uint32_t s_jit_syncout;           /* word index: the subroutine (clobbers t0-t3) */
 enum { JC_WR8, JC_WR16, JC_WR16R, JC_RD8, JC_RD16, JC_PTR24, JC_N };
 static uint32_t s_jit_c[JC_N];           /* word indexes: the C bus functions, with the clock handed over and back */
@@ -215,80 +199,6 @@ uint8_t g_jit816_xlat[256];                /* by opcode: translated at least onc
 #error "SNESRECOMP_JIT_CHAIN_XFER needs SNESRECOMP_JIT_CHAIN=1"
 #endif
 static uint32_t s_jit_xchain;              /* word index: the chaining code (t5, t8 the target, t4 the last pc, t2 the bank) */
-/* SNESRECOMP_JIT_XFER_SHARED=1 (the HLE draft, with SNESRECOMP_JIT_CHAIN_XFER):
- * a call or return is two words and its constants in the block -- jal to a
- * shared routine and the words it reads through its return address -- where
- * each was about forty words inline (three byte pushes or pulls, the call
- * record, the exit). The routines do what the inline code did, in the same
- * order, and leave through the chaining code. A call's words: the target
- * (bit 31: long), the bus latch for its first push, the return pc with the
- * record's size (bits 24-25) and bit 30 "N/Z in a3", the pushed address
- * with the instruction's length above it. A return's: its bank and bit 30,
- * the bus latch. 0 is the reference (inline). */
-#ifndef SNESRECOMP_JIT_XFER_SHARED
-#define SNESRECOMP_JIT_XFER_SHARED 0
-#endif
-#if SNESRECOMP_JIT_XFER_SHARED && !(SNESRECOMP_JIT_CHAIN_XFER && SNESRECOMP_HLE_DRAFT)
-#error "SNESRECOMP_JIT_XFER_SHARED needs SNESRECOMP_JIT_CHAIN_XFER and the HLE draft"
-#endif
-/* SNESRECOMP_JIT_BRANCH_LEAN=1 (the HLE draft): a branch forward inside its
- * block, or out of it, is the flag's test and one MIPS branch with the step
- * count in its delay slot -- the draft has no clock to test there, and the
- * reference form's not-taken jump, its taken path's count, and the "time
- * left" test before an in-block target (always true in the draft) are left
- * out. A branch back inside the block (a loop) keeps its lap test. 0 is the
- * reference. */
-#ifndef SNESRECOMP_JIT_BRANCH_LEAN
-#define SNESRECOMP_JIT_BRANCH_LEAN 0
-#endif
-/* SNESRECOMP_JIT_INDIRECT=1 (the HLE draft, with the transfers chained):
- * JSR (a,X), JMP (a), JMP (a,X) and JML [a] are translated. The target is
- * read ahead as the lean loop reads it; when it is not ROM, the
- * block leaves before the instruction and the lean loop or the big loop
- * does it as before. 0 is the reference. */
-#ifndef SNESRECOMP_JIT_INDIRECT
-#define SNESRECOMP_JIT_INDIRECT 0
-#endif
-#if SNESRECOMP_JIT_INDIRECT && !(SNESRECOMP_HLE_DRAFT && SNESRECOMP_JIT_CHAIN_XFER)
-#error "SNESRECOMP_JIT_INDIRECT is for the HLE draft with SNESRECOMP_JIT_CHAIN_XFER"
-#endif
-/* SNESRECOMP_JIT_CALL_CONT=1 (the HLE draft, with the transfers chained):
- * a block does not end at JSR or JSL; the instructions the call returns to
- * are translated in the same block (each instruction has its own entry,
- * which the return reaches through the chaining code). One block's tail in
- * place of two, and the return lands on code already made rather than on a
- * first visit. Not after a call to a routine that takes inline arguments.
- * 0 is the reference. */
-#ifndef SNESRECOMP_JIT_CALL_CONT
-#define SNESRECOMP_JIT_CALL_CONT 0
-#endif
-#if SNESRECOMP_JIT_CALL_CONT && !(SNESRECOMP_HLE_DRAFT && SNESRECOMP_JIT_CHAIN_XFER)
-#error "SNESRECOMP_JIT_CALL_CONT is for the HLE draft with SNESRECOMP_JIT_CHAIN_XFER"
-#endif
-#if SNESRECOMP_JIT_BRANCH_LEAN && !SNESRECOMP_HLE_DRAFT
-#error "SNESRECOMP_JIT_BRANCH_LEAN is for the HLE draft"
-#endif
-/* SNESRECOMP_JIT_STEP_RUN=1 (the HLE draft, with SNESRECOMP_JIT_BRANCH_LEAN;
- * docs/n64/CPU_REGISTERS.md R3): the step count (s1) is added once per
- * straight run of instructions instead of after each one. A run ends at a
- * branch, a transfer, a branch target inside the block (the count is added
- * before it) and a long run's 31st instruction. Whatever leaves through the
- * shared exit adds what its instruction's run still owes, from bits 27-31
- * of the instruction's table word; a leave before an instruction ("nothing
- * run") adds the run up to it. An entry into the middle of a run starts
- * the count below zero by the part of the run it skipped: the entry keeps
- * that number (bits 12-16 of JitEntry.n), and the way in (jit816_run, a
- * third argument to the prologue) and the chaining code (the chain slot's
- * bound field, which the draft leaves 0) take it off. No code is added to
- * the block for it.
- * The count is the same at every point anything reads it (the chain's cap
- * test, a loop's lap test, the run's result). 0 is the reference. */
-#ifndef SNESRECOMP_JIT_STEP_RUN
-#define SNESRECOMP_JIT_STEP_RUN 0
-#endif
-#if SNESRECOMP_JIT_STEP_RUN && !(SNESRECOMP_HLE_DRAFT && SNESRECOMP_JIT_BRANCH_LEAN)
-#error "SNESRECOMP_JIT_STEP_RUN is for the HLE draft with SNESRECOMP_JIT_BRANCH_LEAN"
-#endif
 enum { F_XSH = 184 };                      /* (stack) the return routine's word pointer */
 static uint32_t s_jit_xcall, s_jit_xret[2];   /* word indexes: the shared call and return routines */
 /* SNESRECOMP_JIT_CHAIN_HASH=1: the chain table's slot is the address's low
@@ -333,7 +243,7 @@ uint32_t g_jit816_cls_n[26], g_jit816_cls_w[26];
 static CpuState *s_jit_cpu;
 static uint32_t s_jit_ret_limit;          /* a return that leaves S above this ends the run: the big loop's (0xFFFFFFFF: none) */
 static Interp816 *s_jit_in;
-typedef uint32_t (*JitEnterFn)(void *code, Interp816 *in, uint32_t skipped);   /* skipped: SNESRECOMP_JIT_STEP_RUN */
+typedef uint32_t (*JitEnterFn)(void *code, Interp816 *in);
 
 enum { JZERO = 0, JAT = 1, JV0 = 2, JV1 = 3, JA0 = 4, JA1 = 5, JA2 = 6, JA3 = 7, JT0 = 8, JT1 = 9, JT2 = 10,
        JT3 = 11, JT4 = 12, JT5 = 13, JT6 = 14, JT7 = 15, JT8 = 24, JT9 = 25, JS0 = 16, JS1 = 17, JS2 = 18, JS3 = 19, JS4 = 20, JS5 = 21, JS6 = 22, JS7 = 23, JS8 = 30, JSP = 29, JRA = 31 };
@@ -723,7 +633,6 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
               jbr(4, JZERO, JZERO, CH_NO(4));
               J_NOP();
               jbind(lhit);
-              if (SNESRECOMP_JIT_STEP_RUN) { J_SRL(JT3, JT0, 4); J_ANDI(JT3, JT3, 31); }   /* what the entry skips of its run (taken off below) */
 #if SNESRECOMP_JIT_RING
               /* The slot's use mark (the upper half of its last word; jit_chain_harvest): the
                * block is being run from here, where no C function sees it. One store, to the
@@ -734,11 +643,8 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
 #if SNESRECOMP_JIT_BLOCK_TIME
               /* Time for the block from the instruction entered at: more left than its bound
                * (the slot's last word, bits 4-15, in units of 2). t3 and t5 are free here. */
-              if (SNESRECOMP_JIT_STEP_RUN) J_SLT(JT5, JZERO, JR);   /* (the draft's bound is 0; t3 is kept for the entry's skip) */
-              else {
               J_SRL(JT3, JT0, 4); J_ANDI(JT3, JT3, kJitBoundMask); J_SLL(JT3, JT3, 1);
               J_SLT(JT5, JT3, JR);
-              }
               jbr(4, JT5, JZERO, CH_NO(2));
               J_NOP();
 #endif
@@ -788,7 +694,7 @@ static __attribute__((noinline)) void jit_emit_chain(void) {
             { const int lo = jaddr_at(&g_jit816_chained); J_LW(JT0, lo, JAT); J_ADDIU(JT0, JT0, 1); J_SW(JT0, lo, JAT); }
 #endif
             J_JR(JT9);
-            if (SNESRECOMP_JIT_STEP_RUN) J_SUBU(JS1, JS1, JT3); else J_NOP();
+            J_NOP();
 #ifdef N64_JIT_REPORT
             for (int q = 0; q < 7; q++) {
                 jbind(lr[q]);
@@ -814,8 +720,6 @@ uint32_t g_jit816_why0[8];
 #define JIT_WHY0(k) ((void)0)
 #endif
 static void jit816_flush(void) {
-    /* (the draft: the cartridge's bus address is kept only for the SA-1, which reads it) */
-    s_jit_busadr = !SNESRECOMP_HLE_DRAFT || !g_snes || !g_snes->cart || cart_has_sa1(g_snes->cart);
     memset(s_jit_ent, 0, sizeof s_jit_ent);
     jit_chain_clear();
     for (unsigned i = 0; i < kJitSeen; i++)   /* (blocks translated before stay known) */
@@ -841,8 +745,7 @@ static void jit816_flush(void) {
     J_SD(JT0, F_LAPS, JSP);
     if (SNESRECOMP_JIT_AXY_REGS) { J_MFC1_RAW(JCA, FA); J_MFC1_RAW(JCX, FX); J_MFC1_RAW(JCY, FY); }
     J_JR(JA0);
-    if (SNESRECOMP_JIT_STEP_RUN) J_SUBU(JS1, JZERO, JA2);   /* (the part of the run the entry skips: see SNESRECOMP_JIT_STEP_RUN) */
-    else J_MOVE(JS1, JZERO);
+    J_MOVE(JS1, JZERO);
     s_jit_epilogue = s_jit_n;
     J_MOVE(JV0, JS1);
     J_LD(JRA, 120, JSP); J_LD(JS0, 112, JSP); J_LD(JS1, 104, JSP); J_LD(JS2, 96, JSP);
@@ -895,20 +798,14 @@ static void jit816_flush(void) {
             J_ANDI(JT6, JA0, 0x1fff);
             J_ADDU(JT9, JT9, JT6);
             J_SB(JA1, 0, JT9);
-            if (JIT_TIME) { const int lo = jaddr_at(s_jit_speed); J_ADDU(JAT, JAT, JT8); J_LBU(JT8, lo, JAT); }
-            if (JIT_TIME) J_ADDU(JS4, JS4, JT8);
-            if (JIT_LATCH) { const int lo = jaddr(&g_open_bus); J_SB(JA1, lo, JB); }
-            if (s_jit_busadr) {
+            { const int lo = jaddr_at(s_jit_speed); J_ADDU(JAT, JAT, JT8); J_LBU(JT8, lo, JAT); }
+            J_ADDU(JS4, JS4, JT8);
+            { const int lo = jaddr(&g_open_bus); J_SB(JA1, lo, JB); }
             { const int lo = jaddr(&g_interp_bridge_write_epoch); J_LD(JT6, lo, JB); jI(25, JT6, JT6, 1); J_SD(JT6, lo, JB); }
             { const int lo = jaddr(&g_snes); J_LW(JT9, lo, JB); }
             J_LW(JT9, (int)offsetof(Snes, cart), JT9);
             J_JR(JRA);
             J_SW(JA0, (int)offsetof(Cart, cpuBusAddress), JT9);
-            } else {
-            const int lo = jaddr(&g_interp_bridge_write_epoch); J_LD(JT6, lo, JB); jI(25, JT6, JT6, 1);
-            J_JR(JRA);
-            J_SD(JT6, lo, JB);
-            }
         } else {
             const int l3 = jlabel();
             J_SD(JRA, F_RA3, JSP);
@@ -981,21 +878,14 @@ static void jit816_flush(void) {
         if (!word) {
             J_ANDI(JT6, JA0, 0x1fff);
             J_ADDU(JT9, JT9, JT6);
-            if (!JIT_TIME && !JIT_LATCH && !s_jit_busadr) {
-            J_JR(JRA);
             J_LBU(JV0, 0, JT9);
-            } else {
-            J_LBU(JV0, 0, JT9);
-            if (JIT_TIME) { const int lo = jaddr_at(s_jit_speed); J_ADDU(JAT, JAT, JT8); J_LBU(JT8, lo, JAT); }
-            if (JIT_TIME) J_ADDU(JS4, JS4, JT8);
-            if (JIT_LATCH) { const int lo = jaddr(&g_open_bus); J_SB(JV0, lo, JB); }
-            if (s_jit_busadr) {
+            { const int lo = jaddr_at(s_jit_speed); J_ADDU(JAT, JAT, JT8); J_LBU(JT8, lo, JAT); }
+            J_ADDU(JS4, JS4, JT8);
+            { const int lo = jaddr(&g_open_bus); J_SB(JV0, lo, JB); }
             { const int lo = jaddr(&g_snes); J_LW(JT9, lo, JB); }
             J_LW(JT9, (int)offsetof(Snes, cart), JT9);
             J_JR(JRA);
             J_SW(JA0, (int)offsetof(Cart, cpuBusAddress), JT9);
-            } else { J_JR(JRA); J_NOP(); }
-            }
         } else {
             J_SRL(JT6, JA1, kCpuFastMapPageShift);
             J_SLL(JT7, JT6, 2);
@@ -1007,19 +897,17 @@ static void jit816_flush(void) {
             J_ANDI(JT9, JA1, 0x1fff);
             J_ADDU(JT7, JT7, JT9);
             J_LBU(JT7, 0, JT7);                              /* high byte */
-            if (JIT_TIME) { const int lo = jaddr_at(s_jit_speed); J_ADDU(JT9, JAT, JT8); J_LBU(JT8, lo, JT9);
+            { const int lo = jaddr_at(s_jit_speed); J_ADDU(JT9, JAT, JT8); J_LBU(JT8, lo, JT9);
               J_ADDU(JT9, JAT, JT6); J_LBU(JT6, lo, JT9); }
-            if (JIT_TIME) J_ADDU(JS4, JS4, JT8);
-            if (JIT_TIME) J_ADDU(JS4, JS4, JT6);
-            if (JIT_LATCH) { const int lo = jaddr(&g_open_bus); J_SB(JT7, lo, JB); }
+            J_ADDU(JS4, JS4, JT8);
+            J_ADDU(JS4, JS4, JT6);
+            { const int lo = jaddr(&g_open_bus); J_SB(JT7, lo, JB); }
             J_SLL(JT7, JT7, 8);
-            if (s_jit_busadr) {
             J_OR(JV0, JV0, JT7);
             { const int lo = jaddr(&g_snes); J_LW(JT9, lo, JB); }
             J_LW(JT9, (int)offsetof(Snes, cart), JT9);
             J_JR(JRA);
             J_SW(JA1, (int)offsetof(Cart, cpuBusAddress), JT9);
-            } else { J_JR(JRA); J_OR(JV0, JV0, JT7); }
         }
         /* slow: the latch, then the C function; its accesses' speed is in
          * s_interp_bus_master. */
@@ -1037,8 +925,8 @@ static void jit816_flush(void) {
         jjal(word ? (void *)jit_rd16 : (void *)jit_rd8);
         J_NOP();
         jit_syncin();
-        if (JIT_TIME) { const int lo = jaddr(&s_interp_bus_master); J_LD(JT8, lo, JB); }
-        if (JIT_TIME) J_ADDU(JS4, JS4, JT8);
+        { const int lo = jaddr(&s_interp_bus_master); J_LD(JT8, lo, JB); }
+        J_ADDU(JS4, JS4, JT8);
         J_LD(JRA, F_RA2, JSP);
         J_JR(JRA);
         J_NOP();
@@ -1052,7 +940,6 @@ static void jit816_flush(void) {
     {
         const int lnext = jlabel(), lnolatch = jlabel();
         J_SLL(JT0, JT0, 2); J_ADDU(JT1, JT1, JT0); J_LW(JT3, 0, JT1);
-        if (SNESRECOMP_JIT_STEP_RUN) { J_SRL(JT6, JT3, 27); J_ADDU(JS1, JS1, JT6); }   /* what the instruction's run still owes the count */
         J_ANDI(JT4, JT3, 0xffff);                       /* the instruction's pc */
         J_SRL(JT6, JT3, 24); J_ANDI(JT6, JT6, 3);
         J_OR(JT7, JT2, JT4);
@@ -1095,101 +982,6 @@ static void jit816_flush(void) {
         jj(s_jit_epilogue);
         J_NOP();
     }
-#if SNESRECOMP_JIT_XFER_SHARED
-    /* The shared call (see SNESRECOMP_JIT_XFER_SHARED): ra = the call's words. */
-    s_jit_xcall = s_jit_n;
-    {
-        const int lshort = jlabel(), lhi = jlabel(), lpb = jlabel();
-        J_MOVE(JS3, JRA);
-        J_MFC1_RAW(JS2, FS);
-        J_LW(JT0, 0, JS3);
-        jbr(1, JT0, 1, lshort);                        /* bgez: not a long call */
-        J_LW(JV1, 4, JS3);
-        J_MFC1_RAW(JA1, FPB);                          /* pushByte(K) */
-        J_LW(JT5, 8, JS3); J_SRL(JT5, JT5, 16);
-        jjal_code(s_jit_st8);
-        J_MOVE(JA0, JS2);
-        J_ADDIU(JS2, JS2, -1); J_ANDI(JS2, JS2, 0xffff);
-        J_MOVE(JV1, JZERO);
-        jbr(4, JZERO, JZERO, lhi);
-        J_MOVE(JT5, JZERO);
-        jbind(lshort);
-        J_LW(JT5, 8, JS3); J_SRL(JT5, JT5, 16);
-        jbind(lhi);
-        J_LW(JA1, 8, JS3); J_ANDI(JA1, JA1, 0xffff); J_SRL(JA1, JA1, 8);   /* pushWord: the high byte */
-        jjal_code(s_jit_st8);
-        J_MOVE(JA0, JS2);
-        J_ADDIU(JS2, JS2, -1); J_ANDI(JS2, JS2, 0xffff);
-        J_LW(JA1, 8, JS3); J_ANDI(JA1, JA1, 0xff);   /* the low byte */
-        J_MOVE(JV1, JZERO); J_MOVE(JT5, JZERO);
-        jjal_code(s_jit_st8);
-        J_MOVE(JA0, JS2);
-        J_ADDIU(JS2, JS2, -1); J_ANDI(JS2, JS2, 0xffff);
-        J_MTC1_RAW(JS2, FS);
-        J_LW(JT0, 0, JS3);
-        J_SRL(JT2, JT0, 16); J_ANDI(JT2, JT2, 0xff);   /* the target's bank */
-        jbr(1, JT0, 1, lpb);                           /* bgez: K stays */
-        J_NOP();
-        J_MTC1_RAW(JT2, FPB);
-        jbind(lpb);
-        J_SLL(JT2, JT2, 16);
-        J_ADDIU(JS1, JS1, 1);
-#ifdef N64_JIT_EXITS
-        { const int lo = jaddr(&g_jit816_exit[1]); J_LW(JT1, lo, JB); J_ADDIU(JT1, JT1, 1); J_SW(JT1, lo, JB); }
-#endif
-        J_ANDI(JT8, JT0, 0xffff);
-        { const int lo = jaddr(&s_jit_in); J_LW(JT1, lo, JB); }
-        J_SH(JT8, (int)offsetof(Interp816, pc), JT1);
-        J_ADDIU(JT4, JT8, -1); J_ANDI(JT4, JT4, 0xffff);
-        J_OR(JT1, JT4, JT2);
-        { const int lo = jaddr(&g_jit816_prev); J_SW(JT1, lo, JB); }
-        jj(s_jit_xchain);
-        J_MOVE(JT5, JT8);
-    }
-    /* The shared returns, short and long: s2 = S (as the block read it), ra = the return's words. */
-    for (int l = 0; l < 2; l++) {
-        s_jit_xret[l] = s_jit_n;
-        J_SD(JRA, F_XSH, JSP);
-        J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);   /* pullWord + 1 */
-        J_LD(JT1, F_XSH, JSP); J_LW(JV1, 4, JT1);
-        jjal_code(s_jit_rd8);
-        J_MOVE(JA0, JS2);
-        J_MOVE(JS3, JV0);
-        J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);
-        { const int lo = jaddr(&s_interp_bus_master); J_SD(JZERO, lo, JB); }
-        jjal_code(s_jit_c[JC_RD8]);
-        J_MOVE(JA0, JS2);
-        J_SLL(JV0, JV0, 8); J_OR(JS3, JS3, JV0);
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 23   /* (a deliberate error, never in a real build: a shared return lands a byte late) */
-        J_ADDIU(JS3, JS3, 2); J_ANDI(JS3, JS3, 0xffff);
-#else
-        J_ADDIU(JS3, JS3, 1); J_ANDI(JS3, JS3, 0xffff);
-#endif
-        if (l) {
-            J_ADDIU(JS2, JS2, 1); J_ANDI(JS2, JS2, 0xffff);   /* pullByte: K */
-            jjal_code(s_jit_c[JC_RD8]);
-            J_MOVE(JA0, JS2);
-            J_ANDI(JT4, JV0, 0xff);
-            J_MTC1_RAW(JT4, FPB);
-            J_SLL(JT2, JT4, 16);
-        } else {
-            J_LD(JT1, F_XSH, JSP); J_LW(JT2, 0, JT1); J_LUI(JT0, 0x00ff); J_AND(JT2, JT2, JT0);
-        }
-        J_MTC1_RAW(JS2, FS);
-        J_ADDIU(JS1, JS1, 1);
-#ifdef N64_JIT_EXITS
-        { const int lo = jaddr(&g_jit816_exit[1]); J_LW(JT1, lo, JB); J_ADDIU(JT1, JT1, 1); J_SW(JT1, lo, JB); }
-#endif
-        { const int lo = jaddr(&s_jit_in); J_LW(JT1, lo, JB); }
-        J_SH(JS3, (int)offsetof(Interp816, pc), JT1);
-        J_ADDIU(JT4, JS3, -1); J_ANDI(JT4, JT4, 0xffff);
-        J_OR(JT0, JT4, JT2);
-        { const int lo = jaddr(&g_jit816_prev); J_SW(JT0, lo, JB); }
-        J_MOVE(JT8, JS3);
-        jj(s_jit_xchain);
-        J_MOVE(JT5, JS3);
-    }
-#endif
     jfix_all();
 #ifdef N64_JIT_DUMP
     { extern void n64_platform_log(const char *fmt, ...);
@@ -1258,11 +1050,10 @@ static void jit_add(uint32_t key, uint32_t code, const uint8_t *pg, uint32_t n) 
  * translation: Pitfall at 96 KB went from 67 to 90 ms a frame.)
  * A block that left is still
  * known to s_jit_seen, so it is made again on its first visit. */
-enum { kJitPendShift = 12 };   /* JitEntry.n bits 12-16: what the run owes before the entry (SNESRECOMP_JIT_STEP_RUN) */
 enum { kJitUsed = 0x40000000u, kJitHdrLen = 0x000FFFFFu, kJitHdrNShift = 20,
        kJitHoldSteps = 100000,   /* 65816 instructions (translated or not): some frames' worth */
        kJitTileEnd = kJitCodeWords - kJitBlockRoom };   /* the buffer's last words: where a block is made, before it is placed */
-static struct { uint32_t base, arith, at[kJitMaxInsns]; uint16_t pc[kJitMaxInsns], bnd[kJitMaxInsns]; uint8_t pend[kJitMaxInsns]; bool both; } s_jit_made;   /* the block just made */
+static struct { uint32_t base, arith, at[kJitMaxInsns]; uint16_t pc[kJitMaxInsns], bnd[kJitMaxInsns]; bool both; } s_jit_made;   /* the block just made */
 static void jit_del(JitEntry *e) {   /* (linear probing: the entries after it move up; only jit_collect calls it, which clears the chain table) */
     uint32_t i = (uint32_t)(e - s_jit_ent), j = i;
     for (;;) {
@@ -1557,8 +1348,7 @@ void jit816_fpr_census(uint32_t from[32], uint32_t to[32], uint32_t *words, uint
 /* One translated instruction's description. */
 enum { JM_NONE, JM_IMM, JM_DP, JM_ABS, JM_ABX, JM_ABY, JM_REL, JM_ALX, JM_ILY, JM_IMM8, JM_XABS, JM_XLONG,
        JM_DPX, JM_DPY,
-       JM_AL, JM_IDL, JM_IDP, JM_IDY, JM_IDX, JM_SR, JM_ISY,
-       JM_XIND };   /* JSR (a,X), JMP (a), JMP (a,X), JML [a] (SNESRECOMP_JIT_INDIRECT) */   /* al, [dp], (dp), (dp),Y, (dp,X), sr,S, (sr,S),Y */
+       JM_AL, JM_IDL, JM_IDP, JM_IDY, JM_IDX, JM_SR, JM_ISY };   /* al, [dp], (dp), (dp),Y, (dp,X), sr,S, (sr,S),Y */
 static bool jit_mode_ptr(int mode) {
     return mode == JM_ILY || mode == JM_IDL || mode == JM_IDP || mode == JM_IDY || mode == JM_IDX || mode == JM_ISY;
 }
@@ -1646,9 +1436,6 @@ static JitOp jit_decode(uint8_t opc) {
 #if SNESRECOMP_JIT_XFER
         {0x4c, JO_JMP, JM_XABS}, {0x5c, JO_JML, JM_XLONG}, {0x20, JO_JSR, JM_XABS}, {0x22, JO_JSL, JM_XLONG},
         {0x60, JO_RTS, JM_NONE}, {0x6b, JO_RTL, JM_NONE},
-#endif
-#if SNESRECOMP_JIT_INDIRECT
-        {0xfc, JO_JIND, JM_XIND}, {0x7c, JO_JIND, JM_XIND}, {0x6c, JO_JIND, JM_XIND}, {0xdc, JO_JIND, JM_XIND},
 #endif
     };
     /* (by opcode, filled on first use: the lean loop asks for every
@@ -1762,30 +1549,6 @@ static void jit_exit(uint16_t pc, uint32_t last_pc24) {
  * what the chaining code takes. last_pc24's low half is "where control came
  * from" for the forward test; a jump to another bank is never forward
  * (0xFFFF: nothing is above it), as the lean loop treats a change of bank. */
-#if SNESRECOMP_JIT_INDIRECT
-/* An indirect transfer's target, read ahead without touching the bus as the
- * lean loop does (bridge_lean_ind_target), when a block may make it: 0 when
- * it may not (the block leaves before the instruction, for the lean loop or
- * the big loop to do). */
-static uint32_t jit_ind_target(uint32_t op_pc24, uint32_t x, uint32_t adr) {
-    const uint32_t op = op_pc24 >> 24, k = op_pc24 & 0xFF0000u;
-    const int idx = op == 0xFC || op == 0x7C;
-    const uint32_t base = idx ? k : 0u, a0 = idx ? adr + x : adr;
-    uint32_t b[3];
-    for (unsigned j = 0; j < (op == 0xDC ? 3u : 2u); j++) {
-        const uint32_t at = base | ((a0 + j) & 0xFFFFu);
-        const uint8_t *const p = cpu_fast_map_page(at);
-        if (!p) return 0;
-        b[j] = p[at & 0x1FFFu];
-    }
-    uint32_t t = (op == 0xDC ? b[2] << 16 : k) | b[0] | b[1] << 8;
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 25   /* (a deliberate error, never in a real build: an indirect jump lands a byte late) */
-    t = (t & 0xFF0000u) | ((t + 1u) & 0xFFFFu);
-#endif
-    if (!jit_xfer_ok(t)) return 0;
-    return t;
-}
-#endif
 static void jit_exit_xfer(uint32_t target, uint32_t last_pc24) {
 #ifdef N64_JIT_EXITS
     { int lo = jaddr(&g_jit816_exit[s_jit_exit_kind]); J_LW(JT0, lo, JB); J_ADDIU(JT0, JT0, 1); J_SW(JT0, lo, JB); }
@@ -1841,12 +1604,6 @@ static int jit_scan(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, bool cou
         n++;
         pc += (uint32_t)len;
         if (jit_op_ends(o.op)) {
-#if SNESRECOMP_JIT_CALL_CONT
-            /* (a call: the block goes on with what the return comes back to;
-             * after a routine that takes inline arguments that is data, never
-             * reached) */
-            if (o.op == JO_JSR || o.op == JO_JSL) continue;
-#endif
             break;
         }
     }
@@ -1883,7 +1640,7 @@ static void jit_pull_general(bool byte, uint32_t last_adr, uint8_t last_byte) {
         /* (through the C function: the bus latch is the first read's now, not the operand's) */
         { const int lo = jaddr(&s_interp_bus_master); J_SD(JZERO, lo, JB); }
         jjal_code(s_jit_c[JC_RD8]); J_MOVE(JA0, JS2);
-        if (JIT_TIME) { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
+        { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
         J_SLL(JV0, JV0, 8); J_OR(JS3, JS3, JV0);
     }
 }
@@ -1909,9 +1666,9 @@ static bool jit_stack_dense(bool is_push, bool byte, int lgen) {
         J_ADDU(JAT, JAT, JS2);
         if (byte) J_SB(JS3, lo, JAT);
         else { J_SRL(JT0, JS3, 8); J_SB(JT0, lo, JAT); J_SB(JS3, lo - 1, JAT); }   /* high byte at S, low at S-1 */
-        if (JIT_LATCH) { const int l = jaddr(&g_open_bus); J_SB(JS3, l, JB); }
+        { const int l = jaddr(&g_open_bus); J_SB(JS3, l, JB); }
         { const int l = jaddr(&g_interp_bridge_write_epoch); J_LD(JT2, l, JB); jI(25, JT2, JT2, nb); J_SD(JT2, l, JB); }
-        if (JIT_TIME) J_ADDIU(JS4, JS4, speed * nb);
+        J_ADDIU(JS4, JS4, speed * nb);
         J_ADDIU(JS2, JS2, -nb);
     } else {
         J_SLTIU(JT1, JS2, 0x2000 - nb);                              /* S+1 (and S+2) below $2000 */
@@ -1919,13 +1676,13 @@ static bool jit_stack_dense(bool is_push, bool byte, int lgen) {
         J_LUI(JAT, hi);
         J_ADDU(JAT, JAT, JS2);
         J_LBU(JS3, lo + 1, JAT);
-        if (byte) { if (JIT_LATCH) { const int l = jaddr(&g_open_bus); J_SB(JS3, l, JB); } }
+        if (byte) { { const int l = jaddr(&g_open_bus); J_SB(JS3, l, JB); } }
         else {
             J_LBU(JT0, lo + 2, JAT);
-            if (JIT_LATCH) { const int l = jaddr(&g_open_bus); J_SB(JT0, l, JB); }
+            { const int l = jaddr(&g_open_bus); J_SB(JT0, l, JB); }
             J_SLL(JT0, JT0, 8); J_OR(JS3, JS3, JT0);
         }
-        if (JIT_TIME) J_ADDIU(JS4, JS4, speed * nb);
+        J_ADDIU(JS4, JS4, speed * nb);
         J_ADDIU(JS2, JS2, nb);
     }
     return true;
@@ -1946,10 +1703,10 @@ static bool jit_ptr_dense(uint32_t dp, int nb, int idx) {
     J_LBU(JV0, lo, JAT);
     J_LBU(JT1, lo + 1, JAT);
     if (nb == 3) J_LBU(JT2, lo + 2, JAT);
-    if (JIT_LATCH) { const int l = jaddr(&g_open_bus); J_SB(nb == 3 ? JT2 : JT1, l, JB); }
+    { const int l = jaddr(&g_open_bus); J_SB(nb == 3 ? JT2 : JT1, l, JB); }
     J_SLL(JT1, JT1, 8); J_OR(JV0, JV0, JT1);
     if (nb == 3) { J_SLL(JT2, JT2, 16); J_OR(JV0, JV0, JT2); }
-    if (JIT_TIME) J_ADDIU(JS4, JS4, (int)cpu_region_speed_inline(dp) * nb);
+    J_ADDIU(JS4, JS4, (int)cpu_region_speed_inline(dp) * nb);
     g_jit816_dense_kind[6]++;
     return true;
 }
@@ -2118,23 +1875,6 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     uint32_t tab[kJitMaxInsns];
     memset(tab, 0, sizeof tab);
     uint32_t at[kJitMaxInsns];
-    /* SNESRECOMP_JIT_STEP_RUN: the steps the current run owes the count
-     * (spend), what it owed before each instruction (pendb), the runs'
-     * starts (a branch target inside the block), each instruction's entry
-     * (jpend: pendb as JitEntry.n bits). */
-    int spend = 0;
-    uint8_t pendb[kJitMaxInsns];
-    bool rstart[kJitMaxInsns + 1];
-    uint32_t jpend[kJitMaxInsns];          /* (as JitEntry.n bits) */
-    memset(pendb, 0, sizeof pendb); memset(rstart, 0, sizeof rstart);
-    if (SNESRECOMP_JIT_STEP_RUN)
-        for (int i = 0; i < n; i++) {
-            if (iop[i].op != JO_BR && iop[i].op != JO_BRA) continue;
-            const uint16_t target = (uint16_t)(ipc[i] + 2 + (int8_t)pg[(ipc[i] + 1) & 0x1FFFu]);
-            for (int j = 0; j < n; j++) if (ipc[j] == target) rstart[j] = true;
-        }
-    #define JSTEP_ADD (SNESRECOMP_JIT_STEP_RUN ? spend + 1 : 1)   /* a run's last instruction: the run and itself */
-
     uint8_t fdead[kJitMaxInsns];          /* SNESRECOMP_JIT_DEAD_FLAGS: each instruction's dead flag writes */
     memset(fdead, 0, sizeof fdead);
     if (SNESRECOMP_JIT_DEAD_FLAGS && SNESRECOMP_JIT_BLOCK_TIME >= 2) {
@@ -2171,11 +1911,6 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         const bool byte = wfix ? false : bfix ? true : jit_op_x(o.op) ? xf : mf;
         const uint32_t m = byte ? 0xffu : 0xffffu;
         g_jit816_xlat[opc] = 1;
-        if (SNESRECOMP_JIT_STEP_RUN) {
-            if (i > 0 && (iop[i - 1].op == JO_BR || iop[i - 1].op == JO_BRA || jit_op_xfer(iop[i - 1].op))) spend = 0;   /* (they end the run on every path) */
-            if (rstart[i] && spend) { J_ADDIU(JS1, JS1, spend); spend = 0; }   /* a branch target: the count is whole there */
-            pendb[i] = (uint8_t)spend;
-        }
         jbind(label[i]);
         at[i] = s_jit_n;
         lexit[i] = jlabel();
@@ -2229,54 +1964,23 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             int tl = -1;
             for (int j = 0; j < n; j++) if (ipc[j] == target) tl = j;
             const int ltaken = jlabel();
-#if SNESRECOMP_JIT_BRANCH_LEAN
-            if (tl < 0 || tl > i) {
-                int want = 0, tr = JT0;
-                if (o.op == JO_BR) {
-                    const int sel = opc >> 6; want = (opc >> 5) & 1;
-                    tr = jit_branch_flag(sel, &want);
-                }
-                if (tl > i) {   /* forward inside the block */
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 24   /* (a deliberate error, never in a real build: a forward branch lands an instruction late) */
-                    const int lto = label[tl + 1 <= n ? tl + 1 : tl];
-#else
-                    const int lto = label[tl];
-#endif
-                    if (o.op == JO_BR) jbr(want ? 5 : 4, tr, JZERO, lto); else jbr(4, JZERO, JZERO, lto);
-                    J_ADDIU(JS1, JS1, JSTEP_ADD);                  /* (delay slot, both ways) */
-                } else {        /* out of the block: over the exit when not taken */
-                    if (o.op == JO_BR) { jbr(want ? 4 : 5, tr, JZERO, label[i + 1]); J_ADDIU(JS1, JS1, JSTEP_ADD); }
-                    else J_ADDIU(JS1, JS1, JSTEP_ADD);
-                    J_ORI(JT5, JZERO, target);
-                    jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, i);
-                }
-                jbind(ltaken);
-                jbind(lexit[i]);
-                tab[i] = (uint32_t)ipc[i] | (uint32_t)last_byte << 16 | (uint32_t)(ilen[i] - 1) << 24 | 1u << 26;
-                g_jit816_words[3] += s_jit_n - w_start;
-                continue;
-            }
-#endif
             if (o.op == JO_BR) {
                 const int sel = opc >> 6;
                 int want = (opc >> 5) & 1;
                 const int tr = jit_branch_flag(sel, &want);
                 jbr(want ? 5 : 4, tr, JZERO, ltaken);
-                if (SNESRECOMP_HLE_DRAFT) J_NOP(); else   /* (the HLE draft: the CPU's work costs no clock) */
                 jI(25, JR, JR, -(int)fixed);        /* (delay slot, both ways) the branch's 2 cycles */
                 /* not taken */
-                J_ADDIU(JS1, JS1, JSTEP_ADD);
-                if (JIT_TIME) JIT_TIME_TEST(i, lthunk_next);   /* the event (blez; bltz with the bias) */
+                J_ADDIU(JS1, JS1, 1);
+                JIT_TIME_TEST(i, lthunk_next);   /* the event (blez; bltz with the bias) */
                 { const int lskip = label[i + 1]; jbr(4, JZERO, JZERO, lskip); J_NOP(); }
             }
             /* taken: one more internal cycle (BRA's is in its count) */
             jbind(ltaken);
-            if (!SNESRECOMP_HLE_DRAFT)
             jI(25, JR, JR, o.op == JO_BR ? -6 : -(int)fixed);   /* (a conditional branch's 2 cycles are taken above) */
-            J_ADDIU(JS1, JS1, JSTEP_ADD);
+            J_ADDIU(JS1, JS1, 1);
             if (tl >= 0) {
-                if (!JIT_TIME) J_ORI(JT4, JZERO, 1);   /* (the draft: the clock has not moved since the last test) */
-                else if (SNESRECOMP_JIT_BLOCK_TIME) {
+                if (SNESRECOMP_JIT_BLOCK_TIME) {
                     /* Into the block at another instruction: as an entry there, more time than
                      * the target's bound (the immediate is set when the bounds are known). */
                     bback_at[nbback] = s_jit_n; bback_tl[nbback++] = (uint8_t)tl;
@@ -2322,85 +2026,6 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             continue;
         }
 
-#if SNESRECOMP_JIT_INDIRECT
-        if (o.op == JO_JIND) {
-            /* The target (none: leave before the instruction). */
-            const uint32_t adr16 = b1 | (uint32_t)b2 << 8;
-            J_MFC1(JA1, FX);
-            jli(JA2, adr16);
-            jli(JA0, (uint32_t)opc << 24 | (ia & 0xFFFFFFu));
-            if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) J_MTC1_RAW(JCNZ, 28);   /* (a C function: a3 is its to use) */
-            jjal(jit_ind_target); J_NOP();
-            if (SNESRECOMP_JIT_NZ_REG && s_jit_cache) J_MFC1_RAW(JCNZ, 28);
-            jbr(4, JV0, JZERO, lexit[i]);
-            J_MOVE(JS3, JV0);                                   /* (delay slot) */
-            /* The pointer's reads, through the bus (its latch): RAM or ROM. */
-            if (opc == 0xFC || opc == 0x7C) {
-                J_MFC1(JT0, FX); J_ADDIU(JT0, JT0, (int)adr16);
-                J_ADDIU(JT1, JT0, 1); J_ANDI(JT1, JT1, 0xffff);
-                J_ANDI(JT0, JT0, 0xffff);
-                jli(JT2, bank); J_OR(JT0, JT0, JT2); J_OR(JT1, JT1, JT2);
-                jit_read(false, JT0, JT1, last_adr, last_byte);
-            } else {
-                J_ORI(JT0, JZERO, (int)adr16); J_ORI(JT1, JZERO, (int)((adr16 + 1u) & 0xFFFFu));
-                jit_read(false, JT0, JT1, last_adr, last_byte);
-                if (opc == 0xDC) { J_ORI(JT0, JZERO, (int)((adr16 + 2u) & 0xFFFFu)); jit_read(true, JT0, 0, last_adr, last_byte); }
-            }
-            if (opc == 0xFC) {
-                /* pushWord(the last operand byte's address) */
-                const uint32_t r16 = (ipc[i] + 2u) & 0xFFFFu;
-                { jli(JT6, ia & 0xFFFFFFu);
-                  { const int lo = jaddr(&g_interp_wlog_pc24); J_SW(JT6, lo, JB); }
-                  { const int lo = jaddr(&g_interp816_cur_pc); J_SW(JT6, lo, JB); } }
-                J_MFC1(JS2, FS);
-                J_ORI(JA1, JZERO, (int)(r16 >> 8)); J_MOVE(JV1, JZERO); J_MOVE(JT5, JZERO);
-                jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
-                J_ADDIU(JS2, JS2, -1); J_ANDI(JS2, JS2, 0xffff);
-                J_ORI(JA1, JZERO, (int)(r16 & 0xff)); J_MOVE(JV1, JZERO); J_MOVE(JT5, JZERO);
-                jjal_code(s_jit_st8); J_MOVE(JA0, JS2);
-                J_ADDIU(JS2, JS2, -1); J_ANDI(JS2, JS2, 0xffff);
-                J_MTC1(JS2, FS);
-            }
-            if (opc == 0xDC) { J_SRL(JT0, JS3, 16); J_ANDI(JT0, JT0, 0xff); J_MTC1(JT0, FPB); }
-            J_ADDIU(JS1, JS1, JSTEP_ADD);
-#ifdef N64_JIT_EXITS
-            { int lo = jaddr(&g_jit816_exit[1]); J_LW(JT0, lo, JB); J_ADDIU(JT0, JT0, 1); J_SW(JT0, lo, JB); }
-#endif
-            /* Through the chaining code, as jit_exit_xfer with the target in s3:
-             * pc, the lean loop's last pc (a call: just below the target; a
-             * jump: the jump), t4 its low half (0xFFFF from another bank),
-             * t2 the target's bank, t5 = t8 the target. */
-            J_ANDI(JT8, JS3, 0xffff);
-            { const int lo = jaddr(&s_jit_in); J_LW(JT1, lo, JB); }
-            J_SH(JT8, (int)offsetof(Interp816, pc), JT1);
-            if (opc == 0xFC) {
-                J_ADDIU(JT4, JT8, -1); J_ANDI(JT4, JT4, 0xffff);
-                jli(JT0, bank); J_OR(JT0, JT0, JT4);
-                J_LUI(JT2, (int)(bank >> 16));
-            } else {
-                jli(JT0, ia & 0xFFFFFFu);
-                J_ORI(JT4, JZERO, (int)(ia & 0xFFFFu));
-                if (opc == 0xDC) {
-                    J_SRL(JT2, JS3, 16); J_ANDI(JT2, JT2, 0xff);
-                    J_XORI(JT6, JT2, (int)(bank >> 16));
-                    J_SLTU(JT6, JZERO, JT6); J_SUBU(JT6, JZERO, JT6);   /* another bank: all ones */
-                    J_OR(JT4, JT4, JT6); J_ANDI(JT4, JT4, 0xffff);
-                    J_SLL(JT2, JT2, 16);
-                } else J_LUI(JT2, (int)(bank >> 16));
-            }
-            { const int lo = jaddr(&g_jit816_prev); J_SW(JT0, lo, JB); }
-            J_MOVE(JT5, JT8);
-            jj(s_jit_xchain);
-            J_NOP();
-            tab[i] = ipc[i];   /* (not used to leave by) */
-            /* the target not one a block may make: nothing done */
-            jbind(lexit[i]);
-            if (SNESRECOMP_JIT_STEP_RUN && pendb[i]) J_ADDIU(JS1, JS1, pendb[i]);   /* (nothing run: the run up to it) */
-            JIT_EXIT_KIND(2, opc); jit_exit(ipc[i], ia);
-            g_jit816_words[4] += s_jit_n - w_start;
-            continue;
-        }
-#endif
         if (jit_op_xfer(o.op)) {
             const bool call = o.op == JO_JSR || o.op == JO_JSL, ret = o.op == JO_RTS || o.op == JO_RTL;
             const bool lng = o.op == JO_JSL || o.op == JO_RTL || o.op == JO_JML;
@@ -2415,25 +2040,8 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                 jbr(5, JT2, JZERO, lexit[i]); J_NOP();
             }
             bool xsh = false;
-#if SNESRECOMP_JIT_XFER_SHARED
-            if (call || ret) {   /* the shared routines (SNESRECOMP_JIT_XFER_SHARED) */
-                xsh = true;
-                if (call) {
-                    jjal_code(s_jit_xcall);
-                    if (SNESRECOMP_JIT_STEP_RUN && spend) J_ADDIU(JS1, JS1, spend); else J_NOP();   /* (the routine counts the call) */
-                    jput((target & 0xFFFFFFu) | (lng ? 0x80000000u : 0u));
-                    jput((last_adr & 0xFFFFFFu) << 8 | last_byte);
-                    jput(((ipc[i] + ilen[i] - 1u) & 0xFFFFu) | (uint32_t)ilen[i] << 16);
-                } else {
-                    jjal_code(s_jit_xret[lng ? 1 : 0]);
-                    if (SNESRECOMP_JIT_STEP_RUN && spend) J_ADDIU(JS1, JS1, spend); else J_NOP();   /* (the routine counts the return) */
-                    jput(bank & 0xFF0000u);
-                    jput((last_adr & 0xFFFFFFu) << 8 | last_byte);
-                }
-            }
-#endif
             if (!xsh) {
-            if (JIT_TIME) J_ORI(JS4, JZERO, (int)fixed);
+            J_ORI(JS4, JZERO, (int)fixed);
             if (call) {
                 /* pushByte(K) for a long call, then pushWord(the last operand byte's address) */
                 J_MFC1(JS2, FS);
@@ -2465,12 +2073,12 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     J_ANDI(JT4, JV0, 0xff);
                     J_MTC1(JT4, FPB);
                 }
-                if (JIT_TIME) { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
+                { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
                 J_MTC1(JS2, FS);
             } else jit_latch(last_adr, last_byte);
             if (!ret && lng) { J_ORI(JT0, JZERO, (int)(target >> 16)); J_MTC1(JT0, FPB); }
-            if (!SNESRECOMP_HLE_DRAFT) J_DSUBU(JR, JR, JS4);
-            J_ADDIU(JS1, JS1, JSTEP_ADD);
+            J_DSUBU(JR, JR, JS4);
+            J_ADDIU(JS1, JS1, 1);
             JIT_EXIT_KIND(1, 0);
             /* The lean loop's "last pc": for a call or a return, just below
              * the target (they are not loop heads: the loop goes on there);
@@ -2517,7 +2125,6 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
             /* a return the big loop must make: nothing done, nothing run */
             jbind(lexit[i]);
             if (ret) {
-                if (SNESRECOMP_JIT_STEP_RUN && pendb[i]) J_ADDIU(JS1, JS1, pendb[i]);   /* (nothing run: the run up to it) */
                 JIT_EXIT_KIND(2, opc); jit_exit(ipc[i], ia);
             }
             g_jit816_words[4] += s_jit_n - w_start;
@@ -2525,7 +2132,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         }
 
         const uint32_t w_fixed = s_jit_n;
-        if (bus && JIT_TIME) J_ORI(JS4, JZERO, (int)fixed);   /* (no bus access: the cost is a constant, taken at the step's end) */
+        if (bus) J_ORI(JS4, JZERO, (int)fixed);   /* (no bus access: the cost is a constant, taken at the step's end) */
         if (o.mode == JM_NONE) {
             switch (o.op) {
             case JO_INX: case JO_DEX: case JO_INY: case JO_DEY: {
@@ -2758,7 +2365,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     /* a read that crosses a page: 1 extra cycle (as the general form counts it) */
                     jli(JT1, a16);
                     J_ADDU(JT3, JT1, idx);
-                    if (JIT_TIME) {
+                    {
                     J_SRL(JT4, JT3, 8); J_XORI(JT4, JT4, (int)(a16 >> 8));
                     J_SLTU(JT4, JZERO, JT4);
                     J_SLL(JT5, JT4, 2); J_SLL(JT4, JT4, 1); J_ADDU(JT4, JT4, JT5);
@@ -2794,7 +2401,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     }
                     JDBASE(host);
                     J_SB(JT0, JDLO(host), JAT);
-                    if (JIT_LATCH) { const int lo = jaddr(&g_open_bus); J_SB(JT0, lo, JB); }
+                    { const int lo = jaddr(&g_open_bus); J_SB(JT0, lo, JB); }
                     { const int lo = jaddr(&g_interp_bridge_write_epoch); J_LD(JT2, lo, JB); jI(25, JT2, JT2, (int)nb); J_SD(JT2, lo, JB); }
                     if (o.op != JO_TSB && o.op != JO_TRB) jit_set_nz(JT0, byte);
                 } else if (jit_op_store(o.op)) {
@@ -2809,7 +2416,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                         if (JDHI(h1) != JDHI(host)) JDBASE(h1);
                         J_SB(rl, JDLO(h1), JAT);
                     }
-                    if (JIT_LATCH) { const int lo = jaddr(&g_open_bus); J_SB(rl, lo, JB); }
+                    { const int lo = jaddr(&g_open_bus); J_SB(rl, lo, JB); }
                     { const int lo = jaddr(&g_interp_bridge_write_epoch); J_LD(JT2, lo, JB); jI(25, JT2, JT2, (int)nb); J_SD(JT2, lo, JB); }
                 } else {
                     JDBASE(host);
@@ -2817,9 +2424,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     if (!byte) {
                         if (JDHI(h1) != JDHI(host)) JDBASE(h1);
                         J_LBU(JT0, JDLO(h1), JAT);
-                        if (JIT_LATCH) { const int lo = jaddr(&g_open_bus); J_SB(JT0, lo, JB); }
+                        { const int lo = jaddr(&g_open_bus); J_SB(JT0, lo, JB); }
                         J_SLL(JT0, JT0, 8); J_OR(JS2, JS2, JT0);
-                    } else if (JIT_LATCH) {
+                    } else {
                         const int lo = jaddr(&g_open_bus); J_SB(JS2, lo, JB);
                     }
                 }
@@ -2879,9 +2486,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                         J_MFC1(JT2, FY); J_ADDU(JT3, JV0, JT2);
                         if (o.mode == JM_IDY && !jit_op_store(o.op)) {
                             if (!xf) {
-                                if (JIT_TIME) J_ADDIU(JS4, JS4, 6);   /* 16-bit index: 1 extra cycle */
+                                J_ADDIU(JS4, JS4, 6);   /* 16-bit index: 1 extra cycle */
                             } else {                    /* page crossed: 1 extra cycle */
-                                if (JIT_TIME) {
+                                {
                                 J_SRL(JT4, JT3, 8); J_SRL(JT5, JV0, 8); J_XOR(JT4, JT4, JT5);
                                 J_SLTU(JT4, JZERO, JT4);
                                 J_SLL(JT5, JT4, 2); J_SLL(JT4, JT4, 1); J_ADDU(JT4, JT4, JT5);
@@ -2925,9 +2532,9 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                         else { J_MFC1(JT2, o.mode == JM_ABX ? FX : FY); J_ADDU(JT3, JT1, JT2); }
                         if (!jit_op_store(o.op) && !rmw) {
                             if (!xf) {
-                                if (JIT_TIME) J_ADDIU(JS4, JS4, 6);   /* 16-bit index: 1 extra cycle */
+                                J_ADDIU(JS4, JS4, 6);   /* 16-bit index: 1 extra cycle */
                             } else {                    /* page crossed: 1 extra cycle */
-                                if (JIT_TIME) {
+                                {
                                 J_SRL(JT4, JT3, 8); J_XORI(JT4, JT4, (int)(adr >> 8));
                                 J_SLTU(JT4, JZERO, JT4);
                                 J_SLL(JT5, JT4, 2); J_SLL(JT4, JT4, 1); J_ADDU(JT4, JT4, JT5);
@@ -2991,7 +2598,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
                     jit_read(byte, JS2, JS3, last_adr, last_byte);
                     J_MOVE(JS2, JV0);
                 }
-                if (ccall && JIT_TIME) { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
+                if (ccall) { const int lo = jaddr(&s_interp_bus_master); J_LD(JT0, lo, JB); J_ADDU(JS4, JS4, JT0); }
             }
             /* The operation on the operand in S2. */
             switch (o.op) {
@@ -3096,13 +2703,12 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
         /* The step's end: clock, SPC pending time, count, event. */
         const uint32_t w_step = s_jit_n;
         g_jit816_words[0] += w_step - w_start;
-        if (SNESRECOMP_HLE_DRAFT) { }
-        else if (bus) J_DSUBU(JR, JR, JS4); else jI(25, JR, JR, -(int)fixed);   /* (daddiu) */
-        if (!SNESRECOMP_JIT_STEP_RUN) J_ADDIU(JS1, JS1, 1); else if (++spend == 31) { J_ADDIU(JS1, JS1, 31); spend = 0; }   /* (R3: owed by the run) */
+        if (bus) J_DSUBU(JR, JR, JS4); else jI(25, JR, JR, -(int)fixed);   /* (daddiu) */
+        J_ADDIU(JS1, JS1, 1);
         /* SNESRECOMP_JIT_BLOCK_TIME 2: no event can fall in a block that was
          * entered, and this instruction cannot reach C (no bus access, or a
          * dense form at a fixed or indexed address): no test of its own. */
-        notest[i] = (SNESRECOMP_JIT_BLOCK_TIME >= 2 || !JIT_TIME) && (!bus || (ldense[i] >= 0 && dkind[i] <= 3));
+        notest[i] = SNESRECOMP_JIT_BLOCK_TIME >= 2 && (!bus || (ldense[i] >= 0 && dkind[i] <= 3));
         if (notest[i]) { /* (nothing) */ }
         else {
         JIT_TIME_TEST(i, ldense[i] >= 0 ? ldense[i] : lthunk_next);   /* (the delay slot names the instruction) */
@@ -3116,8 +2722,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
           else if (pull) k = 24;
           g_jit816_cls_n[k]++; g_jit816_cls_w[k] += s_jit_n - w_start; }
         jbind(lexit[i]);
-        tab[i] = (uint32_t)ipc[i] | (uint32_t)last_byte << 16 | (uint32_t)(ilen[i] - 1) << 24 | (bus ? 0u : 1u << 26) |
-                 (SNESRECOMP_JIT_STEP_RUN ? (uint32_t)spend << 27 : 0u);
+        tab[i] = (uint32_t)ipc[i] | (uint32_t)last_byte << 16 | (uint32_t)(ilen[i] - 1) << 24 | (bus ? 0u : 1u << 26);
         g_jit816_words[2] += 1;   /* (its table entry) */
     }
     /* Past the last instruction: back to the interpreter, as its event exit
@@ -3164,13 +2769,6 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     #undef JIT_DBUS
     J_ADDIU(JT5, JZERO, -2);
     jbr(4, JZERO, JZERO, lthunk_to); J_ORI(JT0, JZERO, n - 1);
-    for (int i = 0; i < n; i++) {   /* what an entry at each instruction skips of its run */
-#if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 28   /* (a deliberate error, never in a real build: an entry takes off one step too few) */
-        if (pendb[i]) pendb[i]--;
-#endif
-        jpend[i] = (uint32_t)pendb[i] << kJitPendShift;
-    }
-    #undef JSTEP_ADD
     jbind(lthunk_next);
     J_ADDIU(JT5, JZERO, -1);
     jbind(lthunk_to);
@@ -3214,11 +2812,11 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     /* Made in the dense context and no dense form in it: good for both (kJitBothCtx). */
     s_jit_made.both = dense_key;
     for (int i = 0; i < n; i++) if (ldense[i] >= 0) s_jit_made.both = false;
-    for (int i = 0; i < n; i++) { s_jit_made.pc[i] = ipc[i]; s_jit_made.at[i] = at[i]; s_jit_made.pend[i] = (uint8_t)(jpend[i] >> kJitPendShift); }
+    for (int i = 0; i < n; i++) { s_jit_made.pc[i] = ipc[i]; s_jit_made.at[i] = at[i]; }
     {   /* each instruction's bound: the dearest the run of untested instructions from it on can be (0: it tests itself) */
         uint32_t run[kJitMaxInsns + 1];
         run[n] = 0;
-        for (int i = n - 1; i >= 0; i--) run[i] = notest[i] && JIT_TIME ? (uint32_t)icost[i] + run[i + 1] : 0u;   /* (the draft: an instruction costs nothing) */
+        for (int i = n - 1; i >= 0; i--) run[i] = notest[i] ? (uint32_t)icost[i] + run[i + 1] : 0u;
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 8   /* (a deliberate error, never in a real build: a quarter of each bound) */
         for (int i = 0; i < n; i++) run[i] /= 4u;
 #endif
@@ -3232,7 +2830,7 @@ static int jit_translate(uint32_t pc24, const uint8_t *pg, bool mf, bool xf, boo
     }
 #else
     for (int i = 0; i < n; i++)
-        jit_add(0x80000000u | (dense_key ? 1u << 27 : 0u) | (dl ? 1u << 26 : 0u) | mx << 24 | bank | ipc[i], at[i], pg, arith | jpend[i]);
+        jit_add(0x80000000u | (dense_key ? 1u << 27 : 0u) | (dl ? 1u << 26 : 0u) | mx << 24 | bank | ipc[i], at[i], pg, arith);
 #endif
     g_jit816_stats[0]++;
     g_jit816_stats[1] += (uint32_t)n;
@@ -3298,11 +2896,11 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         jit_set_table(start, len, (uint32_t)n);
         for (int i = 0; i < n; i++)
             if (s_jit_made.at[i])
-            jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i] | (uint32_t)s_jit_made.pend[i] << kJitPendShift);
+            jit_add(s_jit_made.base | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i]);
         if (s_jit_made.both) {
             for (int i = 0; i < n; i++)
                 if (s_jit_made.at[i])
-                jit_add((s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i] | (uint32_t)s_jit_made.pend[i] << kJitPendShift);
+                jit_add((s_jit_made.base ^ (uint32_t)kJitDenseBit) | s_jit_made.pc[i], s_jit_made.at[i] - kJitTileEnd + start, pg, s_jit_made.arith | s_jit_made.bnd[i]);
             g_jit816_bothctx++;
         }
         });
@@ -3339,7 +2937,6 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         JitChain *const c = &s_jit_chain[(SNESRECOMP_JIT_CHAIN_HASH ? ((pc24 & 0xFFFFu) ^ ((pc24 & 0xFFFFu) >> 8)) : pc24) & (kJitChain - 1)];
         c->key = key; c->code = (uint32_t)(uintptr_t)&s_jit_code[e->code]; c->pg = pg;
         c->arith = ((e->n & 0x80000000u) ? 8u : 0u) | (e->n & (uint32_t)kJitBoundMask) << 4;   /* (and the bound, for the chained exit) */
-        if (SNESRECOMP_JIT_STEP_RUN) c->arith |= ((e->n >> kJitPendShift) & 31u) << 4;   /* (the draft's bound is 0: the field carries what the entry skips) */
     }
     s_jit_chain_room = (int32_t)(room - ((long)kJitRunMax + 2 * kJitMaxInsns));
 #endif
@@ -3359,8 +2956,7 @@ static uint32_t jit816_run(CpuState *cpu, Interp816 *in, uint32_t pc24, const ui
         }
     }
     s_jit_running = true;
-    const uint32_t ran = ((JitEnterFn)(void *)&s_jit_code[0])(&s_jit_code[e->code], in,
-                                                              SNESRECOMP_JIT_STEP_RUN ? (e->n >> kJitPendShift) & 31u : 0u);
+    const uint32_t ran = ((JitEnterFn)(void *)&s_jit_code[0])(&s_jit_code[e->code], in);
     s_jit_running = false;
 #if SNESRECOMP_JIT_CHAIN
     s_jit_chain_room = chain_room_was;

@@ -82,10 +82,6 @@ static inline uint8_t spc_read_(Spc* spc, uint16_t adr) {
 }
 static inline uint8_t spc_read(Spc* spc, uint16_t adr) {
   const uint8_t val = spc_read_(spc, adr);
-#if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
-  /* (a pass is being recorded: apu_native.inc) */
-  if (__builtin_expect(spc->idleRec, 0)) apu_idleRead(spc->apu, adr, val);
-#endif
   return val;
 }
 
@@ -93,9 +89,6 @@ static inline uint8_t spc_read(Spc* spc, uint16_t adr) {
 __attribute__((noinline)) void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val) { apu_spcWriteRamHere(apu, adr, val); }
 #endif
 static inline void spc_write(Spc* spc, uint16_t adr, uint8_t val) {
-#if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
-  if (__builtin_expect(spc->idleRec, 0)) apu_idleWrite(spc->apu, adr, val);
-#endif
 #if !SNESRECOMP_TRACE && !SNESRECOMP_SPC_DIAGNOSTICS
   if ((adr & 0xfff0) != 0x00f0) {
     apu_spcWriteRam(spc->apu, adr, val);
@@ -160,9 +153,6 @@ static int s_spc_trace_on = -1;
 int spc_runOpcode(Spc* spc) {
   spc->cyclesUsed = 0;
   if(spc->stopped) return 1;
-#if SNESRECOMP_SPC_IDLE_SKIP && SNESRECOMP_APU_NATIVE
-  if (__builtin_expect(spc->idleRec, 0)) apu_idleInsn(spc->apu);
-#endif
   uint8_t opcode = spc_readOpcode(spc);
 #if !SNESRECOMP_SPC_HALT_TRACE
   spc->cyclesUsed = k_spc_cycles[opcode];

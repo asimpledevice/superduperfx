@@ -577,9 +577,8 @@ static uint64_t s_jit_event;
 /* SNESRECOMP_JIT_EVENT_MEMO=1: bridge_jit_event_update keeps the inputs it
  * last worked from (the lean loop's event, the clock, the refresh state) and
  * does nothing when they are the same -- s_jit_event is a function of them
- * alone. It runs at every block entry and after every C bus function, and in
- * the HLE draft the clock seldom moves between two of those. 0 is the
- * reference (worked out every time). */
+ * alone. It runs at every block entry and after every C bus function. 0 is
+ * the reference (worked out every time). */
 #ifndef SNESRECOMP_JIT_EVENT_MEMO
 #define SNESRECOMP_JIT_EVENT_MEMO 0
 #endif
@@ -2845,11 +2844,6 @@ BridgeLeanBack s_lean_back[16];
 #if !SNESRECOMP_INTERP_REGS
 #error "SNESRECOMP_JIT816 needs SNESRECOMP_INTERP_REGS=1 (the registers translated code uses)"
 #endif
-/* (the HLE draft's switch, off in this build: the translator's draft-only
- * paths read it as a value) */
-#ifndef SNESRECOMP_HLE_DRAFT
-#define SNESRECOMP_HLE_DRAFT 0
-#endif
 #include "jit816.inc"
 #endif
 /* SNESRECOMP_TIER1=1 (n64 TIER1=1; docs/n64/TIER1_C.md step 2): the game's
@@ -2925,8 +2919,8 @@ static uint32_t bridge_lean_ind_target(const Interp816 *in, uint32_t bpc, const 
 #define SNESRECOMP_COMPACT 0
 #endif
 #if SNESRECOMP_COMPACT
-#if !SNESRECOMP_JIT816 || SNESRECOMP_TIER1 || SNESRECOMP_HLE_DRAFT
-#error "SNESRECOMP_COMPACT stands in for the JIT: it needs SNESRECOMP_JIT816, without SNESRECOMP_TIER1 or SNESRECOMP_HLE_DRAFT"
+#if !SNESRECOMP_JIT816 || SNESRECOMP_TIER1
+#error "SNESRECOMP_COMPACT stands in for the JIT: it needs SNESRECOMP_JIT816, without SNESRECOMP_TIER1"
 #endif
 static void bridge_lean_settle_here(CpuState *cpu);
 #include "compact816.inc"
