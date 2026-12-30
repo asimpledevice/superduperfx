@@ -1,5 +1,9 @@
 # The S-DSP front end ("earless DSP"): what it costs and the plan
 
+("The lifted driver" below is the sound driver converted to C, which the
+interpreter replaced on 2026-12-30: [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md). What
+is said of its stores and accesses holds for the interpreter's.)
+
 The front end (`runner/src/snes/dsp_frontend.c`) is the part of the S-DSP
 that stays on the CPU beside the sound driver. It makes no sound. It exists
 because a small part of the S-DSP talks back to the SPC700 at once: the
@@ -279,7 +283,7 @@ end too, so that a store never brings it up to date.
 ### With the lifted driver and a layout for each build (2026-12-23)
 
 The table above was measured on the translator and one shared layout, which
-moves such a comparison by several per cent (SPC_LIFT_IR.md, "Translator
+moves such a comparison by several per cent (SPC_LIFT_IR.md at `1163887`, "Translator
 and lifted C, each with its own layout"). Again, `SPCDRV=1`, each build
 with its own layout by that search; run stage / whole frame, median ms:
 
@@ -525,7 +529,8 @@ four causes:
   `walk_busy_page`; `SNESRECOMP_FE_WALK_DROPS=0`: never, for tests).
   The build also finds such pages beforehand (`FEVARS=1`, 2026-12-24): the
   lifter lists the addresses the driver stores into with the address fixed
-  in the instruction (`spcir ... pages`, `g_spc_var_pages`), and no walk is
+  in the instruction (`g_spc_var_pages`; since 2026-12-30 the interpreter learns
+  them instead), and no walk is
   made through a page with one, for either driver. SMW has 3 such pages,
   Joe & Mac 2 3, Pitfall 8. A page too many or too few costs time, never a
   wrong value; the counting stays for what the list does not know (stores
@@ -620,8 +625,8 @@ with parking, so for Pitfall the gain is less than what a layout moves.
 
 ## Skipped voices (`FESKIP=1`, not exact; 2026-12-24)
 
-The default with the lifted driver since 2026-12-25 (owner decision); off
-with the translator, where it gains nothing. `FESKIP=0` is the reference.
+The default with `SPCDRV=1` since 2026-12-25 (owner decision; kept 2026-12-30 with
+the learned list of variables); off with the translator, where it gains nothing. `FESKIP=0` is the reference.
 
 Pitfall's unused voices are left "playing" the driver's variables. Nothing
 is heard; the one thing a driver can see of them is the ENDX bit, set when
@@ -696,8 +701,8 @@ that is only so with `FESKIP=1`.
 
 ## Plain stores for variables (`SPCPLAIN=1`, 2026-12-25)
 
-With the lifted driver. Each store the driver makes to one of its variables
-at a fixed address (the build's list, `g_spc_vars`: `FEVARS=1`) looks at one
+With `SPCDRV=1`. Each store the driver makes to one of its variables
+at a fixed address (`g_spc_vars`, which the interpreter learns: `FEVARS=1`) looks at one
 flag, `g_apu_vars_plain`. While it is 1, the store is a plain memory write;
 otherwise it is made as before and then asks. Exact: the flag is 1 only
 while every one of those variables is out of reach of all that reads sound

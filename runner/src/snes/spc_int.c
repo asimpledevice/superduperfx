@@ -1,27 +1,23 @@
-/* A small interpreter for the sound driver (SNESRECOMP_SPC_INT, SPCINT=1):
- * what the host (spc_hle.inc) runs in place of the routines spcir writes.
+/* A small interpreter for the sound driver (SNESRECOMP_SPC_HLE, SPCDRV=1):
+ * what the host (spc_hle.inc) runs in place of the SPC700.
  *
  * The driver's own bytes are read from sound RAM, an instruction at a time.
- * Time, suspension, the ports, the S-DSP and the hand-over are the host's,
- * as for the lifted driver: g_spc_hle_left counts an instruction's cycles
- * after its accesses, a plain store waits as HLE_ST and WMV say (spc_hle.h).
+ * Time, suspension, the ports, the S-DSP and the hand-over are the host's:
+ * g_spc_hle_left counts an instruction's cycles after its accesses, a plain
+ * store waits as HLE_ST and WMV say (spc_hle.h).
  *
  * This file has every instruction once, in C (spci_step). On the N64 the
  * common ones are assembly (spc_int_core.S), whose handlers come here,
  * before they have changed anything, for whatever is not plain: an I/O
  * register, a page the echo is near, the end of a catch-up.
  *
- * Left to the SPC700, as the lifter does: what needs H or the PSW as a byte
+ * Left to the SPC700: what needs H or the PSW as a byte
  * (PUSH PSW, POP PSW, DAA, DAS, RETI, BRK), SLEEP and STOP, and code in the
  * boot ROM. Tested by tools/n64/spc_hle/test/run_int_test.sh. */
 #include <string.h>
-#define SPC_HLE_GENERATED 1
-#define SPC_HLE_GLOBAL_CLOCK 1
-#define SPC_HLE_POLL 1          /* (whether a turn changed anything: always noted) */
+#define SPC_HLE_CODE 1
 #include "snes/spc_hle.h"
 
-extern SPC_VARS_CONST uint16_t g_spc_vars[];
-extern SPC_VARS_CONST uint32_t g_spc_vars_n;
 /* A bit for each address of sound RAM: one of the driver's variables. */
 uint8_t g_spci_vars[0x2000];
 uint32_t g_spci_p;              /* the direct page: 0 or 0x100 */
@@ -38,11 +34,9 @@ static const uint8_t k_cyc[256] = {
   2, 8, 4, 5, 3, 4, 3, 6, 2, 4, 5, 3, 4, 3, 4, 3,  2, 8, 4, 5, 4, 5, 5, 6, 3, 4, 5, 4, 2, 2, 4, 3
 };
 
-#if SNESRECOMP_SPC_LEARN
 /* The driver's variables, learned: an address that a store names in the
- * instruction itself (d or !a, the build's rule: spcir.c). Once seen it is
- * one, and it comes by here no more for not being known. No list is made at
- * build time. The list says only which stores may be plain while nothing can
+ * instruction itself (d or !a). Once seen it is
+ * one, and it comes by here no more for not being known. The list says only which stores may be plain while nothing can
  * see them, and that is asked of all of it anew (g_apu_vars_plain): a wrong
  * one is slow, not wrong. */
 enum { kVarsMax = 512 };
@@ -73,16 +67,13 @@ void spci_forget(void) {
   memset(g_spci_vars, 0, sizeof g_spci_vars);
   APU_VARS_NEW(kVarsOther);
 }
-#endif
 /* A store to any address; `dummy`: the instruction reads it first. */
 static __attribute__((noinline)) void st(uint16_t adr, uint8_t v, bool dummy) {
   if (HLE_IO(adr)) { if (dummy) IORD(adr); IOW(adr, v); return; }
   if (g_spci_vars[adr >> 3] >> (adr & 7) & 1) { HLE_STV(); WMV(adr, v); return; }
   HLE_ST();
   WMF(adr, v);     /* (the code may be stored to: it is read as it is) */
-#if SNESRECOMP_SPC_LEARN
   learn(adr);
-#endif
 }
 /* A pass that has read the ports this often is a transfer from the 65816:
  * the SPC700 goes on with it (spc_hle_lle, which has fast ways through one),
@@ -105,14 +96,9 @@ _Static_assert(sizeof(void *) != 4 ||   /* (the edge test's is a 64-bit host, wi
                (offsetof(SpciIo, val) == 4 && offsetof(SpciIo, seen) == 8 && offsetof(SpciIo, dsp_adr) == 12 &&
                 offsetof(SpciIo, dsp_regs) == 16 && offsetof(SpciIo, fe) == 20), "spc_int_core.S, IO_*");
 /* The assembly's: a store and a read its own paths do not make. */
-#if SNESRECOMP_SPC_LEARN
-#define OP_IS(op) (s_op = (uint8_t)(op))
-#else
-#define OP_IS(op) ((void)(op))
-#endif
-void spci_store(uint32_t adr, uint32_t v, uint32_t dummy, uint32_t op) { OP_IS(op); g_spci_io.port_min = INT32_MAX; st((uint16_t)adr, (uint8_t)v, dummy != 0); }
+void spci_store(uint32_t adr, uint32_t v, uint32_t dummy, uint32_t op) { s_op = (uint8_t)op; g_spci_io.port_min = INT32_MAX; st((uint16_t)adr, (uint8_t)v, dummy != 0); }
 void spci_storew(uint32_t adr, uint32_t lo, uint32_t hi) {
-  OP_IS(0xda);   /* (each such names it) */
+  s_op = 0xda;   /* (each such names it) */
   g_spci_io.port_min = INT32_MAX;
   st((uint16_t)adr, (uint8_t)lo, true);
   st((uint16_t)((adr & 0xff00) | ((adr + 1) & 0xff)), (uint8_t)hi, false);
@@ -198,7 +184,7 @@ uint32_t spci_step(uint32_t pc) {
   bool go = false;             /* a branch taken, by the last operand byte */
   uint16_t a, b; uint8_t v;
   g_spci_io.port_min = INT32_MAX;
-  OP_IS(op);
+  s_op = (uint8_t)op;
   if (pc >= 0xffc0u || g_spci_ports <= 0) HLE_LOST(pc | P << 8);
   if (col == 1 || col == 17) {                                   /* TCALL */
     push((uint8_t)((pc + 1) >> 8)); push((uint8_t)(pc + 1));
@@ -392,13 +378,6 @@ static void spci_core(uint32_t pc, uint32_t wait) {
 }
 #endif
 static void run(uint32_t pc) {
-#if !SNESRECOMP_SPC_LEARN
-  static bool made;
-  if (!made) {
-    made = true;
-    for (uint32_t i = 0; i < g_spc_vars_n; i++) g_spci_vars[g_spc_vars[i] >> 3] |= (uint8_t)(1u << (g_spc_vars[i] & 7));
-  }
-#endif
   g_spci_ports = SPCI_PORTS;
   spc_hle_int_io(&g_spci_io);
   g_spci_p = 0;                /* (the host takes the driver over, and starts a turn, with P clear) */

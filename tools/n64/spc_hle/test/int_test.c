@@ -10,7 +10,7 @@
 #include "snes/apu.h"
 #include "snes/spc.h"
 #include "snes/dsp.h"
-#define SPC_HLE_GENERATED 1
+#define SPC_HLE_CODE 1
 #include "snes/spc_hle.h"
 #include "snes/apu_dsp_watch.h"
 
@@ -20,12 +20,8 @@ void spci_core(uint32_t pc, uint32_t wait, uint8_t *ram, const uint8_t *watch);
 extern uint8_t g_spci_vars[0x2000]; extern uint32_t g_spci_p; extern int32_t g_spci_ports; extern SpciIo g_spci_io;
 
 SpcHleRegs g_spc_hle_regs; Apu *g_spc_hle_apu; int32_t g_spc_hle_left; uint8_t g_spc_hle_changed;
-uint8_t g_apu_vars_plain; uint16_t g_spc_hle_ret; uint8_t g_spc_hle_dirty; const uint8_t *g_spc_hle_lines;
-#if SNESRECOMP_SPC_LEARN
+uint8_t g_apu_vars_plain;
 extern uint16_t g_spc_vars[]; extern uint32_t g_spc_vars_n;
-#else
-const uint16_t g_spc_vars[1] = {0}; const uint32_t g_spc_vars_n = 0;
-#endif
 
 static uint32_t rs = 1;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs; }
@@ -72,8 +68,6 @@ int32_t spc_hle_edge(int32_t left) { pmin = INT32_MAX; note('e', 0, (uint32_t)le
 int32_t spc_hle_var_store(int32_t left, uint16_t a, uint8_t v) {
   pmin = INT32_MAX; note('v', a << 8 | v, (uint32_t)left); g_spc_hle_changed |= g_spc_hle_apu->ram[a] ^ v; g_spc_hle_apu->ram[a] = v; return more(left); }
 void spc_hle_lost(unsigned pc) { lost_at = pc; longjmp(out, 1); }
-void spc_hle_yield(int c) { abort(); }
-void spc_hle_code_store(unsigned a) { abort(); }
 /* the reference's way to memory and registers, and the echo's */
 uint8_t apu_cpuRead(Apu *apu, uint16_t a) { if (a == 0xf2) return M.dspAdr; if (a == 0xf3 && own()) return M.dspRegs[M.dspAdr & 0x7f]; if (a >= 0xf0 && a < 0x100) note('r', a, 0); return a >= 0xf0 && a < 0x100 ? io(a) : apu->ram[a]; }
 void apu_cpuWrite(Apu *apu, uint16_t a, uint8_t v) { if (a == 0xf2) M.dspAdr = apu->ram[a] = v; else if (a >= 0xf0 && a < 0x100) note('w', a << 8 | v, 0); else apu->ram[a] = v; }
@@ -191,9 +185,7 @@ int main(int argc, char **argv) {
     for (uint32_t i = 0; i < len; i++) if (ops[i] == 0x69 || ops[i] == 0x1f) few = false;
     for (who = 1; who >= 0; who--) {
       memcpy(M.ram, base, 0x10000); M.dspAdr = adr0; pmin = INT32_MAX; pseen = 0; nslow = 0;
-#if SNESRECOMP_SPC_LEARN
       memcpy(g_spci_vars, known, sizeof known); g_spc_vars_n = 0; memset(lrn[who].a, 0, sizeof lrn[who].a);
-#endif
       memset(&g_spci_io, 0x55, sizeof g_spci_io); spc_hle_int_io(&g_spci_io);
       g_spc_hle_regs = r; g_spci_p = p0; g_spci_ports = who || !few ? 1000 : (int32_t)(seed >> 25 & 3); g_spc_hle_left = left0; g_apu_vars_plain = plain; g_spc_hle_changed = 0; nl = 0; lost_at = 0;
       if (!who && vary && res[1].lost >> 31) { astray = true; break; }   /* (a port that changed took it elsewhere) */
@@ -213,10 +205,8 @@ int main(int argc, char **argv) {
       }
       res[who].r = g_spc_hle_regs; res[who].left = g_spc_hle_left; res[who].p = g_spci_p; res[who].lost = lost_at;
       res[who].nl = nl; memcpy(res[who].lg, lg, sizeof lg); res[who].changed = g_spc_hle_changed; memcpy(got[who], M.ram, 0x10000); res[who].adr = M.dspAdr; res[who].nslow = nslow; res[who].ports = g_spci_ports;
-#if SNESRECOMP_SPC_LEARN
       lrn[who].n = g_spc_vars_n; memcpy(lrn[who].a, g_spc_vars, 2 * (g_spc_vars_n < 16 ? g_spc_vars_n : 16));
       if (who) learned += g_spc_vars_n;
-#endif
     }
     if (astray) { memcpy(base + at, keep, 3); continue; }
     const char *bad = NULL;
@@ -264,5 +254,5 @@ int main(int argc, char **argv) {
   int never = 0;
   for (int i = 0; i < 256; i++) if (!runs[i] && !(i == 0x0d || i == 0x8e || i == 0xdf || i == 0xbe || i == 0x7f || i == 0x0f || i == 0xef || i == 0xff)) { n >= 20000 && printf("opcode %02x never ran\n", i); never++; }
   printf("same: %u cases, %u left to the SPC700, %u at the end of the port reads, %u far past the mark, %u variables learned\n", (unsigned)done, (unsigned)lost, (unsigned)over, (unsigned)nfar, (unsigned)learned);
-  return never != 0 || !nfar || (SNESRECOMP_SPC_LEARN && !learned);
+  return never != 0 || !nfar || !learned;
 }

@@ -346,12 +346,13 @@ for plant in 38 39; do
 done
 echo "skipped voices: the planted errors are caught"
 
-echo "=== The sound driver as C: handed to the SPC700 and taken back ==="
-echo "    (a made-up driver; planted error 18, taken back with other code in its place, must be seen)"
+echo "=== The sound driver interpreted: handed to the SPC700 and taken back ==="
+echo "    (its C half, here and in the tests that follow: the assembly's test is run_int_test.sh)"
+echo "    (a made-up driver; planted error 18, a register not handed over, must be seen)"
 bash "$ROOT/tools/n64/spc_hle/test/run_test.sh" "$OUT/spc_hle_test" | tail -1
 if PLANT=18 bash "$ROOT/tools/n64/spc_hle/test/run_test.sh" "$OUT/spc_hle_test18" > /dev/null; then echo "planted error 18 was NOT caught"; exit 1; fi
 
-echo "=== The sound driver as C beside a late S-DSP, the echo near its variables ==="
+echo "=== The interpreter beside a late S-DSP, the echo near its variables ==="
 echo "    (a made-up driver; planted errors 44 taken over while a byte is owed, 45 a store left to the S-DSP,"
 echo "    46 the echo's writes over the variables not noticed, 47 a byte stored and read back in one sample)"
 bash "$ROOT/tools/n64/spc_hle/test/run_echo_test.sh" "$OUT/spc_echo_test" | tail -1
@@ -363,42 +364,34 @@ for plant in 44 45 46 47; do
   if [ -e "$OUT/spc_echo_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
 
-echo "=== The sound driver as C, a pass not stopped at the sample edges (SPCRUN=1) ==="
+echo "=== The interpreter, a pass not stopped at the sample edges (SPCRUN=1) ==="
 echo "    (a made-up driver whose stores race its voices; planted errors 52 a pass runs on over a batch's end,"
-echo "    53 a store a voice may see does not wait for the edges before it, 54 the byte under \$F2 not looked at)"
+echo "    53 a store a voice may see does not wait for the edges before it, 54 the byte under \$F2 not looked at,"
+echo "    20 a pass dated at the timer's read, 22 the edges not looked at, 32 ENDX taken for the driver's own; with"
+echo "    SPCRUN=0: 25 a store at the mark itself, 30 a register written with edges owed)"
 RUN=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test" | tail -1
 ( if RUN=0 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test0" > /dev/null 2>&1; then rm -f "$OUT/spc_edge_bad0"; else echo differs > "$OUT/spc_edge_bad0"; fi ) &
-for plant in 52 53 54; do
-  ( if PLANT=$plant bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test$plant" > "$OUT/spc_edge_out$plant" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out$plant"; then echo caught-not > "$OUT/spc_edge_missed$plant"; else rm -f "$OUT/spc_edge_missed$plant"; fi ) &
+for plant in 52 53 54 20 22 32 25 30; do
+  ( if RUN=$([ $plant = 25 -o $plant = 30 ] && echo 0 || echo 1) PLANT=$plant bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test$plant" > "$OUT/spc_edge_out$plant" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out$plant"; then echo caught-not > "$OUT/spc_edge_missed$plant"; else rm -f "$OUT/spc_edge_missed$plant"; fi ) &
 done
 wait
 if [ -e "$OUT/spc_edge_bad0" ]; then echo "SPCRUN=0 differs from the reference"; exit 1; fi
-echo "    (and the driver interpreted, SPCINT=1: its C half; the assembly's test is run_int_test.sh)"
-INT=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testi" | tail -1
-echo "    and its variables learned as it runs (SPCLEARN=1; planted: 58 a new one taken as plain without asking)"
-INT=1 LEARN=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testl" | tail -1
-INT=1 LEARN=1 GEN=make_learn_test.py bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testn" | tail -1
-if INT=1 LEARN=1 GEN=make_learn_test.py PLANT=58 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test58" > "$OUT/spc_edge_out58" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out58"; then echo "planted error 58 was NOT caught"; exit 1; fi
+echo "    (and a variable learned in a voice's way; planted error 58: taken as plain without asking)"
+GEN=make_learn_test.py bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testn" | tail -1
+if GEN=make_learn_test.py PLANT=58 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test58" > "$OUT/spc_edge_out58" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out58"; then echo "planted error 58 was NOT caught"; exit 1; fi
 echo "=== The interpreter with drivers loaded one over the other (planted: 55 the wait not looked at again,"
-echo "    56 a wrong loop kept, 57 a loop with no end not left) ==="
+echo "    56 a wrong loop kept, 57 a loop with no end not left, 19 a port written in the wait, 31 one read before the write) ==="
 bash "$ROOT/tools/n64/spc_hle/test/run_swap_test.sh" "$OUT/spc_swap_test" | tail -1
-for plant in 55 56 57; do
+for plant in 55 56 57 19 31; do
   ( if PLANT=$plant SWAP_LIMIT=10 bash "$ROOT/tools/n64/spc_hle/test/run_swap_test.sh" "$OUT/spc_swap_test$plant" > "$OUT/spc_swap_out$plant" 2>&1 || ! grep -q "differ$\|its end$" "$OUT/spc_swap_out$plant"; then echo caught-not > "$OUT/spc_swap_missed$plant"; else rm -f "$OUT/spc_swap_missed$plant"; fi ) &
 done
 wait
-for plant in 55 56 57; do
+for plant in 55 56 57 19 31; do
   if [ -e "$OUT/spc_swap_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
-for plant in 52 53 54; do
+for plant in 52 53 54 20 22 32 25 30; do
   if [ -e "$OUT/spc_edge_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
-
-echo "=== The sound driver's variables, from its code (spcir's pages) ==="
-T="$ROOT/tools/n64/spc_hle"; mkdir -p "$OUT/vars"
-"$CC" -O2 -w -I "$ROOT/runner/src/snes" -I "$ROOT/tools/n64/t1" "$T/spcir.c" "$T/liftspc.c" "$ROOT/tools/n64/t1/t1opt.c" -o "$OUT/vars/spcir"
-python3 "$T/test/make_test.py" "$OUT/vars" > /dev/null
-SPCIR_TOOL="$OUT/vars/spcir" python3 "$T/spc2c.py" --ir=pages "$OUT/vars/test.sfc" "$OUT/vars/test.json" "$OUT/vars/pages.c"
-grep -q '= { 0x01, \(0x00, \)\{31\}}' "$OUT/vars/pages.c" || { echo "the made-up driver's variables are in page 0"; exit 1; }
 
 echo "=== Echo in place: deferred S-DSP owning its echo ring vs lockstep ==="
 EIP_SRCS=("$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_frontend.c"
@@ -547,7 +540,7 @@ if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 35
 if cmp -s "$OUT/park_ref.txt" "$OUT/park_split.txt"; then echo "planted error 37 was NOT caught"; exit 1; fi
 echo "parked voices: audio split matches lockstep, planted errors caught"
 
-echo "    (the lifted driver's stores to its variables made plain, SNESRECOMP_SPC_PLAIN: with four tables of"
+echo "    (the driver's stores to its variables made plain, SNESRECOMP_SPC_PLAIN: with four tables of"
 echo "     variables, in the sample data, in the directory, in the echo's reach, past the samples' ends; also voices of pitch 0 and"
 echo "     echo writes on and off. Every plain store asks all the same, and none may be wrong. Planted"
 echo "     errors: 40 the voices not looked at, 41 the echo's pages not looked at, 42 a store into the directory"

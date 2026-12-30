@@ -1,5 +1,5 @@
 # Instruction-cache positions for the interpreter build (COMPACT=1, C8LOOP=1) with the
-# sound driver interpreted too (SPCINT=1), as icache_pos_compact_loop.txt for the same
+# sound driver interpreted too (SPCDRV=1), as icache_pos_compact_loop.txt for the same
 # without: found the same way, from traces that hold every line entered
 # (docs/n64/ARES_TIMING.md, "Misses ares does not count").
 .text.bridge_bus_read 428

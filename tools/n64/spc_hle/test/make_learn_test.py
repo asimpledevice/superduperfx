@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A made-up sound driver for testing that a variable learned as the driver
-runs (SPCLEARN=1) is not taken as plain memory while a voice can read it. No
+runs is not taken as plain memory while a voice can read it. No
 game's data.   make_learn_test.py OUTDIR  ->  edge.sfc, edgeN.trace (for
 run_edge_test.sh, GEN=make_learn_test.py)
 

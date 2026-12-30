@@ -27,7 +27,7 @@ M=('s/^\tMOVR 0x7d, rA, rX/\tMOVR 0x7d, rA, rY/'                 # a wrong regis
    's/^\tbnez  t2, stslow$/\tnop/'                                 # $F2 while the variables are not plain
    's/^\t sb   a1, 0(t2)$/\t nop/'  # $F2 not told to the host
    's/^\tli    chg, 1$/\tnop/'                                     # a register is a change
-   's/OP_IS(op); g_spci_io.port_min = INT32_MAX; st(/OP_IS(op); st(/'               # ports after a call of the host: a store,
+   's/s_op = (uint8_t)op; g_spci_io.port_min = INT32_MAX; st(/s_op = (uint8_t)op; st(/'               # ports after a call of the host: a store,
    '/^uint32_t spci_step/,/HLE_LOST/s/g_spci_io.port_min = INT32_MAX;//'   # an instruction in C,
    '/^uint32_t spci_load/,/ld(/s/g_spci_io.port_min = INT32_MAX;//'        # another read
    's/if (!stands) memset/if (0) memset/'                         # the other ports, SPC time having moved

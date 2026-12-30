@@ -837,9 +837,8 @@ static inline void apu_echoNow(Apu* apu);
 
 void apu_cycle(Apu* apu) {
 #if SNESRECOMP_SPC_HLE
-  if (!spc_hle_owed(1)) return;
   spc_hle_rejoin(apu);
-  if (spc_hle_active() || (SNESRECOMP_SPC_INT && spc_hle_fell())) { spc_hle_run(apu, 1); return; }
+  if (spc_hle_active() || spc_hle_fell()) { spc_hle_run(apu, 1); return; }
 #endif
 #if SNESRECOMP_APU_NATIVE
   apu_runCycles_native(apu, 1);
@@ -865,7 +864,6 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
 #if SNESRECOMP_SPC_HLE
   if (spc_hle_lle_only(apu)) apu_runCycles_native(apu, clocks);
   else {
-  clocks = spc_hle_owed(clocks);
   spc_hle_rejoin(apu);
   if (spc_hle_active() || spc_hle_fell()) spc_hle_run(apu, clocks);   /* (fell: the SPC700 runs, watched for the main loop) */
   else apu_runCycles_native(apu, clocks);
@@ -883,7 +881,7 @@ void apu_runCycles(Apu* apu, uint32_t clocks) {
 
 #if SNESRECOMP_PORT_POLL_AHEAD
 #if SNESRECOMP_SPC_HLE
-bool apu_driver_active(void) { return s_hle.active && !s_hle.in_transfer; }
+bool apu_driver_active(void) { return s_hle.active; }
 bool apu_asleep(Apu *apu, uint64_t *wake) {
   uint64_t at;
   if (!spc_hle_asleep(apu, &at)) return false;
@@ -1029,7 +1027,7 @@ static inline bool apu_echoLate(const Apu* apu, uint32_t stamp) {
  * are checked again, and translations of code on it are dropped (as
  * apu_dspMark does for the batches' marks). */
 #if SNESRECOMP_SPC_PLAIN
-extern SPC_VARS_CONST uint8_t g_spc_var_pages[32];   /* (the pages of g_spc_vars, a bit each) */
+extern uint8_t g_spc_var_pages[32];   /* (the pages of g_spc_vars, a bit each) */
 /* (With SNESRECOMP_SPC_RUN the byte under $F2 is one more of them: a write to
  * the register stores there too, and does not wait for the sample edges.) */
 #if SNESRECOMP_SPC_RUN
@@ -1111,7 +1109,7 @@ static bool apu_echoDivert(Apu* apu, uint16_t adr, uint8_t val) {
   const uint32_t l = adr >> 4;
   if (!apu_echoLate(apu, apu->echoTouch[l]) && !apu_echoLate(apu, apu->echoDirty[l])) return false;
 #if SNESRECOMP_DSP_STREAM && SNESRECOMP_SPC_HLE && !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 45)
-  /* The lifted driver reads this page straight from sound RAM: the store
+  /* The driver's interpreter reads this page straight from sound RAM: the store
    * must be there when it goes on. So the S-DSP is waited for instead. */
   if (spc_hle_active() && ((g_spc_hle_pages[l >> 7] >> ((l >> 4) & 7)) & 1)) {
     if (apu->dspPending) apu_dspSyncFor(apu, APU_DSP_SYNC_ECHO_READ);
@@ -1604,7 +1602,7 @@ static void apu_feWalkPages(Apu* apu) {
 }
 #ifndef SNESRECOMP_FE_WATCH_AFTER   /* (0: the watch made at the first store that finds it old and the front end behind) */
 #if SNESRECOMP_SPC_PLAIN
-/* (The lifted driver, whose plain stores do not come here: what does is
+/* (The driver's interpreter, whose plain stores do not come here: what does is
  * mostly loops over sound RAM, with more to follow. At 8, SMW started the
  * front end 1,525 times in 60 frames, at 1, 1,104, for the same blocks.) */
 #define SNESRECOMP_FE_WATCH_AFTER 1
@@ -1710,7 +1708,7 @@ void apu_feStore(Apu* apu, uint16_t adr) {
    * reference does at any store). So the first stores do that, whatever
    * they touch, and it is made only when more come: the translator's build
    * has few stores here between its blocks (Pitfall made it 17 times a
-   * frame), the driver as C has many. */
+   * frame), the driver's interpreter has many. */
   if (apu->feLag && apu->feWatchOld) {
     if (!APU_FE_BEHIND(apu) || apu->feAsked < SNESRECOMP_FE_WATCH_AFTER) {
       if (APU_FE_BEHIND(apu)) { apu->feAsked++; apu_feCatchUp(apu); }
@@ -1741,8 +1739,8 @@ void apu_feStore(Apu* apu, uint16_t adr) {
 #endif
 }
 #if SNESRECOMP_SPC_PLAIN
-extern SPC_VARS_CONST uint16_t g_spc_vars[];   /* (in order of address) */
-extern SPC_VARS_CONST uint32_t g_spc_vars_n;
+extern uint16_t g_spc_vars[];   /* (in order of address) */
+extern uint32_t g_spc_vars_n;
 uint8_t g_apu_vars_plain;
 uint16_t g_apu_vars_dir;
 uint32_t g_apu_vars_entry[8];
@@ -1855,7 +1853,7 @@ static __attribute__((noinline)) bool apu_varsFree(Apu* apu) {
   fe->rooms = true;
   return true;
 }
-/* A store of the lifted driver to a variable while it is not known to be
+/* A store of the driver to a variable while it is not known to be
  * plain: made as any store, then the question. */
 void apu_varsStore(Apu* apu, uint16_t adr, uint8_t val) {
 #if SNESRECOMP_SPC_PLAIN == 2

@@ -846,7 +846,7 @@ Not done, and what the paging has to solve:
   twice; whether the two can share one body is not examined.
 - The kept code and the left-out code together must still leave room: SMW
   with the sound driver as C does not boot at `T1KEEP=990` without
-  `ROMPAGING=1` (`SPC_LIFT_IR.md`).
+  `ROMPAGING=1` (the C is gone since: `SPC_DRIVER_HLE.md`).
 
 ### Where the bytes go (JM2, 2026-12-14)
 

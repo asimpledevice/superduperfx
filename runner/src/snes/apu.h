@@ -230,7 +230,7 @@ void apu_feCatchUp(Apu* apu);
  * at the first store after the front end was brought up to date, however
  * many times that was.) */
 void apu_feStore(Apu* apu, uint16_t adr);
-/* SNESRECOMP_SPC_PLAIN (SPCPLAIN=1): the lifted driver's stores to its own
+/* SNESRECOMP_SPC_PLAIN (SPCPLAIN=1): the interpreted driver's stores to its own
  * variables (g_spc_vars, fixed addresses) as plain memory writes while the
  * checks of apu_spcWriteRam would all say no for every one of them:
  * g_apu_vars_plain == 1 (docs/n64/DSP_FRONT_END.md, "Plain stores for
@@ -372,8 +372,8 @@ const char *apu_time_implementation(void);
 uint8_t apu_cpuRead(Apu* apu, uint16_t adr);
 void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val);
 
-/* The game's sound driver run as C in place of the SPC700 (spc_hle.h,
- * spc_hle.inc; n64: SPCHLE=<driver description>). 0 is the reference, the
+/* The game's sound driver run by an interpreter of its own in place of the
+ * SPC700 (spc_hle.h, spc_hle.inc, spc_int.c; n64: SPCDRV=1). 0 is the reference, the
  * SPC700. */
 #ifndef SNESRECOMP_SPC_HLE
 #define SNESRECOMP_SPC_HLE 0
@@ -381,11 +381,9 @@ void apu_cpuWrite(Apu* apu, uint16_t adr, uint8_t val);
 #if SNESRECOMP_SPC_HLE
 bool spc_hle_active(void);
 bool spc_hle_fell(void);                /* the SPC700 has the driver for now */
-bool spc_hle_boot(Apu* apu, uint16_t entry);
 void spc_hle_reset(void);
 void spc_hle_run(Apu* apu, uint32_t clocks);
-void spc_hle_rejoin(Apu* apu);          /* the C takes the driver over again, if it can here */
-uint32_t spc_hle_owed(uint32_t clocks); /* `clocks` less what SPC time is ahead by */
+void spc_hle_rejoin(Apu* apu);          /* the interpreter takes the driver over again, if it can here */
 #endif
 
 /* Idle passes (SNESRECOMP_SPC_IDLE_SKIP, apu_native.inc): a sound driver's
@@ -501,11 +499,11 @@ bool apu_finishHleTransfer(Apu* apu, uint16_t final_pc,
  * instruction that makes an output port of `mask` differ from what it is now:
  * where a catch-up to the first instant that sees the change stops, so the
  * state is that catch-up's. *changed says which. False (nothing run): the
- * SPC cannot be stopped there now (the driver's C has it). */
+ * SPC cannot be stopped there now (the interpreter has the driver). */
 bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed);
 #if SNESRECOMP_SPC_HLE
-/* The driver as C has the SPC (and is not in an upload, whose waits are too
- * short to ask about); it is at rest until SPC time *wake (portClock's scale). */
+/* The driver's interpreter has the SPC;
+ * it is at rest until SPC time *wake (portClock's scale). */
 bool apu_driver_active(void);
 bool apu_asleep(Apu* apu, uint64_t *wake);
 #endif

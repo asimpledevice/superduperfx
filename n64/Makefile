@@ -223,7 +223,7 @@ N64_CFLAGS += -DSNESRECOMP_FE_PARK=$(FEPARK)
 # is at the SPC's time at every store and register write, the reference.
 # Default since 2026-12-23 (owner).
 FEDEFER ?= 1
-# SPCIO=1: with the sound driver as C (SPCDRV=1), its accesses to the S-DSP's
+# SPCIO=1: with the sound driver interpreted (SPCDRV=1), its accesses to the S-DSP's
 # registers and the ports bring SPC time up to date only where they can tell
 # (runner/src/snes/spc_hle.inc, spc_hle_write_free, spc_hle_read_free). Exact.
 # 0: every access does, the reference. Default since 2026-12-23 (owner).
@@ -241,10 +241,6 @@ ifeq ($(APUTIME),1)
 N64_CFLAGS += -DSNESRECOMP_APU_TIME
 endif
 
-# SPCHLE=<description>: the game's sound driver runs as C in place of the
-# SPC700 (runner/src/snes/spc_hle.inc). The C is generated here from ROM
-# and a description of the driver (tools/n64/spc_hle/*.json). Unset: the
-# SPC700, the reference.
 # TIER1=1 (docs/n64/TIER1_C.md step 2; on main not yet usable: Tier 1 keeps
 # no time, "Tier 1 on main" there): the game's Tier 1,
 # C made from the ROM and its coverage runs at build time by the host tool
@@ -386,119 +382,52 @@ $(BUILD_DIR)/snesrecomp_interp.dfs: $(BUILD_DIR)/filesystem/t1c.pack
 endif
 endif
 
-SPCHLE ?=
-# SPCDRV=1: the sound driver as C, made through Tier 1's IR with all its
-# passes (docs/n64/SPC_LIFT_IR.md), from the coverage explorer's record of
-# the driver: SPCCOV=<its output directory> (default: T1COV) holding
-# spc_cov.bin. The description is made from that record
-# (tools/n64/spc_hle/auto.py). The C keeps the SPC700's cycle count: SPC
-# time is brought up to each I/O access, call and exit (spcir), and a pass
-# stops at an I/O access where the catch-up ends (spc_hle.inc). The default
-# (owner decisions 2026-12-23 and 2026-12-25), with FESKIP=1 and SPCPLAIN=1;
-# 0: the SPC700 (the translator, SPCDBT=1), the reference. Without the record,
-# or if no description comes of it, the SPC700 too (with SPCINT=0).
-SPCDRV_ASKED := $(filter-out undefined default file,$(origin SPCDRV))
-SPCDRV ?= 1
-# SPCINT=1 (with SPCDRV=1): the sound driver's own bytes are interpreted from
-# sound RAM (runner/src/snes/spc_int_core.S, in assembly, and spc_int.c for
-# the rest), exact all the same, whatever driver is there: its main loop is
-# found as it runs (spc_hle.inc), and no description or record is needed.
-# docs/n64/CODE_SIZE.md, "The sound driver interpreted". The default (owner
-# decision 2026-12-30). 0: the C made from the description below.
-ifeq ($(origin SPCINT),undefined)
-SPCINT := $(if $(filter 1,$(SPCDRV)),$(if $(SPCHLE)$(filter 0,$(SPCPLAIN))$(filter 0,$(FEVARS))$(filter 0,$(FEPARK)),0,1),0)
+# SPCDRV=1: the sound driver's own bytes are run from sound RAM by an
+# interpreter of their own (runner/src/snes/spc_int_core.S, in assembly, and
+# spc_int.c for the rest), with the SPC700's cycle count, exact, whatever
+# driver is there: its main loop and its variables are found as it runs
+# (spc_hle.inc; docs/n64/CODE_SIZE.md, "The sound driver interpreted"). The
+# default (owner decisions 2026-12-25 and 2026-12-30). 0: the SPC700 (the
+# translator, SPCDBT=1), the reference; also what SPCPLAIN=0, FEVARS=0 or
+# FEPARK=0 gives, which the interpreter needs.
+ifeq ($(origin SPCDRV),undefined)
+SPCDRV := $(if $(filter 0,$(SPCPLAIN) $(FEVARS) $(FEPARK)),0,1)
 endif
-# SPCLEARN=1 (with SPCINT=1): the interpreter finds the driver's variables as
-# it runs (docs/n64/CODE_SIZE.md, "The driver's variables learned"): the build
-# makes no list of them, and the interpreter build (COMPACT=1) needs no
-# coverage record and does not run the explorer. The default with SPCINT=1
-# (owner decision 2026-12-30). 0: the list made from the record (SPCCOV).
-SPCLEARN ?= $(if $(filter 1,$(SPCINT)),1,0)
-ifeq ($(SPCLEARN)$(if $(filter 1,$(SPCINT)),1),1)
-$(error SPCLEARN=1 needs SPCINT=1)
+$(foreach v,SPCINT SPCLEARN SPCHLE SPCIR SPCCOV,$(if $(filter command environment,$(origin $(v))),$(error $(v) is gone with the lifted C driver: SPCDRV=1 interprets the sound driver, SPCDRV=0 leaves it to the SPC700)))
+ifeq ($(SPCDRV),1)
+ifneq ($(filter 0,$(SPCPLAIN) $(FEVARS) $(FEPARK)),)
+$(error SPCDRV=1 needs SPCPLAIN, FEVARS and FEPARK)
 endif
-ifeq ($(SPCLEARN),1)
-N64_CFLAGS += -DSNESRECOMP_SPC_LEARN=1
-endif
-SPCCOV ?= $(T1COV)
-ifeq ($(SPCHLE)$(SPCDRV),1)
-# (The record is looked for as this file is read, and the first build of a
-# game makes it: then it is made first, and make reads this file again, as it
-# does whenever a file it includes was made.)
-ifeq ($(if $(filter 1,$(SPCLEARN)),,$(T1COV_AUTO)$(wildcard $(SPCCOV)/spc_cov.bin)$(filter clean,$(MAKECMDGOALS))),1)
--include $(BUILD_DIR)/spc_cov.mk
-$(BUILD_DIR)/spc_cov.mk: $(T1COV)/cov.bin
-	@mkdir -p $(dir $@); echo "# ($(T1COV)/spc_cov.bin is there)" > $@
-endif
-ifneq ($(if $(filter 1,$(SPCINT)),,$(wildcard $(SPCCOV)/spc_cov.bin)),)
-SPCHLE_IMAGE := $(shell mkdir -p $(BUILD_DIR) && python3 ../tools/n64/spc_hle/auto.py $(SPCCOV) auto_drv $(BUILD_DIR)/spc_auto.json.new | tail -1 && { cmp -s $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json || cp $(BUILD_DIR)/spc_auto.json.new $(BUILD_DIR)/spc_auto.json; rm -f $(BUILD_DIR)/spc_auto.json.new; })
-ifneq ($(SPCHLE_IMAGE),)
-SPCHLE := $(BUILD_DIR)/spc_auto.json
-SPCIR ?= 15
-SPCHLE_COV ?= $(SPCCOV)/spc_cov.bin
-else ifneq ($(SPCDRV_ASKED),)
-$(error the sound driver's description could not be made from $(SPCCOV) (tools/n64/spc_hle/auto.py); SPCDRV=0 builds without it)
-else
-$(warning the sound driver runs on the SPC700, not as C: no description of it could be made from $(SPCCOV) (tools/n64/spc_hle/auto.py))
-endif
-endif
-endif
-ifeq ($(SPCINT),1)
 OBJS += $(BUILD_DIR)/runner/snes/spc_int.o $(BUILD_DIR)/runner/snes/spc_int_core.o
-N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_INT=1
-else ifneq ($(SPCHLE),)
-SPCHLE_NAME := $(shell python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" $(SPCHLE))
-N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=$(SPCHLE_NAME)
-OBJS += $(BUILD_DIR)/spc_hle_driver.o
-# SPCHLE_IMAGE=<sound RAM image, .bin>: the C is made from that image (a
-# description made by tools/n64/spc_hle/auto.py), not from the ROM's upload.
-SPCHLE_IMAGE ?=
-# SPCIR=<passes>: the C is written by tools/n64/spc_hle/spcir through Tier
-# 1's IR (docs/n64/SPC_LIFT_IR.md; 0: no passes, 15: all). Empty
-# (spc2c.py's own generator) is the reference, and what an explicit SPCHLE=
-# gets unless SPCIR is given. SPCHLE_COV=<spc_cov.bin>: the
-# coverage explorer's record of the driver, for the layout pass.
-SPCHLE_COV ?=
-comma := ,
-SPCIR ?=
-$(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) $(SPCHLE_IMAGE) ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),$(BUILD_DIR)/spcir)
-	@mkdir -p $(dir $@)
-	$(if $(SPCIR),SPCIR_TOOL=$(BUILD_DIR)/spcir) python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),--ir=$(SPCIR)$(if $(SPCHLE_COV),$(comma)$(SPCHLE_COV))) $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
-$(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
-	$(CC) -c $(CFLAGS) -O2 -o $@ $<
+N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1
 endif
 
-# The lifter of the sound driver (docs/n64/SPC_LIFT_IR.md).
-SPCIR_SRC = ../tools/n64/spc_hle/spcir.c ../tools/n64/spc_hle/liftspc.c ../tools/n64/t1/t1opt.c
-$(BUILD_DIR)/spcir: $(SPCIR_SRC) ../tools/n64/spc_hle/liftspc.h ../tools/n64/t1/t1opt.h $(RUNNER)/snes/lift816.h
-	@mkdir -p $(dir $@)
-	$(or $(HOSTCC),gcc) -O2 -I$(RUNNER)/snes -I../tools/n64/t1 -o $@ $(SPCIR_SRC)
-
-# FEVARS=1 (with FEPARK=1): no voice is parked on a page that holds the sound
-# driver's variables, which the driver's stores would end at once (Pitfall's
-# unused voices "play" them; docs/n64/DSP_FRONT_END.md). The pages are read
-# here from the driver's code: the lifter's record of its stores at fixed
-# addresses, from the coverage explorer's record (SPCCOV); for either
-# driver, the C or the SPC700's. Without the record, or where the driver
-# cannot be lifted, the table is empty and the front end only counts the
-# parks that stores end. 0: no table, the reference.
-# (With SPCLEARN=1 the table is filled as the driver runs.)
-FEVARS ?= $(if $(filter 1,$(FEPARK)),$(if $(SPCCOV)$(filter 1,$(SPCINT)),1,0),0)
+# FEVARS=1 (with FEPARK=1 and SPCDRV=1): no voice is parked on a page that
+# holds the sound driver's variables, which the driver's stores would end at
+# once (Pitfall's unused voices "play" them; docs/n64/DSP_FRONT_END.md). The
+# interpreter finds the pages. 0: only the front end's own count of the
+# parks that stores end, the reference.
+FEVARS ?= $(SPCDRV)
+ifeq ($(FEVARS),1)
+ifneq ($(SPCDRV),1)
+$(error FEVARS=1 needs SPCDRV=1)
+endif
+N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
+endif
 # FESKIP=1 (with FEVARS=1; not exact; faster only with SPCDRV=1): a
 # silent voice whose sample would end by the value of one of those variables
 # is not read at all ("Skipped voices", runner/src/snes/dsp_frontend.h). Its
 # ENDX bit differs from the S-DSP's; a silent voice on a real sample stays
-# exact. 0: every silent voice exact, the reference. The default with the
-# lifted driver (owner decision 2026-12-25).
-SPC_LIFTED := $(if $(filter 1,$(SPCINT)),1,$(if $(SPCHLE),$(if $(SPCIR),1)))
-FESKIP ?= $(if $(SPC_LIFTED),$(FEVARS),0)
+# exact. 0: every silent voice exact, the reference. The default with
+# SPCDRV=1 (owner decisions 2026-12-25 and 2026-12-30).
+FESKIP ?= $(FEVARS)
 N64_CFLAGS += -DSNESRECOMP_FE_SKIP=$(FESKIP)
-# SPCPLAIN=1 (with SPCDRV=1, SPCIR= and FEVARS=1): the lifted driver stores
-# to its own variables with a plain memory write for as long as no voice and
+# SPCPLAIN=1 (with SPCDRV=1 and FEVARS=1): the driver's stores
+# to its own variables are plain memory writes for as long as no voice and
 # no echo can come to one of them (exact; "The driver owns its variables",
-# docs/n64/DSP_FRONT_END.md). 0: every store asks, the
-# reference. 2: plain, and each asks all the same (a check).
-SPCPLAIN ?= $(if $(SPC_LIFTED),$(FEVARS),0)
+# docs/n64/DSP_FRONT_END.md). 0: only without the interpreter. 2: plain, and
+# each asks all the same (a check).
+SPCPLAIN ?= $(FEVARS)
 N64_CFLAGS += -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN)
 # SPCRUN=1 (with SPCPLAIN=1): those stores do not wait for the sample edges
 # before them either: a pass of the driver runs on to the next access that can
@@ -506,26 +435,8 @@ N64_CFLAGS += -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN)
 # (owner decision 2026-12-29). 0: every store waits, the reference.
 SPCRUN ?= $(if $(filter 0,$(SPCPLAIN)),0,1)
 N64_CFLAGS += -DSNESRECOMP_SPC_RUN=$(SPCRUN)
-ifeq ($(SPCINT)$(filter 0,$(SPCPLAIN)),10)
-$(error SPCINT=1 needs SPCPLAIN=1)
-endif
 ifeq ($(FESKIP)$(FEVARS),10)
 $(warning FESKIP=1 skips no voice without FEVARS=1)
-endif
-ifeq ($(FEVARS)$(SPCLEARN),11)
-N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
-else ifeq ($(FEVARS),1)
-N64_CFLAGS += -DSNESRECOMP_FE_VAR_PAGES=1
-OBJS += $(BUILD_DIR)/spc_var_pages.o
-$(BUILD_DIR)/spc_var_pages.c: $(if $(filter 1,$(TIER1)),$(T1COV)/cov.bin) $(wildcard $(SPCCOV)/spc_cov.bin) $(BUILD_DIR)/spcir ../tools/n64/spc_hle/spc2c.py ../tools/n64/spc_hle/auto.py
-	@mkdir -p $(dir $@)
-	@img=$$(python3 ../tools/n64/spc_hle/auto.py $(SPCCOV) auto_drv $@.json 2>/dev/null | tail -1); \
-	if [ -n "$$img" ] && SPCIR_TOOL=$(BUILD_DIR)/spcir python3 ../tools/n64/spc_hle/spc2c.py --ir=pages "$$img" $@.json $@.tmp; then :; \
-	else echo "    [SPCVARS] no table of the sound driver's variables (no record in $(SPCCOV), or not lifted)"; \
-		{ echo '#include <stdint.h>'; echo 'const uint8_t g_spc_var_pages[32] = { 0 };'; \
-		echo 'const uint16_t g_spc_vars[1] = { 0 };'; echo 'const uint32_t g_spc_vars_n = 0;'; } > $@.tmp; fi; mv $@.tmp $@
-$(BUILD_DIR)/spc_var_pages.o: $(BUILD_DIR)/spc_var_pages.c
-	$(CC) -c $(CFLAGS) -O2 -o $@ $<
 endif
 
 # SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c).
@@ -941,7 +852,7 @@ $(BUILD_DIR)/runner/%.o: $(RUNNER)/%.c
 $(BUILD_DIR)/runner/snes/spc_int_core.o: $(RUNNER)/snes/spc_int_core.S
 	@mkdir -p $(dir $@)
 	@echo "    [AS] $<"
-	$(CC) -c $(ASFLAGS) -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN) -DSNESRECOMP_SPC_LEARN=$(SPCLEARN) -o $@ $<
+	$(CC) -c $(ASFLAGS) -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN) -o $@ $<
 
 $(BUILD_DIR)/runner/snes/compact816_core.o: $(RUNNER)/snes/compact816_core.S $(RUNNER)/snes/compact816_hot.inc $(RUNNER)/snes/compact816_ids.h
 	@mkdir -p $(dir $@)
@@ -968,8 +879,8 @@ ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
 # gaps (profile/layout_pack.py; docs/n64/WORKLOG_2026-11.md, "The layout made
 # by the build"). 0: icache_order.ld as committed.
 LAYOUT ?= 1
-# (The interpreter build, COMPACT=1, has its own, and with C8LOOP=1 another, and SPCINT=1 its own.)
-ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact$(if $(filter 1,$(C8LOOP)),$(if $(filter 1,$(SPCINT)),_spcint,_loop)).txt,icache_pos.txt)
+# (The interpreter build, COMPACT=1, has its own, and with C8LOOP=1 another, and SPCDRV=1 its own.)
+ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact$(if $(filter 1,$(C8LOOP)),$(if $(filter 1,$(SPCDRV)),_spcint,_loop)).txt,icache_pos.txt)
 ifeq ($(LAYOUT),1)
 FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
 $(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py

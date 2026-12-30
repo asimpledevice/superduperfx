@@ -1086,20 +1086,19 @@ static int host_main(void) {
       n64_platform_log("[n64] frame %lu: run %lu us, ppu %lu us\n", (unsigned long)frame,
                        (unsigned long)(t1 - t0), (unsigned long)(t2 - t1p));
 #if SNESRECOMP_SPC_HLE
-    if (frame % 300 == 299) {   /* the sound driver as C (spc_hle.inc) */
-      extern uint32_t g_spc_hle_stats[6];
-      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu transfers, %lu counts above 1 (a polling loop: quiet turns not run), %lu hand-overs, %lu taken back, %lu code stores\n",
+    if (frame % 300 == 299) {   /* the sound driver's interpreter (spc_hle.inc) */
+      extern uint32_t g_spc_hle_stats[4];
+      n64_platform_log("[spchle] frame %lu: %s; %lu passes, %lu counts above 1 (a polling loop: quiet turns not run), %lu hand-overs, %lu taken back\n",
                        (unsigned long)frame, spc_hle_active() ? "on" : "off (the SPC700 runs)",
                        (unsigned long)g_spc_hle_stats[0], (unsigned long)g_spc_hle_stats[1],
-                       (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3],
-                       (unsigned long)g_spc_hle_stats[4], (unsigned long)g_spc_hle_stats[5]);
+                       (unsigned long)g_spc_hle_stats[2], (unsigned long)g_spc_hle_stats[3]);
 #ifdef N64_SPCHLE_LOG
       { extern uint64_t g_spc_hle_fell_cycles; static uint64_t s_fell;
         n64_platform_log("[spchle] last 300 frames: %lu SPC cycles a frame on the SPC700 between a hand-over and its take-back (a frame is about 17060)\n",
                          (unsigned long)((g_spc_hle_fell_cycles - s_fell) / 300));
         s_fell = g_spc_hle_fell_cycles; }
       { extern uint32_t g_spc_ops_by[2];
-        n64_platform_log("[spchle] last 300 frames: %lu SPC700 instructions interpreted with the C on, %lu handed over\n",
+        n64_platform_log("[spchle] last 300 frames: %lu SPC700 instructions run with the driver's interpreter on, %lu handed over\n",
                          (unsigned long)g_spc_ops_by[0], (unsigned long)g_spc_ops_by[1]);
         g_spc_ops_by[0] = g_spc_ops_by[1] = 0; }
 #endif

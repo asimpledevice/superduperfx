@@ -138,11 +138,9 @@ option and its default is listed with a comment in `n64/Makefile`.
 |---|---|
 | `ROMPAGING=1` | the ROM in 8 KB pages; the default with Tier 1 |
 | `T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
-| `SPCLEARN=0` | the sound driver's variables from the build's list, not learned, the reference (`CODE_SIZE.md`, section 4); needs the coverage record. With `SPCCOV=` an empty directory, none are known: compare Pitfall's state with `FESKIP=0` or `SPCDRV=0` |
-| `SPCDRV=0` | the SPC700 translator in place of the interpreted or lifted sound driver, for comparison (`SPC_LIFT_IR.md`) |
+| `SPCDRV=0` | the SPC700 (its translator) in place of the sound driver's interpreter, the reference (`CODE_SIZE.md`, section 4). Compare Pitfall with `FESKIP=0`. The interpreter's tests: `SPC_DRIVER_HLE.md` |
 | `SPCPLAIN=2` | check mode: each plain store of the sound driver is checked, wrong ones counted (`[spcplain]`; `DSP_FRONT_END.md`) |
 | `SPCRUN=0` | the sound driver's pass stops at each sample edge, the reference (`CODE_SIZE.md`, section 4) |
-| `SPCINT=0` | the sound driver as lifted C, not interpreted, the reference (`CODE_SIZE.md`, section 4; the interpreter's tests: `tools/n64/spc_hle/test/run_int_test.sh`, `run_swap_test.sh`) |
 | `T1OPT=0xff` | Tier 1 passes (bits, `t1opt.h`) |
 | `T1KEEP=990` | Tier 1 functions written, in thousandths of the region entries |
 | `EXTRA_CFLAGS=...` | defines for measurement and checks (below) |

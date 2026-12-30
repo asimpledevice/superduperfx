@@ -15,7 +15,7 @@ default in `n64/Makefile` (0 selects each reference): step 1a (`JITCHAIN`,
 `PORTKEEP`, `JITIOKEEP`), step 3 (`JITDENSE`, `JITREG`), step 4 (`JITNZ`,
 `JITDEAD`), the code ring (`JITRING`), step 8b/8c (`SPCPORT`), and since
 2026-12-04 `JIT816`, `SPCDBT`. Built and off: step 10 (idle passes) and
-step 11 (`SPCHLE`, a trial). Removed: 8a (lazy sample edges). Not built:
+step 11 (`SPCHLE`, a trial; removed 2026-12-30). Removed: 8a (lazy sample edges). Not built:
 indirect-jump chaining (1a), step 2's lazy timed reads and timeline,
 steps 5 to 7, the cost batching. Each section below keeps the state on
 the day it was written.
@@ -959,7 +959,7 @@ report (an ARM dynamic recompiler), the apple-one-jit project (6502 to
 AArch64), and A. Kelley's account of statically recompiling NES games
 through LLVM, which concludes for a dynamic approach.
 
-### Step 11: the sound driver as C (2026-12-07; a trial, off by default)
+### Step 11: the sound driver as C (2026-12-07; removed 2026-12-30, interpreted instead)
 
 The game's sound driver converted to C at build time and called once for
 each count of its timer, in place of the SPC700 translator. SMW in ares:

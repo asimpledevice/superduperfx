@@ -397,11 +397,11 @@ static bool walk_in_page1(uint16_t from, uint32_t bytes) {   /* does [from, from
 #define SNESRECOMP_FE_VAR_PAGES 0
 #endif
 #if SNESRECOMP_FE_VAR_PAGES
-extern SPC_VARS_CONST uint8_t g_spc_var_pages[32];
+extern uint8_t g_spc_var_pages[32];
 #endif
 #if SNESRECOMP_FE_VAR_PAGES && SNESRECOMP_FE_SKIP
-extern SPC_VARS_CONST uint16_t g_spc_vars[];   /* the variables' addresses, in order */
-extern SPC_VARS_CONST uint32_t g_spc_vars_n;
+extern uint16_t g_spc_vars[];   /* the variables' addresses, in order */
+extern uint32_t g_spc_vars_n;
 static bool var_page(uint16_t adr) { return g_spc_var_pages[adr >> 11] >> ((adr >> 8) & 7) & 1; }
 static bool is_var(uint16_t adr) {
   if (!var_page(adr)) return false;
@@ -493,7 +493,7 @@ static void walk_make(DspFrontEnd *fe, int i) {
 #if SNESRECOMP_PLANT == 33
   if (!first) w->first = w->last = first = 1;
 #endif
-  /* (Nor one through page 1: the lifted driver's stack pushes are plain
+  /* (Nor one through page 1: the interpreted driver's stack pushes are plain
    * stores that ask nothing, spc_hle.h, PUSH.) */
   if (ok && n <= kLoop && (walk_in_page1(w->base, 9u * w->leg) || walk_in_page1(w->loop, 9u * w->len) ||
                           walk_busy_page(fe, w->base, 9u * w->leg) || walk_busy_page(fe, w->loop, 9u * w->len))) ok = false;

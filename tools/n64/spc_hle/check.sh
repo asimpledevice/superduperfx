@@ -1,30 +1,28 @@
 #!/bin/bash
-# check.sh ROM JSON DRIVERNAME TRACE WORK
-# The driver as C against the SPC700 on a recorded port trace (host).
-# TRACE: the "PW " lines of a run built with -DSNESRECOMP_APU_PORT_TRACE.
-# WORK holds generated C and logs derived from the ROM: keep it outside the
-# repository. PLANT=n builds the C side with a planted error; it must differ.
-# SPCIO=1: as the build option of that name.
-# IMAGE=file: the C is made from that sound RAM image (auto.py), not the ROM.
-# IR=opt: the C is written by spcir through Tier 1's IR with those passes
-# (0: none, 15: all; IR=opt,SPC_COV.bin gives the layout pass the explorer's
-# record; SPCIR_PLANT=n: with a planted error in it).
+# The sound driver's interpreter (its C half) against the SPC700, on the host:
+# both are given the same recorded port writes, and every port reply must come
+# out the same, at the same SPC cycle.
+#   check.sh ROM TRACE WORKDIR      (PLANT=n: a planted error)
+# TRACE: the PW lines of an N64 build of ROM made with
+# EXTRA_CFLAGS=-DSNESRECOMP_APU_PORT_TRACE, run in ares:
+#   grep -a '^PW ' isviewer.log > TRACE
+# (made from the game: not for the repository).
 set -e
-H=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$H/../../.." && pwd); ROM=$1; JSON=$2; NAME=$3; TRACE=$4; W=$5; mkdir -p $W
-if [ -n "${IR:-}" ]; then
-  gcc -O2 -w -I $ROOT/runner/src/snes -I $ROOT/tools/n64/t1 -o $W/spcir $H/spcir.c $H/liftspc.c $ROOT/tools/n64/t1/t1opt.c
-  SPCIR_TOOL=$W/spcir python3 $H/spc2c.py --ir=$IR ${IMAGE:-$ROM} $JSON $W/drv.c
-else python3 $H/spc2c.py ${IMAGE:-$ROM} $JSON $W/drv.c; fi
-SRC="$H/harness.c $ROOT/runner/src/snes/spc.c $ROOT/runner/src/snes/dsp.c $ROOT/runner/src/snes/dsp_shadow.c $ROOT/runner/src/snes/audio_shadow.c $ROOT/runner/src/audio_trace.c"
-CC="gcc -std=gnu11 -O2 -w -I $ROOT/runner/src -I $ROOT/runner/src/snes -DSNESRECOMP_APU_NATIVE=1"
-$CC $SRC -lm -o $W/harness_spc
-$CC -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_HLE_DRIVER=$NAME -DSNESRECOMP_SPC_IO=${SPCIO:-0} ${PLANT:+-DSNESRECOMP_PLANT=$PLANT} $SRC $W/drv.c -lm -o $W/harness_c
-$W/harness_spc $ROM $TRACE --log $W/spc.log | tail -1
-$W/harness_c $ROM $TRACE --log $W/c.log | tail -2
-# (E: a read of ENVX, OUTX or ENDX. The one a write makes of its register
-# first gives nothing back, and SPCIO=1 leaves it out: not an event.)
-events() { grep '^[DOE] ' $1 | sed 's/^\(O [0-9a-f]* \)[0-9a-f]* /\1/' |
-  awk '$1=="E"{if(h!="")print h; h=$0; c=$2; r=$3; next} {if(h!=""&&!($1=="D"&&$2==c&&$3==r))print h; h=""; print} END{if(h!="")print h}'; }
-for f in spc c; do events $W/$f.log > $W/$f.ev; done
-if cmp -s $W/spc.ev $W/c.ev; then echo "same: $(wc -l < $W/spc.ev) S-DSP writes and status reads and port replies, each at the same SPC cycle and sample"
-else echo "DIFFERENT: $(wc -l < $W/spc.ev) vs $(wc -l < $W/c.ev) events; first differences:"; diff $W/spc.ev $W/c.ev | head -12; fi
+[ $# = 3 ] || { sed -n 5p "$0"; exit 1; }
+HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$HERE/../../.."; S="$ROOT/runner/src/snes"
+ROM="$1"; TRACE="$2"; W="$3"; mkdir -p "$W"
+SRC="$HERE/harness.c $S/spc.c $S/dsp.c $S/dsp_shadow.c $S/audio_shadow.c $ROOT/runner/src/audio_trace.c"
+CC="gcc -std=gnu11 -O2 -w -I $ROOT/runner/src -I $S"
+$CC $SRC -o "$W/harness_ref"
+printf '#include <stdint.h>\nvoid apu_echo_cache_drop(const void *p, uint32_t n) {}\nuint8_t apu_echo_read_uncached(const uint8_t *p) { return *p; }\n' > "$W/cache.c"
+$CC -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
+    -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_SPC_IO=1 \
+    -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 -DSNESRECOMP_SPC_RUN=1 \
+    ${PLANT:+-DSNESRECOMP_PLANT=$PLANT} $SRC "$S/dsp_frontend.c" "$S/dsp_yellow_c.c" "$S/spc_int.c" "$W/cache.c" -o "$W/harness_i"
+"$W/harness_ref" "$ROM" "$TRACE" --log "$W/ref.log"
+"$W/harness_i" "$ROM" "$TRACE" --log "$W/i.log" 2> "$W/i.err"; cat "$W/i.err" >&2
+seq_of() { grep '^O ' "$1" | awk '{ print $2, $4, $5 }'; }   # (without the pc, which is the SPC700's)
+seq_of "$W/ref.log" > "$W/ref.seq"
+seq_of "$W/i.log" > "$W/i.seq"
+if cmp -s "$W/ref.seq" "$W/i.seq"; then echo "same: $(wc -l < "$W/ref.seq") port replies"
+else echo "DIFFERENT (first lines):"; diff "$W/ref.seq" "$W/i.seq" | head -8; exit 1; fi

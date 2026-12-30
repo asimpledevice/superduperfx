@@ -1037,7 +1037,7 @@ static int apu_native_why(uint16_t pc) {
 #else
 #define SPC_WHY(pc, w, cyc) ((void)0)
 #endif
-#ifdef N64_SPCHLE_LOG   /* (interpreted SPC700 instructions: [0] with the driver's C on, [1] handed over or without it) */
+#ifdef N64_SPCHLE_LOG   /* (interpreted SPC700 instructions: [0] with the driver's interpreter on, [1] handed over or without it) */
 uint32_t g_spc_ops_by[2];
 bool spc_hle_active(void);
 #define SPC_OPS_NOTE() (g_spc_ops_by[!spc_hle_active()]++)

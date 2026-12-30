@@ -55,7 +55,7 @@ void snesdsp_rsp_init(void);
 #endif
 #if SNESRECOMP_SPC_PLAIN
 /* The program's stores to the addresses of g_spc_vars are made as the
- * lifted driver makes them (spc_hle.h, WMV). */
+ * driver's interpreter makes them (spc_hle.h, WMV). */
 static uint8_t s_isvar[0x10000];
 static void eip_write(Apu *apu, uint16_t adr, uint8_t val) {
   static bool made;

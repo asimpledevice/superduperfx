@@ -3,7 +3,7 @@
 pass which does not stop at each sample edge (SPCRUN=1, spc_hle.h) still
 stores everything a voice can see at its sample. No game's data.
 
-  make_edge_test.py OUTDIR  ->  edge.bin, edge.sfc, edge.json, edgeN.trace
+  make_edge_test.py OUTDIR  ->  edge.sfc, edgeN.trace
 
 At a count of timer 0 it does one of three things in turn, then reads ENDX and
 answers with it in port 1:
@@ -17,7 +17,7 @@ B  keys voice 1 on and counts, for longer than a batch of the S-DSP and with
 C  keys voice 2 on, on its way over $F2, passes a time that grows, and writes a
    register number with the end flag set to $F2: the byte of sound RAM under
    the register changes too, and the voice ends if it comes to it now."""
-import json, os, sys
+import os, sys
 from make_echo_test import B, L, dsp, assemble
 VAR = 0x4000 + 9 * 142
 C_BLOCKS = 6   # voice 2's blocks before $F2
@@ -60,15 +60,10 @@ ORG = 0x0500
 code, lab = assemble(ORG, prog)
 direc = w(0x3000) * 2 + w(0x4000) * 2 + w(0xf2 - 9 * C_BLOCKS) * 2
 out = sys.argv[1]; os.makedirs(out, exist_ok=True)
-ram = bytearray(0x10000); ram[ORG:ORG + len(code)] = code; ram[0x1000:0x1000 + len(direc)] = direc
-open(os.path.join(out, 'edge.bin'), 'wb').write(ram)
 rom = bytearray(0x8000)
 stream = w(len(code)) + w(ORG) + code + w(len(direc)) + w(0x1000) + direc + w(0) + w(ORG)
 rom[:len(stream)] = stream
 open(os.path.join(out, 'edge.sfc'), 'wb').write(rom)
-json.dump({'name': 'spc_edge_test', 'roots': {'iter': '%04x' % lab['wait']}, 'yield': ['%04x' % lab['wait']], 'poll': {'timers': [0]},
-           'lenient': True, 'comment': 'the test driver of tools/n64/spc_hle/test/make_edge_test.py'},
-          open(os.path.join(out, 'edge.json'), 'w'))
 for n in range(8):
     t = ['UP0 64f 64f 00:8000 1 0', 'UP1 64f 64f %04x %04x' % (ORG, ORG), 'PW %x 1 1' % (0x3000 + 37 * n)]
     for k in range(1, 60): t.append('PW %x 2 %x' % (0x9000 + k * 100003 + n * 977, k))

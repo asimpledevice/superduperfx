@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Made-up sound drivers loaded one over the other, for testing that the
-interpreter (SPCINT=1) finds each one's main loop itself. No game's data.
+interpreter finds each one's main loop itself. No game's data.
 
   make_swap_test.py OUTDIR  ->  swap.sfc, swapN.trace
 

@@ -1944,7 +1944,7 @@ int rtl_apu_ports_peek(uint8_t out[4]) {
 #if SNESRECOMP_PORT_POLL_AHEAD
 enum { kRtlAheadK = (int)(RTL_APU_CYCLES_PER_FRAME / 8), kRtlAheadD = (int)(RTL_MASTER_CYCLES_PER_FRAME / 8) };
 #if SNESRECOMP_SPC_HLE
-/* rtl_apu_run_ahead where the driver as C has the SPC: asleep, it changes
+/* rtl_apu_run_ahead where the driver's interpreter has the SPC: asleep, it changes
  * nothing before it wakes, so that is the answer, and nothing is run ahead.
  * (To know, the SPC is brought to now.) */
 static __attribute__((noinline)) bool rtl_apu_asleep_until(uint8_t mask, const uint8_t val[4], uint64_t target, uint64_t bound,
@@ -2144,8 +2144,7 @@ static bool RtlUploadSpcImageFromDpInternal(CpuState *cpu,
         g_snes->apu->spc->sp = 0xef;
       g_snes->apu->spc->pc = final_pc;
 #if SNESRECOMP_SPC_HLE
-      /* (the driver as C, if this is the driver it was generated from) */
-      spc_hle_boot(g_snes->apu, final_pc);
+      spc_hle_reset();   /* (another driver: its main loop is to be found) */
 #endif
     }
   } else if (live_transfer) {

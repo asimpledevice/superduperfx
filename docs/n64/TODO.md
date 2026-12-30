@@ -32,7 +32,7 @@ first step for most of these.
 - Echo prefetch: voice-major with and without `RSPDSP_VM_ECHO_SYNC`, with
   the `RSPDSP_SCREEN` test ROM ([RED_DESIGN.md](RED_DESIGN.md)).
 - Listen: the RSP S-DSP against the C one; `RSPDSP_PMOD_HLE=1` against the
-  exact default; SPCHLE ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)).
+  exact default; the sound driver interpreted (`SPCDRV=1`).
 - A long soak of `JIT816` per game (the register test passed 2026-11-24).
 - The shaded right side of the mountains in an SMW level flickers fast on the
   console (owner, 2026-12-29). Not the composed lines below: in ares all 224
@@ -78,11 +78,10 @@ first step for most of these.
 Waiting on the owner (listed 2026-12-13). Add new ones here; strike one
 through with the date and the answer once decided.
 
-- ~~The lifted sound driver (`SPCDRV=1`, [SPC_LIFT_IR.md](SPC_LIFT_IR.md))
+- ~~The lifted sound driver (`SPCDRV=1`, since removed: [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md))
   as the default.~~ 2026-12-23, decided: yes, with the translator kept for
   comparison (and for a driver no description can be made for). Done
-  2026-12-25, with the layout made by the build (SPC_LIFT_IR.md, "The
-  default on main").
+  2026-12-25, with the layout made by the build.
 - ~~The S-DSP front end's optimisations brought from `hle-draft`
   ([BACKPORT.md](BACKPORT.md), group 1) are slower on `main` (run stage
   SMW +1.2%, JM2 +1.6%, Pitfall +5.0%; with `FEPARK=1 FEDEFER=1` 6 to
@@ -132,7 +131,7 @@ through with the date and the answer once decided.
   measures slower is fixed or removed, not left as an option") against the
   options still off: `SNESRECOMP_SPC_IDLE_SKIP` (exact, at most 0.8 ms;
   CPU_REDESIGN step 10), `RSPDSP_PREP` (faster in 2026-11, unclear under the
-  split), `RSPDSP_PMOD_HLE` (waits on listening), `SPCHLE` (a trial). Also
+  split), `RSPDSP_PMOD_HLE` (waits on listening). Also
   the coprocessor options with no N64 consumer: `SNESRECOMP_DSP1_HLE`,
   `SNESRECOMP_SA1_TIMER_NATIVE`, `SNESRECOMP_SUPERFX_IDLE_NATIVE`.
 - Pre-translation P1-P5 ([PRETRANSLATE.md](PRETRANSLATE.md)): deferred;
@@ -235,12 +234,14 @@ through with the date and the answer once decided.
   built (`SPCLEARN=1`; [CODE_SIZE.md](CODE_SIZE.md), section 4, "The driver's
   variables learned while it runs"). Play is within 0.1 ms, and an interpreter
   build needs no explorer. A save for them would win nothing.
-- `FESKIP=1` with the learned list: keep it? It is the one thing in the sound
+- ~~`FESKIP=1` with the learned list: keep it? It is the one thing in the sound
   that is not exact (a silent voice's end bit, Pitfall's `$53`), and now goes by
   what the interpreter has seen so far. `FESKIP=0` is exact and costs Pitfall
-  3.1 ms a frame, the other two nothing.
-- The lifted C driver and its tools (`SPCINT=0`; `spcir`, `spc2c.py`, `liftspc`,
-  `auto.py`): remove them? Nothing in a default interpreter build uses them.
+  3.1 ms a frame, the other two nothing.~~ 2026-12-30, decided: it stays on.
+- ~~The lifted C driver and its tools (`SPCINT=0`; `spcir`, `spc2c.py`, `liftspc`,
+  `auto.py`): remove them?~~ 2026-12-30, decided: yes. Done the same day, with
+  `SPCHLE`, `SPCIR`, `SPCCOV`, `SPCINT` and `SPCLEARN`
+  ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)).
 - ~~Which cartridges?~~ 2026-12-30, decided: LoROM only at first. HiROM and the
   others wait.
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count
@@ -337,15 +338,11 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
   (`$FFC0`), which receives the bytes, is interpreted: the translator does not
   take it (at most 6%, by lines).
 - `SPCDBT_TEST` runs two APUs and does not cover the split.
-- The lifted driver's stack pushes (`PUSH`, `spc_hle.h`) do not ask the
+- The interpreted driver's stack pushes (`PUSH`, `spc_hle.h`) do not ask the
   front end, so a voice that plays from page $01 may read a byte pushed
   after its sample. Pitfall's unused voices do now and then (493 blocks of
   244,788 in a recorded run; none in the others). No state difference seen
   (773 frames compared). Parking refuses such samples.
-- SPCHLE: descriptions for Pitfall and Joe & Mac 2; SMW past frame 600;
-  save states; a stricter form for drivers that depend on port timing
-  ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). Capturing the whole driver at
-  recompile time ([SPC_DRIVER_SURVEY.md](SPC_DRIVER_SURVEY.md)).
 - Red: phase 2 scheduling and phase G beyond `SCENE_RSP`, deferred until
   the RSP is loaded; RSP dual-issue interleaving of the tile conversion,
   the scene command and the S-DSP mix ([RED_DESIGN.md](RED_DESIGN.md)).

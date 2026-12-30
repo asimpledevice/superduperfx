@@ -7,7 +7,7 @@
 #include "spc.h"
 
 /* apu_spcWriteRam, a store to sound RAM with every check. With plain stores
- * (SNESRECOMP_SPC_PLAIN) the lifted driver seldom needs it, and the compiler
+ * (SNESRECOMP_SPC_PLAIN) the driver's interpreter seldom needs it, and the compiler
  * kept a copy out of line in each of three files, of which the layout
  * (n64/icache_pos.txt) can place only one: the interpreter's, used for each
  * byte of an upload, then shared its cache lines with the wait loop. So it

@@ -48,20 +48,19 @@ What changed most in December 2026:
   lifts it to C and loads it through a code cache
   ([`TIER1_C.md`](docs/n64/TIER1_C.md)).
 - **The sound driver interpreted** by a small interpreter in assembly, with
-  cycle counting ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4). Before it,
-  and for comparison (`SPCINT=0`): the driver as C
-  ([`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md)). It runs any driver, its main loop
-  and variables
-  found as the game runs, so the interpreter build (`COMPACT=1`) needs no
-  explorer; the SPC700 emulator stays for the boot, a driver's
-  start-up and long transfers.
+  cycle counting ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4). It runs
+  any driver, its main loop and variables found as the game runs, so the
+  interpreter build (`COMPACT=1`) needs no explorer. The SPC700 emulator stays
+  for the boot, a driver's start-up and long transfers. Before it the driver was
+  converted to C; that is gone
+  ([`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md)).
 - **A cheaper S-DSP front end**: it runs late, silent voices are parked, and
   the driver's stores to its own variables are plain memory writes while
   nothing can read them ([`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md)).
 - **A code layout made by each build**, which keeps the runtime's hot
   functions at fixed places in the instruction cache.
 
-The lifted driver with its plain stores and the build's layout took the whole
+The sound driver (as C then) with its plain stores and the build's layout took the whole
 frame from 36.8 to 32.3 ms in Super Mario World, 31.5 to 29.7 in Joe & Mac 2
 and 27.1 to 24.1 in Pitfall (same frames, against the translator).
 
@@ -70,11 +69,10 @@ The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 ## How it works
 
 - **Tier 1** (`tools/n64/`): for a plain LoROM game, an explorer runs the ROM
-  on your PC to find its 65816 code, which is lifted to C; the game's sound
-  driver is lifted the same way. What was not found, or cannot be lifted, is
-  translated on the console (the JIT) or interpreted. Other cartridges
-  (HiROM, SA-1, Super FX and so on) run only through the JIT and the
-  interpreter.
+  on your PC to find its 65816 code, which is lifted to C. What was not found, or
+  cannot be lifted, is translated on the console (the JIT) or interpreted.
+  Other cartridges (HiROM, SA-1, Super FX and so on) run only through the JIT
+  and the interpreter.
 - **Runtime** (`runner/src/`): the SNES hardware model the game's code runs
   against: memory map, PPU, APU, DMA, coprocessors (Super FX, SA-1, Cx4, DSP-1,
   S-DD1), and the interpreter.
@@ -193,8 +191,7 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md) | the S-DSP front end on the CPU ("earless DSP"): what it costs, running late, parked voices, plain stores |
 | [`BACKPORT.md`](docs/n64/BACKPORT.md) | what came from `hle-draft` to `main` (2026-12-16), with its numbers |
 | [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT`) |
-| [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the sound driver as C, the first form (a trial); how games deliver it |
-| [`SPC_LIFT_IR.md`](docs/n64/SPC_LIFT_IR.md) | the sound driver as C through Tier 1's IR (`SPCINT=0`), and its description |
+| [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the host the sound driver's interpreter runs in, and what the driver as C showed; how games deliver their driver |
 | [`ARES_TIMING.md`](docs/n64/ARES_TIMING.md) | how far ares's clock can be trusted |
 | [`LESSONS.md`](docs/n64/LESSONS.md) | ideas from other N64 projects |
 

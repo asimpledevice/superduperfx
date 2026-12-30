@@ -1101,7 +1101,7 @@ to 1.2 ms a frame, so half of it gone is 0.4 to 0.6. What could be made simpler:
    Little by itself. The lifted drivers are 112, 92 and 153 KB of MIPS code
    (Joe & Mac 2's from some 3.6 KB of SPC700 code seen), but the bytes are checks,
    not GCC's waste: about a third of the instructions load and store, 12% are
-   branches. Tried before in C ([SPC_LIFT_IR.md](SPC_LIFT_IR.md)): fixed
+   branches. Tried before in C ([SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)): fixed
    registers for A, X, Y, SP and the RAM base -2 to +2% of the size, `-Os` 39
    to 43% smaller and slower on two games of three. What would help either way
    is leaving checks out: an indexed read asks if the address is a register
@@ -1112,8 +1112,9 @@ to 1.2 ms a frame, so half of it gone is 0.4 to 0.6. What could be made simpler:
    one's manner, in place of the lifted C. 90% of what runs is 220 to 300
    SPC700 instructions. Built 2026-12-30, next.
 
-**The sound driver interpreted (`SPCINT=1`, 2026-12-30; the default since the same
-day, by owner decision: see "Second round").** The
+**The sound driver interpreted (`SPCDRV=1`, 2026-12-30; the default since the same
+day, by owner decision: see "Second round"; the C it is compared with was removed
+that day too).** The
 driver's own bytes, read from sound RAM an instruction at a time, in place of
 the C the lifter makes of them. 159 of the 256 opcodes are assembly
 (`spc_int_core.S`: 8.3 KB and a table of 512 bytes at first; now 188 and 12.7 KB, below; a handler ends by going
@@ -1267,11 +1268,11 @@ Not covered: code run from a page the echo writes. The interpreter reads
 instructions straight from sound RAM, where the S-DSP's newest bytes may still
 be missing. A driver would have to run its own echo as code.
 
-**The driver's variables learned while it runs (`SPCLEARN=1`, the default with
-`SPCINT=1`; owner decision 2026-12-30).** The build made the list of them from its
+**The driver's variables learned while it runs (owner decision 2026-12-30).** The
+build made the list of them from its
 explorer's record. It was the last thing an interpreter build (`COMPACT=1`) took
 from the explorer: such a build now runs no explorer and needs no record.
-`SPCLEARN=0` is the build's list, the reference.
+The figures below are against that list, which is gone with the C.
 - *What is learned*: an address that a store names in the instruction itself
   (`d` or `!a`), the build's own rule. One sighting is enough: it is a fact, not
   a weight.
@@ -1309,7 +1310,7 @@ address was first stored to. It is the same in every run of a ROM, for nothing i
 kept between runs, and was the same as with the build's list in the frames
 compared. `FESKIP=0` is exact, and costs Pitfall 3.1 ms a frame in play (20.85
 against 17.77 with the build's list; 21.02 against 17.86 learned) and 2.1 in its
-loading; the other two games nothing. Open: [TODO.md](TODO.md), section 2.
+loading; the other two games nothing. Decided 2026-12-30: it stays on.
 
 **Is the SPC700 emulator still needed? (the owner's question, 2026-12-30.)** Yes,
 for what is left to it: the boot ROM and the upload; a driver's start-up, until
