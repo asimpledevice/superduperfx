@@ -1,7 +1,7 @@
 # Smaller code, and keeping time: measurements and ideas
 
 2026-12-28, from a discussion with the owner. The compact interpreter (section
-4) is built, off by default; the rest here is not. It says
+4) is built, and the default since 2026-12-30; the rest here is not. It says
 what the instruction cache costs in play now, which ideas for smaller code
 and cheaper time-keeping are open, and which other structures were weighed.
 
@@ -203,9 +203,10 @@ moved what those loops clashed with: their sizes hold, their misses do not.)
 
 ## 4. The compact interpreter, running the whole game (`COMPACT=1`)
 
-Structure B above as a build switch: `make COMPACT=1` runs the whole game on
-the compact interpreter, with no Tier 1 and no translated code. 0 is the
-reference and the default. Code: `runner/src/snes/compact816.inc`; it stands
+Structure B above. The whole game runs on the compact interpreter, with no
+Tier 1 and no translated code: a build switch at first (`COMPACT=1`), the default
+since 2026-12-30 (owner decision; `COMPACT=0` is Tier 1, for reference). "The
+default" further down in this section, before that date, is Tier 1. Code: `runner/src/snes/compact816.inc`; it stands
 where the lean loop calls `jit816_run`, with the same contract.
 
 **What it does**

@@ -1,9 +1,12 @@
 # SuperDuperFX
 
-SuperDuperFX turns Super Nintendo games into Nintendo 64 programs. It is a
-static recompiler: the build finds the SNES game's 65816 code, turns it into
-C and compiles it for the N64's VR4300 CPU, with the rest of the SNES (PPU, SPC700, S-DSP, DMA and the
-cartridge coprocessors) emulated on the N64's CPU, RSP and RDP.
+SuperDuperFX turns Super Nintendo games into Nintendo 64 programs. The
+build packs the SNES ROM with a runtime made for the N64: the game's 65816
+code is run by a small interpreter in VR4300 assembly that fits in the
+instruction cache, and the rest of the SNES (PPU, SPC700, S-DSP, DMA) is
+emulated on the N64's CPU, RSP and RDP. It began as a static recompiler; that
+build (Tier 1: the game's code turned into C) is still here for reference, as
+`COMPACT=0`.
 
 It is a fork of [SNESRecomp](https://github.com/RetroPortingToolKit/snesrecomp)
 that targets only the N64 (Expansion Pak required). Everything here builds an
@@ -44,13 +47,17 @@ CPU emulation by part (the game's code, sound, the rest) is in
 
 What changed most in December 2026:
 
-- **65816 routines as C** (Tier 1): the build finds the game's code itself,
-  lifts it to C and loads it through a code cache
-  ([`TIER1_C.md`](docs/n64/TIER1_C.md)).
+- **The game's code interpreted** (the default since 2026-12-30): a compact
+  interpreter in assembly ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4).
+  The recompiled code was fast by itself, but so large that the 16 KB
+  instruction cache kept missing.
+- **65816 routines as C** (Tier 1, the default before it; `COMPACT=0`): the
+  build finds the game's code itself, lifts it to C and loads it through a code
+  cache ([`TIER1_C.md`](docs/n64/TIER1_C.md)).
 - **The sound driver interpreted** by a small interpreter in assembly, with
   cycle counting ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4). It runs
   any driver, its main loop and variables found as the game runs, so the
-  interpreter build (`COMPACT=1`) needs no explorer. The SPC700 emulator stays
+  default build needs no explorer. The SPC700 emulator stays
   for the boot, a driver's start-up and long transfers. Before it the driver was
   converted to C; that is gone
   ([`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md)).
@@ -68,7 +75,10 @@ The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 
 ## How it works
 
-- **Tier 1** (`tools/n64/`): for a plain LoROM game, an explorer runs the ROM
+- **The interpreter** (`runner/src/snes/compact816.inc`, `compact816_core.S`):
+  runs the game's code on the console, each instruction decoded once into an
+  entry of 8 bytes and kept.
+- **Tier 1** (`tools/n64/`; only with `COMPACT=0`): for a plain LoROM game, an explorer runs the ROM
   on your PC to find its 65816 code, which is lifted to C. What was not found, or
   cannot be lifted, is translated on the console (the JIT) or interpreted.
   Other cartridges (HiROM, SA-1, Super FX and so on) run only through the JIT
@@ -97,13 +107,14 @@ Build the N64 ROM for a game from its ROM alone (from the repository root):
 make -C n64 ROM=<your .sfc>
 ```
 
-This is how the three test games are built, with no game configuration. For
-a plain LoROM game (no coprocessor) the first build looks for the game's code
-for 15 minutes (`T1COVSECS=900`) and keeps what it found in
-`~/.cache/superduperfx/coverage`, outside the repository, for later builds.
-Other cartridges run through the interpreter and the JIT. The first build
-also builds libdragon and the project's newlib (a few minutes; newlib's
+This is how the three test games are built, with no game configuration. Only
+LoROM games are aimed at for now. The first build also builds libdragon and the project's newlib (a few minutes; newlib's
 source is downloaded once from sourceware.org).
+
+`COMPACT=0` builds with Tier 1 instead, for reference. For a plain LoROM game
+its first build looks for the game's code for 15 minutes (`T1COVSECS=900`)
+and keeps what it found in `~/.cache/superduperfx/coverage`, outside the
+repository, for later builds.
 
 SNESRecomp's own recompiler (a ROM plus hand-written `bank*.cfg` files in, C
 out; `GEN_DIR`, `CODECACHE`) was removed on 2026-12-27, since Tier 1 needs no
@@ -120,8 +131,8 @@ toolchain and the first options.
    first 16 digits of their SHA-1, which name their code records, are
    `6b47bb75d16514b6` (Super Mario World), `14d4911403854bf0` (Joe & Mac 2)
    and `b8e36f4afdfc0040` (Pitfall), all USA versions.
-2. **If the owner also gives you the saved code records**
-   (`superduperfx-coverage.tar.gz`), unpack them into the build's cache, and
+2. **For Tier 1 builds (`COMPACT=0`) only:** if the owner also gives you the
+   saved code records (`superduperfx-coverage.tar.gz`), unpack them into the build's cache, and
    the 15-minute search is skipped:
 
    ```bash
@@ -182,8 +193,8 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`WORKLOG_2026-11.md`](docs/n64/WORKLOG_2026-11.md) | the old TODO: measurements and decisions, 2026-11-13 to 12-01 |
 | [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |
 | [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core, translator first; the steps since 2026-12-01 |
-| [`TIER1_C.md`](docs/n64/TIER1_C.md) | 65816 routines as C (Tier 1), the code cache, and their numbers on `main` |
-| [`CODE_SIZE.md`](docs/n64/CODE_SIZE.md) | what the instruction cache costs in play; ideas for smaller code and cheaper time-keeping; the compact interpreter (`COMPACT=1`) |
+| [`TIER1_C.md`](docs/n64/TIER1_C.md) | 65816 routines as C (Tier 1, `COMPACT=0`; for reference), the code cache, and their numbers on `main` |
+| [`CODE_SIZE.md`](docs/n64/CODE_SIZE.md) | what the instruction cache costs in play; ideas for smaller code and cheaper time-keeping; the compact interpreter, which runs the game's code |
 | [`COVERAGE_RECOVERY.md`](docs/n64/COVERAGE_RECOVERY.md) | how the build finds a game's code: the coverage explorer |
 | [`PRETRANSLATE.md`](docs/n64/PRETRANSLATE.md) | translating during recompilation |
 | [`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md) | the PPU on the RSP and RDP |

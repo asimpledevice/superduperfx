@@ -4,8 +4,9 @@ How to get the emulator, build the N64 host, and run each check: host-side
 differential tests, state hashes and timing in ares. For the reasoning
 behind particular checks, see the design documents. This page is the how-to.
 
-This page is for `main` (updated 2026-12-27), where Tier 1, the coverage
-explorer and their tests now are, and Tier 1 is on by default. The HLE draft
+This page is for `main` (updated 2026-12-30). The default build runs the
+game's code on the compact interpreter; Tier 1, the coverage explorer and
+their tests are for the reference build, `COMPACT=0`. The HLE draft
 (`HLEDRAFT=1`) is only on the `hle-draft` branch, kept for reference.
 
 **What never goes in the repository** (PolyForm Noncommercial; see
@@ -128,14 +129,16 @@ make -j4 ROM=/path/to/game.sfc
 ```
 
 The three test games are built from the ROM alone: no game configuration
-and no generated code supplied. The first build of a game searches its code
-for 15 minutes (`T1COVSECS`) and keeps the record in
+and no generated code supplied. With `COMPACT=0` (Tier 1) the first build of a
+game searches its code for 15 minutes (`T1COVSECS`) and keeps the record in
 `~/.cache/superduperfx/coverage` (`T1COVCACHE`); `T1COV=DIR` names a record
-to use instead. Compare builds made from the same record. Every other
+to use instead (and means `COMPACT=0`). Compare builds made from the same
+record. Every other
 option and its default is listed with a comment in `n64/Makefile`.
 
 | Option | Meaning |
 |---|---|
+| `COMPACT=0` | Tier 1 in place of the interpreter, for reference; with `TIER1=0` too, the JIT alone |
 | `T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
 | `SPCDRV=0` | the SPC700 (its translator) in place of the sound driver's interpreter, the reference (`CODE_SIZE.md`, section 4). Compare Pitfall with `FESKIP=0`. The interpreter's tests: `SPC_DRIVER_HLE.md` |
 | `SPCPLAIN=2` | check mode: each plain store of the sound driver is checked, wrong ones counted (`[spcplain]`; `DSP_FRONT_END.md`) |
@@ -268,7 +271,7 @@ T1_INC=tools/n64/t1 T1_TMP=/tmp/t1 T1_ROM=game.sfc T1_COV=DIR/cov.bin T1_FACTS=D
   `t1opt.h` list them; `TIER1_C.md` records which game catches which.
 - Then `c_test 800 21` and `lift_test`.
 
-**The compact interpreter** (`COMPACT=1`, CODE_SIZE.md section 4):
+**The compact interpreter** (the default, CODE_SIZE.md section 4):
 `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` compares it with interp816
 on a game's own code, in a MIPS emulator (needs qemu-user-static); `plants.sh ROM cov.bin` must report every planted error on at least one of the three games (none shows them all; 8,000 runs each are enough, in about four minutes for the three side by side)
 as caught.

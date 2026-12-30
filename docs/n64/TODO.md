@@ -273,7 +273,7 @@ through with the date and the answer once decided.
   2026-12-28, decided: Tier 1 made smaller first (`-Os`, one time check a
   run), then the dense form, run by handlers, as the interpreter tier. The JIT
   stays beside it until counts show whether it is still needed.
-  Built, off by default: `COMPACT=1`, the whole game on the compact form
+  Built (the default since 2026-12-30): `COMPACT=1`, the whole game on the compact form
   (CODE_SIZE.md section 4), handlers in assembly: in play faster than Tier 1
   in all three games, slower while loading. `T1RUN` and `T1OS` are measured
   (section 5) but `T1RUN`'s state checks are not run.
@@ -286,6 +286,11 @@ through with the date and the answer once decided.
 
 ## 3. The 65816 core
 
+- The compact interpreter, now the default, does not keep the open-bus latch after
+  a plain access ([CODE_SIZE.md](CODE_SIZE.md), section 4). The three games' state is
+  the same; whether another game could read a stale one is not worked out.
+- It has run only plain LoROM games. HiROM and the coprocessors have not been
+  tried on it (not aimed at for now: section 2, "Which cartridges?").
 See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 - Chaining through indirect jumps (`JSR (a,X)`, `JMP (a)`, `JMP (a,X)`,

@@ -49,6 +49,12 @@ a change without asking, and add new ones there.
 
 Owner direction 2026-12-04 (`docs/n64/CPU_REDESIGN.md`, step 8): a proper
 design becomes the default; one that measures slower is fixed or removed,
-not left as an option. `0` stays the reference for each default. A default
+not left as an option. A default
 changes by owner decision, with numbers on all three games
 ([`docs/n64/MEASURING.md`](docs/n64/MEASURING.md), "Deciding").
+
+Owner decision 2026-12-30: the default build runs the 65816 on the compact
+interpreter (`docs/n64/CODE_SIZE.md`, section 4). Tier 1 and the JIT
+(`COMPACT=0`) are kept for reference, not removed. The same day: a finished
+step does not keep its old way as a `0`; a reference is kept for each whole
+part instead (`docs/n64/BUILD_OPTIONS.md` lists them).

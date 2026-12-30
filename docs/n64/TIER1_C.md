@@ -8,7 +8,13 @@ the IR, the whole-program builder and the eight optimization passes, checked
 on the host against the IR evaluator and interp816, and then the N64 binding
 (on the `hle-draft` branch, `make HLEDRAFT=1 TIER1=1`, from "The N64 contract" on).
 
-**Where it stands (2026-12-13).** On the N64 (ares, HLE draft, all passes,
+**Since 2026-12-30** the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md),
+section 4) is the default build, by owner decision, and Tier 1 is kept for
+reference: `COMPACT=0` (or `TIER1=1`) builds it. Its code is fast by itself and
+too large for the instruction cache; there may be lessons left in it, or a
+way back. Where this page says "the default", read "with `COMPACT=0`".
+
+**Where it stood (2026-12-13).** On the N64 (ares, HLE draft, all passes,
 `T1KEEP=990` because all of a game's covered code does not fit in memory):
 game state equal with and without Tier 1 on all three games; Tier 1 runs
 72-82% of 65816 instructions. From frame 180 on, the 65816 and sound CPU's

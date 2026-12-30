@@ -127,7 +127,20 @@ endif
 ROMPAGE_SLOTS ?= 24
 N64_CFLAGS += -DN64_ROM_PAGE_SLOTS=$(ROMPAGE_SLOTS)
 
-# TIER1's default: 1 when there is a coverage record to make it from
+# COMPACT=1 (the default, owner decision 2026-12-30): the compact interpreter
+# runs the whole game, with no Tier 1 and no translated code
+# (SNESRECOMP_COMPACT, compact816.inc; docs/n64/CODE_SIZE.md). COMPACT=0 is
+# the build before it, kept for reference: Tier 1, with the JIT for the rest
+# (docs/n64/TIER1_C.md), or the JIT alone with COMPACT=0 TIER1=0. TIER1=1 or
+# T1COV=<dir> by itself means COMPACT=0 too.
+COMPACT ?= $(if $(filter 1,$(TIER1))$(T1COV),0,1)
+ifeq ($(COMPACT),1)
+ifeq ($(TIER1),1)
+$(error COMPACT=1 runs the whole game on the compact interpreter: leave COMPACT or TIER1 out)
+endif
+override TIER1 := 0
+endif
+# With COMPACT=0, TIER1 is 1 when there is a coverage record to make it from
 # (owner decision 2026-12-17), else 0. T1COV=<dir> gives one; without it,
 # for a cartridge Tier 1 takes (plain LoROM: tools/t1_romid.py), the build
 # makes the record itself with the coverage explorer (tools/n64/coverage,
@@ -138,7 +151,7 @@ T1COVSECS ?= 900
 T1COVCACHE ?= $(HOME)/.cache/superduperfx/coverage
 T1COV ?=
 T1COV_AUTO :=
-ifeq ($(T1COV),)
+ifeq ($(COMPACT)$(T1COV),0)
 ifneq ($(ROM),)
 T1ROMID := $(shell python3 tools/t1_romid.py "$(ROM)" 2>/dev/null)
 ifneq ($(T1ROMID),)
@@ -146,16 +159,6 @@ T1COV := $(T1COVCACHE)/$(T1ROMID)
 T1COV_AUTO := 1
 endif
 endif
-endif
-# COMPACT=1: the compact interpreter runs the whole game: no Tier 1 and no
-# translated code (SNESRECOMP_COMPACT, compact816.inc; docs/n64/CODE_SIZE.md).
-# An experiment; 0 is the reference.
-COMPACT ?= 0
-ifeq ($(COMPACT),1)
-ifeq ($(TIER1),1)
-$(error COMPACT=1 runs the whole game on the compact interpreter: leave TIER1 out)
-endif
-TIER1 := 0
 endif
 TIER1 ?= $(if $(T1COV),1,0)
 
