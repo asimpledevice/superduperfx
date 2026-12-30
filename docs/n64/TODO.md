@@ -361,6 +361,9 @@ See [CPU_REDESIGN.md](CPU_REDESIGN.md) (its status line says what is built).
 
 See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
 
+- Pitfall's waterfall scene (from about frame 4620 without input): drawing 38 to
+  46 ms and display some 30 a frame, 10 to 13 ms of it more than in Tier 1's build.
+  Find which path draws it ([CODE_SIZE.md](CODE_SIZE.md), "Against Tier 1").
 - Never wait on the RDP: double-buffered tile caches and TLUTs (`rdpq_fence`
   is still there), frame pacing in Green, an RDP watchdog; step 5 (Green as
   the closer only).

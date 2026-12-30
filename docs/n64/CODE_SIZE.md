@@ -1402,6 +1402,29 @@ then on all three at 20,000).
 What the test cannot see: `c8_run`, `c8_step` and `c8_reg` as the N64 build
 has them (it has models of the last two). The state checks cover those.
 
+**Against Tier 1, as the default (2026-12-30, `aabbdb1`).** One source state,
+`COMPACT=0 TIER1=1` (explorer's record given) against the default, ares, one
+run a build, the 60-frame windows both reached after frame 480 (Pitfall's up
+to 4560). Run / drawing / display / whole frame, ms:
+
+| | windows | Tier 1 | the interpreter |
+|---|---:|---:|---:|
+| SMW | 25 | 23.4 / 4.8 / 2.8 / 31.0 | 13.8 / 5.4 / 2.7 / 21.9 |
+| Joe & Mac 2 | 31 | 13.8 / 4.8 / 5.4 / 23.9 | 10.0 / 5.9 / 5.7 / 21.7 |
+| Pitfall, play | 61 | 20.3 / 4.2 / 2.3 / 26.8 | 14.2 / 4.0 / 2.4 / 20.5 |
+| Pitfall, loading | 7 | 133.7 / 4.7 / 3.1 / 141.5 | 58.4 / 4.5 / 2.8 / 65.6 |
+
+The interpreter's whole frame is the shorter in every one of these windows.
+Its drawing is the longer in SMW and Joe & Mac 2, by 0.6 and 1.1 ms; why is not
+looked at (the two builds place the drawing code differently).
+
+*Pitfall's waterfall scene, from about frame 4620.* Drawing takes 38 to 46 ms
+and display some 30 in the interpreter build, 31 to 35 and some 30 in Tier 1's:
+88 to 99 ms a frame against 84 to 95, the only windows where Tier 1 is
+ahead. The interpreter build logs 17 to 18 ms a frame of waiting for the last
+frame's RSP and RDP work there, against 0 before the scene. Which path draws it,
+and why its drawing costs the interpreter build 10 to 13 ms more, is not known yet.
+
 ## 5. Tier 1 made smaller: what was measured
 
 Both options are off by default. Against `e622d82`, after frame 480, run /

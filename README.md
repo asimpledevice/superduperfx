@@ -33,14 +33,17 @@ Pitfall: The Mayan Adventure. Builds are checked in the
   that stays exact, such as 65816 routines lifted to C (`TIER1=1`), is on
   `main` ([`BACKPORT.md`](docs/n64/BACKPORT.md)).
 
-Average frame times in play, 2026-12-26, in ares with its console-calibrated
+Average frame times in play, 2026-12-30 (`aabbdb1`), in ares with its console-calibrated
 clock (not yet repeated on the EverDrive; ares does not time the RDP):
 
 | | CPU emulation | Drawing | Display | Whole frame |
 |---|---:|---:|---:|---:|
-| Super Mario World | 23.4 ms | 5.1 | 3.9 | **32.3 ms** |
-| Joe & Mac 2 | 13.1 ms | 6.2 | 10.4 | **29.7 ms** |
-| Pitfall | 17.3 ms | 4.1 | 2.8 | **24.1 ms** |
+| Super Mario World | 13.8 ms | 5.4 | 2.7 | **21.9 ms** |
+| Joe & Mac 2 | 10.0 ms | 5.9 | 5.7 | **21.7 ms** |
+| Pitfall | 14.2 ms | 4.0 | 2.4 | **20.5 ms** |
+
+Pitfall's without its loading (65.6 ms) and its waterfall scene, whose drawing
+takes some 45 ms ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), "Against Tier 1").
 
 CPU emulation by part (the game's code, sound, the rest) is in
 [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md), section 10.
