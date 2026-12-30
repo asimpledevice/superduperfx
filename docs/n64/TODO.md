@@ -423,11 +423,18 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
   2026-12-25: [WORKLOG](WORKLOG_2026-11.md), "Functions that became hot
   since".)
 
-- Retrain the layout: not retrained since step 1b (SMW +0.2 ms from
-  placement); profile both SPC configurations; make the kernel's layout
-  deterministic ([CPU_REDESIGN.md](CPU_REDESIGN.md),
-  [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md), [BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
-  How: [WORKLOG](WORKLOG_2026-11.md), "Instruction-cache layout".
+- Search for the positions once more when the code settles, not after each
+  change, with traces of every game's start, loading and play: a list breaks
+  what its traces do not show. A list of 200 functions does as well in play as
+  today's 478; measured 2026-12-30 ([CODE_SIZE.md](CODE_SIZE.md), section 4,
+  "Can the list of positions be short?"). How: [WORKLOG](WORKLOG_2026-11.md),
+  "Instruction-cache layout".
+- Split rare paths out of the big busy functions: of the 200 busiest
+  functions' lines only 20 to 27% are busy in play (same place).
+- In Joe & Mac 2's and Pitfall's first 60 frames the older C interpreter
+  (`interp816_runOpcode`, `_interp_run_core`) runs, 18 and 31% of the code
+  lines traced; in play about 1% or less. Which game code sends it there has
+  not been looked at.
 - Data cache: one guest-stack line against the ROM page of Pitfall's hot
   loop (1.4 ms); heap objects placed by allocation offset
   ([WORKLOG](WORKLOG_2026-11.md), "Data cache"; [BRINGUP_NOTES.md](BRINGUP_NOTES.md)).

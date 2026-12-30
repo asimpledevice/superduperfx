@@ -1360,6 +1360,45 @@ the host, on the developer's machine; with `LEARN=1 GEN=make_learn_test.py`, a
 variable learned in a voice's way) and `run_swap_test.sh` (the same with four
 drivers loaded one over the other; both part of `tests/run_c_tests.sh`).
 
+**Can the list of positions be short? (the owner's question, 2026-12-30.)**
+Yes, but not simpler: a short list is as good in play, and still has to be
+searched for in traces. The list (`icache_pos_compact_spcint.txt`) places 478
+functions in this build. Whole frame, ms, in ares; "no positions" is
+`ICACHE_POS=` with an empty list:
+
+| | today's list | 200 functions, new search | all, new search | no positions |
+|---|---|---|---|---|
+| Super Mario World, play (9 windows) | 19.4 | 19.4 | - | 25.3 |
+| Joe & Mac 2, play (15) | 17.4 | 17.3 | - | 18.9 |
+| Pitfall, play (11) | 18.0 | 18.0 | - | 21.4 |
+| the same three, all windows (12, 17, 10) | 19.9, 17.5, 18.0 | 19.8, 17.4, 18.0 | 19.5, 17.3, 17.8 | - |
+| first 120 frames | 84, 87, 101 | 85, 86, 102 | 83, 85, 107 | 127, 144, 140 |
+| frames 121 to 480 | 33, 40, 45 | 33, 39, 47 | 33, 39, 48 | 41, 53, 57 |
+
+- The busiest 120 functions alone, searched: play +0.9, 0.0 and +0.5 ms.
+- A rule without a search (busiest first, back to back; simulated, 60 or 120
+  functions) misses about as often as no positions at all.
+- **A search breaks what its traces do not show.** The first search had no
+  trace of Joe & Mac 2's and Pitfall's first 60 frames; there its lists cost
+  60 to 105 ms a frame (113 -> 175 to 216, 146 -> 221 to 249): two functions
+  that call each other, on the same lines. With those traces added this was
+  gone, and another window without one (Pitfall, 180 to 240) got 7 to 16 ms
+  slower. Simulated, a list searched without a game's traces misses up to 2.4
+  times as often in that game's start. Today's list has the same blind spots,
+  in code nobody has traced.
+- So the list stays as it is until the code settles, and is then searched for
+  once, with traces from every game's start, loading and play.
+
+What would make the list matter less is fewer busy lines. In a second of play
+the 200 busiest functions cover 3200 to 3800 cache lines, of which 650 to 1000
+(20 to 27%) run 20 times a frame or more; the cache has 512. The rest is rare
+paths between the busy ones, which every position has to carry along. Splitting
+rare paths out of a big function (as `n64_ppu_build_line`, 2026-12-30) is worth
+it for that; cutting busy code into many small functions is not: the busy lines
+stay as many, plus calls. The largest by lines that rarely run: `spci` (the
+SPC700 interpreter; about 300 of 400), `PpuDrawVisibleLine` (221 of 235),
+`n64_ppu_draw_and_show` (about 200 of 214).
+
 **Replies as a list with times (the owner's idea, 2026-12-29; not built).** The
 65816's writes to the sound ports are already one (`portQueue`: value, port and
 the SPC700's cycle). The replies (`outPorts`) are four single values, so a read
