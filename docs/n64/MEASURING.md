@@ -51,7 +51,9 @@ checked.
   360-2400), per game, and which ares clock: `ares_run.sh` uses the
   console-calibrated one when ares has the patch and writes which it used
   to `OUTDIR/timing.txt` ([ARES_TIMING.md](ARES_TIMING.md)). Numbers from the
-  two clocks are not comparable.
+  two clocks are not comparable, nor are those from before and after 2026-12-30:
+  ares now counts all instruction-cache misses (0.2 to 0.6 ms a frame more in
+  play, 11 in Pitfall's loading).
 - Compare builds over **the same frames**, using medians, and give the
   window. A table that compares different windows has to say so.
 - Close results: run again, swapping which build runs first. Code layout

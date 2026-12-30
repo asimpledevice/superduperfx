@@ -305,9 +305,10 @@ of a line: where a call returns to, and where a branch goes. There it does not
 look. If the called function has thrown the line out, a console fetches it
 again; ares goes on for nothing. ares's interpreter looks at every fetch.
 
-`n64/profile/ares-icache-entry.patch` (after the timing patch) makes the
-recompiler look there too, with `ARES_ICACHE_ENTRY=1`; without it nothing
-changes. Checked against ares's interpreter over the same frames: with it the two
+`ares-console-timing.patch` has made the recompiler look there too since
+2026-12-30, whenever the console's clock is on (owner decision: the default for
+measuring); `ARES_ICACHE_ENTRY=0` gives the figures from before, and an ares
+built with the older patch gets a warning from `ares_run.sh`. Checked against ares's interpreter over the same frames: with it the two
 agree to 0.1 to 0.7 ms a frame, without it the recompiler is 1 to 13 ms below. The
 console itself has not been asked.
 

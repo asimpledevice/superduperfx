@@ -320,10 +320,24 @@ index 56e9cea..002d7cf 100644
    }
  
 diff --git a/ares/n64/cpu/recompiler.cpp b/ares/n64/cpu/recompiler.cpp
-index a18ee5f..78d31d8 100644
+index a18ee5f..86f92ea 100644
 --- a/ares/n64/cpu/recompiler.cpp
 +++ b/ares/n64/cpu/recompiler.cpp
-@@ -740,6 +740,8 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
+@@ -717,7 +717,12 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
+       }
+     }
+ 
+-    if(firstInstruction || (ii.vaddr & 0x1f) == 0) {
++    // Console timing: a block is also entered in the middle of a line (a call's return, a
++    // branch's target), and the line may have been replaced since: look there too, as the
++    // interpreter does. ARES_ICACHE_ENTRY=0: not there.
++    static const bool entryCheck = getenv("ARES_CONSOLE_TIMING") && *getenv("ARES_CONSOLE_TIMING") == '1' &&
++                                   !(getenv("ARES_ICACHE_ENTRY") && *getenv("ARES_ICACHE_ENTRY") == '0');
++    if(firstInstruction || (ii.vaddr & 0x1f) == 0 || (isInternalEntry && entryCheck)) {
+       // Keep icache tag/coherency checks in sync with interpreter behavior.
+       flushDeferredCycles();
+       if(!self.icache.coherent(ii.vaddr, ii.address)) {
+@@ -740,6 +745,8 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
      auto emitResult = emitEXECUTE(instruction, false, emitPcMode);
      bool branched = emitResult == EmitExecuteResult::MayBranch;
      u32 instructionCycles = 1 * 2;

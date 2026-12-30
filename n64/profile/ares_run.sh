@@ -11,7 +11,10 @@
 #
 # Timing: the console-calibrated CPU clock (ares-console-timing.patch,
 # docs/n64/ARES_TIMING.md) is on by default. ARES_STOCK_TIMING=1 gives ares's
-# own clock, which overstates CPU time by 7 to 11 per cent.
+# own clock, which overstates CPU time by 7 to 11 per cent. With the console's
+# clock the instruction cache is looked at wherever a block is entered (since
+# 2026-12-30; ARES_TIMING.md, "Misses ares does not count"): ARES_ICACHE_ENTRY=0
+# gives the figures from before.
 set -u
 ROM="$1"; OUT="$2"; TIMES="$3"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +24,14 @@ mkdir -p "$OUT"
 if [ "${ARES_STOCK_TIMING:-0}" = 1 ]; then
   unset ARES_CONSOLE_TIMING; echo "timing: stock ares" | tee "$OUT/timing.txt" >&2
 elif grep -q ARES_CONSOLE_TIMING "$ARES"; then
-  export ARES_CONSOLE_TIMING=1; echo "timing: console" > "$OUT/timing.txt"
+  export ARES_CONSOLE_TIMING=1
+  if ! grep -q ARES_ICACHE_ENTRY "$ARES"; then
+    echo "WARNING: this ares has an ares-console-timing.patch from before 2026-12-30; timing: console, without the instruction-cache check at block entries (figures too low)" | tee "$OUT/timing.txt" >&2
+  elif [ "${ARES_ICACHE_ENTRY:-1}" = 0 ]; then
+    echo "timing: console, without the instruction-cache check at block entries" | tee "$OUT/timing.txt" >&2
+  else
+    echo "timing: console" > "$OUT/timing.txt"
+  fi
 else
   echo "WARNING: this ares lacks ares-console-timing.patch; timing: stock ares" | tee "$OUT/timing.txt" >&2
 fi

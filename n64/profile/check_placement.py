@@ -46,6 +46,8 @@ def main():
         m = re.match(r"\s*\*\((\.text\.[^)*\s]+)\)", line)
         if m and offset is not None:
             planned.append((m.group(1), a.text + offset))
+        # (a section of one object, "*FILE.o(...)", has the address to itself too)
+        if line.strip().startswith("*"):
             offset = None
 
     first = {}            # section name -> (lowest address, size)
