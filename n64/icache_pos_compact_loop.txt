@@ -476,6 +476,7 @@ libc_a-memset.o:.text 176
 .text.__retarget_lock_acquire_recursive 384
 .text.__retarget_lock_release_recursive 385
 spc_hle_driver.o:* 0
+.text.spci 488
 @end 228
 .text.RecompStackPushInterpreter 311
 .text.Tier2CoverageTick 119

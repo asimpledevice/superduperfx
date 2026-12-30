@@ -373,6 +373,8 @@ for plant in 52 53 54; do
 done
 wait
 if [ -e "$OUT/spc_edge_bad0" ]; then echo "SPCRUN=0 differs from the reference"; exit 1; fi
+echo "    (and the driver interpreted, SPCINT=1: its C half; the assembly's test is run_int_test.sh)"
+INT=1 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testi" | tail -1
 for plant in 52 53 54; do
   if [ -e "$OUT/spc_edge_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done

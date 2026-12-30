@@ -1110,7 +1110,53 @@ to 1.2 ms a frame, so half of it gone is 0.4 to 0.6. What could be made simpler:
    "plain" could cover the reads as it does the stores.
 5. Where assembly would save space: a small SPC700 interpreter in the compact
    one's manner, in place of the lifted C. 90% of what runs is 220 to 300
-   SPC700 instructions. Its speed against the C is not known.
+   SPC700 instructions. Built 2026-12-30, next.
+
+**The sound driver interpreted (`SPCINT=1`, a trial, 2026-12-30; off).** The
+driver's own bytes, read from sound RAM an instruction at a time, in place of
+the C the lifter makes of them. 159 of the 256 opcodes are assembly
+(`spc_int_core.S`: 8.3 KB and a table of 512 bytes; a handler ends by going
+straight to the next one), and every opcode is in C once (`spc_int.c`, 7 KB),
+where a handler goes with what is not plain. A, X, Y, SP, the flags, the clock
+and the place in the code stay in registers. The host (`spc_hle.inc`) is the
+same: the wait skipped, a pass stopped and gone on with, `SPCRUN`, `SPCPLAIN`.
+What still comes from the game's record is the description (where the main
+loop waits) and the list of the driver's variables; code the record has not
+seen runs too, where the C hands over to the SPC700. A pass that reads the
+ports over 1,024 times is an upload: the SPC700 goes on with it (first tried
+without: Pitfall's loading 240 ms a frame in place of 57).
+
+Exact: state 207, 307 and 187 frames, 0 differ. The program is 105, 72 and
+138 KB smaller. Slower (ares, play, ms a frame; the same frames):
+
+| | run stage, C | interpreted | whole frame, C | interpreted |
+|---|---|---|---|---|
+| Super Mario World | 12.66 | 13.66 | 21.67 | 21.82 |
+| Joe & Mac 2 | 9.05 | 10.27 | 20.66 | 20.91 |
+| Pitfall | 11.74 | 14.44 | 17.76 | 19.67 |
+
+(SMW and Joe & Mac 2 wait for the previous picture, which hides most of it.)
+The first version was 0.6 to 1.0 ms slower still: it went to C for each
+register access.
+
+Why: 3,600 (Joe & Mac 2) to 4,400 (Pitfall) SPC700 instructions a frame at
+31 to 39 cycles each, by the profile (frames 900 to 1,100), against 20 to 25
+for the C. The interpreter's own time is 1.2 and 1.8 ms, the C's 0.75 and
+1.16. The lifted drivers do not fill the cache as Tier 1's 65816 code did: what runs
+of them in a pass is small. The rest of the difference is outside the
+interpreter; the cache is part of it: the block lies on lines the sound
+functions share (0 to 203), as the 65816's handlers have the others. Two other
+places for it (lines 250 and 380) were worse by 0.1 to 1.0 ms.
+
+What could still be had, not tried: handlers in slots of a cache line each,
+found from the opcode without a table (about 5 cycles an instruction, 0.2
+ms), and the pinned functions placed anew around the block. By that estimate
+it would come near the C, not past it. Items 1 and 2 above help either form.
+
+Tests: `tools/n64/spc_hle/test/run_int_test.sh [CASES] [SEED]` (in a MIPS
+emulator: assembly, C and SPC700 over made-up code), `plants_int.sh` (16
+deliberate errors in it, all caught), `INT=1 run_edge_test.sh` (the C half in
+the host, on the developer's machine; part of `tests/run_c_tests.sh`).
 
 **Replies as a list with times (the owner's idea, 2026-12-29; not built).** The
 65816's writes to the sound ports are already one (`portQueue`: value, port and

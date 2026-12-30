@@ -224,6 +224,10 @@ through with the date and the answer once decided.
   picture. ~~As the default?~~ Decided the same day: yes.
 - The sound driver's register accesses made in place ([CODE_SIZE.md](CODE_SIZE.md),
   section 4, "What the drivers spend their instructions on"): next?
+- The sound driver interpreted, `SPCINT=1` ([CODE_SIZE.md](CODE_SIZE.md), section
+  4, "The sound driver interpreted"): exact, 72 to 138 KB smaller, but the run stage
+  1.0, 1.2 and 2.7 ms longer and the whole frame 0.15, 0.25 and 1.9. One more
+  round (slots, the layout; near the C at best), or out?
 - Hints for the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4;
   ideas, not built): which first, and whether what a session shows may
   rearrange the handlers, and be kept in the save memory?

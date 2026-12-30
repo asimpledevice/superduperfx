@@ -437,9 +437,18 @@ SPCHLE_IMAGE ?=
 SPCHLE_COV ?=
 comma := ,
 SPCIR ?=
+# SPCINT=1 (a trial; with SPCDRV=1, SPCPLAIN=1): the driver's own bytes are
+# interpreted from sound RAM (runner/src/snes/spc_int_core.S, in assembly,
+# and spc_int.c for the rest) instead of the C the lifter makes of them; exact
+# all the same, the host (spc_hle.inc) and the description are the same.
+# docs/n64/CODE_SIZE.md, "The sound driver interpreted". 0: the C.
+SPCINT ?= 0
+ifeq ($(SPCINT),1)
+OBJS += $(BUILD_DIR)/runner/snes/spc_int.o $(BUILD_DIR)/runner/snes/spc_int_core.o
+endif
 $(BUILD_DIR)/spc_hle_driver.c: $(SPCHLE) $(ROM) $(SPCHLE_IMAGE) ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),$(BUILD_DIR)/spcir)
 	@mkdir -p $(dir $@)
-	$(if $(SPCIR),SPCIR_TOOL=$(BUILD_DIR)/spcir) python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),--ir=$(SPCIR)$(if $(SPCHLE_COV),$(comma)$(SPCHLE_COV))) $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
+	$(if $(SPCIR),SPCIR_TOOL=$(BUILD_DIR)/spcir) python3 ../tools/n64/spc_hle/spc2c.py $(if $(SPCIR),--ir=$(if $(filter 1,$(SPCINT)),int,$(SPCIR))$(if $(SPCHLE_COV),$(comma)$(SPCHLE_COV))) $(if $(SPCHLE_IMAGE),$(SPCHLE_IMAGE),$(ROM)) $(SPCHLE) $@
 $(BUILD_DIR)/spc_hle_driver.o: $(BUILD_DIR)/spc_hle_driver.c
 	$(CC) -c $(CFLAGS) -O2 -o $@ $<
 endif
@@ -481,6 +490,9 @@ N64_CFLAGS += -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN)
 # (owner decision 2026-12-29). 0: every store waits, the reference.
 SPCRUN ?= $(if $(filter 0,$(SPCPLAIN)),0,1)
 N64_CFLAGS += -DSNESRECOMP_SPC_RUN=$(SPCRUN)
+ifeq ($(SPCINT)$(filter 0,$(SPCPLAIN)),10)
+$(error SPCINT=1 needs SPCPLAIN=1)
+endif
 ifeq ($(FESKIP)$(FEVARS),10)
 $(warning FESKIP=1 skips no voice without FEVARS=1)
 endif
@@ -907,6 +919,11 @@ $(BUILD_DIR)/runner/%.o: $(RUNNER)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	$(CC) -c $(CFLAGS) -o $@ $<
+
+$(BUILD_DIR)/runner/snes/spc_int_core.o: $(RUNNER)/snes/spc_int_core.S
+	@mkdir -p $(dir $@)
+	@echo "    [AS] $<"
+	$(CC) -c $(ASFLAGS) -DSNESRECOMP_SPC_PLAIN=$(SPCPLAIN) -o $@ $<
 
 $(BUILD_DIR)/runner/snes/compact816_core.o: $(RUNNER)/snes/compact816_core.S $(RUNNER)/snes/compact816_hot.inc $(RUNNER)/snes/compact816_ids.h
 	@mkdir -p $(dir $@)
