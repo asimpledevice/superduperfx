@@ -1032,7 +1032,55 @@ RSP. Until that is shorter, or a second set of what the drawing reads (planes,
 palettes, VRAM snapshot) lets the CPU build meanwhile, part of any CPU time
 saved in those two games becomes waiting, and work moved to the RSP makes it
 longer. With 16 to 17 ms it is itself about a whole frame at 60. Not known: how
-much of it is the scene, sound, or waiting in the queue.
+much of it is the scene, sound, or waiting in the queue. (Known since
+2026-12-31, next: the RSP is idle for a third to a half of a frame.)
+
+**Where a frame goes, CPU and RSP (2026-12-31).** The default build after the layout
+search, `d2d777d`; ares, frames 900 to 1140, ms a frame. CPU: samples every 0.25 ms
+(`PROFILE=1`, which adds a little).
+
+| CPU | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| 65816: interpreter and its loop | 6.43 | 2.56 | 3.22 |
+| 65816: single steps, bus and registers | 1.26 | 0.71 | 1.65 |
+| Clock, beam, events | 0.85 | 0.55 | 0.90 |
+| Sound: driver, ports, sound RAM, clock | 3.04 | 3.45 | 4.69 |
+| Sound: S-DSP front end | 2.19 | 1.38 | 1.52 |
+| DMA, writes to the PPU | 1.16 | 0.30 | 1.04 |
+| Shared (`memset`, cache writebacks, ...) | 0.83 | 0.65 | 0.66 |
+| **Run stage** | 15.76 | 9.59 | 13.69 |
+| **PPU stage** | 3.97 | 3.15 | 3.25 |
+| of it sprites by line (`line_sprites`) | 0.68 | 0.28 | 0.68 |
+| of it HDMA (`dma_doHdma`) | 0.68 | 0.24 | 0.24 |
+| **Present** (Joe & Mac 2: some 3 of it waiting for the screen) | 2.28 | 4.77 | 1.76 |
+| of it resampling the sound (`AUDIORATE=0`) | 0.62 | 0.62 | 0.63 |
+
+RSP: every clock, counted in ares (a local patch of `RSP::main`, by overlay and
+block); the frame times are the same with it.
+
+| RSP | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| A frame | 19.4 | 17.0 | 17.5 |
+| Scene (`rsp_scene`) | 7.2 | 3.1 | 4.1 |
+| S-DSP (`rsp_snesdsp_ne`) | 5.6 | 4.5 | 4.4 |
+| rdpq, tiles, VRAM copy | 1.1 | 0.5 | 0.5 |
+| **Idle** | 5.5 | 9.0 | 8.5 |
+
+ares charges no time for the RDP's pixels, so waits of the RSP for the RDP are not in
+this. The console's one reading of the RDP is 9.5 ms busy (SMW, 2026-12-29).
+
+*The scene walks each layer twice*, once a priority. Map entries a frame:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Visited | 6,849 | 3,031 | 3,581 |
+| Of the priority asked for | 3,426 | 1,516 | 1,792 |
+| Drawn (not empty) | 1,684 | 485 | 1,062 |
+
+An entry of the wrong priority costs about 0.34 us: 1.2, 0.5 and 0.6 ms a frame that
+one walk with two lists would save (estimated). It shortens the RSP's frame, not the
+CPU's, which hardly waits for the picture now (SMW 0.0, Pitfall 0.3 ms on `AVG`): it
+is room for work to move there.
 
 **The driver's pass in one go (`SPCRUN=1`, 2026-12-29; the default with the
 lifted driver, owner decision the same day).** The idea was larger than what it gives: 0.2 to 0.6 ms of
