@@ -1249,7 +1249,7 @@ frame between the title and the first level. Four causes, by frame
 | 349-377 | the title's circle opens: a window of another width on every line | present up to 122 ms | open, 1 below |
 | 378-551 | the menu over the title level | present 20 to 43, waiting 14, drawing 13 | fixed |
 | 552-577 | loading | run stage 90 a frame | known |
-| 611-637 | the next screen comes in through a mosaic | drawing 42 to 108 | open, 2 below |
+| 611-637 | the next screen comes in through a mosaic | drawing 42 to 108 | fixed: 10 to 35, 2 below |
 
 **The menu.** Main screen: BG3, the text. Subscreen: BG1, BG2 and the sprites. CGWSEL `12`,
 CGADSUB `20`: the backdrop alone has math, plus the subscreen. Every line was composed.
@@ -1269,13 +1269,26 @@ the same as before. Not on the console yet.
 **Open:**
 
 1. *The circle.* Every line has its own window, so every line is a band of its own, up to
-   three spans wide, and each layer's pass is issued for each. Where a span shows no
-   layer at all (outside the circle) it is one flat colour. Idea: draw the lines
-   as one band as if there were no window, then paint those spans over, a
-   rectangle each. Exact where the spans that do show layers agree on everything else.
-   Some 224 to 448 rectangles in place of thousands of commands.
-2. *The mosaic.* The rows of a mosaic layer are made on the CPU (`bg_mosaic_row`), 448 a
-   frame for two layers, a block at a time: 42 ms at blocks of 14, 108 at 2. But all
-   lines of a block repeat its first, so a row need be made only once for each: a fourteenth
-   to a half of them. Then the blocks themselves on the RSP, or by the RDP from
-   a point-sampled strip.
+   three spans wide, and each layer's pass is issued for each. The first idea here was that a
+   span outside the circle shows no layer, so that it could be painted over as one flat
+   colour. SMW's does not allow that: outside, BG1, the sprites and the subscreen are hidden, and
+   BG3 is not (hide `11`, main screen `15`; logged at frames 355, 370, 377). The general form:
+   draw the lines as one band without the window; paint the spans that hide layers with
+   their backdrop, after the last hidden layer in the priority order; then the layers that are not
+   hidden and lie under it again, in those spans, and those above it as usual. By the
+   window registers' values alone, so for any game; it fits where the spans differ
+   only in what they hide and in the backdrop. Not built.
+2. *The mosaic.* Fixed the same day, in two parts:
+   - The lines of a block show the same BG line, so one row is made for each block and the
+     others copy it (`mosaic_row`; the key is all a row depends on, VRAM by its count of
+     changes). A frame of two layers: 30 rows made at blocks of 15, 226 at 2, of 448. A tile is
+     fetched once, not once a block.
+   - That took 42 ms to 34 only: a line with a mosaic was built in full, 100 us and
+     more each, though 98% of the lines had the registers of the one above. Those
+     repeat it now like any other line (`n64_ppu_build_same_to`), and their rows are filled a
+     layer at a time (`plane_layer`).
+
+   Drawing stage, SMW's fade, ares, ms by block size:
+   14: 42 -> 11; 12: 44 -> 11; 10: 47 -> 12; 8: 51 -> 13; 6: 57 -> 15; 4: 70 -> 19; 3: 83 -> 23; 2: 108 -> 36. `RENDER=2`, every frame to 704, and the test ROM's 33 scenes: no pixel
+   differing; `N64_REPEAT_CHECK`: 170,377 lines, 0 bad. Left: a row made costs about 0.1 ms (the small
+   blocks), the RSP could make it. Mode 7's mosaic, and modes 4-6's, still make every row.

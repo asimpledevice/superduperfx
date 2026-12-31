@@ -369,7 +369,7 @@ See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
   blended by the RDP, on the console: that it looks right, and the RDP's time
   ([PPU_DESIGN.md](PPU_DESIGN.md), "One background at 50%").
 - SMW's circle (a window of another width on every line): up to 122 ms of present a frame;
-  and its mosaic fade: 42 to 108 ms of drawing ([PPU_DESIGN.md](PPU_DESIGN.md), "Sprites on the
+  its mosaic fade, 42 to 108 ms of drawing, is 10 to 35 since 2026-12-31 ([PPU_DESIGN.md](PPU_DESIGN.md), "Sprites on the
   subscreen, and what else SMW's menus cost", with an idea for each). No run without a pad
   gets there.
 - Two-screen colour math other than that is still composed, some 40 ms for a full

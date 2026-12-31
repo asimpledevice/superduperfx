@@ -135,6 +135,17 @@ typedef struct {
 } BuildState;
 
 static BuildState s_state;
+
+/* The last row made of each mosaic layer (mosaic_row). */
+typedef struct {
+  const N64PpuFrame *frame;     /* NULL: none */
+  uint32_t vram_count;
+  uint16_t y, hs, tileadr;
+  uint8_t xsc, size, bpp, pal_base, big, parts;
+  int edge[6];
+} MosaicKey;
+static struct { MosaicKey key; int r; } s_mosaic[2][4];
+
 _Static_assert(sizeof(((BuildState *)0)->layout_) >=
                sizeof(uint32_t[4][(N64PPU_LINES + 31) / 32]) + sizeof(LinePalCache) + sizeof(SpanCache),
                "per-line caches must fit the old dirty-bit space");
@@ -365,6 +376,7 @@ void n64_ppu_build_begin(N64PpuFrame *f, const uint32_t *sw_rows) {
   s_state.linepal.valid = false;
   s_state.lastspans.valid = false;
   s_state.frame = f;
+  memset(s_mosaic, 0, sizeof s_mosaic);   /* (its rows are the last frame's) */
 #if N64_RSPBG
   n64_bgrsp_frame_begin();
 #endif
@@ -1794,7 +1806,6 @@ static int layer_parts(const Ppu *ppu, int screen, int layer, int edge[6]) {
  * blocks lie on the screen's grid, and each part of the line (layer_parts)
  * starts again with the pixel under its own first pixel. Plane bytes as
  * flush_run's: priority << 7 | palette base | colour. */
-uint32_t g_n64ppu_mosaic_rows;
 static __attribute__((noinline)) void bg_mosaic_row(N64PpuFrame *f, const Ppu *ppu, int plane, int line,
                                                     int screen, int layer, int bpp, unsigned pal_base) {
   const int r = line - 1;
@@ -1817,30 +1828,34 @@ static __attribute__((noinline)) void bg_mosaic_row(N64PpuFrame *f, const Ppu *p
   bool any_lo = false, any_hi = false;
   int edge[6];
   const int parts = layer_parts(ppu, screen, layer, edge);
+  /* The tile under the last block: small blocks share it. */
+  unsigned last = ~0u, flip = 0, base_v = 0, w0 = 0, w1 = 0;
+  bool hi = false;
   for (int part = 0; part < parts; ++part) {
-    for (int x = edge[part]; x < edge[part + 1];) {
-      int w = x - x % size + size - x;
-      if (w > edge[part + 1] - x) w = edge[part + 1] - x;
+    int x = edge[part];
+    const int end = edge[part + 1];
+    int next = x - x % size + size;   /* where the next block starts */
+    while (x < end) {
+      if (next > end) next = end;
       const unsigned ux = (unsigned)x + hs;
-      const uint16_t entry = tps[(ux >> 8) & 1][(ux >> 3) & 0x1f];
-      const unsigned trow = (entry & 0x8000) ? 7 - (y & 7) : (y & 7);
-      const unsigned bit = (entry & 0x4000) ? (ux & 7) : 7 - (ux & 7);
-      const bool hi = entry & 0x2000;
-      unsigned c, v;
-      if (bpp == 4) {
-        const int base = tileadr + (entry & 0x3ff) * 16;
-        const uint16_t w0 = vram[(base + (int)trow) & 0x7fff], w1 = vram[(base + (int)trow + 8) & 0x7fff];
-        c = ((w0 >> bit) & 1) | ((w0 >> (8 + bit)) & 1) << 1 | ((w1 >> bit) & 1) << 2 | ((w1 >> (8 + bit)) & 1) << 3;
-        v = (hi ? 128u : 0u) + pal_base + ((entry >> 10) & 7) * 16 + c;
-      } else {
-        const int base = tileadr + (entry & 0x3ff) * 8;
-        const uint16_t w0 = vram[(base + (int)trow) & 0x7fff];
-        c = ((w0 >> bit) & 1) | ((w0 >> (8 + bit)) & 1) << 1;
-        v = (hi ? 128u : 0u) + pal_base + ((entry >> 10) & 7) * 4 + c;
+      if (ux >> 3 != last) {
+        last = ux >> 3;
+        const uint16_t entry = tps[(ux >> 8) & 1][last & 0x1f];
+        const int trow = (entry & 0x8000) ? 7 - (int)(y & 7) : (int)(y & 7);
+        const int base = tileadr + (entry & 0x3ff) * (bpp == 4 ? 16 : 8) + trow;
+        hi = entry & 0x2000;
+        flip = (entry & 0x4000) ? 0 : 7;
+        base_v = (hi ? 128u : 0u) + pal_base + ((entry >> 10) & 7) * (bpp == 4 ? 16u : 4u);
+        w0 = vram[base & 0x7fff];
+        if (bpp == 4) w1 = vram[(base + 8) & 0x7fff];   /* (else 0) */
       }
-      memset(dst + x, (int)v, (size_t)w);
+      const unsigned bit = (ux & 7) ^ flip;
+      const unsigned b0 = w0 >> bit, b1 = w1 >> bit;
+      const unsigned c = (b0 & 1) | (b0 >> 7 & 2) | (b1 & 1) << 2 | (b1 >> 5 & 8);
+      const uint8_t v = (uint8_t)(base_v + c);
       if (c) { if (hi) any_hi = true; else any_lo = true; }
-      x += w;
+      do dst[x] = v; while (++x < next);
+      next = x + size;
     }
   }
 #if N64_RSPBG
@@ -1848,7 +1863,93 @@ static __attribute__((noinline)) void bg_mosaic_row(N64PpuFrame *f, const Ppu *p
 #endif
   if (any_lo) bit_set(f->rows[plane], r);
   if (any_hi) bit_set(f->rows_hi[plane], r);
+}
+
+/* A mosaic layer's row (modes 0 and 1). The lines of a block all show its
+ * first BG line, so only one of them is made and the others copy it: a
+ * row's bytes depend on nothing but what the key holds (VRAM by its count
+ * of changes), so a write in the middle of a block makes the next line
+ * anew. One row back per layer and screen, within the frame. */
+uint32_t g_n64ppu_mosaic_rows, g_n64ppu_mosaic_copies;
+
+/* Copies a plane's row, which has pixels as the row copied has. The source's
+ * cache lines stay (n64_bgrsp_cpu_wrote is the caller's to call for them). */
+static inline void copy_plane_row(N64PpuFrame *f, int plane, int from, int r) {
+  uint8_t *const dst = plane_row(f, plane, r);
+  const uint64_t *q = (const uint64_t *)plane_row(f, plane, from);
+  uint64_t *d = (uint64_t *)dst;
+  claim_row_lines(dst);
+  for (int i = 0; i < N64PPU_STRIDE / 8; i += 2) { d[i] = q[i]; d[i + 1] = q[i + 1]; }
+#if N64_RSPBG   /* (BG planes are the RSP's to write: the CPU keeps no line of them) */
+  n64_bgrsp_cpu_wrote(dst, N64PPU_STRIDE);
+#endif
+  if (bit_get(f->rows[plane], from)) bit_set(f->rows[plane], r);
+  if (bit_get(f->rows_hi[plane], from)) bit_set(f->rows_hi[plane], r);
+  g_n64ppu_mosaic_copies++;
+}
+
+static __attribute__((noinline)) void mosaic_row(N64PpuFrame *f, const Ppu *ppu, int line,
+                                                 int screen, int layer, int bpp, unsigned pal_base) {
+  const int plane = (screen ? N64PPU_SUB_BG1 : N64PPU_BG1) + layer, r = line - 1;
+  const int size = PPU_mosaicSize(ppu);
+  MosaicKey k;
+  memset(&k, 0, sizeof k);      /* (compared whole) */
+  k.frame = f;
+  k.vram_count = ppu->vramWriteCount;
+  k.y = (uint16_t)((unsigned)(line - line % size) + ppu->vScroll[layer]);
+  k.hs = ppu->hScroll[layer];
+  k.tileadr = (uint16_t)PPU_bgTileAdr(ppu, layer);
+  k.xsc = ppu->bgXsc[layer];
+  k.size = (uint8_t)size;
+  k.bpp = (uint8_t)bpp;
+  k.pal_base = (uint8_t)pal_base;
+  k.big = PPU_bigTiles(ppu, layer) != 0;
+  k.parts = (uint8_t)layer_parts(ppu, screen, layer, k.edge);
+  for (int i = k.parts + 1; i < 6; ++i) k.edge[i] = 0;
+  const int from = s_mosaic[screen][layer].r;
+  if (!memcmp(&k, &s_mosaic[screen][layer].key, sizeof k)) {
+    copy_plane_row(f, plane, from, r);
+#if N64_RSPBG
+    n64_bgrsp_cpu_wrote(plane_row(f, plane, from), N64PPU_STRIDE);
+#endif
+    return;
+  }
+  s_mosaic[screen][layer].key = k;
+  s_mosaic[screen][layer].r = r;
+  if (k.big) bg_big_row(f, ppu, plane, -1, line, layer, bpp, pal_base, true);
+  else bg_mosaic_row(f, ppu, plane, line, screen, layer, bpp, pal_base);
   g_n64ppu_mosaic_rows++;
+}
+
+/* A 2- or 4-bit background's rows for n lines from `line` with the same
+ * registers (and VRAM), on lines drawn from planes. mosaic_line: a mosaic
+ * is on (modes 0 and 1: the software PPU's modes 2 and 3 have none). */
+static __attribute__((noinline)) void plane_layer(N64PpuFrame *f, const Ppu *ppu, int line, int n,
+                                                  int screen, int layer, bool mosaic_line) {
+  const int plane = (screen ? N64PPU_SUB_BG1 : N64PPU_BG1) + layer;
+  const int bpp = (PPU_mode(ppu) == 0 || layer == 2) ? 2 : 4;
+  const unsigned pal_base = PPU_mode(ppu) == 0 ? 32u * layer : 0;
+  const int end = line + n;
+  if (mosaic_line && (ppu->mosaic & (1 << layer))) {
+    flush_run(f, screen, layer);
+    const int size = PPU_mosaicSize(ppu);
+    for (int l = line; l < end;) {
+      mosaic_row(f, ppu, l, screen, layer, bpp, pal_base);
+      int next = l - l % size + size;   /* the next block's first line */
+      if (next > end) next = end;
+      if (++l == next) continue;
+      const int from = s_mosaic[screen][layer].r;
+      for (; l < next; ++l) copy_plane_row(f, plane, from, l - 1);
+#if N64_RSPBG
+      n64_bgrsp_cpu_wrote(plane_row(f, plane, from), N64PPU_STRIDE);
+#endif
+    }
+  } else if (PPU_bigTiles(ppu, layer)) {   /* (mode 3's BG2, or beside a mosaic layer in modes 0 and 1) */
+    flush_run(f, screen, layer);
+    for (int l = line; l < end; ++l) bg_big_row(f, ppu, plane, -1, l, layer, bpp, pal_base, false);
+  } else {
+    for (int l = line; l < end; ++l) queue_bg(f, ppu, screen, layer, l, bpp, pal_base);
+  }
 }
 
 /* Any line but the RDP line that repeats the one above (n64_ppu_build_line).
@@ -1860,7 +1961,8 @@ bool n64_ppu_build_line_full(const Ppu *ppu, int line);
 
 #if N64PPU_SCENE
 /* Whether a line with the registers of the one above may repeat it: not in
- * mode 7, whose BG1 is a plane row a line, nor with a mosaic layer's. */
+ * mode 7, whose BG1 is a plane row a line, nor with a mosaic layer's (those
+ * repeat in runs only: n64_ppu_build_same_to, repeat_planes). */
 static inline bool line_can_repeat(const Ppu *ppu) {
   return PPU_mode(ppu) <= 1 &&
          !(PPU_mosaicSize(ppu) > 1 && (ppu->mosaic & (ppu->screenEnabled[0] | ppu->screenEnabled[1]) & 0xf));
@@ -1895,7 +1997,7 @@ int n64_ppu_build_same_to(const Ppu *ppu, int line, int last) {
   const N64PpuLine *P = &f->line[f->ref[r]];
   uint32_t sprites = 0;   /* whether they count */
   if (P->kind == N64PPU_LINE_RDP) {
-    if (!line_can_repeat(ppu)) return line;
+    if (PPU_mode(ppu) > 1) return line;   /* (a mosaic's rows: n64_ppu_build_repeat) */
     if ((ppu->screenEnabled[0] & 0x10) && !P->obj_scene) return line;
     if (objmath_regs(ppu) && objmath_line(ppu, r)) return line;
     obj_lines_ensure(ppu);
@@ -1915,6 +2017,18 @@ int n64_ppu_build_same_to(const Ppu *ppu, int line, int last) {
 #endif
 }
 
+#if N64PPU_SCENE
+/* The rows of lines that repeat `line`, a line with a mosaic layer: its
+ * backgrounds are planes. A layer at a time, so that the loop stays in the
+ * instruction cache; a line at a time cost 100 us and more a line. */
+static __attribute__((noinline)) void repeat_planes(N64PpuFrame *f, const N64PpuLine *P, int line, int n) {
+  for (int screen = 0; screen < 2; ++screen)
+    for (int layer = 0; layer < 4; ++layer)
+      if ((screen ? P->sub_layers : P->main_layers) & (1 << layer))
+        plane_layer(f, s_state.ppu, line + 1, n, screen, layer, true);
+}
+#endif
+
 /* The n lines after `line` are the same as it (n64_ppu_build_same_to). */
 void n64_ppu_build_repeat(int line, int n) {
   N64PpuFrame *f = s_state.frame;
@@ -1923,6 +2037,7 @@ void n64_ppu_build_repeat(int line, int n) {
   if (f->line[ref].kind == N64PPU_LINE_BLACK) f->black_lines += n;
   else f->rdp_lines += n;
 #if N64PPU_SCENE
+  if (f->line[ref].kind == N64PPU_LINE_RDP && !line_can_repeat(s_state.ppu)) repeat_planes(f, &f->line[ref], line, n);
   if (f->line[ref].obj_scene) g_scene_obj_lines += (uint32_t)n;
 #endif
 }
@@ -2128,8 +2243,6 @@ __attribute__((noinline)) bool n64_ppu_build_line_full(const Ppu *ppu, int line)
         mode7_row(f, ppu, (screen ? N64PPU_SUB_BG1 : N64PPU_BG1) + layer, line, screen, layer);
         if (!screen) L->main_layers |= (uint8_t)(1 << layer);
       } else if (layer < nbg && (enabled[screen] & (1 << layer))) {
-        const int bpp = (PPU_mode(ppu) == 0 || layer == 2) ? 2 : 4;
-        const unsigned pal_base = PPU_mode(ppu) == 0 ? 32u * layer : 0;
 #if N64PPU_SCENE
         /* Drawn by the scene builder (n64_ppu_draw.c scene_draw_bg, same
          * rule): no plane. */
@@ -2139,16 +2252,7 @@ __attribute__((noinline)) bool n64_ppu_build_line_full(const Ppu *ppu, int line)
           continue;
         }
 #endif
-        if (PPU_bigTiles(ppu, layer)) {   /* (a line of planes: mode 3's BG2, or a mosaic line of modes 0 and 1) */
-          flush_run(f, screen, layer);
-          bg_big_row(f, ppu, (screen ? N64PPU_SUB_BG1 : N64PPU_BG1) + layer, -1, line, layer, bpp, pal_base,
-                     mosaic_line && (ppu->mosaic & (1 << layer)));
-        } else if (mosaic_line && (ppu->mosaic & (1 << layer))) {   /* (modes 0 and 1: the software PPU's modes 2 and 3 have no mosaic) */
-          flush_run(f, screen, layer);
-          bg_mosaic_row(f, ppu, (screen ? N64PPU_SUB_BG1 : N64PPU_BG1) + layer, line, screen, layer, bpp, pal_base);
-        } else {
-          queue_bg(f, ppu, screen, layer, line, bpp, pal_base);
-        }
+        plane_layer(f, ppu, line, 1, screen, layer, mosaic_line);
         if (!screen) L->main_layers |= (uint8_t)(1 << layer);
       } else {
         /* Not drawn on this line (main_layers/sub_layers): the row keeps
