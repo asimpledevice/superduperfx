@@ -19,7 +19,7 @@ the last item below; it played well, but slowly). Not run there: Joe & Mac 2 and
 Pitfall with it, and what came on 2026-12-30: the sound driver's interpreter as
 the default, the variables it learns, ROM paging without a switch. ROMs of the three
 games with the numbers on screen (`-DN64_HW_LINE`) were made 2026-12-31, after the
-layout search. Their `AVG` (frames 480 to 1200) in ares: SMW 20.1 ms (cpu 12.9, ppu
+layout search. The owner read some 21.6 ms for SMW there, by eye. Their `AVG` (frames 480 to 1200) in ares: SMW 20.1 ms (cpu 12.9, ppu
 4.1, wait 0.0), Joe & Mac 2 17.2 (8.9, 3.2, 2.5), Pitfall 25.2 (18.6, 3.7, 0.3; two
 loading windows are in it).
 
@@ -306,10 +306,11 @@ through with the date and the answer once decided.
   the same; whether another game could read a stale one is not worked out.
 - It has run only plain LoROM games. HiROM and the coprocessors have not been
   tried on it (not aimed at for now: section 2, "Which cartridges?").
-- Handlers for `PLP`, `PLD`, `JML [a]` and `JSR (a,X)`, which are single steps of the
-  reference interpreter now. In a level of Pitfall `JSR (a,X)` alone is 135 steps a frame, some 2 ms.
+- Handlers for `PLP`, `PLD` and `JML [a]`, which are single steps of the reference
+  interpreter now. (~~`JSR (a,X)`~~: done 2026-12-31.)
 - What the audit of 2026-12-31 found, in order ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Is the CPU
-  done?"): sound uploads, DMA from the cartridge, that `JSR`, then small things.
+  done?"): sound uploads (section 4, "Loading"), ~~DMA from the cartridge, `JSR (a,X)`~~ (done the same
+  day: Pitfall's level 25.5 -> 21.3 ms a frame), then small things.
 - Hints and what a session learns: section 2.
 
 Left from the JIT's list (the rest went with it: [CPU_REDESIGN.md](CPU_REDESIGN.md), and
@@ -347,6 +348,8 @@ this file on the branch `tier1-jit-ref`):
 - Pitfall's own run is not reproducible between builds after about frame
   800 ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)): find out whether that is
   a determinism fault.
+- Sound uploads: ways to make a byte cheaper are written down, none built
+  ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound uploads: what could be done"). What was known before:
 - Loading (Pitfall's, frames 600-720 and 1800-1980): what is left after
   the SPC runs ahead in a poll ([WORKLOG](WORKLOG_2026-11.md), "The sound
   CPU runs ahead"): about 350 waits a game frame, one a byte, some 2,000

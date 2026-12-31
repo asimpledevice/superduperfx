@@ -34,6 +34,10 @@ apply to this project.
   writes to a disk in RAM, reads the file back and compares. It costs about 0.1 ms
   a frame. These builds have no USB log: libdragon waits up to 100 ms for each line
   that nobody reads.
+- **Pad scripts** (`n64/profile/pads/play_{smw,jm2,pit}.inc`): made-up button presses that get each
+  game into play in ares, for frames heavier than the attract sequences. Build with
+  `EXTRA_CFLAGS='-DN64_INPUT_CHANGES=\"/full/path/play_pit.inc\"'`. Levels: Joe & Mac 2 from about frame
+  3000, Pitfall from about 1860 and 2640. SMW's gets to the map but not into free play.
 - **The native profile host** (`n64/profile/build.sh`, then
   `n64/profile/check_hashes.sh`) for quick exactness checks of the runtime
   on the PC. It is a tool: its run times are not N64 numbers.

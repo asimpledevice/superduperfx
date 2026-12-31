@@ -1521,7 +1521,7 @@ on `hle-draft` (`SNDFRAME=1`, 2026-12-16) was slower: run stage +0.2, +20 and
 1. ~~Skipping the laps of a wait on `$4212`.~~ Done, above.
 2. **The unpacking loops** (Pitfall, frame 750): now 4% behind Tier 1 at most
    (window 720). Joined handlers for frequent pairs.
-3. The other single steps: `PLP`, `PLD`, `JML [a]`, `JSR (a,X)`.
+3. The other single steps: `PLP`, `PLD`, `JML [a]`. (~~`JSR (a,X)`~~: done 2026-12-31.)
 4. ~~The block moves, which go back to the lean loop.~~ Done, above.
 5. Lists for code in WRAM that stays as it is (SMW's 128 `STA`s a frame).
 6. ~~One loop around the interpreter instead of two.~~ Done, above; the freed
@@ -1575,7 +1575,7 @@ newer frame times than the table above.)
 ### Is the CPU done? An audit (2026-12-31)
 
 Owner's question before turning to the graphics. Default build `b985a28`, ares. **Not yet:**
-three things of a known cause are left, and one game's level is far over 16.7 ms.
+three things of a known cause were left (two are done since, below), and one game's level is far over 16.7 ms.
 
 **The CPU's own work a frame**, without waits (ms, made-up pad input; the build has the
 frame log on, which adds a little):
@@ -1609,26 +1609,76 @@ The interpreter itself is where it was: about 94 cycles an instruction in SMW (5
    writes `$2140` 1,830 times and nothing else: 29 us each, 54 of the 90 ms. The loop
    (`CMP $2140`, `BNE`, `INC A`, `STA $2140`) sends one byte a turn and waits for its echo, so
    the 65816 and the SPC700's emulator change places three times a byte. Pitfall's loading has the
-   same loop at another address: 568 a frame, 16 of its some 45 ms. To try: when both sides stand in
-   such a loop, move the bytes in one go and work out both clocks and the ports from the laps.
-   Not known yet: whether SMW's receiver is the boot ROM's loop (the same in every
-   console) or a copy in its driver, and how exact the lap times can be.
-2. **DMA from the cartridge.** Starting DMA is 3.6 ms a frame in Pitfall's level (20 starts), 1.0 to
-   1.2 in SMW (17). `ppu_dmaRun` asks `cart_read` for each byte, which works out bank, mapping and
-   page again: 1.3 ms in Pitfall, next to nothing in SMW and Joe & Mac 2. A pointer
-   for each stretch of a ROM page would do. Pitfall also has transfers that `dma_bulk` leaves
-   to the byte-by-byte way, some 0.9 ms; which ones was not looked at.
-3. **`JSR (a,X)`** has no handler: 135 steps a frame in Pitfall's level, 2.1 ms with the
-   timer's own cost. Joe & Mac 2: 10, 0.24 ms. SMW has none, but `PLP`, `JML [a]` and `STA a,X`
-   to a register: 0.4 to 0.6 ms together.
+   same loop at another address: 568 a frame, 16 of its some 45 ms. Ways to make it
+   cheaper: "Sound uploads: what could be done", below.
+2. ~~**DMA from the cartridge.**~~ Done 2026-12-31. Starting DMA was 3.6 ms a frame in Pitfall's level
+   (20 starts), 1.0 to 1.2 in SMW (17): `ppu_dmaRun` asked `cart_read` for each byte. It now finds the
+   ROM's place once a stretch. The transfers `dma_bulk` left to the byte-by-byte way were Pitfall's
+   to `$2180`, some 17 a frame of about 14 bytes; from ROM they go as a run now (`snes_wmdataRun`).
+3. ~~**`JSR (a,X)`** had no handler~~ Done 2026-12-31 (`c8h_jsrx`): 135 steps a frame in Pitfall's level.
+   Left as single steps: SMW's `PLP`, `JML [a]` and `STA a,X` to a register, 0.4 to 0.6 ms together.
 4. Small, each 0.2 to 0.6 ms: `memset` (0.3 to 0.6 over all stages; it has no place in the
    layout), the HDMA in SMW's drawing stage (0.9 in all).
 
-Guesses of the gain, not measured: 2 and 3 together some 2 to 3 ms in Pitfall's level, under
-0.5 in the other two. So they do not bring Pitfall to 16.7, and nothing here brings SMW there: its
-send stage (4 ms) is the picture's. After these, what is left of the CPU is the
-interpreter's cost an instruction and the sound driver, each a design question and not a leak.
-The console's own numbers (TODO, section 1) may change the order.
+**What 2 and 3 gave** (whole frame, ms, the same pad input, ares):
+
+| | before | with 2 | with 2 and 3 |
+|---|---:|---:|---:|
+| Pitfall, level (2640-2880) | 25.50 | 23.95 | 21.30 |
+| Pitfall, level (3420-3900) | 26.41 | 24.62 | 21.75 |
+| Joe & Mac 2, level (3000-3120) | 16.82 | 16.80 | 16.70 |
+| SMW, map and what is round it (1860-2280) | 21.62 | 21.62 | 21.83 |
+
+**The price of 3 is in loading, by layout.** With it an upload's frames got 10% slower (Pitfall 540:
+55.2 -> 60.8 ms) though the game's and the sound CPU's work was the same. `c8h_port` and `bridge_reg_read` share cache
+lines and both run for every byte; the new code moved the one by 3 lines, and changed what the
+compiler puts inside the other. Putting back only one of the two gave little (60.8, 60.0), both
+58.8: that is what is built (`bridge_timing_bus_on` out of line, a gap in `compact_order.ld`).
+The rest was not found; `c8h_poll`, 3 lines off its old place, is the suspect. Left so, because the ways below would write
+these functions anew.
+
+Nothing here brings SMW to 16.7: its send stage (4 ms) is the picture's. After this, what is left of the
+CPU is the interpreter's cost an instruction, the sound driver and the uploads, each a design question and
+not a leak. The console's own numbers (TODO, section 1) may change the order.
+
+### Sound uploads: what could be done (2026-12-31, ideas; nothing built)
+
+**Who receives.** Counted by SPC700 address (`-DSNESRECOMP_SPC_PC_PROFILE`). The sender is the same loop
+in SMW and Pitfall. The receivers are three:
+
+| receiver | where | in |
+|---|---|---|
+| the console's boot ROM (`$FFDA`-`$FFE5`) | the first upload of each game | every SNES |
+| a copy of it in the driver, with `!abs` for `dp` (`$130A`-`$1318`) | SMW's later uploads | SMW |
+| a loader in page 0 that reads each port twice until both agree (`$003C`-`$0059`) | Pitfall's later uploads | Pitfall |
+
+So neither "the boot ROM's loop" nor one shape of loop covers all.
+
+**Where a byte's time goes** (SMW, frames 554-573, PC samples): some 39% is the SPC700's own
+side, some 44% the change of places (a port's access through the bus, both clocks
+converted, the run ahead set up, the event worked out again, three times a byte), and most of the rest the
+65816's own loop. A byte is about 28 SPC700 cycles and 150 us of ours.
+
+**Ways**, all exact but the last:
+1. *A cheap change of places.* While the 65816 is in a port wait, one small loop owns both sides: it holds
+   the SPC700's clock and the 65816's in one unit, puts a write where the SPC700 will see it, runs the
+   SPC700 to its next port write and takes the 65816's laps from that, without going through
+   the bus, the queue and the event each time. It knows nothing about the receiver, so it serves any
+   handshake of any game. It aims at the 44%.
+2. *Quiet turns for any receiver.* A turn of a loop that wrote nothing, and read only ports and
+   timers that did not change, will be the same turn again. The driver's interpreter
+   has this rule already; the SPC700 emulator knows only certain shapes (`apu_native_waitSkip`), and in
+   Pitfall's later uploads it skips nothing. One rule for both.
+3. *The receiver's loop recognised by its shape and worked out in one step*: the byte stored, the
+   echo at its time. Cheapest a byte, but a recogniser for each kind of loop; the table above has
+   two kinds in two games. Only if 1 and 2 are not enough.
+4. *The upload done at once* (the sound RAM filled, the handshake skipped). Not exact: loading
+   would end earlier than on the machine. Was done once for known titles; not for `main`.
+
+Order proposed: 1, then 2, measured on SMW 554-573 and Pitfall 1440-1559. What has to hold: the port
+writes' queue may set its clocks again when the SPC700 is ahead (`apu_schedulePortWrite`), which 1 must do at the same
+writes, or the state differs. A guess, not measured: 1 takes a third off SMW's loading frames.
+It is no gain in play, where the ports are read 0 to 2 times a frame.
 
 ## 5. Tier 1 made smaller: what was measured
 

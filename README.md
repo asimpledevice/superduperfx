@@ -42,7 +42,9 @@ console-calibrated clock (ares does not time the RDP):
 | Pitfall | 11.5 ms | 1.5 | 3.8 | **16.8 ms** |
 
 From frame 480 to about 1,300 (SMW), 1,700 (Pitfall) and 1,800; the display's time includes
-waiting for the screen. Pitfall's without its loading (52.5 ms). Its waterfall scene took 25.4 ms on
+waiting for the screen. Pitfall's without its loading (52.5 ms). These
+frames are light: a level of Pitfall played with a pad script takes 21 to 22 ms (25 to 26 before
+2026-12-31), one of Joe & Mac 2 about 17. Its waterfall scene took 25.4 ms on
 2026-12-30, down from 93.2, now that the RDP blends it
 ([`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md), "One background at 50%").
 
