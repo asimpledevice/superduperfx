@@ -3196,7 +3196,7 @@ static int c8_loop_ok(uint32_t pc24, uint32_t yield_pc, int stop_on_rti) {
     if (!g_snes || !g_snes->cart || (pc24 >> 16 & 0xFFu) >= 0xC0u) return 0;
     const Cart *const c = g_snes->cart;
     return !(c->superfx || c->cx4 || c->dsp1 || c->sdd1 || c->sa1) && !s_pre_opcode_hook_count &&
-           !s_idle_poll_count && !s_guest_scope_active && bridge_apu_guest_time_ready();
+           !s_idle_poll_count && !s_guest_scope_active;
 }
 #define C8_LAP_FN(name) __attribute__((noinline, section(".text.c8" #name)))   /* (each at its own place: n64/icache_pos.txt) */
 static C8_LAP_FN(end) int c8_loop_end(CpuState *cpu, uint32_t pc, int site) {
@@ -3374,14 +3374,16 @@ static __attribute__((noinline, section(".text.c8loop"))) int c8_loop(CpuState *
             s_interp_bus_timing_active = 0;
             bridge_beam_after_step(cpu);
             if (BRIDGE_APU_FLUSH_DUE(la.apu_flush_thresh)) bridge_apu_flush(cpu);
-            if (!bridge_apu_guest_time_ready()) break;
-            /* the next event: the beam's, the deadline, sound due (0: every step settles) */
+            /* the next event: the beam's, the deadline, sound due (0: every step settles).
+             * Until the first write to a sound port the sound CPU has no guest time and is
+             * run by the clocks owed to it, every threshold of them: the sum is what
+             * counts, and a port's access settles it first (bridge_bus_write). */
             uint64_t ev = s_beam_next_event;
             if (g_snes->inIrq || !g_refresh_charged_upto || g_refresh_phase >= 1364u) ev = 0;
             else {
                 if (game && deadline < ev) ev = deadline;
                 uint64_t spc_at = la.apu_flush_thresh;
-                if ((uint64_t)kApuFlushReady > spc_at) spc_at = (uint64_t)kApuFlushReady;
+                if ((uint64_t)kApuFlushReady > spc_at && bridge_apu_guest_time_ready()) spc_at = (uint64_t)kApuFlushReady;
                 const uint64_t spc = s_apu_pending_master >= spc_at ? 0 : g_master_cycles + (spc_at - s_apu_pending_master);
                 if (spc < ev) ev = spc;
             }

@@ -509,12 +509,14 @@ three games, to about frame 1800, by the cache lines each function touched):
 What the default build still has of Tier 1, the JIT and what came before them.
 In ares, three games, to about frame 1800.
 
-- **The old loops round the interpreter** (`_interp_run_core`, `bridge_lean_run`,
-  7 and 2 KB) run only until the sound clock is set up, the first second or so
-  (`c8_loop_ok`), and for cartridges with a coprocessor. In Joe & Mac 2's and
-  Pitfall's first 60 frames they and the single-step interpreter are 18 and 31%
-  of what runs. If `c8_loop` could start at power-on, the default build would
-  need them for coprocessors only.
+- ~~**The old loops round the interpreter** ran until the sound clock was set up.~~
+  Done 2026-12-31: `c8_loop` runs from power-on, and the default build enters
+  `_interp_run_core` only for a cartridge with a coprocessor (0 times in the three
+  games, against 60 and more before, counted in the state runs). Exact (207, 307
+  and 187 frames, 0 differ). Whole frame, ms, in ares: the first 120 frames Joe &
+  Mac 2 86.9 -> 57.2, Pitfall 102.7 -> 57.6, Super Mario World 87.0 -> 87.7 (its
+  boot is the sound upload); frames 121 to 480 33.7 -> 33.8, 40.9 -> 41.9,
+  46.3 -> 44.6; play 19.80 -> 19.88, 17.51 -> 17.54, 18.08 -> 18.26.
 - **The SPC700's translator** (`SPCDBT=1`, `spc_dbt.c`) is a JIT and in the default
   build: 48 KB of code and 450 KB of RAM, for the little the sound interpreter
   hands over (boot ROM, uploads). Without it (`SPCDBT=0`; whole frame, ms, the
