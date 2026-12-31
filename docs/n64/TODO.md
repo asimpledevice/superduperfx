@@ -307,7 +307,9 @@ through with the date and the answer once decided.
 - It has run only plain LoROM games. HiROM and the coprocessors have not been
   tried on it (not aimed at for now: section 2, "Which cartridges?").
 - Handlers for `PLP`, `PLD`, `JML [a]` and `JSR (a,X)`, which are single steps of the
-  reference interpreter now.
+  reference interpreter now. In a level of Pitfall `JSR (a,X)` alone is 135 steps a frame, some 2 ms.
+- What the audit of 2026-12-31 found, in order ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Is the CPU
+  done?"): sound uploads, DMA from the cartridge, that `JSR`, then small things.
 - Hints and what a session learns: section 2.
 
 Left from the JIT's list (the rest went with it: [CPU_REDESIGN.md](CPU_REDESIGN.md), and
@@ -368,7 +370,8 @@ See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
 - Pitfall's waterfall (its attract sequence, from about frame 4620 without input), now
   blended by the RDP, on the console: that it looks right, and the RDP's time
   ([PPU_DESIGN.md](PPU_DESIGN.md), "One background at 50%").
-- SMW's circle (a window of another width on every line): up to 122 ms of present a frame;
+- SMW's circle (a window of another width on every line): up to 122 ms of present a frame. A general
+  way is written down, not built, on hold since 2026-12-31 (owner: the graphics may be redesigned, the CPU first);
   its mosaic fade, 42 to 108 ms of drawing, is 10 to 35 since 2026-12-31 ([PPU_DESIGN.md](PPU_DESIGN.md), "Sprites on the
   subscreen, and what else SMW's menus cost", with an idea for each). No run without a pad
   gets there.

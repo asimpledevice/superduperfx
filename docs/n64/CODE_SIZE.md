@@ -1572,6 +1572,64 @@ run stage probably hid part of that wait. Such a scene is blended by the RDP
 now: [PPU_DESIGN.md](PPU_DESIGN.md), "One background at 50%", which also has
 newer frame times than the table above.)
 
+### Is the CPU done? An audit (2026-12-31)
+
+Owner's question before turning to the graphics. Default build `b985a28`, ares. **Not yet:**
+three things of a known cause are left, and one game's level is far over 16.7 ms.
+
+**The CPU's own work a frame**, without waits (ms, made-up pad input; the build has the
+frame log on, which adds a little):
+
+| | run | draw | send | all | over 16.7 ms |
+|---|---:|---:|---:|---:|---:|
+| SMW, the "Welcome" message (1080-1199) | 12.1 | 2.8 | 4.1 | 19.1 | 100% |
+| SMW, map and what is round it (1800-2159) | 13.4-14.5 | 2.5-2.8 | 3.4-4.1 | 19.9-21.2 | 97-99% |
+| Joe & Mac 2, a level (3000-3239) | 12.6-12.9 | 2.5-2.7 | 1.7-1.8 | 16.9-17.6 | 46-73% |
+| Pitfall, a level (2640-2879) | 20.5-22.3 | 2.8-2.9 | 1.4-1.5 | 24.9-26.8 | 93-100% |
+
+The pad script never got SMW into free play in a level, so that is not measured. The windows
+used until now (900-1140, no pad) are light for Pitfall: its run stage is 13.4 there.
+
+**Where the run stage goes** (PC samples, ms a frame; sampling adds a little):
+
+| | SMW 900 | Joe & Mac 2, 900 | Pitfall 900 | Joe & Mac 2, 3000 | Pitfall 2640 |
+|---|---:|---:|---:|---:|---:|
+| 65816: interpreter | 5.98 | 2.46 | 3.05 | 5.64 | 8.14 |
+| 65816: single steps, bus and registers | 1.51 | 0.84 | 1.86 | 1.32 | 4.66 |
+| Sound: driver, ports, RAM, clock | 2.40 | 2.74 | 3.52 | 3.00 | 4.09 |
+| Sound: S-DSP front end | 1.81 | 1.15 | 1.30 | 1.53 | 1.95 |
+| DMA, PPU registers, HDMA | 1.15 | 0.30 | 0.97 | 0.56 | 1.98 |
+| Clock, beam, events | 0.75 | 0.41 | 0.68 | 0.51 | 0.94 |
+| Shared | 1.76 | 1.34 | 1.90 | 1.83 | 2.52 |
+
+The interpreter itself is where it was: about 94 cycles an instruction in SMW (5,970 a frame) and
+87 in Pitfall (3,270). The rest is flat, but for these:
+
+1. **Sound uploads (loading).** SMW is at some 90 ms a frame (554-573). A frame there reads or
+   writes `$2140` 1,830 times and nothing else: 29 us each, 54 of the 90 ms. The loop
+   (`CMP $2140`, `BNE`, `INC A`, `STA $2140`) sends one byte a turn and waits for its echo, so
+   the 65816 and the SPC700's emulator change places three times a byte. Pitfall's loading has the
+   same loop at another address: 568 a frame, 16 of its some 45 ms. To try: when both sides stand in
+   such a loop, move the bytes in one go and work out both clocks and the ports from the laps.
+   Not known yet: whether SMW's receiver is the boot ROM's loop (the same in every
+   console) or a copy in its driver, and how exact the lap times can be.
+2. **DMA from the cartridge.** Starting DMA is 3.6 ms a frame in Pitfall's level (20 starts), 1.0 to
+   1.2 in SMW (17). `ppu_dmaRun` asks `cart_read` for each byte, which works out bank, mapping and
+   page again: 1.3 ms in Pitfall, next to nothing in SMW and Joe & Mac 2. A pointer
+   for each stretch of a ROM page would do. Pitfall also has transfers that `dma_bulk` leaves
+   to the byte-by-byte way, some 0.9 ms; which ones was not looked at.
+3. **`JSR (a,X)`** has no handler: 135 steps a frame in Pitfall's level, 2.1 ms with the
+   timer's own cost. Joe & Mac 2: 10, 0.24 ms. SMW has none, but `PLP`, `JML [a]` and `STA a,X`
+   to a register: 0.4 to 0.6 ms together.
+4. Small, each 0.2 to 0.6 ms: `memset` (0.3 to 0.6 over all stages; it has no place in the
+   layout), the HDMA in SMW's drawing stage (0.9 in all).
+
+Guesses of the gain, not measured: 2 and 3 together some 2 to 3 ms in Pitfall's level, under
+0.5 in the other two. So they do not bring Pitfall to 16.7, and nothing here brings SMW there: its
+send stage (4 ms) is the picture's. After these, what is left of the CPU is the
+interpreter's cost an instruction and the sound driver, each a design question and not a leak.
+The console's own numbers (TODO, section 1) may change the order.
+
 ## 5. Tier 1 made smaller: what was measured
 
 Both options are off by default. Against `e622d82`, after frame 480, run /

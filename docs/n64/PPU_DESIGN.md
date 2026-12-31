@@ -1277,7 +1277,10 @@ the same as before. Not on the console yet.
    their backdrop, after the last hidden layer in the priority order; then the layers that are not
    hidden and lie under it again, in those spans, and those above it as usual. By the
    window registers' values alone, so for any game; it fits where the spans differ
-   only in what they hide and in the backdrop. Not built.
+   only in what they hide and in the backdrop. Spans whose colour math differs need more, and
+   SMW's do (inside the circle: nothing hidden, math on; outside: hide `11`, math off), so the
+   math has to be kept to its own spans too. **Not built, and on hold** (owner, 2026-12-31:
+   parts of the graphics may be redesigned, and the CPU comes first).
 2. *The mosaic.* Fixed the same day, in two parts:
    - The lines of a block show the same BG line, so one row is made for each block and the
      others copy it (`mosaic_row`; the key is all a row depends on, VRAM by its count of
