@@ -963,7 +963,7 @@ static bool obj_strips_build(N64PpuFrame *f, const Ppu *ppu) {
 }
 
 /* The verdict for the sprites m in range on a line, rotation from `first`. */
-static bool obj_mask_scene(N64PpuFrame *f, const uint32_t *m, unsigned first) {
+static inline __attribute__((always_inline)) bool obj_mask_scene(N64PpuFrame *f, const uint32_t *m, unsigned first) {
   if (s_objscene.last_valid && s_objscene.last_first == first &&
       n64_mem_eq(s_objscene.last_mask, m, sizeof s_objscene.last_mask))
     return s_objscene.last_ok;
@@ -995,8 +995,9 @@ static bool obj_mask_scene(N64PpuFrame *f, const uint32_t *m, unsigned first) {
   return ok;
 }
 
-/* Whether the scene draws line r's sprites (see above). */
-static bool obj_line_scene(N64PpuFrame *f, const Ppu *ppu, int r) {
+/* Whether the scene draws line r's sprites (see above). Inline: line_sprites
+ * asks for nearly every line, sub_obj_scene hardly ever. */
+static inline __attribute__((always_inline)) bool obj_line_scene(N64PpuFrame *f, const Ppu *ppu, int r) {
   if (PPU_objInterlace(ppu)) return false;   /* every other row of a sprite: the plane (expand_obj) */
   if (!s_objscene.built) {
     s_objscene.built = 1;
@@ -1029,6 +1030,21 @@ static __attribute__((noinline)) bool objmath_line(const Ppu *ppu, int r) {
   obj_lines_ensure(ppu);
   const uint32_t *m = s_obj_lines.mask[r], *h = s_obj_lines.math_pal;
   return ((m[0] & h[0]) | (m[1] & h[1]) | (m[2] & h[2]) | (m[3] & h[3])) != 0;
+}
+
+/* Sprites on the subscreen that the scene can draw, under the main screen and
+ * through the backdrop's math palette as the subscreen's backgrounds are
+ * (draw_rdp_band): on a line whose layers the scene draws. */
+static __attribute__((noinline)) bool sub_obj_scene(const Ppu *ppu, int r) {
+#if N64PPU_SCENE
+  if (PPU_mode(ppu) > 1 || (PPU_mosaicSize(ppu) > 1 && (ppu->mosaic & (ppu->screenEnabled[0] | ppu->screenEnabled[1]) & 0xf)))
+    return false;
+  obj_lines_ensure(ppu);
+  return obj_line_scene(s_state.frame, ppu, r);
+#else
+  (void)ppu; (void)r;
+  return false;
+#endif
 }
 
 static bool bg_px_row(N64PpuFrame *f, const Ppu *ppu, int plane_lo, int plane_hi, int line,
@@ -1074,7 +1090,7 @@ static uint32_t line_unsupported(const Ppu *ppu, const Spans *s, int r, bool *ba
       if (layers != 0x10 || objmath_line(ppu, r)) why |= N64PPU_WHY_COLOR_MATH;
     } else *lmath = layers;
     if (PPU_mathEnabled(ppu) & 0x20) *backdrop_math = true;
-    if (*backdrop_math && PPU_addSubscreen(ppu) && (sub & 0x10)) why |= N64PPU_WHY_SUB_OBJ;
+    if (*backdrop_math && PPU_addSubscreen(ppu) && (sub & 0x10) && !sub_obj_scene(ppu, r)) why |= N64PPU_WHY_SUB_OBJ;
   }
   return why;
 }
@@ -1923,10 +1939,11 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
    * the scene draws every BG layer of an RDP line, so there are no plane
    * rows to queue). Only the sprites are per line. */
   if (same_regs && r > 0 && f->line[f->ref[r - 1]].kind == N64PPU_LINE_RDP && !(objmath_regs(ppu) && objmath_line(ppu, r)) &&
-      line_can_repeat(ppu)) {
+      line_can_repeat(ppu) && (!(f->line[f->ref[r - 1]].sub_layers & 0x10) || sub_obj_scene(ppu, r))) {
     const N64PpuLine *P = &f->line[f->ref[r - 1]];
-    N64PpuLine t;   /* line_sprites writes these three fields only (and reads kind) */
+    N64PpuLine t;   /* line_sprites writes these three fields only (and reads kind and sub_layers) */
     t.kind = N64PPU_LINE_RDP;
+    t.sub_layers = P->sub_layers;
     t.obj_scene = 0;
     t.obj_first = 0;
     t.main_layers = (uint8_t)(P->main_layers & ~0x10);
@@ -1987,6 +2004,7 @@ __attribute__((noinline)) bool n64_ppu_build_line_full(const Ppu *ppu, int line)
   if (why && !(why & ~(uint32_t)(N64PPU_WHY_COLOR_MATH | N64PPU_WHY_SUB_OBJ))) { compose = true; why = 0; }
 #endif
   if (!why) why |= line_palettes(f, ppu, L, backdrop_math, lmath, compose);
+  if (!compose && backdrop_math && PPU_addSubscreen(ppu)) L->sub_layers |= ppu->screenEnabled[1] & 0x10;   /* (sub_obj_scene) */
   BP_ADD(1, bt); bt = BP_T();
   if (why) {
 #ifdef N64PPU_WHY_LOG
@@ -2150,9 +2168,9 @@ __attribute__((noinline)) bool n64_ppu_build_line_full(const Ppu *ppu, int line)
 static void line_sprites(N64PpuFrame *f, const Ppu *ppu, N64PpuLine *L, int line) {
   const int r = line - 1;
   clear_line(f, r);
-  /* (a composed line reads the planes: the subscreen's sprites too) */
+  /* (the subscreen's: a composed line's planes, or the scene's, sub_obj_scene) */
   const bool compose = L->kind == N64PPU_LINE_COMPOSE;
-  if ((ppu->screenEnabled[0] & 0x10) || (compose && (L->sub_layers & 0x10))) {
+  if ((ppu->screenEnabled[0] & 0x10) || (L->sub_layers & 0x10)) {
 #if N64PPU_SCENE
     uint32_t bt = BP_T();
     obj_lines_ensure(ppu);

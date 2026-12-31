@@ -368,10 +368,10 @@ See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
 - Pitfall's waterfall (its attract sequence, from about frame 4620 without input), now
   blended by the RDP, on the console: that it looks right, and the RDP's time
   ([PPU_DESIGN.md](PPU_DESIGN.md), "One background at 50%").
-- SMW after Start at the title (frames 360 to 540 with Start pressed every 64 from
-  250): 55 to 78 ms a frame in ares, 20 to 43 of it in present, 12 building the
-  picture and 9 to 14 waiting for the RSP. Found 2026-12-31 by the log; probably the next item. No run
-  without a pad gets there.
+- SMW's circle (a window of another width on every line): up to 122 ms of present a frame;
+  and its mosaic fade: 42 to 108 ms of drawing ([PPU_DESIGN.md](PPU_DESIGN.md), "Sprites on the
+  subscreen, and what else SMW's menus cost", with an idea for each). No run without a pad
+  gets there.
 - Two-screen colour math other than that is still composed, some 40 ms for a full
   screen: plan B2 there.
 - Never wait on the RDP: double-buffered tile caches and TLUTs (`rdpq_fence`

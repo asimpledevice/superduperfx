@@ -515,7 +515,19 @@ static void draw_rdp_band(const N64PpuFrame *f, int a, int b) {
     /* Subscreen under the main screen, through the backdrop-math palette. */
     if ((sp->math & 1) && L->sub_layers) {
       for (const int8_t *o = kN64PpuOrder[L->order]; *o >= 0; ++o) {
-        if ((*o & 0xf) >= N64PPU_OBJ0) continue;
+        if ((*o & 0xf) >= N64PPU_OBJ0) {
+#if N64PPU_SCENE
+          /* (on such a line the scene draws the sprites: sub_obj_scene, n64_ppu_build.c) */
+          if ((L->sub_layers & 0x10) && !(sp->hide_sub & 0x10) && (*o & 0xf) <= N64PPU_OBJ3) {
+            const uint32_t st = SPLIT_T();
+            scene_draw_obj(f, (*o & 0xf) - N64PPU_OBJ0, L->obj_first, a, b, sp->x0, sp->x1,
+                           sp->clip ? N64PPU_SCENE_TL_MATH_CLIP : N64PPU_SCENE_TL_MATH);
+            SPLIT_ADD(1, st);
+            RSPW(2);
+          }
+#endif
+          continue;
+        }
         const int p = (*o & 0xf) - N64PPU_BG1 + N64PPU_SUB_BG1;
         const int layer = n64ppu_plane_layer(p);
         if (!(L->sub_layers & (1 << layer)) || (sp->hide_sub & (1 << layer))) continue;

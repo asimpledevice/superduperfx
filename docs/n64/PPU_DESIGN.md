@@ -1237,3 +1237,45 @@ windows both builds reached after frame 480 (without Pitfall's loading):
 The spans are what gained outside the waterfall. The blend and the split alone
 had drawing 0.3 to 0.5 ms longer there than before, on lines that do not blend:
 code that moved, by all signs, not looked into.
+
+## Sprites on the subscreen, and what else SMW's menus cost (2026-12-31)
+
+The console log's first run with Start pressed (`HWLOG=1`) found SMW at 55 to 160 ms a
+frame between the title and the first level. Four causes, by frame
+(Start for 3 frames every 64 from 250; ares):
+
+| frames | what | cost | state |
+|---|---|---|---|
+| 349-377 | the title's circle opens: a window of another width on every line | present up to 122 ms | open, 1 below |
+| 378-551 | the menu over the title level | present 20 to 43, waiting 14, drawing 13 | fixed |
+| 552-577 | loading | run stage 90 a frame | known |
+| 611-637 | the next screen comes in through a mosaic | drawing 42 to 108 | open, 2 below |
+
+**The menu.** Main screen: BG3, the text. Subscreen: BG1, BG2 and the sprites. CGWSEL `12`,
+CGADSUB `20`: the backdrop alone has math, plus the subscreen. Every line was composed.
+But backdrop + subscreen needs one colour a pixel, the subscreen's, through a
+palette with the backdrop added, and that is how the subscreen's backgrounds were drawn already;
+sprites were refused (`N64PPU_WHY_SUB_OBJ`) from before the scene drew any. Now a line whose
+layers the scene draws and whose sprites it can take (`sub_obj_scene`) is an RDP line,
+its sprites drawn at their priorities under the main screen with the same
+palette. Others are composed as before.
+
+Whole frame, ares: 56.3 -> 16.7 ms on the menu. Play without the menu on the three games:
+16.69 -> 16.69, 16.66 -> 16.65, 16.82 -> 16.83 (drawing 0.01 to 0.05 longer). `RENDER=2`: the 33
+scenes of the test ROM (`math-sub-sprites` is new) and SMW through the menu to frame 600,
+no pixel differing. State: the three games, and SMW with the Start presses to frame 1440,
+the same as before. Not on the console yet.
+
+**Open:**
+
+1. *The circle.* Every line has its own window, so every line is a band of its own, up to
+   three spans wide, and each layer's pass is issued for each. Where a span shows no
+   layer at all (outside the circle) it is one flat colour. Idea: draw the lines
+   as one band as if there were no window, then paint those spans over, a
+   rectangle each. Exact where the spans that do show layers agree on everything else.
+   Some 224 to 448 rectangles in place of thousands of commands.
+2. *The mosaic.* The rows of a mosaic layer are made on the CPU (`bg_mosaic_row`), 448 a
+   frame for two layers, a block at a time: 42 ms at blocks of 14, 108 at 2. But all
+   lines of a block repeat its first, so a row need be made only once for each: a fourteenth
+   to a half of them. Then the blocks themselves on the RSP, or by the RDP from
+   a point-sampled strip.

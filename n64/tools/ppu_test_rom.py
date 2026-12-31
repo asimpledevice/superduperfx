@@ -109,7 +109,6 @@ def base(f, mode, tm, ts=0):
     f.b(0x2130, 0); f.b(0x2131, 0)
     f.b(0x2132, 0xE0)          # fixed colour 0
     f.b(0x2133, 0)
-    f.b(0x2133, 0)
 
 
 def m7(f, a, b, c, d, hofs, vofs, cx, cy, sel=0):
@@ -373,6 +372,29 @@ def scenes(n):
             f.b(0x2126, 41); f.b(0x2127, 150); f.b(0x2128, 99); f.b(0x2129, 222)
         if k % 12 == 10: f.b(0x2100, 0x0A)
         if k % 12 == 11: f.b(0x2132, 0xE5)
+        return f
+
+    # Sprites on the subscreen under backdrop math (a menu over a level drawn
+    # on the subscreen): the scene draws them through the math palette
+    # (sub_obj_scene, n64_ppu_build.c). A main screen without math, but for
+    # the last (composed: a layer with math too), and a mosaic (composed).
+    @add('math-sub-sprites')
+    def _(k):
+        mode, tm, ts, math = [(0x09, 0x04, 0x13, 0x20), (0x01, 0x04, 0x13, 0x60), (0x09, 0x04, 0x13, 0xA0),
+                              (0x00, 0x08, 0x17, 0x20), (0x01, 0x10, 0x17, 0x20), (0x01, 0x14, 0x13, 0xE0),
+                              (0x09, 0x04, 0x13, 0x20), (0x09, 0x04, 0x13, 0x60), (0x11, 0x00, 0x13, 0x20),
+                              (0x09, 0x04, 0x10, 0x20), (0x01, 0x04, 0x13, 0x20), (0x01, 0x04, 0x13, 0x24)][k % 12]
+        f = Frame(); base(f, mode, tm, ts)
+        for i, r in enumerate((0x210D, 0x210F, 0x2111, 0x2113)):
+            f.w2(r, (2 + i) * k + 7 * i); f.w2(r + 1, (3 - i) * k + 50 * i)
+        f.b(0x2130, 0x02); f.b(0x2131, math)
+        f.b(0x2132, 0x20 | (5 * k & 31)); f.b(0x2132, 0x40 | (31 - k)); f.b(0x2132, 0x80 | (3 * k & 31))
+        if k % 12 in (6, 7):                                               # the colour window clips or stops the math; the sprites' own on the subscreen
+            f.b(0x2125, 0xA2); f.b(0x2130, 0x12 if k % 12 == 6 else 0x42)
+            f.b(0x212E, 0x00); f.b(0x212F, 0x10)
+            f.b(0x2126, 41); f.b(0x2127, 150); f.b(0x2128, 99); f.b(0x2129, 222)
+        if k % 12 in (2, 5): f.b(0x2100, 0x0A)
+        if k % 12 == 10: f.b(0x2106, 0x31)
         return f
 
     @add('mode3-direct')

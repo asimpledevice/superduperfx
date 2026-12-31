@@ -109,7 +109,7 @@ typedef struct N64PpuSpan {
   uint8_t clip;              /* colour window clips main pixels to black */
   uint8_t math;              /* backdrop math applies here; N64PPU_SPAN_BLEND: N64PpuLine.blend does */
   uint8_t hide;              /* main screen: bit L = layer L windowed out (4 = OBJ) */
-  uint8_t hide_sub;          /* subscreen: bit L = BG layer L windowed out */
+  uint8_t hide_sub;          /* subscreen: bit L = layer L windowed out (4: sprites) */
 } N64PpuSpan;
 
 /* Layer bit of a plane (BG1-4 and SUB_BG1-4: 0-3; OBJ planes: 4). */
@@ -121,7 +121,7 @@ static inline int n64ppu_plane_layer(int plane) {
 /* Everything the RDP needs for one line besides the plane rows. Lines whose
  * N64PpuLine compares equal are drawn as one band. */
 typedef struct N64PpuLine {
-  uint8_t kind, order, nspans, sub_layers;   /* sub_layers: subscreen BG mask */
+  uint8_t kind, order, nspans, sub_layers;   /* sub_layers: the subscreen's layers, bit 4 sprites */
   uint8_t main_layers;                       /* main screen: BG bits 0-3, OBJ bit 4 */
   uint8_t obj_scene;                         /* sprites drawn from the frame's OBJ strips */
   uint8_t obj_first;                         /* with obj_scene: the OAM rotation's first sprite */
