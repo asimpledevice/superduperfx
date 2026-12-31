@@ -742,6 +742,7 @@ static struct {
   uint8_t obj_size, valid;   /* obj_size: with bit 3 for OBJ interlace (half-height sprites) */
   uint32_t mask[N64PPU_LINES][4];
   uint32_t math_pal[4];   /* sprites of palettes 4-7: the ones colour math applies to */
+  uint32_t change[8];     /* bit L: a sprite starts on line L, or line L - 1 was its last */
 } s_obj_lines;
 
 static inline int obj_size_of(const Ppu *ppu, unsigned index) {
@@ -755,6 +756,7 @@ static inline int obj_x_of(const Ppu *ppu, unsigned index) {
 static void obj_lines_build(const Ppu *ppu) {
   memset(s_obj_lines.mask, 0, sizeof s_obj_lines.mask);
   memset(s_obj_lines.math_pal, 0, sizeof s_obj_lines.math_pal);
+  memset(s_obj_lines.change, 0, sizeof s_obj_lines.change);
   for (unsigned spr = 0; spr < 128; ++spr) {
     const unsigned index = spr * 2;
     if (ppu->oam[index + 1] & 0x0800) s_obj_lines.math_pal[spr >> 5] |= 1u << (spr & 31);
@@ -763,6 +765,9 @@ static void obj_lines_build(const Ppu *ppu) {
     const unsigned y = ppu->oam[index] >> 8;
     const int height = PPU_objInterlace(ppu) ? size / 2 : size;
     if (y >= N64PPU_LINES && y + (unsigned)height <= 256) continue;   /* below the picture, not wrapping: on no line */
+    const unsigned end = (y + (unsigned)height) & 255;
+    s_obj_lines.change[y >> 5] |= 1u << (y & 31);
+    s_obj_lines.change[end >> 5] |= 1u << (end & 31);
     for (int d = 0; d < height; ++d) {
       const unsigned l = (y + (unsigned)d) & 255;   /* row = (uint8)(line - y) < size */
       if (l < N64PPU_LINES) s_obj_lines.mask[l][spr >> 5] |= 1u << (spr & 31);
@@ -1837,6 +1842,75 @@ static __attribute__((noinline)) void bg_mosaic_row(N64PpuFrame *f, const Ppu *p
  * runs every line too: 0.8 to 1.2 ms a frame). */
 bool n64_ppu_build_line_full(const Ppu *ppu, int line);
 
+#if N64PPU_SCENE
+/* Whether a line with the registers of the one above may repeat it: not in
+ * mode 7, whose BG1 is a plane row a line, nor with a mosaic layer's. */
+static inline bool line_can_repeat(const Ppu *ppu) {
+  return PPU_mode(ppu) <= 1 &&
+         !(PPU_mosaicSize(ppu) > 1 && (ppu->mosaic & (ppu->screenEnabled[0] | ppu->screenEnabled[1]) & 0xf));
+}
+#endif
+
+/* `line` was just built: whether it has sprites in range (1 or 0), if they
+ * were counted and are within the 32 sprites and 34 tiles a line; else -1. */
+int n64_ppu_build_sprites(int line) {
+#if N64PPU_SCENE
+  const N64PpuFrame *f = s_state.frame;
+  const N64PpuLine *L = &f->line[f->ref[line - 1]];
+  if (L->kind == N64PPU_LINE_BLACK) return 0;   /* (forced blank evaluates none) */
+  if (!L->obj_scene) return -1;
+  const uint32_t *m = s_obj_lines.mask[line - 1];
+  return (m[0] | m[1] | m[2] | m[3]) != 0;
+#else
+  (void)line;
+  return -1;
+#endif
+}
+
+/* `line` was just built: the last line, up to `last`, that would come out
+ * the same in every respect if no register, OAM, VRAM or CGRAM changes
+ * before it. That is a black line, or an RDP line with the scene's sprites
+ * or none as long as no sprite starts or ends; and no row that holds old
+ * sprite pixels to clear. */
+int n64_ppu_build_same_to(const Ppu *ppu, int line, int last) {
+#if N64PPU_SCENE
+  const N64PpuFrame *f = s_state.frame;
+  const int r = line - 1;
+  const N64PpuLine *P = &f->line[f->ref[r]];
+  uint32_t sprites = 0;   /* whether they count */
+  if (P->kind == N64PPU_LINE_RDP) {
+    if (!line_can_repeat(ppu)) return line;
+    if ((ppu->screenEnabled[0] & 0x10) && !P->obj_scene) return line;
+    if (objmath_regs(ppu) && objmath_line(ppu, r)) return line;
+    obj_lines_ensure(ppu);
+    sprites = ~0u;
+  } else if (P->kind != N64PPU_LINE_BLACK) return line;
+  for (int q = r + 1; q < last; q = (q | 31) + 1) {   /* q: rows, line - 1 */
+    const uint32_t stop = ((s_obj_lines.change[q >> 5] & sprites) | s_obj_dirty_rows[q >> 5]) >> (q & 31);
+    if (stop) {
+      q += __builtin_ctz(stop);
+      return q < last ? q : last;
+    }
+  }
+  return last;
+#else
+  (void)ppu; (void)last;
+  return line;
+#endif
+}
+
+/* The n lines after `line` are the same as it (n64_ppu_build_same_to). */
+void n64_ppu_build_repeat(int line, int n) {
+  N64PpuFrame *f = s_state.frame;
+  const uint8_t ref = f->ref[line - 1];
+  for (int r = line; r < line + n; ++r) f->ref[r] = ref;
+  if (f->line[ref].kind == N64PPU_LINE_BLACK) f->black_lines += n;
+  else f->rdp_lines += n;
+#if N64PPU_SCENE
+  if (f->line[ref].obj_scene) g_scene_obj_lines += (uint32_t)n;
+#endif
+}
+
 bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
   N64PpuFrame *f = s_state.frame;
   s_state.ppu = ppu;
@@ -1849,8 +1923,7 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
    * the scene draws every BG layer of an RDP line, so there are no plane
    * rows to queue). Only the sprites are per line. */
   if (same_regs && r > 0 && f->line[f->ref[r - 1]].kind == N64PPU_LINE_RDP && !(objmath_regs(ppu) && objmath_line(ppu, r)) &&
-      PPU_mode(ppu) <= 1 &&   /* (mode 7's BG1 is a plane row a line: below; and a mosaic layer's) */
-      !(PPU_mosaicSize(ppu) > 1 && (ppu->mosaic & (ppu->screenEnabled[0] | ppu->screenEnabled[1]) & 0xf))) {
+      line_can_repeat(ppu)) {
     const N64PpuLine *P = &f->line[f->ref[r - 1]];
     N64PpuLine t;   /* line_sprites writes these three fields only (and reads kind) */
     t.kind = N64PPU_LINE_RDP;

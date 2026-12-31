@@ -95,6 +95,12 @@ bool n64_ppu_desc_line(const Ppu *ppu, int line) {
   return false;
 }
 
+/* The n lines after `line` have its registers and CGRAM. */
+void n64_ppu_desc_repeat(int line, int n) {
+  if (s_open && s_desc.nbands && s_desc.band[s_desc.nbands - 1].y1 == line)
+    s_desc.band[s_desc.nbands - 1].y1 = (uint8_t)(line + n);
+}
+
 void n64_ppu_desc_end(const Ppu *ppu) {
   if (!s_open) return;
   s_open = false;

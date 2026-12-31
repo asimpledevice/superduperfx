@@ -376,6 +376,9 @@ void ppu_rasterRenderEnd(Ppu *ppu);
 int  ppu_rasterTakeHdmaen(uint8_t *out);
 void ppu_rasterRecord(uint16_t reg, uint16_t line, uint8_t val);
 void ppu_rasterApplyLine(Ppu *ppu, int line);
+int  ppu_rasterQuietTo(int line, int last);
+void ppu_linesRepeated(int line);
+bool ppu_lineStateKnown(Ppu *ppu, int line, bool has_sprites);
 /* Called by the beam walk when it reaches V=225. */
 void ppu_rasterFieldBoundary(void);
 /* Disarm, for a machine rebuild (session reset). */

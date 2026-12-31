@@ -996,7 +996,8 @@ over frames 900 to 1140, ares, ms a frame:
 2. *The front end*: the RSP reads sample blocks from sound RAM itself
    ([DSP_FRONT_END.md](DSP_FRONT_END.md), item 5: "decide after 3", and 3 is
    built). It changes the microcode, and the RSP's load must be measured.
-3. *Sprites by line* on the RSP, or kept while the sprite table is unchanged.
+3. ~~*Sprites by line*~~: whole runs of quiet lines in one step
+   ([PPU_DESIGN.md](PPU_DESIGN.md), "Runs of quiet lines", 2026-12-31).
 4. ~~*The timing text*~~ off in ordinary builds (`STATUSLINE=0`), below.
 
 The SPC700 itself on the RSP was built and removed in November
@@ -1050,7 +1051,7 @@ search, `d2d777d`; ares, frames 900 to 1140, ms a frame. CPU: samples every 0.25
 | Shared (`memset`, cache writebacks, ...) | 0.83 | 0.65 | 0.66 |
 | **Run stage** | 15.76 | 9.59 | 13.69 |
 | **PPU stage** | 3.97 | 3.15 | 3.25 |
-| of it sprites by line (`line_sprites`) | 0.68 | 0.28 | 0.68 |
+| of it sprites by line (`line_sprites`; the stage is 1.1 to 1.6 less since, same day) | 0.68 | 0.28 | 0.68 |
 | of it HDMA (`dma_doHdma`) | 0.68 | 0.24 | 0.24 |
 | **Present** (Joe & Mac 2: some 3 of it waiting for the screen) | 2.28 | 4.77 | 1.76 |
 | of it resampling the sound (`AUDIORATE=0`) | 0.62 | 0.62 | 0.63 |

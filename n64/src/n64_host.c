@@ -73,10 +73,12 @@ static uint32_t *s_pixels;  /* defined below: the software PPU output */
 #if N64PPU_DESC
 void n64_ppu_desc_begin(const struct Ppu *ppu);
 bool n64_ppu_desc_line(const struct Ppu *ppu, int line);
+void n64_ppu_desc_repeat(int line, int n);
 void n64_ppu_desc_end(const struct Ppu *ppu);
 #else
 #define n64_ppu_desc_begin(ppu) ((void)0)
 #define n64_ppu_desc_line(ppu, line) (false)
+#define n64_ppu_desc_repeat(line, n) ((void)0)
 #define n64_ppu_desc_end(ppu) ((void)0)
 #endif
 
@@ -86,7 +88,86 @@ void n64_ppu_desc_end(const struct Ppu *ppu);
 #ifdef N64_PPUSTAGE_PROF
 static inline uint32_t ps_count(void) { uint32_t v; __asm__ volatile("mfc0 %0, $9" : "=r"(v)); return v; }
 #endif
+#ifdef N64_REPEAT_CHECK
+/* Check build: what repeat_lines and ppu_lineStateKnown would skip runs the
+ * long way, and must come out as they say. (RENDER=2 cannot see a register
+ * that changes on the wrong line: its software picture is drawn in the same
+ * loop.) Logged every 60 frames. */
+static uint32_t s_rc_lines, s_rc_bad, s_rc_countdowns, s_rc_known;
+static void rc_bad(const char *what, int line) {
+  if (s_rc_bad++ < 20) n64_platform_log("[repeat] BAD %s, line %d\n", what, line);
+}
+static int repeat_check(int line, bool software_every_line) {
+  extern uint32_t g_ppu_reg_writes;
+  const uint32_t writes = g_ppu_reg_writes;
+  int last = ppu_rasterQuietTo(line, 224);
+  if (last > line) last = n64_ppu_build_same_to(g_ppu, line, last);
+  static Dma copy;
+  int left = 0, at = line;
+  while (at < last && g_ppu_reg_writes == writes) {
+    if (!left) {
+      copy = *g_snes->dma;
+      left = dma_hdmaCountDown(&copy, last - at);
+      if (left) s_rc_countdowns++;
+    }
+    const int l = ++at;
+    const bool to = g_ppu->timeOver, ro = g_ppu->rangeOver, sp = g_ppu->lineHasSprites;
+    uint8_t hdmaen;
+    ppu_rasterApplyLine(g_ppu, l - 1);
+    if (ppu_rasterTakeHdmaen(&hdmaen)) {
+      rc_bad("HDMA enable", l);
+      dma_startDma(g_snes->dma, hdmaen, true);
+    }
+    const bool same = n64_ppu_desc_line(g_ppu, l);
+    if (!same || g_ppu_reg_writes != writes) rc_bad("registers", l);
+    if (!n64_ppu_build_line(g_ppu, l, same) ||
+        memcmp(&s_rdp_frame->line[s_rdp_frame->ref[l - 1]], &s_rdp_frame->line[s_rdp_frame->ref[l - 2]], sizeof s_rdp_frame->line[0])) rc_bad("line", l);
+    if (software_every_line) ppu_runLine(g_ppu, l);
+    else ppu_runLineState(g_ppu, l);
+    if (g_ppu->timeOver != to || g_ppu->rangeOver != ro || g_ppu->lineHasSprites != sp) rc_bad("line state", l);
+    dma_doHdma(g_snes->dma);
+    if (left && --left == 0 && memcmp(&copy, g_snes->dma, sizeof copy)) rc_bad("HDMA count", l);
+    if (left && g_ppu_reg_writes != writes) rc_bad("HDMA write", l);
+    s_rc_lines++;
+  }
+  if (at == 224) {
+    static uint32_t n;
+    if (++n % 60 == 0)
+      n64_platform_log("[repeat] %lu lines checked, %lu countdowns, %lu line states, %lu bad\n", (unsigned long)s_rc_lines,
+                       (unsigned long)s_rc_countdowns, (unsigned long)s_rc_known, (unsigned long)s_rc_bad);
+  }
+  return at;
+}
+#endif
+
+/* The lines after `line` that repeat it, in one go: no journal entry, no
+ * HDMA that writes, no sprite starting or ending. `line` is done, its HDMA
+ * too, and nothing was written since it was described. Returns the last. */
+__attribute__((unused)) static int repeat_lines(int line, bool software_every_line) {
+  extern uint32_t g_ppu_reg_writes;
+  const uint32_t writes = g_ppu_reg_writes;
+  int last = ppu_rasterQuietTo(line, 224);
+  if (last > line) last = n64_ppu_build_same_to(g_ppu, line, last);
+  int at = line;
+  while (at < last && g_ppu_reg_writes == writes) {
+    int n = dma_hdmaCountDown(g_snes->dma, last - at);
+    const bool one = n == 0;
+    if (one) n = 1;
+    if (software_every_line)
+      for (int l = at + 1; l <= at + n; l++) ppu_runLine(g_ppu, l);
+    if (one) dma_doHdma(g_snes->dma);
+    at += n;
+  }
+  if (at > line) {
+    n64_ppu_desc_repeat(line, at - line);
+    n64_ppu_build_repeat(line, at - line);
+    ppu_linesRepeated(at);
+  }
+  return at;
+}
+
 static void draw_frame_rdp(bool software_every_line) {
+  extern uint32_t g_ppu_reg_writes;
   snes_set_hdma_beam_enabled(g_snes, false);
   ppu_rasterRenderBegin(g_ppu);
   dma_initHdma(g_snes->dma);
@@ -115,6 +196,7 @@ static void draw_frame_rdp(bool software_every_line) {
       dma_startDma(g_snes->dma, hdmaen, true);
     PS_ADD(0, pt); pt = PS_T();
     const bool same = n64_ppu_desc_line(g_ppu, line);
+    const uint32_t writes = g_ppu_reg_writes;
     PS_ADD(1, pt); pt = PS_T();
     const bool rdp_ok = n64_ppu_build_line(g_ppu, line, same);
 #ifdef N64_PPUSTAGE_PROF
@@ -122,12 +204,30 @@ static void draw_frame_rdp(bool software_every_line) {
 #endif
     PS_ADD(2, pt); pt = PS_T();
     if (software_every_line || !rdp_ok) ppu_runLine(g_ppu, line);
-    else ppu_runLineState(g_ppu, line);
+    else {
+      const int spr = n64_ppu_build_sprites(line);
+#ifdef N64_REPEAT_CHECK
+      const bool to = g_ppu->timeOver, ro = g_ppu->rangeOver;
+      ppu_runLineState(g_ppu, line);
+      if (spr >= 0) {
+        s_rc_known++;
+        if (g_ppu->timeOver != to || g_ppu->rangeOver != ro || g_ppu->lineHasSprites != (spr != 0)) rc_bad("known line state", line);
+      }
+#else
+      if (spr < 0 || !ppu_lineStateKnown(g_ppu, line, spr)) ppu_runLineState(g_ppu, line);
+#endif
+    }
     PS_ADD(3, pt); pt = PS_T();
     dma_doHdma(g_snes->dma);
     PS_ADD(4, pt);
 #ifdef N64_PPUSTAGE_PROF
     s_ps_same += same; s_ps_lines++;
+#endif
+    if (rdp_ok && g_ppu_reg_writes == writes)
+#ifdef N64_REPEAT_CHECK
+      line = repeat_check(line, software_every_line);
+#else
+      line = repeat_lines(line, software_every_line);
 #endif
   }
 #ifdef N64_PPUSTAGE_PROF

@@ -428,6 +428,24 @@ static const uint8_t *hdma_ram(Snes *snes, uint8_t bank, uint16_t adr, int len) 
   return NULL;
 }
 
+/* The next calls of dma_doHdma, up to n, that would only count lines down
+ * on every channel: does them, and returns how many. */
+int dma_hdmaCountDown(Dma* dma, int n) {
+  for (int i = 0; i < 8; i++) {
+    const DmaChannel* ch = &dma->channel[i];
+    if (!ch->hdmaActive) continue;
+    if (dma->hdmaPendingInit & (1u << i)) return 0;
+    if (ch->terminated) continue;
+    if (ch->doTransfer || (ch->repCount & 0x80) || ch->repCount <= 1) return 0;
+    if (ch->repCount - 1 < n) n = ch->repCount - 1;   /* (the last one loads the next entry) */
+  }
+  for (int i = 0; i < 8; i++) {
+    DmaChannel* ch = &dma->channel[i];
+    if (ch->hdmaActive && !ch->terminated) ch->repCount = (uint8_t)(ch->repCount - n);
+  }
+  return n;
+}
+
 void dma_doHdma(Dma* dma) {
   for (int i = 0; i < 8; i++) {
     DmaChannel* ch = &dma->channel[i];

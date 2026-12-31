@@ -2312,6 +2312,33 @@ void ppu_rasterApplyLine(Ppu *ppu, int line) {
   }
 }
 
+/* After ppu_rasterApplyLine(ppu, line - 1): the last line, up to `last`, that
+ * finds no further journal entry. */
+int ppu_rasterQuietTo(int line, int last) {
+  const PpuRasterField *f = s_raster_render;
+  if (!s_raster_armed || !f || s_raster_next >= f->count) return last;
+  const int to = (int)f->e[s_raster_next].key - (262 - 225);   /* the key of line `to` - 1 is the entry's less 1 */
+  return to < line ? line : to < last ? to : last;
+}
+
+/* Lines up to `line` had the registers and the sprites of the line above
+ * them, which ran: all their state (range and time over, whether there are
+ * sprites) is that line's already, but the write log's line. */
+void ppu_linesRepeated(int line) {
+  s_wlog_line = line + 1;
+  s_wlog_line_frame = (uint32_t)snes_frame_counter;
+}
+
+/* A line without pixels whose sprites the caller has evaluated: within both
+ * limits (32 sprites, 34 tiles), so range and time over stay as they are.
+ * What PpuRunLineJob would leave; false: not here, run the line. */
+bool ppu_lineStateKnown(Ppu *ppu, int line, bool has_sprites) {
+  if (ppu->overlayRenderBuffer[kPpuOverlaySource_Obj] || ppu->extraObjectCount) return false;
+  ppu_linesRepeated(line);
+  ppu->lineHasSprites = has_sprites;
+  return true;
+}
+
 /* The render reconstructed the completed field. Writes the guest has made
  * since that field ended -- a CPU half that ran past V=225 -- are still in
  * the recording journal: put them back, so the guest resumes with the

@@ -1000,11 +1000,40 @@ VRAM-dirty words at the end of `Ppu` shared positions with the DMA
 channels doing the storing. Together about 2,400 data-cache misses a
 frame in SMW.
 
-Still open: replay, HDMA, the description, the build and the line state
-are five calls a line, about 14 us for a quiet line; handling a run of
-quiet lines in one go (no journal entry, no HDMA transfer that changes
-anything, no change of sprite verdict in the run) is the remaining
-step, and needs plain-build timing to judge.
+Replay, HDMA, the description, the build and the line state were five calls
+a line, about 14 us for a quiet line. Since 2026-12-31 a run of quiet lines
+is one step:
+
+**Runs of quiet lines (2026-12-31).** After each line `repeat_lines`
+(`n64_host.c`) asks how many of the next ones come out the same: up to the next
+journal entry (`ppu_rasterQuietTo`), and up to the next line where a sprite starts
+or ends or a row holds old sprite pixels (`n64_ppu_build_same_to`; the sprite
+table marks those lines as it is built). HDMA runs on through the run: channels
+that only count down are moved on together (`dma_hdmaCountDown`), others a line at a
+time, and the first write to a register ends the run. Black lines repeat too:
+without that Pitfall's loading screens were 0.9 ms slower, asking on every line for
+nothing.
+
+With it, a line whose sprites the scene draws no longer asks the PPU core for its
+sprite flags: the verdict says it is within both limits, so they stay as they are.
+The core's own table of sprites by line is then hardly ever built.
+
+| ms a frame, ares | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| PPU stage in play, before | 3.64 | 2.96 | 3.07 |
+| after | 2.52 | 1.44 | 1.48 |
+| of that the sprite flags | 0.24 | 0.21 | 0.25 |
+| Whole frame in play, before | 18.20 | 16.71 | 17.26 |
+| after | 17.33 | 16.66 | 16.84 |
+| Loading (Pitfall), before and after | | | 57.45, 53.12 |
+
+Where the whole frame gains less than the stage, it waits for the screen.
+
+Check: `-DN64_REPEAT_CHECK` runs every line the long way and compares it with what
+the shortcut says (some 320,000 to 440,000 lines a game, none bad; none either with
+random register writes put into the journal, while a journal read one line late gives
+26,790). `RENDER=2` cannot do this: its software picture is drawn in the same loop,
+so a register that changes on the wrong line is wrong in both pictures.
 
 **Fact F2/F3 in ares (rdptest page 8):** add and subtract in three parts,
 in place on the framebuffer, are right for all 1,024 pairs; in two parts

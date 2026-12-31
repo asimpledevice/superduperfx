@@ -83,6 +83,7 @@ uint64_t dma_hdmaMasterEstimate(Dma* dma);
  * scanline (FRAME_MODEL_HOSTS.md). */
 void dma_initHdma(Dma* dma);
 void dma_doHdma(Dma* dma);
+int dma_hdmaCountDown(Dma* dma, int n);
 /* Perform the first HDMA transfer's REGISTER WRITES only, leaving all channel
  * state (table cursor, repCount, doTransfer) untouched. Hardware's vblank
  * init transfers each channel's first value before any visible pixel; a
