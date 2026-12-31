@@ -370,11 +370,14 @@ static inline unsigned bridge_ctz64(uint64_t v) {
     return (unsigned)__builtin_ctzll(v);
 }
 
-static void bridge_timing_bus(uint32_t adr) {
-    if (!s_interp_bus_timing_active) return;
+/* (Out of line: left to the compiler, it goes into bridge_reg_read or not by
+ * what else is in this file, and that function then reaches into the cache lines
+ * of c8h_port: +10% on a sound upload, 2026-12-31.) */
+static __attribute__((noinline)) void bridge_timing_bus_on(uint32_t adr) {
     s_interp_bus_cycles++;
     s_interp_bus_master+=bridge_region_speed(adr);
 }
+static inline __attribute__((always_inline)) void bridge_timing_bus(uint32_t adr) { if (s_interp_bus_timing_active) bridge_timing_bus_on(adr); }
 
 /* interp_bridge_set_idle_poll: the opcodes declared as a pure interrupt
  * wait's poll, and whether the one executing now is one of them. Host

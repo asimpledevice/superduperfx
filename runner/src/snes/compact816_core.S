@@ -1370,6 +1370,8 @@ c8a_anyw1:
 	OPB  \n, f
 	OPB  \n, b
 	.endr
+	ROW CH_JSRX, -1, 0, c8a_jsrx   /* (here, so that the handlers above keep their places) */
+	TOC c8a_jsrx, c8h_jsrx
 	.balign 4
 	.pushsection .rodata.c8tab, "a", @progbits   /* (the table's end) */
 	.2byte -1, 0, 0, 0

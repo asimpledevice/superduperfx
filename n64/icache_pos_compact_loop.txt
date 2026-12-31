@@ -109,7 +109,7 @@
 .text.dma_hdmaLoadDescriptor 268
 .text.spc_hle_handover 301
 .text.apu_yellow_post 231
-.text.bridge_timing_bus.part.0 371
+.text.bridge_timing_bus_on 371
 .text.dma_cycle 377
 .text.window_bit 210
 .text.voice_park 356

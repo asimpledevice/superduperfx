@@ -58,6 +58,12 @@ s/cpu_set_Y(y); cpu_set_DB(db);/cpu_set_Y(y);/
 s/(cyclesPerOpcode\[opc\] - 5u) \* 6u/(cyclesPerOpcode[opc] - 5u) * 8u/
 s/C8_EPOCH(done);/C8_EPOCH(1);/
 s/by_port = (w + c - 1u) \/ lap + 1u/by_port = (w + c - 1u) \/ lap + 2u/
+s/ \* 3u + 2u \* 8u + 6u, c8_byte/ * 3u + 1u * 8u + 6u, c8_byte/
+s/f->left -= C8_SPEED(a0) + C8_SPEED(a1);/f->left -= 2u * C8_SPEED(a0) - 2u;/
+s/ret = from + 2u, key/ret = from + 3u, key/
+s/^    C8_EPOCH(2);$/    C8_EPOCH(1);/
+s/if (s - 2u >= 0x1ffeu ||/if (/
+s/ || opc == 0xabu || opc == 0xfcu;/ || opc == 0xabu;/
 s/k = by_left < by_port ? (uint32_t)by_left : by_port/k = by_port/
 s/f->n8 += 16u \* k;/f->n8 += 8u * k;/
 s/(b >> 5 \& 1u) \&\& s_c8_left > (int64_t)(lap - c)/(b >> 5 \& 1u ^ 1u) \&\& s_c8_left > (int64_t)(lap - c)/

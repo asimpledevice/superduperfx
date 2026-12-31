@@ -11,6 +11,8 @@
   *(.text.compact.hot)
   *(.text.compact.step)
   *(.text.compact.forms)
+  . += 0x60;   /* (the waits for the sound CPU, c8h_poll and c8h_port, where the layout search had them) */
   *(.text.compact)
+  *(.text.compact.last)   /* (what came later: the rest keeps its place) */
   . = __c8_text + ALIGN(. - __c8_text, 0x4000);
 }

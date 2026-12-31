@@ -379,13 +379,14 @@ static inline __attribute__((always_inline)) uint32_t c8_make_in(uint32_t key, c
         const bool byte = op816_x(o.op) ? xf : mf;
         const uint32_t len = (uint32_t)c8_len(o, byte);
 #define C8E(h, clk, v) (part[s_c8_n - first] = IN_RUN, c8_emit(h, clk, v, k, C8_NAMED))
-#define C8X(h, clk, v) (part[s_c8_n - first] = (h) <= CH_EXIT ? APART : (h) == CH_LINK || (h) == CH_RET || (h) == CH_RTL || (h) == CH_PLB ? ENDS_RUN : IN_RUN, c8_emit(s_c8_hx[h], clk, v, k, C8_NAMED))
+#define C8X(h, clk, v) (part[s_c8_n - first] = (h) <= CH_EXIT ? APART : (h) == CH_LINK || (h) == CH_RET || (h) == CH_RTL || (h) == CH_PLB || (h) == CH_JSRX ? ENDS_RUN : IN_RUN, c8_emit(s_c8_hx[h], clk, v, k, C8_NAMED))
         if (!C8_CODE(bank | ((pc + len - 1u) & 0xffffu))) { C8X(CH_EXIT, 0, 0); break; }   /* (it runs past the end of its bank) */
         if (o.op == OP_NONE) {
             /* (no form here: an instruction the lean loop runs is a single step, the rest is its or the big loop's) */
             if (opc == 0x82 && c8_rom(c8_target(a))) { C8X(CH_LINK, C8_COST(a) * 3u + 6u, 0); break; }
             if ((opc == 0x44 || opc == 0x54) && c8_rom(bank | ((pc + 2u) & 0xffffu))) { C8X(CH_MOVE, 0, c8_byte(bank | ((pc + 1u) & 0xffffu)) | c8_byte(bank | ((pc + 2u) & 0xffffu)) << 16); break; }
             if (opc == 0xd4 || opc == 0xf4 || opc == 0x62) { C8X(CH_GEN, 0, ~0u); C8_MAY(true); pc = (pc + (opc == 0xd4 ? 2u : 3u)) & 0xffffu; continue; }
+            if (opc == 0xfc && !ram && pc < 0xfffeu) { C8X(CH_JSRX, C8_SPEED(a) * 3u + 2u * 8u + 6u, c8_byte(a + 1u) | c8_byte(a + 2u) << 8); break; }   /* (its two reads of the table are charged as it runs) */
             if (opc == 0xfc || opc == 0x7c || opc == 0x6c || opc == 0xdc) { C8X(CH_GENX, 0, 1); break; }
             C8X(CH_EXIT, 0, 0); break;
         }
@@ -582,7 +583,7 @@ static C8_FN __attribute__((noinline)) C8Op *c8_look(uint32_t key) {
 
 /* an instruction that ends a run (c8_make's ENDS_RUN) */
 static inline bool c8_ends(uint32_t opc) {
-    return (opc & 0x1fu) == 0x10u || opc == 0x80u || opc == 0x82u || opc == 0x4cu || opc == 0x5cu || opc == 0x20u || opc == 0x22u || opc == 0x60u || opc == 0x6bu || opc == 0xabu;
+    return (opc & 0x1fu) == 0x10u || opc == 0x80u || opc == 0x82u || opc == 0x4cu || opc == 0x5cu || opc == 0x20u || opc == 0x22u || opc == 0x60u || opc == 0x6bu || opc == 0xabu || opc == 0xfcu;
 }
 /* The run from op on, copied to be run up to the event: before each
  * instruction an entry that leaves if no time is left and charges that
@@ -916,6 +917,27 @@ C8H_FN int c8h_plb(C8Frame *f) {   /* (the context after it: looked up) */
     }
     c8h_take(f, t, op);
     return t ? C8_ENTER : c8h_done(f, to, from);
+}
+/* JSR (a,X): the table in plain memory, the stack in the first 8 KB. (The
+ * context stays; as after any call, the progress rule is not asked.) */
+__attribute__((section(".text.compact.last"), used)) int c8h_jsrx(C8Frame *f) {
+    c8h_begin(f);
+    const C8Op *const op = CUR;
+    const uint32_t from = KEY(op) & 0xffffffu, bank = from & 0xff0000u, s = cpu_S();
+    const uint32_t a0 = bank | ((op->k + cpu_X()) & 0xffffu), a1 = bank | ((a0 + 1u) & 0xffffu);
+    const uint8_t *const p0 = C8_PAGE(a0), *const p1 = C8_PAGE(a1);
+    if (s - 2u >= 0x1ffeu || !p0 || !p1) return c8h_genx(f);
+    const uint32_t to = bank | p0[a0 & 0x1fffu] | (uint32_t)p1[a1 & 0x1fffu] << 8, ret = from + 2u, key = f->cx | to;
+    if (!c8_rom(to)) return c8h_before(f);   /* (the big loop's) */
+    C8_RAM[s] = (uint8_t)(ret >> 8); C8_RAM[s - 1u] = (uint8_t)ret;
+    cpu_set_S((uint16_t)(s - 2u));
+    C8_EPOCH(2);
+    f->left -= C8_SPEED(a0) + C8_SPEED(a1);
+    const C8Ret *const r = &s_c8_ret[(key ^ key >> 8) & (kC8Ret - 1)];
+    const C8Op *const t = r->key == key ? C8_OP(r->op) : c8_look(key);
+    c8h_take(f, t, NULL);
+    if (!t) return c8h_done(f, to, bank | ((to - 1u) & 0xffffu));
+    return f->n8 >> 3 > 4u * kC8Run ? c8h_leave(f) : C8_ENTER;
 }
 /* The read at address at of such a wait, c clocks long, whole. */
 static C8_FN void c8h_poll(uint32_t at, uint32_t ports, uint32_t c) {

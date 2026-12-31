@@ -52,7 +52,7 @@ libc_a-memset.o:.text 480
 .text.WriteReg 322
 .text.n64_ppu_build_line_full 293
 .text.rtl_apu_ports_peek 105
-.text.bridge_timing_bus.part.0 248
+.text.bridge_timing_bus_on 248
 .text.rtl_render_wait 138
 .text.apu_cpuWrite 392
 .text.ppu_write 497
