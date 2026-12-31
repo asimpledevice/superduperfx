@@ -71,10 +71,9 @@ def main():
             for x, k in hot:
                 if x % secs[k][1]:
                     sys.exit("data_pack: %s is aligned to %d and cannot lie at line %d" % (k, secs[k][1], x // 16))
-            # (Strings are merged by the linker, Tier 1's tables have a place of
-            # their own, and what asks for a whole cache's alignment keeps it.)
+            # (Strings are merged by the linker, and what asks for a whole cache's alignment keeps it.)
             fill = sorted((v[0], k) for k, v in secs.items()
-                          if k not in pos and v[1] < CACHE and ".str1." not in k and not k.endswith(".tier1"))
+                          if k not in pos and v[1] < CACHE and ".str1." not in k)
             n = len(hot)
             entries, waste = pack(hot, fill, secs)
             name = "__dpack" + sec.replace(".", "_")

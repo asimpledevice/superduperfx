@@ -3,7 +3,7 @@
 position, with cold code in between.
 
 What matters for the VR4300's direct-mapped instruction cache is where a
-function lies modulo 16 KB. icache_pos.txt holds that for the runtime's hot
+function lies modulo 16 KB. icache_pos_*.txt holds that for the runtime's hot
 functions (from traces of several games: icsim/icopt). This makes the
 ordering file for the linker (--section-ordering-file) from it and the sizes
 the functions have in this very build: hot functions one after another, the
@@ -11,16 +11,16 @@ next being the one whose position comes soonest, and functions that are not
 hot in the gaps. So a function that grows moves nothing off its position,
 and the gaps cost next to no RAM.
 
-  layout_pack.py icache_pos.txt -o ORDER.ld OBJECT [OBJECT ...]
+  layout_pack.py icache_pos_*.txt -o ORDER.ld OBJECT [OBJECT ...]
 
-icache_pos.txt: lines "SECTION LINE" (0-511, in 32-byte lines from an address
+icache_pos_*.txt: lines "SECTION LINE" (0-511, in 32-byte lines from an address
 that is 0 modulo 16 KB; SECTION as in the object, "FILE.o:SECTION" where
 several objects have one of the name). A section the build does not have is
 left out. "libc_a-memset.o:.text" is a library's member that has no section of
 its own name (given by --member-lib). "FILE.o:* LINE": the object's functions that
 have no line of their own, one after another from that line, each on a cache
 line (the game's sound driver: its functions' names are the game's, and as
-fillers they would lie somewhere else in every build). "@end LINE": where what follows begins (Tier 1's code, then the
+fillers they would lie somewhere else in every build). "@end LINE": where what follows begins (the compact interpreter's code, then the
 rest), which the positions were found with.
 """
 import argparse
@@ -137,7 +137,7 @@ def main():
             secs[o], pos[o] = (size, 32, None), x
     hot = sorted((x, k) for k, x in pos.items())
     # Fillers by size, largest first out: any function that is not hot.
-    # (Tier 1's code and the compact interpreter's have places of their own: tier1_order.ld, compact_order.ld.)
+    # (The compact interpreter's code has a place of its own: compact_order.ld.)
     fill = sorted((v[0], k) for k, v in secs.items() if k not in pos and k not in lib and not k.endswith(".text.tier1") and ".text.compact" not in k)
     entries, at, waste, hot_bytes = [], a.base, 0, 0
     while hot or end is not None:

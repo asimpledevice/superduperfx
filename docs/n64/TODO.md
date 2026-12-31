@@ -25,15 +25,14 @@ the three games from `main` is the first step for most of these.
 - RDP and RSP time of the scene: `p` and `t` on the status line, per-tile
   against groups of 8 (ROMs sent 2026-11-24; [WORKLOG](WORKLOG_2026-11.md),
   "PPU"), and present's `[present] waited` with `N64_PRESENT_ASYNC`.
-- The audio split (against `RSPDSP=0 SPCDRV=0 SPCDBT=0`) and the SPC translator
-  (`SPCDRV=0`, against `SPCDBT=0` with it): correctness and frame time ([RED_DESIGN.md](RED_DESIGN.md),
-  [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)).
+- The audio split (against `RSPDSP=0 SPCDRV=0`): correctness and frame time
+  ([RED_DESIGN.md](RED_DESIGN.md)).
 - Echo prefetch: voice-major with and without `RSPDSP_VM_ECHO_SYNC`, with
   the `RSPDSP_SCREEN` test ROM ([RED_DESIGN.md](RED_DESIGN.md)).
 - Listen: the RSP S-DSP against the C one; `RSPDSP_PMOD_HLE=1` against the
   exact default; the sound driver interpreted (`SPCDRV=1`).
 - A long soak of the default build per game. (The register test passed 2026-11-24
-  with the JIT, which is kept for reference only now.)
+  with the JIT, since removed.)
 - The shaded right side of the mountains in an SMW level flickers fast on the
   console (owner, 2026-12-29). Not the composed lines below: in ares all 224
   lines of such levels are the RDP's. The shading is a checkerboard of single
@@ -249,9 +248,8 @@ through with the date and the answer once decided.
      stay, for reference: there may be lessons left in them, or a way back.
   4. The `0` of the 22 finished steps: dropped. A reference is kept for each part.
 - ~~After the audit of 2026-12-30 (last section): the translator, Tier 1 and the JIT
-  out?~~ 2026-12-31, decided: the translator is out; Tier 1, the JIT and Z3 go once a tag
-  that keeps them (`tier1-jit-reference`, at `385aa17`) is on GitHub. Pushing the tag
-  from a cloud session was refused (HTTP 403), so they are still here.
+  out?~~ 2026-12-31, decided: out, all three, with Z3. The branch `tier1-jit-ref`,
+  at `385aa17`, keeps them.
 - ~~Which cartridges?~~ 2026-12-30, decided: LoROM only at first. HiROM and the
   others wait.
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count
@@ -300,32 +298,14 @@ through with the date and the answer once decided.
   reference interpreter now.
 - Hints and what a session learns: section 2.
 
-The rest of this section is about the JIT and the steps of
-[CPU_REDESIGN.md](CPU_REDESIGN.md), which are kept for reference (`COMPACT=0`) and
-not worked on.
+Left from the JIT's list (the rest went with it: [CPU_REDESIGN.md](CPU_REDESIGN.md), and
+this file on the branch `tier1-jit-ref`):
 
-- Chaining through indirect jumps (`JSR (a,X)`, `JMP (a)`, `JMP (a,X)`,
-  `JML [a]`; step 1a). `JSR (a,X)` is the most frequent transfer left in
-  Pitfall.
-- Step 2: lazy timed reads (`SNESRECOMP_LAZY_DEVICE_CHECK`) and one
-  timeline. Steps 5 (waits by shape), 6 (layout for a 16 KB cache), 7 (the
-  loop shrinks).
-- Carry in a general register (blocked on steps 5 and 7); `JITDEAD` for
-  memory forms.
-- The opcodes still left to the interpreter (BRK, COP, RTI, WDM, STP, WAI,
-  XCE, MVN/MVP, BRL, PER, PEI, PEA; [WORKLOG](WORKLOG_2026-11.md), "65816
-  JIT" item 1). First find what the interpreter's PEA special case for
-  `#$C2AE` (clears Y; `interp816.c`) is for: it is title code in the shared
-  core, as are the Star Ocean guest-PC cases in the bridge
-  ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)); move them out of the shared core.
-- The JIT code buffer: why 768 KB with 32,768 entries hangs before the
-  first frame; whether a reference collection's used mark drops blocks
-  reached only by chaining (read from the code, not measured); the ring's
-  longest pause.
-- Emulation mode and code in RAM
-  are interpreted; rollback must save the timeline (CPU_REDESIGN section 9).
-- Torture test: more seeds; the write-only latches (window, colour maths,
-  mode registers) are not covered (step 0).
+- The interpreter's PEA special case for `#$C2AE` (clears Y; `interp816.c`): find what
+  it is for. It is title code in the shared core, as are the Star Ocean guest-PC cases
+  in the bridge ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)); move them out.
+- Torture test (`n64/tools/cpu_torture.sh`): more seeds; the write-only latches
+  (window, colour maths, mode registers) are not covered.
 
 ## 4. Sound
 
@@ -423,11 +403,8 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
   of it: the game's own sound-driver routines, which would need a profile of
   that game (simulated, from its own trace, so at best: some 2 to 7% fewer
   run-stage misses).
-- Tier 1's helpers (`t1_run`, `t1c_find`, `t1_rw_q`) and libdragon's
-  `memset` have no place in either layout: they have no section
-  of their own in the link. (The other hot functions without one were placed
-  2026-12-25: [WORKLOG](WORKLOG_2026-11.md), "Functions that became hot
-  since".)
+- libdragon's `memset` has no place in the layout: it has no section of its own in
+  the link.
 
 - Search for the positions once more when the code settles, not after each
   change, with traces of every game's start, loading and play: a list breaks
@@ -448,13 +425,11 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
 ## 8. The recompiler (host side)
 
 Nothing open: SNESRecomp's own recompiler was removed on 2026-12-27 (owner
-direction); the last commit that has it is `983fdf7`. Tier 1's open work is
-in the sections above.
+direction); the last commit that has it is `983fdf7`. Tier 1, which took its
+place, went on 2026-12-31.
 
 ## 9. Build, tests, tools
 
-- Build options documented only in `n64/Makefile`'s comments:
-  `JITKB`, `INTERPREGS`.
 - Tetris Attack: a BRK at boot whose handler's wait loop hits the step cap
   ([BRINGUP_NOTES.md](BRINGUP_NOTES.md)).
 - libdragon's `rspq_set_syncpoint_hook` is unused since the RSP SPC was
@@ -532,10 +507,17 @@ In ares, three games, to about frame 1800.
   which put `dma_doHdma`'s on `s_hdma_last` (1,400 data misses a frame). Moved back:
   `host_main`'s position by 6 lines, the main stack's top by 176 bytes. So a change to
   `host_main` or to its locals can cost half a millisecond by itself.
-- **Tier 1 and the JIT themselves** are not in the default build. The interpreter
-  shares the opcode table and a few variables with `jit816.inc` (2,965 lines).
-  In the tree they are some 14,000 lines with their tools and tests, and
-  `third_party/z3` (28 MB, 690,000 lines), which only Tier 1's explorer uses.
+- ~~**Tier 1 and the JIT themselves** were not in the default build, but in the tree:
+  some 14,000 lines with their tools, and `third_party/z3` (28 MB).~~ Removed
+  2026-12-31 (owner decision); the branch `tier1-jit-ref` has them. What the interpreter
+  used of `jit816.inc` is its own now: the opcode table (`opcodes816.inc`), the rules
+  for hardware registers, a few variables. `COMPACT=0` is `interp816.c` alone. Exact (207,
+  306 and 187 frames, 0 differ); play 19.84 -> 19.75 ms, 17.52 -> 17.57,
+  18.14 -> 18.24, the size the same to 24 bytes. The interpreter's host test finds the
+  code to test by itself, and leaves 24, 35 and 38 of 578 handlers untested on the
+  three games, where with the explorer's records it was 93, 127 and 173. An idea that
+  looks through a game's code at build time (hints: section 2) would need an
+  explorer again: that branch's is the place to start.
 - **The coprocessors** (SuperFX, SA-1, CX4, DSP-1, S-DD1, and a second copy of the
   65816 interpreter for the SA-1): some 64 KB of code that no LoROM game without
   one runs.

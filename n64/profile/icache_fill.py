@@ -104,7 +104,7 @@ def main():
     free0 = []
     for k, (adr, n) in enumerate(placed):
         end = adr + slot(size.get(n, 0))
-        # (after the last: up to the next 16 KB, where tier1_order.ld goes on)
+        # (after the last: up to the next 16 KB, where compact_order.ld goes on)
         nxt = placed[k + 1][0] if k + 1 < len(placed) else (end + 0x3fff) & ~0x3fff
         if nxt > end:
             free0.append((end, nxt))

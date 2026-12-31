@@ -4,9 +4,9 @@ SuperDuperFX turns Super Nintendo games into Nintendo 64 programs. The
 build packs the SNES ROM with a runtime made for the N64: the game's 65816
 code is run by a small interpreter in VR4300 assembly that fits in the
 instruction cache, and the rest of the SNES (PPU, SPC700, S-DSP, DMA) is
-emulated on the N64's CPU, RSP and RDP. It began as a static recompiler; that
-build (Tier 1: the game's code turned into C) is still here for reference, as
-`COMPACT=0`.
+emulated on the N64's CPU, RSP and RDP. It began as a static recompiler; the last
+of that (Tier 1: the game's code turned into C) and the JIT are kept on the branch
+`tier1-jit-ref`.
 
 It is a fork of [SNESRecomp](https://github.com/RetroPortingToolKit/snesrecomp)
 that targets only the N64 (Expansion Pak required). Everything here builds an
@@ -62,13 +62,13 @@ What changed most in December 2026:
   instruction cache kept missing. Against it, same source and frames, the
   whole frame in play went from 31.0 to 21.9 ms in Super Mario World, 23.9 to
   21.7 in Joe & Mac 2 and 26.8 to 20.5 in Pitfall.
-- **65816 routines as C** (Tier 1, the default before it; `COMPACT=0`): the
-  build finds the game's code itself, lifts it to C and loads it through a code
+- **65816 routines as C** (Tier 1, the default before it; removed 2026-12-31,
+  on the branch `tier1-jit-ref`): the build found the game's code itself, lifted it to C and loaded it through a code
   cache ([`TIER1_C.md`](docs/n64/TIER1_C.md)).
 - **The sound driver interpreted** by a small interpreter in assembly, with
   cycle counting ([`CODE_SIZE.md`](docs/n64/CODE_SIZE.md), section 4). It runs
   any driver, its main loop and variables found as the game runs, so the
-  default build needs no explorer. The SPC700 emulator stays
+  default build needs no explorer. The SPC700 interpreter in C stays
   for the boot, a driver's start-up and long transfers. Before it the driver was
   converted to C; that is gone
   ([`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md)).
@@ -89,17 +89,12 @@ The open work, by area, is in [`docs/n64/TODO.md`](docs/n64/TODO.md).
 - **The interpreter** (`runner/src/snes/compact816.inc`, `compact816_core.S`):
   runs the game's code on the console, each instruction decoded once into an
   entry of 8 bytes and kept.
-- **Tier 1** (`tools/n64/`; only with `COMPACT=0`): for a plain LoROM game, an explorer runs the ROM
-  on your PC to find its 65816 code, which is lifted to C. What was not found, or
-  cannot be lifted, is translated on the console (the JIT) or interpreted.
-  Other cartridges (HiROM, SA-1, Super FX and so on) run only through the JIT
-  and the interpreter.
 - **Runtime** (`runner/src/`): the SNES hardware model the game's code runs
   against: memory map, PPU, APU, DMA, coprocessors (Super FX, SA-1, Cx4, DSP-1,
   S-DD1), and the interpreter.
 - **N64 host** (`n64/`): boot, video, audio and input on libdragon; the RDP
   renderer; RSP microcode for the S-DSP (`rspdsp/`) and BG line building
-  (`rspbg/`); the SPC700 translator; ROM paging; Tier 1's code cache.
+  (`rspbg/`); ROM paging.
 - **libdragon** (`third_party/libdragon/`): SuperDuperFX's own copy of the N64
   library, built by the N64 Makefiles.
 
@@ -122,14 +117,11 @@ This is how the three test games are built, with no game configuration. Only
 LoROM games are aimed at for now. The first build also builds libdragon and the project's newlib (a few minutes; newlib's
 source is downloaded once from sourceware.org).
 
-`COMPACT=0` builds with Tier 1 instead, for reference. For a plain LoROM game
-its first build looks for the game's code for 15 minutes (`T1COVSECS=900`)
-and keeps what it found in `~/.cache/superduperfx/coverage`, outside the
-repository, for later builds.
+`COMPACT=0` builds the reference: the same game run an instruction at a time by
+`interp816.c`, several times slower.
 
 SNESRecomp's own recompiler (a ROM plus hand-written `bank*.cfg` files in, C
-out; `GEN_DIR`, `CODECACHE`) was removed on 2026-12-27, since Tier 1 needs no
-configuration and replaced it. The last commit that has it is `983fdf7`.
+out; `GEN_DIR`, `CODECACHE`) was removed on 2026-12-27. The last commit that has it is `983fdf7`.
 
 The build options and their defaults are listed, with a comment each, in
 [`n64/Makefile`](n64/Makefile); the design notes below explain them, and
@@ -139,29 +131,15 @@ toolchain and the first options.
 ### Starting on a new machine or in a new session
 
 1. **Get the ROMs from the owner** and keep them outside the repository. The
-   first 16 digits of their SHA-1, which name their code records, are
+   first 16 digits of their SHA-1 are
    `6b47bb75d16514b6` (Super Mario World), `14d4911403854bf0` (Joe & Mac 2)
    and `b8e36f4afdfc0040` (Pitfall), all USA versions.
-2. **For Tier 1 builds (`COMPACT=0`) only:** if the owner also gives you the
-   saved code records (`superduperfx-coverage.tar.gz`), unpack them into the build's cache, and
-   the 15-minute search is skipped:
-
-   ```bash
-   mkdir -p ~/.cache/superduperfx
-   tar -C ~/.cache/superduperfx -xzf superduperfx-coverage.tar.gz
-   ```
-
-   A full build then takes about 2 to 8 minutes on four cores.
-   Without them, the first build of each game makes its own. Two searches
-   seldom find exactly the same code, so compare timings only between builds
-   made from the same record. The records are made from the ROMs: never
-   commit them.
-3. **Check that ares starts.** It is built for the CPU it was compiled on; if
+2. **Check that ares starts.** It is built for the CPU it was compiled on; if
    it stops with "illegal instruction", rebuild it as in
    [`TESTING.md`](docs/n64/TESTING.md), section 1.
-4. **Keep build output, logs and traces outside the repository.** Most of
+3. **Keep build output, logs and traces outside the repository.** Most of
    them are made from the ROMs.
-5. **Work on a branch of your own** when another session is also changing the
+4. **Work on a branch of your own** when another session is also changing the
    code, and move `main` only when the owner says so.
 
 When measuring, compare the same frames of both runs, on all three games.
@@ -203,10 +181,10 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) | bring-up to 2026-11-25: toolchain, the first build options, the measurements behind them |
 | [`WORKLOG_2026-11.md`](docs/n64/WORKLOG_2026-11.md) | the old TODO: measurements and decisions, 2026-11-13 to 12-01 |
 | [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |
-| [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core as a translator (the JIT, now `COMPACT=0 TIER1=0`); the steps from 2026-12-01 |
-| [`TIER1_C.md`](docs/n64/TIER1_C.md) | 65816 routines as C (Tier 1, `COMPACT=0`; for reference), the code cache, and their numbers on `main` |
+| [`CPU_REDESIGN.md`](docs/n64/CPU_REDESIGN.md) | the 65816 core as a translator (the JIT; removed 2026-12-31, history); the steps from 2026-12-01 |
+| [`TIER1_C.md`](docs/n64/TIER1_C.md) | 65816 routines as C (Tier 1; removed 2026-12-31, history), the code cache, and their numbers |
 | [`CODE_SIZE.md`](docs/n64/CODE_SIZE.md) | what the instruction cache costs in play; ideas for smaller code and cheaper time-keeping; the compact interpreter, which runs the game's code |
-| [`COVERAGE_RECOVERY.md`](docs/n64/COVERAGE_RECOVERY.md) | how the build finds a game's code: the coverage explorer |
+| [`COVERAGE_RECOVERY.md`](docs/n64/COVERAGE_RECOVERY.md) | how Tier 1's build found a game's code: the coverage explorer (removed 2026-12-31, history) |
 | [`PRETRANSLATE.md`](docs/n64/PRETRANSLATE.md) | translating during recompilation |
 | [`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md) | the PPU on the RSP and RDP |
 | [`RED_DESIGN.md`](docs/n64/RED_DESIGN.md) | the APU on the RSP and the CPU/RSP communication model |

@@ -1,9 +1,12 @@
 /* The compact interpreter against the reference, on the host: the same
  * source the N64 build compiles (runner/src/snes/compact816.inc), run on a
- * game's own code from its coverage, from random registers and memory, and
+ * game's own code, from random registers and memory, and
  * compared with interp816 run for as many instructions.
  *
- *   cp_test ROM cov.bin [N] [SEED]
+ *   cp_test ROM [N] [SEED]
+ *
+ * The code is what a walk from the ROM's vectors reaches (find_code): calls,
+ * branches and jumps to fixed addresses, and the tables of JMP and JSR (a,X).
  *
  * Compared: registers, flags, pc, the last pc, the clock, every WRAM byte,
  * hardware accesses in order with the clock each instruction started at,
@@ -20,7 +23,7 @@
 #include "interp816.h"
 typedef uint8_t uint8; typedef uint16_t uint16;
 
-static uint8_t *g_rom; static uint32_t g_romsize; static uint8_t *g_cov;
+static uint8_t *g_rom; static uint32_t g_romsize; static uint8_t *g_cov;   /* by address: bit m, code there with M and X as m's bits 1 and 0 */
 uint8_t g_ram[0x20000 + 0x600000];
 #define arena g_ram      /* WRAM, then the ROM */
 #define ram_c arena
@@ -141,7 +144,7 @@ static int64_t s_c8_left, g_budget;
 static int c8_ind_ok(uint32_t pc24, uint32_t op);
 static void c8_step(uint32_t pc24, uint32_t adr, int w);
 extern const uint8_t cyclesPerOpcode[256];
-#include "jit_decode.gen.inc"   /* (cut from jit816.inc by run.sh: one table for both) */
+#include "opcodes816.inc"
 #include "compact816.inc"
 
 /* the progress rule, with a table for each side */
@@ -236,9 +239,9 @@ static uint32_t ram_test(int N, uint32_t seed0) {
     for (uint32_t k = 0; k < 150;) {
       uint8_t op = ops[RND() % sizeof ops]; if ((op == 0x54 || op == 0x44) && RND() & 7) op = 0x8d;   /* (a move repeats itself: few) */
       const uint32_t aim = at + k + RND() % 28, w = (RND() & 3) ? aim - (((op & 0x1f) == 0x1d || (op & 0x1f) == 0x1e || (op & 0x1f) == 0x19 || (op & 0x1f) == 0x1f) ? r0.x : 0) : bank | (0x300 + RND() % 0x1000);
-      uint8_t *const c = ram_c + off + k; const JitOp o = jit_decode(op);
+      uint8_t *const c = ram_c + off + k; const Op816 o = op816_decode(op);
       c[0] = op; c[1] = (uint8_t)w; c[2] = (uint8_t)(w >> 8); c[3] = (uint8_t)(w >> 16);
-      if (o.mode == JM_IMM) c[1] = (uint8_t)(RND() & 1 ? ops[RND() % sizeof ops] : RND()), c[2] = ops[RND() % sizeof ops];   /* (what is stored is code) */
+      if (o.mode == OM_IMM) c[1] = (uint8_t)(RND() & 1 ? ops[RND() % sizeof ops] : RND()), c[2] = ops[RND() % sizeof ops];   /* (what is stored is code) */
       if (op == 0xc2 || op == 0xe2) c[1] = (uint8_t)(RND() & 0x31);
       if ((op & 0x1f) == 0x10 || op == 0x80) c[1] = (uint8_t)(RND() % 12);
       if (op == 0x54 || op == 0x44) c[1] = c[2] = (uint8_t)(bank >> 16);
@@ -277,15 +280,52 @@ static uint32_t ram_test(int N, uint32_t seed0) {
   return bad;
 }
 
+/* The ROM's code as far as fixed addresses lead. The widths are followed
+ * through SEP and REP and taken to be the same after a call, PLP or XCE:
+ * where that is wrong the walk reads bytes that are not code, which are as
+ * good to test on. What only tables beside the code lead to is not found; a
+ * quarter of the tests start anywhere in the ROM. */
+static uint32_t rb(uint32_t a) { const int32_t o = rom_off(a); return o < 0 ? 0 : g_rom[o]; }
+static uint32_t rnext(uint32_t a, uint32_t n) { return (a & 0xff0000) | ((a + n) & 0xffff); }
+static uint32_t rw16(uint32_t a) { return rb(a) | rb(rnext(a, 1)) << 8; }
+static uint32_t *g_todo, g_ntodo;
+static void found(uint32_t a, uint32_t mx) {
+  a &= 0xffffff;
+  if (rom_off(a) < 0 || g_cov[a] >> mx & 1) return;
+  g_cov[a] |= (uint8_t)(1u << mx); g_todo[g_ntodo++] = mx << 24 | a;
+}
+static void find_code(void) {
+  static const uint16_t vec[] = { 0xfffc, 0xffea, 0xffee, 0xffe4, 0xffe6, 0xfffa, 0xfffe };
+  g_todo = malloc(sizeof(uint32_t) << 23);   /* (at most: each ROM address under each width) */
+  for (unsigned i = 0; i < sizeof vec / sizeof *vec; i++) found(rw16(vec[i]), 3);
+  while (g_ntodo) {
+    const uint32_t k = g_todo[--g_ntodo], a = k & 0xffffff, op = rb(a), pb = a & 0xff0000; uint32_t mx = k >> 24;
+    const Op816 o = op816_decode((uint8_t)op);
+    const uint32_t len = o.op == OP_NONE ? (op == 0x44 || op == 0x54 || op == 0x82 || op == 0x6c || op == 0x7c || op == 0xdc || op == 0xfc || op == 0x62 || op == 0xf4 ? 3 :
+                                            op == 0x00 || op == 0x02 || op == 0x42 || op == 0xd4 ? 2 : 1)
+                                         : c8_len(o, op816_x(o.op) ? mx & 1 : mx & 2);
+    const uint32_t next = rnext(a, len), opd = rw16(rnext(a, 1));
+    if (op == 0xe2) mx |= opd >> 4 & 3; else if (op == 0xc2) mx &= ~(opd >> 4 & 3);
+    if (op == 0x00 || op == 0x02 || op == 0x40 || op == 0xdb || op == 0x60 || op == 0x6b || op == 0x6c || op == 0xdc) continue;
+    if (op == 0x7c || op == 0xfc) for (uint32_t i = 0; i < 128; i++) {   /* (the table: until an entry is no ROM address) */
+      const uint32_t t = rw16(pb | ((opd + 2 * i) & 0xffff)); if (opd < 0x8000 || t < 0x8000) break; found(pb | t, mx); }
+    if (o.op == OP_BR || o.op == OP_BRA) found(rnext(next, (uint32_t)(int8_t)opd), mx);
+    if (op == 0x82) found(rnext(next, opd), mx);
+    if (op == 0x20 || op == 0x4c) found(pb | opd, mx);
+    if (op == 0x22 || op == 0x5c) found(rb(rnext(a, 3)) << 16 | opd, mx);
+    if (op == 0x80 || op == 0x82 || op == 0x4c || op == 0x5c || op == 0x7c) continue;
+    found(next, mx);
+  }
+  free(g_todo);
+}
 int main(int argc, char **argv) {
-  if (argc < 3) { fprintf(stderr, "usage: cp_test ROM cov.bin [N] [SEED]\n"); return 2; }
-  const int N = argc > 3 ? atoi(argv[3]) : 20000; const uint32_t seed0 = argc > 4 ? (uint32_t)atoi(argv[4]) : 1;
+  if (argc < 2) { fprintf(stderr, "usage: cp_test ROM [N] [SEED]\n"); return 2; }
+  const int N = argc > 2 ? atoi(argv[2]) : 20000; const uint32_t seed0 = argc > 3 ? (uint32_t)atoi(argv[3]) : 1;
   FILE *f = fopen(argv[1], "rb"); if (!f) { perror(argv[1]); return 2; }
   fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, sz % 1024 == 512 ? 512 : 0, SEEK_SET); if (sz % 1024 == 512) sz -= 512;
   g_rom = arena + 0x20000; if (sz > 0x600000) return 2;
   g_romsize = (uint32_t)fread(g_rom, 1, (size_t)sz, f); fclose(f);
-  g_cov = calloc(1, 1 << 24); f = fopen(argv[2], "rb"); if (!f) { perror(argv[2]); return 2; }
-  if (!fread(g_cov, 1, 1 << 24, f)) return 2; fclose(f);
+  g_cov = calloc(1, 1 << 24); find_code();
   for (uint32_t p = 0; p < 2048; p++) {
     const uint32_t a = p << 13; const int32_t w = wram_off(a), r = rom_off(a);
     pages[p] = w >= 0 ? ram_c + w : r >= 0 ? g_rom + r : NULL;
@@ -298,7 +338,7 @@ int main(int argc, char **argv) {
   for (uint32_t i = 0; i < nk && npk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff, op = c8_byte(a); if ((op == 0xad || op == 0xcd || op == 0xae || op == 0xac || op == 0xec || op == 0xcc || op == 0x2c) && (c8_byte(a + 1) & 0xc0) == 0x40 && c8_byte(a + 2) == 0x21 && c8_byte(a + 3) % 32 == 16) pkeys[npk++] = keys[i]; }
   uint32_t nmk = 0, *mkeys = malloc(sizeof(uint32_t) << 12);
   for (uint32_t i = 0; i < nk && nmk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff; if (c8_byte(a) == 0x44 || c8_byte(a) == 0x54) mkeys[nmk++] = keys[i]; }
-  if (!nk) { fprintf(stderr, "no code in the coverage\n"); return 2; }
+  if (!nk) { fprintf(stderr, "no code found from the vectors\n"); return 2; }
   CI = interp816_init(&SC, rd, wr); CR = interp816_init(&SR, rd, wr);
   { uint32_t u; c8_core(0, &u, &u); } c8_flush();
   const bool one = getenv("CP_ONE") != NULL;
@@ -310,7 +350,8 @@ int main(int argc, char **argv) {
     const bool port = !wait && npk && RND() % 16 == 0;   /* (from a wait for the sound CPU) */
     const bool move = !wait && !port && nmk && RND() % 32 == 0;   /* (from a block move, the same) */
     const uint32_t key = wait ? wkeys[RND() % nwk] : port ? pkeys[RND() % npk] : move ? mkeys[RND() % nmk] | (RND() & 1) << 24 :   /* (and with 8-bit X and Y, which the games' moves never have) */
-                         keys[RND() % nk];
+                         RND() % 4 ? keys[RND() % nk] :   /* (else from any ROM byte: code the walk did not find, or no code) */
+                         (RND() & 3) << 24 | (RND() % (g_romsize >> 15)) << 16 | 0x8000 | (RND() & 0x7fff);
     if (!(t % 64)) for (uint32_t i = 0; i < 0x20000; i += 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
     /* the stack holds returns into the code; pointers of the direct page often reach ROM or WRAM */
     for (uint32_t i = 0x100; i < 0x1f0; i += 2) { const uint32_t v = keys[RND() % nk]; ram_c[i] = (uint8_t)v; ram_c[i + 1] = (uint8_t)(v >> 8); }

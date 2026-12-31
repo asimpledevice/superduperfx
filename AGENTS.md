@@ -36,7 +36,7 @@ and the RDP. Every recompiled game builds for N64 hardware and nothing else.
 There are no desktop, Windows, Xbox or mobile targets. Do not keep
 cross-platform fallbacks or abstractions for N64-specific mechanisms (FPU
 register use, RSP microcode, cache layout). Host-side tools that run on the
-developer's machine (Tier 1's explorer and lifter, generators, test harnesses) remain tools,
+developer's machine (generators, test harnesses) remain tools,
 not targets. Measure on N64: ares, and the owner's EverDrive for hardware
 questions.
 
@@ -55,6 +55,7 @@ changes by owner decision, with numbers on all three games
 
 Owner decision 2026-12-30: the default build runs the 65816 on the compact
 interpreter (`docs/n64/CODE_SIZE.md`, section 4). Tier 1 and the JIT
-(`COMPACT=0`) are kept for reference, not removed. The same day: a finished
+are not in the tree since 2026-12-31: the branch `tier1-jit-ref` (`385aa17`) keeps
+them, for reference. Also 2026-12-30: a finished
 step does not keep its old way as a `0`; a reference is kept for each whole
 part instead (`docs/n64/BUILD_OPTIONS.md` lists them).

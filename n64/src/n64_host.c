@@ -628,14 +628,14 @@ static int host_main(void) {
                    (void *)g_snes->apu, (void *)g_snes->cart->rom);
   /* The RAM left above the heap's break once the machine is set up. What is
    * allocated later (and the stack) comes out of it; with none left a
-   * malloc fails and the program stops without a word -- how a 768 KB JIT
+   * malloc fails and the program stops without a word -- how a 768 KB code
    * buffer with a 32,768-entry table "hung before the first frame" in the
    * Super Mario World seed build: 484 KB left at this point, where about
    * 540 KB more is allocated by frame 300 (Joe & Mac 2: 1,940 KB here,
    * 1,400 at frame 300). Said at every start, and loudly when it is short. */
   { const unsigned long left = (unsigned long)((0x80000000u + (*(volatile uint32_t *)0x80000318) - (uintptr_t)sbrk(0)) / 1024);
     n64_platform_log("[mem] %lu KB of RAM left above the heap at start\n", left);
-    if (left < 640) n64_platform_log("[mem] WARNING: under 640 KB left; about 540 KB more is allocated in the first frames, so this may stop without a word (a smaller JITKB, or less compiled code)\n"); }
+    if (left < 640) n64_platform_log("[mem] WARNING: under 640 KB left; about 540 KB more is allocated in the first frames, so this may stop without a word\n"); }
   /* All OAM changes here go through the PPU ports or a save-state load. */
   ppu_set_oam_write_tracking(g_ppu);
 #if N64_SAVE
@@ -865,145 +865,6 @@ static int host_main(void) {
       for (int k = 0; k < TCAT_N; k++) { s_tc_sum[k] += g_tcat_acc[k]; g_tcat_acc[k] = 0; }
       s_tc_it += g_tcat_iters; s_tc_op += g_tcat_ops; g_tcat_iters = g_tcat_ops = 0;
       {
-#if defined(SNESRECOMP_JIT816) && SNESRECOMP_JIT816
-          if (frame >= 360 && s_tc_frames == 59) { extern uint32_t g_jit816_stats[8], g_jit816_nested;
-            { extern uint32_t g_jit816_cls_n[26], g_jit816_cls_w[26];
-              char b[400]; int o = 0;
-              for (int k = 0; k < 26; k++)
-                if (g_jit816_cls_n[k]) o += snprintf(b + o, sizeof b - (size_t)o, " %d:%lu/%lu", k, (unsigned long)g_jit816_cls_n[k], (unsigned long)g_jit816_cls_w[k]);
-              n64_platform_log("[jit816-census] kind:instructions/words%s\n", b);
-              { extern uint32_t g_jit816_dense[2];
-                n64_platform_log("[jit816-dense] instructions %lu, words %lu\n", (unsigned long)g_jit816_dense[0], (unsigned long)g_jit816_dense[1]);
-                { extern uint32_t g_jit816_dense_kind[7];
-                  n64_platform_log("[jit816-dense] pointers read dense: %lu\n", (unsigned long)g_jit816_dense_kind[6]);
-                  n64_platform_log("[jit816-dense] by kind: fixed address %lu, its read-modify-write %lu, indexed %lu, indexed read-modify-write %lu, push %lu, pull %lu\n",
-                                   (unsigned long)g_jit816_dense_kind[0], (unsigned long)g_jit816_dense_kind[1], (unsigned long)g_jit816_dense_kind[2],
-                                   (unsigned long)g_jit816_dense_kind[3], (unsigned long)g_jit816_dense_kind[4], (unsigned long)g_jit816_dense_kind[5]); }
-                { extern uint32_t g_jit816_deadflags[4];
-                  n64_platform_log("[jit816-dead] flag writes left out, blocks made: N/Z %lu, C %lu, V %lu; of %lu register and immediate instructions that write one\n",
-                                   (unsigned long)g_jit816_deadflags[0], (unsigned long)g_jit816_deadflags[1], (unsigned long)g_jit816_deadflags[2], (unsigned long)g_jit816_deadflags[3]); }
-                { extern uint32_t g_jit816_bothctx; n64_platform_log("[jit816-bothctx] blocks good for both contexts, made once: %lu\n", (unsigned long)g_jit816_bothctx); } } }
-            { extern uint32_t g_jit816_words[6];
-              n64_platform_log("[jit816-words] work %lu, step end %lu, exit stubs %lu, branches %lu, transfers %lu, tails %lu (all translations so far)\n",
-                               (unsigned long)g_jit816_words[0], (unsigned long)g_jit816_words[1], (unsigned long)g_jit816_words[2],
-                               (unsigned long)g_jit816_words[3], (unsigned long)g_jit816_words[4], (unsigned long)g_jit816_words[5]); }
-            n64_platform_log("[jit816] blocks %lu (%lu instructions), runs %lu, instructions run %lu, flushes %lu, refused %lu\n",
-                             (unsigned long)g_jit816_stats[0], (unsigned long)g_jit816_stats[1],
-                             (unsigned long)g_jit816_stats[2], (unsigned long)g_jit816_stats[3],
-                             (unsigned long)g_jit816_stats[4], (unsigned long)g_jit816_stats[5]);
-            { extern void jit816_fpr_census(uint32_t from[32], uint32_t to[32], uint32_t *words, uint32_t *insns);
-              static const char *const nm[32] = { [17] = "A", [18] = "X", [19] = "Y", [20] = "S", [21] = "D", [22] = "DB", [23] = "PB",
-                                                  [24] = "P", [26] = "clock", [27] = "coprocessor clock", [28] = "NZ", [29] = "C", [30] = "V" };
-              uint32_t from[32], to[32], words, insns; char b[400]; int o = 0;
-              jit816_fpr_census(from, to, &words, &insns);
-              for (int k = 0; k < 32; k++)
-                if (from[k] | to[k]) o += snprintf(b + o, sizeof b - (size_t)o, " %s %lu/%lu", nm[k] ? nm[k] : "?", (unsigned long)from[k], (unsigned long)to[k]);
-              n64_platform_log("[jit816-fpr] blocks in the buffer: %lu instructions, %lu words; moves from/to FPU registers:%s\n",
-                               (unsigned long)insns, (unsigned long)words, b); }
-            { extern uint32_t g_jit816_iokeep[2];
-              n64_platform_log("[jit816-io] register accesses from a block since the last report: event times kept %lu, dropped %lu\n",
-                               (unsigned long)g_jit816_iokeep[0], (unsigned long)g_jit816_iokeep[1]);
-              g_jit816_iokeep[0] = g_jit816_iokeep[1] = 0; }
-            { extern uint32_t g_jit816_chained;
-              n64_platform_log("[jit816-chain] blocks entered from a block since the last report: %lu\n", (unsigned long)g_jit816_chained);
-              { extern uint32_t g_jit816_nochain[7];
-                n64_platform_log("[jit816-chain] not chained: the event %lu, not forward %lu, time due %lu, the cap %lu, no entry in the table %lu, the page %lu, decimal %lu\n",
-                                 (unsigned long)g_jit816_nochain[0], (unsigned long)g_jit816_nochain[1], (unsigned long)g_jit816_nochain[2], (unsigned long)g_jit816_nochain[3],
-                                 (unsigned long)g_jit816_nochain[4], (unsigned long)g_jit816_nochain[5], (unsigned long)g_jit816_nochain[6]);
-                memset(g_jit816_nochain, 0, sizeof g_jit816_nochain); }
-              g_jit816_chained = 0; }
-            { extern uint32_t g_jit816_make[2];
-              n64_platform_log("[jit816-make] since the last report: %lu blocks made or refused, %lu us in all, %lu us each\n",
-                               (unsigned long)g_jit816_make[1], (unsigned long)((uint64_t)g_jit816_make[0] * 64 / 3000),
-                               (unsigned long)(g_jit816_make[1] ? (uint64_t)g_jit816_make[0] * 64 / 3000 / g_jit816_make[1] : 0));
-              { extern uint32_t g_jit816_make_part[4];
-                n64_platform_log("[jit816-make] of it, us: translating %lu, finding room %lu, copy and entries %lu, cache writes %lu\n",
-                                 (unsigned long)((uint64_t)g_jit816_make_part[0] * 64 / 3000), (unsigned long)((uint64_t)g_jit816_make_part[1] * 64 / 3000),
-                                 (unsigned long)((uint64_t)g_jit816_make_part[2] * 64 / 3000), (unsigned long)((uint64_t)g_jit816_make_part[3] * 64 / 3000));
-                g_jit816_make_part[0] = g_jit816_make_part[1] = g_jit816_make_part[2] = g_jit816_make_part[3] = 0; }
-              { extern uint32_t g_jit816_room_max;
-                n64_platform_log("[jit816-make] longest single search for room since the last report: %lu us\n", (unsigned long)((uint64_t)g_jit816_room_max * 64 / 3000));
-                g_jit816_room_max = 0; }
-              g_jit816_make[0] = g_jit816_make[1] = 0; }
-            { extern uint32_t g_jit816_bt[4];
-              n64_platform_log("[jit816-bt] entries from C turned away since the last report: no event known %lu, the event due %lu, within the bound %lu (bound 0: %lu)\n",
-                               (unsigned long)g_jit816_bt[0], (unsigned long)g_jit816_bt[1], (unsigned long)g_jit816_bt[2], (unsigned long)g_jit816_bt[3]);
-              g_jit816_bt[0] = g_jit816_bt[1] = g_jit816_bt[2] = g_jit816_bt[3] = 0; }
-            { extern uint32_t g_jit816_ring[4];
-              n64_platform_log("[jit816-ring] wraps %lu, blocks evicted %lu, stepped over %lu, found full %lu (in all)\n", (unsigned long)g_jit816_ring[0],
-                               (unsigned long)g_jit816_ring[1], (unsigned long)g_jit816_ring[2], (unsigned long)g_jit816_ring[3]); }
-            n64_platform_log("[jit816-buffer] collections: blocks dropped %lu, kept %lu (in all); asked for while one ran %lu\n",
-                             (unsigned long)g_jit816_stats[6], (unsigned long)g_jit816_stats[7], (unsigned long)g_jit816_nested);
-#ifdef N64_JIT_EXITS
-            { extern uint32_t g_jit816_exit[3], g_jit816_exit_op[256];
-              n64_platform_log("[jit816-exit] event %lu, branch out %lu, block end %lu\n", (unsigned long)g_jit816_exit[0],
-                               (unsigned long)g_jit816_exit[1], (unsigned long)g_jit816_exit[2]);
-              for (int t = 0; t < 10; t++) {
-                int best = 0;
-                for (int o = 1; o < 256; o++) if (g_jit816_exit_op[o] > g_jit816_exit_op[best]) best = o;
-                if (!g_jit816_exit_op[best]) break;
-                n64_platform_log("[jit816-exit-op] %02x %lu\n", best, (unsigned long)g_jit816_exit_op[best]);
-                g_jit816_exit_op[best] = 0;
-              }
-              g_jit816_exit[0] = g_jit816_exit[1] = g_jit816_exit[2] = 0;
-              { extern uint32_t g_big_count[2];
-                n64_platform_log("[big-loop] entries %lu, iterations %lu\n", (unsigned long)g_big_count[0], (unsigned long)g_big_count[1]);
-                g_big_count[0] = g_big_count[1] = 0; }
-              { extern uint32_t g_jit816_why0[8];
-                n64_platform_log("[jit816-why0] no block run: untranslatable %lu, first visit %lu, nested %lu, buffer held %lu, no room %lu, page or room %lu, decimal %lu, no time %lu\n",
-                                 (unsigned long)g_jit816_why0[0], (unsigned long)g_jit816_why0[1], (unsigned long)g_jit816_why0[2], (unsigned long)g_jit816_why0[3],
-                                 (unsigned long)g_jit816_why0[4], (unsigned long)g_jit816_why0[5], (unsigned long)g_jit816_why0[6], (unsigned long)g_jit816_why0[7]);
-                memset(g_jit816_why0, 0, sizeof g_jit816_why0); }
-              { extern uint32_t g_lean_break[8], g_lean_break_op[256];
-                n64_platform_log("[lean-break] not forward %lu, bank %lu, step cap %lu, no page %lu, big-loop opcode %lu, irq/deadline %lu; interpreted: big %lu, lean %lu\n",
-                                 (unsigned long)g_lean_break[0], (unsigned long)g_lean_break[1], (unsigned long)g_lean_break[2],
-                                 (unsigned long)g_lean_break[3], (unsigned long)g_lean_break[4], (unsigned long)g_lean_break[5],
-                                 (unsigned long)g_lean_break[6], (unsigned long)g_lean_break[7]);
-                for (int t = 0; t < 10; t++) {
-                  int best = 0;
-                  for (int o = 1; o < 256; o++) if (g_lean_break_op[o] > g_lean_break_op[best]) best = o;
-                  if (!g_lean_break_op[best]) break;
-                  n64_platform_log("[lean-break-op] %02x %lu\n", best, (unsigned long)g_lean_break_op[best]);
-                  g_lean_break_op[best] = 0;
-                }
-                { extern uint32_t g_lean_interp_op[256];
-                  char line[200]; int ln = 0;
-                  for (int t = 0; t < 16; t++) {
-                    int best = 0;
-                    for (int o = 1; o < 256; o++) if (g_lean_interp_op[o] > g_lean_interp_op[best]) best = o;
-                    if (!g_lean_interp_op[best]) break;
-                    ln += snprintf(line + ln, sizeof line - (size_t)ln, " %02x:%lu", best, (unsigned long)g_lean_interp_op[best]);
-                    g_lean_interp_op[best] = 0;
-                  }
-                  for (int o = 0; o < 256; o++) g_lean_interp_op[o] = 0;
-                  line[ln] = 0;
-                  n64_platform_log("[lean-interp-op]%s\n", line); }
-                for (int t = 0; t < 8; t++) g_lean_break[t] = 0; }
-              extern uint32_t g_lean_settle[7];
-              n64_platform_log("[lean-settle] event dropped %lu; next: none/irq %lu, none/refresh %lu, beam %lu, refresh line %lu, deadline %lu, spc %lu\n",
-                               (unsigned long)g_lean_settle[0], (unsigned long)g_lean_settle[1], (unsigned long)g_lean_settle[2],
-                               (unsigned long)g_lean_settle[3], (unsigned long)g_lean_settle[4], (unsigned long)g_lean_settle[5],
-                               (unsigned long)g_lean_settle[6]);
-              for (int t = 0; t < 7; t++) g_lean_settle[t] = 0; }
-#endif
-            /* The opcodes translation most often stopped at. */
-            { extern uint8_t g_jit816_xlat[256];   /* the opcodes translated so far, as a 256-bit map */
-              char line[80]; int ln = 0;
-              for (int o = 0; o < 256; o += 8) {
-                unsigned b = 0;
-                for (int k = 0; k < 8; k++) b |= (unsigned)(g_jit816_xlat[o + k] & 1) << k;
-                ln += snprintf(line + ln, sizeof line - (size_t)ln, "%02x", b);
-              }
-              n64_platform_log("[jit816-xlat] %s\n", line); }
-            extern uint32_t g_jit816_ended[256];
-            for (int t = 0; t < 12; t++) {
-              int best = 0;
-              for (int o = 1; o < 256; o++) if (g_jit816_ended[o] > g_jit816_ended[best]) best = o;
-              if (!g_jit816_ended[best]) break;
-              n64_platform_log("[jit816-end] %02x %lu\n", best, (unsigned long)g_jit816_ended[best]);
-              g_jit816_ended[best] = 0;
-            } }
-#endif
       }
       if (frame >= 360 && ++s_tc_frames == 60) {
         n64_platform_log("[tcat] frame %lu, per frame: interp %lu us, compiled %lu us, spc %lu us, io %lu us, "
@@ -1332,16 +1193,8 @@ static int host_main(void) {
 #endif
     }
 #endif
-#ifdef SNESRECOMP_JIT_EVENT_MEMO_CHECK
-    if (frame % 60 == 59) { extern uint32_t g_jit_event_memo_check[2];
-      n64_platform_log("[jit-event-memo-check] answers from the memo so far %lu, different from the value worked out %lu\n",
-                       (unsigned long)g_jit_event_memo_check[0], (unsigned long)g_jit_event_memo_check[1]); }
-#endif
 #ifdef N64_INTERP_REPORT
     if (frame % 300 == 299) { extern void interp_report_dump(void); interp_report_dump(); }
-#ifdef N64_JIT_REPORT
-    if (frame % 300 == 299) { extern void jit_report_dump(void); jit_report_dump(); }
-#endif
 #endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
     if (frame % 300 == 299) {
@@ -1588,37 +1441,6 @@ static int host_main(void) {
                          (unsigned long)g_port_replay_stat[0], (unsigned long)g_port_replay_stat[1], (unsigned long)g_port_replay_stat[2],
                          (unsigned long)g_port_replay_stat[3], (unsigned long)g_port_replay_stat[4]);
         memset(g_port_replay_stat, 0, sizeof g_port_replay_stat); }
-#endif
-#if defined(N64_T1_REPORT) && defined(SNESRECOMP_TIER1) && SNESRECOMP_TIER1
-      { extern uint32_t g_t1_stats[14]; extern unsigned long long g_interp_bridge_steps; static unsigned long long s_t1_steps0;
-        n64_platform_log("[tier1] 60 frames: runs %lu, instructions %lu of %lu, refused for the event %lu, no key %lu\n",
-                         (unsigned long)g_t1_stats[0], (unsigned long)g_t1_stats[1], (unsigned long)(g_interp_bridge_steps - s_t1_steps0),
-                         (unsigned long)g_t1_stats[2], (unsigned long)g_t1_stats[3]);
-        n64_platform_log("[tier1] left by: end %lu, branch %lu, guard %lu, budget %lu, event %lu; ran none %lu, 1-4 %lu, 5-16 %lu, 17-64 %lu, more %lu\n",
-                         (unsigned long)g_t1_stats[4], (unsigned long)g_t1_stats[5], (unsigned long)g_t1_stats[6], (unsigned long)g_t1_stats[7],
-                         (unsigned long)g_t1_stats[8], (unsigned long)g_t1_stats[9], (unsigned long)g_t1_stats[10], (unsigned long)g_t1_stats[11],
-                         (unsigned long)g_t1_stats[12], (unsigned long)g_t1_stats[13]);
-        { extern uint32_t g_t1c_stats[5];   /* (the code cache: all zero without one) */
-          if (g_t1c_stats[0] | g_t1c_stats[1] | g_t1c_stats[3])
-            n64_platform_log("[tier1] code cache: units loaded %lu, keys asked while their unit was away %lu, units dropped %lu, runs %lu, instructions %lu\n",
-                             (unsigned long)g_t1c_stats[0], (unsigned long)g_t1c_stats[1], (unsigned long)g_t1c_stats[2],
-                             (unsigned long)g_t1c_stats[3], (unsigned long)g_t1c_stats[4]);
-          memset(g_t1c_stats, 0, sizeof g_t1c_stats); }
-        { extern uint32_t g_t1_far[4];   /* (T1FAR: all zero without it) */
-          if (g_t1_far[0] | g_t1_far[1] | g_t1_far[2] | g_t1_far[3])
-            n64_platform_log("[tier1] far calls: kept %lu, code cache %lu, unit away %lu, no function %lu\n",
-                             (unsigned long)g_t1_far[0], (unsigned long)g_t1_far[1], (unsigned long)g_t1_far[2], (unsigned long)g_t1_far[3]);
-          memset(g_t1_far, 0, sizeof g_t1_far); }
-        memset(g_t1_stats, 0, sizeof g_t1_stats); s_t1_steps0 = g_interp_bridge_steps; }
-#endif
-#if defined(N64_JIT_BUFLOG) && SNESRECOMP_JIT816
-      { extern uint32_t g_jit816_stats[8], g_jit816_nested;   /* the code buffer's turnover, without the reports' build */
-        extern unsigned long long g_interp_bridge_steps;
-        n64_platform_log("[jit816-buffer] blocks made %lu (%lu instructions), runs %lu (%lu instructions), flushes or collections %lu, none %lu, dropped %lu, kept %lu, nested %lu; 65816 instructions in all %lu\n",
-                         (unsigned long)g_jit816_stats[0], (unsigned long)g_jit816_stats[1], (unsigned long)g_jit816_stats[2],
-                         (unsigned long)g_jit816_stats[3], (unsigned long)g_jit816_stats[4], (unsigned long)g_jit816_stats[5],
-                         (unsigned long)g_jit816_stats[6], (unsigned long)g_jit816_stats[7], (unsigned long)g_jit816_nested,
-                         (unsigned long)g_interp_bridge_steps); }
 #endif
 #if N64_RENDER
       { extern uint32_t g_present_sync_us;   /* (inside the ppu figure) */

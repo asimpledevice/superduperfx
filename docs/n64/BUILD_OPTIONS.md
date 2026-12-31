@@ -12,9 +12,7 @@ with the build before it, and with the part's reference below.
 
 | Setting | What it puts back |
 |---|---|
-| `COMPACT=0 TIER1=0 JIT816=0` | the 65816 run by `interp816.c`, an instruction at a time |
-| `COMPACT=0 TIER1=0` | the 65816's JIT |
-| `COMPACT=0` | Tier 1, the lifted C; kept for reference ([TIER1_C.md](TIER1_C.md)). `TIER1=1` or `T1COV=DIR` mean it too |
+| `COMPACT=0` | the 65816 run by `interp816.c`, an instruction at a time |
 | `SPCDRV=0` | the SPC700 (`spc.c`, an instruction at a time) in place of the sound driver's interpreter |
 | `RSPDSP=0 SPCDRV=0` | the S-DSP in C, run in step on the CPU (the driver's interpreter needs the RSP's) |
 | `SCENE=0 RSPBG=0 COMPOSE_RSP=0` | the picture's layers built by the CPU |
@@ -33,21 +31,16 @@ default that is not exact (decided 2026-12-30).
   `ICACHE_POS`, `DCACHE_POS`.
 - **Waiting for something**: `AUDIORATE=1` and `RSPDSP_PMOD_HLE=1` (to be listened
   to), `RSPDSP_VM_ECHO_SYNC=1` (to be compared on the console), `SAVE=1` (never run).
-- **Tier 1's**, kept with it: `T1COV`, `T1COVSECS`, `T1COVCACHE`, `T1OPT`, `T1KEEP`,
-  `T1OOL`, `T1OS`, `T1RUN`, `T1COLD`, `T1CACHE`, `T1UNIT`, `T1CWAIT`, `T1FAR`,
-  `Z3CACHE`, `HOSTCC`.
-- **The JIT's alone**, kept with it: `JITBACK`, `JITXFER`, `JITCHASH`, `JITCSLOTS`,
-  `JITDEAD`, `JITNZ`, `JITRING`, `JITDENSE`, `JITKB`. Flipped, the interpreter build's
-  code is the same to the byte (`JITKB` by its comment, not compared).
-- **The JIT's by name, the interpreter's too in fact**: `JITLINE`, `JITBT`,
-  `JITMEMO`, `JITIOKEEP`, `JITREG`, `JITCHAIN`, `JIT816`, `INTERPREGS`. They change its
-  code, or it does not build without them (`JITCHAIN=0`, `JITLINE=0`, `JITREG=0`), so they
-  need another name some day, not removal.
 
 ## Gone (2026-12-31)
 
 - `SPCDBT`, `SPCDBT_TEST`: the SPC700's translator ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)).
   The last commit with it is `385aa17`.
+- **Tier 1, the JIT, the coverage explorer and Z3** (owner decision): `TIER1`, `T1*`,
+  `Z3CACHE`, `JIT816`, `JIT*`, `INTERPREGS`. The branch `tier1-jit-ref`, at `385aa17`,
+  has them all. What the interpreter used of the JIT's options is plain code in it
+  (`JITLINE`, `JITBT`, `JITMEMO`, `JITIOKEEP`, `JITREG`), and `INTERPREGS` comes with
+  `COMPACT=1`.
 
 ## Gone (2026-12-30)
 

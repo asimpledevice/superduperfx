@@ -8,8 +8,11 @@ the IR, the whole-program builder and the eight optimization passes, checked
 on the host against the IR evaluator and interp816, and then the N64 binding
 (on the `hle-draft` branch, `make HLEDRAFT=1 TIER1=1`, from "The N64 contract" on).
 
+**Removed 2026-12-31** (owner decision). The branch `tier1-jit-ref`, at `385aa17`, has
+the code, its tools and its tests; paths and options named here are that branch's. The rest of this file is history.
+
 **Since 2026-12-30** the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md),
-section 4) is the default build, by owner decision, and Tier 1 is kept for
+section 4) is the default build, by owner decision, and Tier 1 was kept for
 reference: `COMPACT=0` (or `TIER1=1`) builds it. Its code is fast by itself and
 too large for the instruction cache; there may be lessons left in it, or a
 way back. Where this page says "the default", read "with `COMPACT=0`".

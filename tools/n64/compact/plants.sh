@@ -1,8 +1,8 @@
 #!/bin/bash
-# Deliberate errors in the assembly that run.sh must find: plants.sh ROM cov.bin [N], JOBS (4) at a time.
+# Deliberate errors in the assembly that run.sh must find: plants.sh ROM [N], JOBS (4) at a time.
 H="$(cd "$(dirname "$0")" && pwd)"; T=$(mktemp -d "${TMPDIR:-/tmp}/plants.XXXXXX")
 one() {
-  out=$(OUT="$T/$1" MUTATE="$2" timeout "${LIMIT:-120}" "$H/run.sh" "$3" "$4" "$5" 2>&1); rc=$?
+  out=$(OUT="$T/$1" MUTATE="$2" timeout "${LIMIT:-120}" "$H/run.sh" "$3" "$4" 2>&1); rc=$?
   f=$(printf '%s\n' "$out" | grep -o '[0-9]* failures' | sort -rn | head -1)   # (two parts, each with its count)
   if [ $rc = 124 ]; then echo "caught (did not end): $2"
   elif [ -n "$f" ] && [ "$f" != "0 failures" ]; then echo "caught ($f): $2"
@@ -12,7 +12,7 @@ i=0
 while IFS= read -r m; do
   [ -n "$m" ] || continue
   i=$((i + 1)); while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-4}" ]; do wait -n; done
-  one $i "$m" "$1" "$2" "${3:-20000}" > "$T/$i.txt" &
+  one $i "$m" "$1" "${2:-20000}" > "$T/$i.txt" &
 done <<'P'
 s/daddiu left, left, -6/daddiu left, left, -5/
 s/blez  left, c8a_slow/bltz  left, c8a_slow/

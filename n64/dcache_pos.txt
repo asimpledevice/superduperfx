@@ -8,7 +8,6 @@
 .bss.g_cpu_fast_read_page 458
 .bss.g_dsp_fe_room 51
 .bss.g_hdma_prof 460
-.bss.g_jit816_stats 437
 .bss.g_port_replay_stat 92
 .bss.g_ppu_reg_stamp 239
 .bss.g_ram 265
@@ -23,11 +22,6 @@
 .bss.s_hdma_last 412
 .bss.s_hle 221
 .bss.s_hle_stack 314
-.bss.s_jit_chain 142
-.bss.s_jit_ent 222
-.bss.s_jit_made 65
-.bss.s_jit_seen 444
-.bss.s_jit_speed 356
 .bss.s_lean_back 484
 .bss.s_machine_apu 409
 .bss.s_machine_cart 141

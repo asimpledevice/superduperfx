@@ -57,6 +57,12 @@ static uint64_t s_apu_pending_master = 0;
  * measured cost (bridge_wait_replay), leaving where spinning would have;
  * 0: the detector yields and the scheduler parks the CPU, which takes the
  * event at the loop head whatever instruction spinning would have reached. */
+/* SNESRECOMP_COMPACT=1 (n64 COMPACT=1, the default there): the compact
+ * interpreter runs the game (compact816.inc; docs/n64/CODE_SIZE.md). 0 is the
+ * reference: every instruction by interp816.c, round _interp_run_core's loop. */
+#ifndef SNESRECOMP_COMPACT
+#define SNESRECOMP_COMPACT 0
+#endif
 #ifndef SNESRECOMP_WAIT_REPLAY
 #define SNESRECOMP_WAIT_REPLAY 0
 #endif
@@ -87,7 +93,7 @@ static
 #endif
 uint32_t s_port_head_mask;   /* a bit a head, by its low five bits (never cleared: heads only replace heads) */
 /* Learning one: the lean loop notes where the run stands after a step that
- * read a port (a translated block leaves at once after such a step); the
+ * read a port (a run leaves at once after such a step); the
  * third time in a row at the same pc it hands the run to the big loop to
  * try a lap from there (s_port_try_pc). A pc whose lap did not close is not
  * tried again (s_port_bad) until 8 more such
@@ -140,9 +146,6 @@ static void bridge_port_poll_score(unsigned hi, long laps) {
 }
 uint32_t g_port_replay_stat[5];   /* laps recorded, of them replayed, steps replayed, left for a changed port, left otherwise */
 #endif
-/* 1: straight-line instructions after an interpreted step run in a small
- * loop with the same per-step effects (see the burst in _interp_run_core);
- * 0: every instruction goes round the full loop. */
 /* SNESRECOMP_INTERP_REGS=1: the main CPU's interpreter core keeps A, X, Y,
  * S, D, DB, PB and the flags in the reserved FPU registers (interp816_main.c)
  * and so does this file: BIN_R/BIN_W (on `in`) and BINP_R/BINP_W (on a
@@ -163,9 +166,6 @@ int interp816m_runOpcode(Interp816 *cpu);
 #define BIN_W(f, v) (in.f = (v))
 #define BINP_R(f) (in->f)
 #define BINP_W(f, v) (in->f = (v))
-#endif
-#ifndef SNESRECOMP_INTERP_BURST
-#define SNESRECOMP_INTERP_BURST 0
 #endif
 /* 0: the detector never yields a stable wait; the loop is interpreted to the
  * deadline or the IRQ. Slow, and the reference the two above are checked
@@ -496,47 +496,34 @@ static int bridge_read_is_stable(uint32_t adr) {
  * Invalidated (0) whenever the bridge touches anything that can move or
  * reconfigure the beam: any non-WRAM/ROM access and every bridge entry. */
 static uint64_t s_beam_next_event;
-/* SNESRECOMP_INTERP_BURST=2 (the lean loop in _interp_run_core): the guest
+/* For the lean loop (bridge_lean_run): the guest
  * master clock up to which a plain instruction needs nothing but its own
  * clock advance -- no beam event, refresh charge, deadline or SPC catch-up
  * falls due before it. 0 = not known; set to 0 with the beam's cached event,
  * i.e. by every access outside plain RAM and ROM and every bridge entry. */
-#if SNESRECOMP_INTERP_BURST == 2
+#if SNESRECOMP_COMPACT
 static uint64_t s_lean_event;
 #define BRIDGE_LEAN_EVENT_RESET() (s_lean_event = 0)
-/* SNESRECOMP_JIT_LAZY_REFRESH=1 (docs/n64/CPU_REDESIGN.md step 1b, the
- * first part): the refresh pause is not an event for translated code. The
+/* The refresh pause is not an event for the compact interpreter. The
  * pause is 40 clocks for every 1,364 clocks of CPU work, a function of the
  * work done and nothing else, so it need only be in the clock when the
- * clock is looked at: before a C bus function (jit816.inc's wrappers) and
- * when a block's run comes back to the lean loop. What a block counts down
- * to is then s_jit_event: the event's time less the pauses that fall before
- * it, i.e. the clock without them at which the true clock reaches the
- * event (bridge_jit_event_update) -- so the block still leaves after the
- * very instruction the reference would. The lean loop's own event
- * (s_lean_event, the true clock) no longer includes the next line; the
- * steps it interprets charge the pause as the big loop does, each step.
- * 0 is the reference: the next line is an event, 262 a frame. */
-#ifndef SNESRECOMP_JIT_LAZY_REFRESH
-#define SNESRECOMP_JIT_LAZY_REFRESH 1
-#endif
-static uint64_t s_jit_event;
-/* SNESRECOMP_JIT_EVENT_MEMO=1: bridge_jit_event_update keeps the inputs it
- * last worked from (the lean loop's event, the clock, the refresh state) and
- * does nothing when they are the same -- s_jit_event is a function of them
- * alone. It runs at every block entry and after every C bus function. 0 is
- * the reference (worked out every time). */
-#ifndef SNESRECOMP_JIT_EVENT_MEMO
-#define SNESRECOMP_JIT_EVENT_MEMO 0
-#endif
-#if SNESRECOMP_JIT_EVENT_MEMO
+ * clock is looked at: before a bus function in C and when its run comes back
+ * to the loop. What a run counts down to is s_c8_event: the event's time
+ * less the pauses that fall before it, i.e. the clock without them at which
+ * the true clock reaches the event (bridge_c8_event_update) -- so the run
+ * still leaves after the very instruction the reference would. The loop's
+ * own event (s_lean_event, the true clock) does not include the next pause;
+ * the steps made one at a time charge it as the big loop does, each step. */
+static uint64_t s_c8_event;
+/* bridge_c8_event_update keeps the inputs it last worked from (the loop's
+ * event, the clock, the refresh state) and does nothing when they are the
+ * same: s_c8_event is a function of them alone. */
 static uint64_t s_jev_E = 1, s_jev_c, s_jev_upto;   /* (s_jev_E 1 and the clock 0: never a state seen) */
 static uint64_t s_jev_ph;
-#endif
-/* s_jit_event's value for the lean loop's event E and the clock c (and the
+/* s_c8_event's value for the lean loop's event E and the clock c (and the
  * refresh state): a function of these alone. */
-static uint64_t bridge_jit_event_calc(const uint64_t E, const uint64_t c) {
-    if (!SNESRECOMP_JIT_LAZY_REFRESH || !E || E <= c) return E;
+static uint64_t bridge_c8_event_calc(const uint64_t E, const uint64_t c) {
+    if (!E || E <= c) return E;
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 7   /* (a deliberate error, never in a real build: the pauses before the event forgotten) */
     return E;
 #endif
@@ -554,33 +541,20 @@ static uint64_t bridge_jit_event_calc(const uint64_t E, const uint64_t c) {
     }
     return c + w;
 }
-/* SNESRECOMP_JIT_EVENT_MEMO_CHECK (a check build): at each time the memo
- * answers, the value is worked out as well and a difference counted
- * (g_jit_event_memo_check: answers, differences; reported every 60 frames). */
-#ifdef SNESRECOMP_JIT_EVENT_MEMO_CHECK
-uint32_t g_jit_event_memo_check[2];
-#endif
-static void bridge_jit_event_update(void) {
+static void bridge_c8_event_update(void) {
     const uint64_t E = s_lean_event, c = g_master_cycles;
-#if SNESRECOMP_JIT_EVENT_MEMO
     if ((E == s_jev_E && c == s_jev_c && g_refresh_charged_upto == s_jev_upto && g_refresh_phase == s_jev_ph)
 #if defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 22   /* (a deliberate error, never in a real build: only the clock matched, not the event or the refresh state) */
         || c == s_jev_c
 #endif
         ) {
-#ifdef SNESRECOMP_JIT_EVENT_MEMO_CHECK
-        g_jit_event_memo_check[0]++;
-        if (bridge_jit_event_calc(E, c) != s_jit_event) g_jit_event_memo_check[1]++;
-#endif
         return;
     }
     s_jev_E = E; s_jev_c = c; s_jev_upto = g_refresh_charged_upto; s_jev_ph = g_refresh_phase;
-#endif
-    s_jit_event = bridge_jit_event_calc(E, c);
+    s_c8_event = bridge_c8_event_calc(E, c);
 }
 /* The pauses owed up to now, into the clock (where it is about to be looked at). */
-static inline void bridge_jit_line_charge(void) {
-    if (!SNESRECOMP_JIT_LAZY_REFRESH) return;
+static inline void bridge_line_charge(void) {
     snes_refresh_charge_inline(g_master_cycles);
     g_coprocessor_master_cycles = g_master_cycles;
 }
@@ -623,9 +597,6 @@ SDFX_HOT_INLINE void bridge_beam_after_step(const CpuState *cpu) {
 
 /* The general path, out of line: the fast path below stays a small leaf
  * function, without the register saves this one needs. */
-#ifdef N64_JIT_REPORT
-static uint8_t s_jr_slow;   /* the current opcode made an access outside plain RAM/ROM */
-#endif
 static uint8_t bridge_bus_read_slow(CpuState *cpu, uint32_t adr) __attribute__((noinline));
 static uint8_t bridge_bus_read(void *mem, uint32_t adr) {
     CpuState *cpu = (CpuState *)mem;
@@ -673,12 +644,9 @@ static uint8_t bridge_bus_read(void *mem, uint32_t adr) {
 /* known: what the caller has already found the address to be. 0 nothing (the
  * general path); 1 a hardware register that is not a sound port; 2 a sound
  * port. With 1 or 2 the tests whose answers follow from that are not made
- * (SNESRECOMP_JIT_REG_DIRECT): a register is not ROM, is not stable, and is
+ * (bridge_reg_read, bridge_reg_write): a register is not ROM, is not stable, and is
  * read by cpu_read8's register branch. One body, so the two cannot drift. */
 static inline __attribute__((always_inline)) uint8_t bridge_bus_read_slow_body(CpuState *cpu, uint32_t adr, const int known) {
-#ifdef N64_JIT_REPORT
-    s_jr_slow = 1;
-#endif
     uint8_t value;
     int stable_rom = 0;
     const int is_port = known ? known == 2 : bridge_is_apu_port(adr);
@@ -687,7 +655,7 @@ static inline __attribute__((always_inline)) uint8_t bridge_bus_read_slow_body(C
      * walk is left to whoever next needs
      * the beam (another register, or bridge_beam_after_step when the event
      * is due). The lean loop's own event time is still dropped, so a
-     * translated block leaves after the read as before. */
+     * run leaves after the read as before. */
     if (is_port && bridge_beam_event_ahead()) BRIDGE_LEAN_EVENT_RESET();
     else bridge_beam_catchup(cpu);
 #if SNESRECOMP_INTERP_FUSED_ROM_READ
@@ -771,15 +739,9 @@ static inline __attribute__((always_inline)) void bridge_bus_write_body(void *me
     CpuState *cpu = (CpuState *)mem;
     if (known) {
         bridge_beam_catchup(cpu);
-#ifdef N64_JIT_REPORT
-        s_jr_slow = 1;
-#endif
     } else {
         const uint8_t k = g_cpu_fast_page_kind[(adr & 0xFFFFFFu) >> kCpuFastMapPageShift];
         if (k != kCpuFastMapWram && k != kCpuFastMapWramLow) bridge_beam_catchup(cpu);
-#ifdef N64_JIT_REPORT
-        if (k != kCpuFastMapWram && k != kCpuFastMapWramLow) s_jr_slow = 1;
-#endif
     }
     const int is_apu_port = known ? known == 2 : bridge_is_apu_port(adr);
     if (is_apu_port && bridge_apu_port_diag_enabled()) {
@@ -809,18 +771,13 @@ static inline __attribute__((always_inline)) void bridge_bus_write_body(void *me
 }
 
 static void bridge_bus_write(void *mem, uint32_t adr, uint8_t val) { bridge_bus_write_body(mem, adr, val, 0); }
-/* SNESRECOMP_JIT_REG_DIRECT=1 (docs/n64/CPU_REDESIGN.md step 3): a byte
- * access from a translated block that reaches C is outside plain RAM and
- * ROM already; when its address is a hardware register ($2100-$5FFF in a
- * system bank) these do what bridge_bus_read and bridge_bus_write do for
- * it, without the tests that sort registers from everything else: the page
- * lookups, ROM and stable-memory classification, and cpu_read8/cpu_write8's
- * decode. A sound port and any other register each have their own, so that
- * test is not made either. 0 is the reference. */
-#ifndef SNESRECOMP_JIT_REG_DIRECT
-#define SNESRECOMP_JIT_REG_DIRECT 0
-#endif
-#if SNESRECOMP_JIT_REG_DIRECT
+/* For an address known to be a hardware register ($2100-$5FFF in a system
+ * bank) these do what bridge_bus_read and bridge_bus_write do for it, without
+ * the tests that sort registers from everything else: the page lookups, ROM
+ * and stable-memory classification, and cpu_read8/cpu_write8's decode. A
+ * sound port and any other register each have their own, so that test is not
+ * made either. */
+#if SNESRECOMP_COMPACT
 static inline int bridge_adr_is_reg(uint32_t adr) {
     return ((adr & 0xFFFFu) - 0x2100u) < 0x3F00u && !(adr & 0x400000u);   /* $2100-$5FFF; banks $00-$3F, $80-$BF */
 }
@@ -847,7 +804,6 @@ static __attribute__((noinline)) void bridge_reg_write(CpuState *cpu, uint32_t a
  * order restores that atomicity; ReadRegWord's snapshot likewise fixes torn
  * 16-bit $2140 polls. Non-HW / wrapping / RMW-reversed pairs fall back to the
  * exact byte-pair behavior. */
-__attribute__((used))   /* (kept under its name for the Tier 1 units linked to it: t1_bind.inc, T1_KEPT; t1c_open's reference keeps it through the link) */
 static int bridge_hw_word(uint32_t adrl, uint32_t adrh) {
     if (adrh != adrl + 1) return 0;               /* contiguous, no wrap */
     uint16_t a = (uint16_t)(adrl & 0xFFFF);
@@ -1569,106 +1525,6 @@ void interp_report_dump(void) {
 }
 #endif
 
-#ifdef N64_JIT_REPORT
-/* Measurement builds (-DN64_JIT_REPORT, with N64_INTERP_REPORT): what a
- * 65816 translator inside this loop would get to work with. The interpreted
- * instruction stream is cut into the straight-line runs a block could hold:
- * a run ends after an instruction that transfers control or changes the
- * register widths, and before one that touches anything but plain RAM/ROM
- * (that instruction stays interpreted). Reported every 300 frames: the
- * share of instructions by run length, how many distinct run starts cover
- * the stream, and the opcode mix. */
-enum { kJrBlocks = 8192 };
-static InterpRepEnt s_jr_block[kJrBlocks];
-static uint32_t s_jr_op[256], s_jr_len[6], s_jr_runs, s_jr_insns, s_jr_slow_ops, s_jr_lost;
-static uint32_t s_jr_start, s_jr_cur;
-static const uint8_t k_jr_ends[256] = {
-    [0x00] = 1, [0x02] = 1, [0x10] = 1, [0x30] = 1, [0x50] = 1, [0x70] = 1, [0x80] = 1, [0x82] = 1,
-    [0x90] = 1, [0xB0] = 1, [0xD0] = 1, [0xF0] = 1, [0x20] = 1, [0x22] = 1, [0xFC] = 1, [0x60] = 1,
-    [0x6B] = 1, [0x40] = 1, [0x4C] = 1, [0x5C] = 1, [0x6C] = 1, [0x7C] = 1, [0xDC] = 1, [0xC2] = 1,
-    [0xE2] = 1, [0x28] = 1, [0xFB] = 1, [0xCB] = 1, [0xDB] = 1, [0x44] = 1, [0x54] = 1,
-};
-static void jr_close(void) {
-    if (!s_jr_cur) return;
-    const uint32_t n = s_jr_cur;
-    s_jr_len[n == 1 ? 0 : n < 4 ? 1 : n < 8 ? 2 : n < 16 ? 3 : n < 32 ? 4 : 5] += n;
-    s_jr_runs++;
-    uint32_t h = (s_jr_start * 2654435761u) & (kJrBlocks - 1), i;
-    for (i = 0; i < 64; i++) {
-        InterpRepEnt *e = &s_jr_block[(h + i) & (kJrBlocks - 1)];
-        if (e->key == s_jr_start + 1) { e->cycles += n; break; }
-        if (!e->key) { e->key = s_jr_start + 1; e->cycles = n; break; }
-    }
-    if (i == 64) s_jr_lost += n;
-    s_jr_cur = 0;
-}
-static void jr_step(uint32_t key, uint8_t op, int first) {
-    s_jr_insns++;
-    s_jr_op[op]++;
-    if (first) jr_close();
-    if (s_jr_slow) {            /* stays interpreted; cuts the run before it */
-        s_jr_slow = 0;
-        s_jr_slow_ops++;
-        jr_close();
-        return;
-    }
-    if (!s_jr_cur) s_jr_start = key;
-    s_jr_cur++;
-    if (k_jr_ends[op]) jr_close();
-}
-static int jr_cmp(const void *a, const void *b) {
-    const uint32_t x = ((const InterpRepEnt *)a)->cycles, y = ((const InterpRepEnt *)b)->cycles;
-    return x < y ? 1 : x > y ? -1 : 0;
-}
-void jit_report_dump(void) {
-    extern void n64_platform_log(const char *fmt, ...);
-    static const char *const names[6] = { "1", "2-3", "4-7", "8-15", "16-31", "32+" };
-    if (!s_jr_insns) return;
-    jr_close();
-    n64_platform_log("[jit] %lu instructions, %lu runs (%lu.%lu per run); %lu.%lu%% touch I/O and stay interpreted\n",
-                     (unsigned long)s_jr_insns, (unsigned long)s_jr_runs,
-                     (unsigned long)((s_jr_insns - s_jr_slow_ops) / (s_jr_runs ? s_jr_runs : 1)),
-                     (unsigned long)((uint64_t)(s_jr_insns - s_jr_slow_ops) * 10 / (s_jr_runs ? s_jr_runs : 1) % 10),
-                     (unsigned long)((uint64_t)s_jr_slow_ops * 100 / s_jr_insns),
-                     (unsigned long)((uint64_t)s_jr_slow_ops * 1000 / s_jr_insns % 10));
-    for (int k = 0; k < 6; k++)
-        n64_platform_log("[jit] runs of %s instructions: %lu.%lu%% of instructions\n", names[k],
-                         (unsigned long)((uint64_t)s_jr_len[k] * 100 / s_jr_insns),
-                         (unsigned long)((uint64_t)s_jr_len[k] * 1000 / s_jr_insns % 10));
-    qsort(s_jr_block, kJrBlocks, sizeof s_jr_block[0], jr_cmp);
-    {
-        uint32_t starts = 0, acc = 0, n50 = 0, n90 = 0, n99 = 0;
-        const uint32_t tot = s_jr_insns - s_jr_slow_ops;
-        for (uint32_t i = 0; i < kJrBlocks && s_jr_block[i].cycles; i++) {
-            starts++;
-            acc += s_jr_block[i].cycles;
-            if (!n50 && (uint64_t)acc * 100 >= (uint64_t)tot * 50) n50 = starts;
-            if (!n90 && (uint64_t)acc * 100 >= (uint64_t)tot * 90) n90 = starts;
-            if (!n99 && (uint64_t)acc * 100 >= (uint64_t)tot * 99) n99 = starts;
-        }
-        n64_platform_log("[jit] %lu distinct run starts (%lu instructions not tabled); 50%% of instructions in %lu, "
-                         "90%% in %lu, 99%% in %lu\n", (unsigned long)starts, (unsigned long)s_jr_lost,
-                         (unsigned long)n50, (unsigned long)n90, (unsigned long)n99);
-        for (int i = 0; i < 12 && s_jr_block[i].cycles; i++)
-            n64_platform_log("[jit-run] %06lx m%u x%u %lu instructions\n",
-                             (unsigned long)((s_jr_block[i].key - 1) & 0xffffff),
-                             (unsigned)((s_jr_block[i].key - 1) >> 25) & 1, (unsigned)((s_jr_block[i].key - 1) >> 24) & 1,
-                             (unsigned long)s_jr_block[i].cycles);
-    }
-    for (int k = 0; k < 24; k++) {
-        int b = 0;
-        for (int i = 1; i < 256; i++) if (s_jr_op[i] > s_jr_op[b]) b = i;
-        if (!s_jr_op[b]) break;
-        n64_platform_log("[jit-op] %02x %lu.%lu%%\n", b, (unsigned long)((uint64_t)s_jr_op[b] * 100 / s_jr_insns),
-                         (unsigned long)((uint64_t)s_jr_op[b] * 1000 / s_jr_insns % 10));
-        s_jr_op[b] = 0;
-    }
-    memset(s_jr_block, 0, sizeof s_jr_block);
-    memset(s_jr_op, 0, sizeof s_jr_op);
-    memset(s_jr_len, 0, sizeof s_jr_len);
-    s_jr_runs = s_jr_insns = s_jr_slow_ops = s_jr_lost = 0;
-}
-#endif
 
 #ifdef SNESRECOMP_INTERP_PROFILE
 /* Dev-only per-PC histogram of interpreted steps. Compiled ONLY when the
@@ -1729,9 +1585,7 @@ static void interp_hist_dump(void) {
     ppu_sec_read(&ev, &ln, &bg, &sp, &cp, &hd);
     long nframes = snes_frame_counter - s_interp_ppu_start_frame;
     if (nframes <= 0) nframes = 1;
-    /* Per-bank LLE coverage: distinct PCs and steps per ROM bank.
-     * Translated blocks (JIT, Tier 1) are not interpreted and never appear
-     * here. */
+    /* Per-bank LLE coverage: distinct PCs and steps per ROM bank. */
     unsigned bank_pcs[256] = {0};
     unsigned long long bank_steps[256] = {0};
     for (unsigned i = 0; i < PROFILE_HIST_CAP; i++)
@@ -1775,20 +1629,14 @@ static void interp_hist_init(void) {
 
 /* Opcode classes the run loop tests on every step. */
 enum { BRIDGE_OP_CALL = 1, BRIDGE_OP_RET = 2, BRIDGE_OP_JMP_INDIRECT = 4, BRIDGE_OP_JMP_DIRECT = 8 };
-#ifndef SNESRECOMP_LEAN_MOVES
-#define SNESRECOMP_LEAN_MOVES 1
-#endif
-#if SNESRECOMP_INTERP_BURST
-/* Opcodes a burst stops before: those the big loop handles specially (calls,
+#if SNESRECOMP_COMPACT
+/* Opcodes the lean loop stops before: those the big loop handles specially (calls,
  * returns, jumps, RTI) or that halt, vector or repeat themselves. */
-static const uint8_t k_burst_stop[256] = {
+static const uint8_t k_lean_stop[256] = {
     [0x00] = 1, [0x02] = 1, [0x20] = 1, [0x22] = 1, [0xFC] = 1, [0x60] = 1, [0x6B] = 1, [0x40] = 1,
     [0x4C] = 1, [0x5C] = 1, [0x6C] = 1, [0x7C] = 1, [0xDC] = 1, [0xCB] = 1, [0xDB] = 1,
-#if !(defined(SNESRECOMP_JIT816) && SNESRECOMP_JIT816) || !SNESRECOMP_LEAN_MOVES
-    /* (The block moves repeat themselves: with the JIT's lean loop each
-     * byte's step stays there while A, X and Y change -- they always do.) */
-    [0x44] = 1, [0x54] = 1,
-#endif
+    /* (not the block moves, which repeat themselves: each byte's step stays
+     * in the loop while A, X and Y change -- they always do) */
 };
 #endif
 static const uint8_t k_bridge_op_class[256] = {
@@ -2734,8 +2582,8 @@ enum { kBridgeScratchSlots = 4 };
 static BridgeRunScratch s_bridge_scratch[kBridgeScratchSlots];
 #endif
 
-#if SNESRECOMP_INTERP_BURST == 2
-/* The lean loop. As the burst below, with the per-step questions
+#if SNESRECOMP_COMPACT
+/* The lean loop. A step of the big loop, with the per-step questions
  * about time -- refresh line crossed, beam event reached, deadline
  * passed, SPC catch-up due -- asked as one: has the clock reached
  * s_lean_event, the earliest of them? Until it has, a step is the
@@ -2751,49 +2599,25 @@ static BridgeRunScratch s_bridge_scratch[kBridgeScratchSlots];
  * interpreted run occupies in the instruction cache, and so that
  * _interp_run_core keeps its size and the layout its positions
  * (n64/icache_order.ld). */
-#ifndef SNESRECOMP_JIT816
-#define SNESRECOMP_JIT816 0
-#endif
-/* (bridge_lean_back_ok's table, below: translated code keeps it too) */
-#ifndef SNESRECOMP_LEAN_BACK_LAPS
-#define SNESRECOMP_LEAN_BACK_LAPS 4
-#endif
+enum { kLeanBackLaps = 4 };
+/* (bridge_lean_back_ok's table; compact816_core.S reads and writes it) */
 typedef struct { uint32_t fp, n; } BridgeLeanBack;
-#if !SNESRECOMP_COMPACT   /* (compact816_core.S reads and writes it) */
-static
-#endif
 BridgeLeanBack s_lean_back[16];
-#if SNESRECOMP_JIT816
 #if !SNESRECOMP_INTERP_REGS
-#error "SNESRECOMP_JIT816 needs SNESRECOMP_INTERP_REGS=1 (the registers translated code uses)"
+#error "SNESRECOMP_COMPACT needs SNESRECOMP_INTERP_REGS=1 (the registers the interpreter uses)"
 #endif
-#include "jit816.inc"
-#endif
-/* SNESRECOMP_TIER1=1 (n64 TIER1=1; docs/n64/TIER1_C.md step 2): the game's
- * Tier 1, C made from its ROM at build time, runs where translated code
- * would, before it. 0 is the reference. */
-#ifndef SNESRECOMP_TIER1
-#define SNESRECOMP_TIER1 0
-#endif
-#if SNESRECOMP_TIER1
-#include "t1_bind.inc"
-#endif
-#ifdef N64_JIT_EXITS
-uint32_t g_big_count[2];   /* entries into _interp_run_core's loop, its iterations */
-uint32_t g_lean_settle[7];
-/* Why the lean loop hands back to the big loop: 0 not forward (a loop head
- * or a transfer back), 1 another bank, 2 the step cap, 3 no plain page,
- * 4 an opcode the big loop handles (g_lean_break_op), 5 IRQ or deadline;
- * and the instructions each loop interpreted: [6] big, [7] lean. */
-uint32_t g_lean_break[8], g_lean_break_op[256], g_lean_interp_op[256];
-#endif
-#if SNESRECOMP_JIT816
+#include "opcodes816.inc"
+extern const uint8_t cyclesPerOpcode[256];   /* interp816.c */
+static CpuState *s_c8_cpu;
+static Interp816 *s_c8_in;
+static uint32_t s_c8_ret_limit;   /* a return that leaves S above this ends the run: the big loop's (0xFFFFFFFF: none) */
+uint32_t g_c8_prev;               /* pc24 of the last instruction a run made */
 /* A transfer that is not forward (a loop head, a call's or return's target)
  * need not go round the big loop while the run makes progress there: A, X
  * or Y differ from the last time control came to that address this way.
- * Once they repeat (SNESRECOMP_LEAN_BACK_LAPS times in a row) every further
+ * Once they repeat (kLeanBackLaps times in a row) every further
  * arrival is handed to the big loop until they change, so its wait detector
- * sees each lap of a wait as before. 0 = always hand over. */
+ * sees each lap of a wait as before. */
 static inline int bridge_lean_back_ok(const Interp816 *in, uint32_t bpc) {
     (void)in;
 #if SNESRECOMP_WAIT_REPLAY
@@ -2802,19 +2626,14 @@ static inline int bridge_lean_back_ok(const Interp816 *in, uint32_t bpc) {
     const uint32_t fp = (bpc * 0x9E3779B1u) ^ (uint32_t)BINP_R(a) ^ ((uint32_t)BINP_R(x) << 8) ^
                         ((uint32_t)BINP_R(y) << 16);
     BridgeLeanBack *const sl = &s_lean_back[(bpc ^ (bpc >> 4)) & 15u];
-    if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return SNESRECOMP_LEAN_BACK_LAPS > 0; }
-    if (sl->n < (uint32_t)(SNESRECOMP_LEAN_BACK_LAPS)) { sl->n++; return 1; }
+    if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return 1; }
+    if (sl->n < (uint32_t)kLeanBackLaps) { sl->n++; return 1; }
     return 0;
 }
-#endif
-#if SNESRECOMP_JIT816
 /* JSR (a,X), JMP (a), JMP (a,X) and JML [a] in the lean loop: interpreted
  * there when the target, read ahead without touching the bus, is ROM. */
-#ifndef SNESRECOMP_LEAN_INDIRECT
-#define SNESRECOMP_LEAN_INDIRECT 1
-#endif
 static inline int bridge_lean_ind_op(uint8_t op) {
-    return SNESRECOMP_LEAN_INDIRECT && (op == 0xFC || op == 0x6C || op == 0x7C || op == 0xDC);
+    return op == 0xFC || op == 0x6C || op == 0x7C || op == 0xDC;
 }
 /* The target, or 0xFFFFFFFF when it cannot be read ahead. */
 static uint32_t bridge_lean_ind_target(const Interp816 *in, uint32_t bpc, const uint8_t *pg, uint8_t op) {
@@ -2834,20 +2653,8 @@ static uint32_t bridge_lean_ind_target(const Interp816 *in, uint32_t bpc, const 
     }
     return (op == 0xDC ? b[2] << 16 : k) | b[0] | b[1] << 8;
 }
-#endif
-/* SNESRECOMP_COMPACT=1 (n64 COMPACT=1): the compact interpreter runs the
- * whole game, where translated code and Tier 1 would (compact816.inc;
- * docs/n64/CODE_SIZE.md). 0 is the reference. */
-#ifndef SNESRECOMP_COMPACT
-#define SNESRECOMP_COMPACT 0
-#endif
-#if SNESRECOMP_COMPACT
-#if !SNESRECOMP_JIT816 || SNESRECOMP_TIER1
-#error "SNESRECOMP_COMPACT stands in for the JIT: it needs SNESRECOMP_JIT816, without SNESRECOMP_TIER1"
-#endif
 static void bridge_lean_settle_here(CpuState *cpu);
 #include "compact816.inc"
-#endif
 typedef struct BridgeLeanArgs {
     uint32_t pc_before, entry_pc24, q_prev_pc;
     int auto_quiescent;
@@ -2855,10 +2662,7 @@ typedef struct BridgeLeanArgs {
     uint64_t apu_flush_thresh, progress_write_epoch, progress_dynamic_epoch;
     uint32_t ret_limit;   /* a return leaving S above this ends the run (0xFFFFFFFF: none) */
 } BridgeLeanArgs;
-#if SNESRECOMP_COMPACT
 static const BridgeLeanArgs *s_lean_args;   /* those of the lean loop that runs the compact interpreter now */
-#endif
-#if SNESRECOMP_COMPACT
 /* A register's access has dropped the lean loop's event: what the loop does
  * at its settle (bridge_lean_run, lean_after_step), made here, so that the
  * compact interpreter's run goes on. s_lean_event stays 0, and the run
@@ -2883,7 +2687,6 @@ static C8_STEP_FN __attribute__((noinline)) void bridge_lean_settle_here(CpuStat
     if (spc < ev) ev = spc;
     if (ev > g_master_cycles) s_lean_event = ev;
 }
-#endif
 static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *in, BridgeLeanArgs *a) {
     long steps = a->steps;
     uint32_t q_prev_pc = a->q_prev_pc;
@@ -2892,7 +2695,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
     extern bool s_guest_scope_active;   /* common_rtl.c */
     uint32_t prev = a->pc_before;
     int check = 1;
-    int presettled = 0;   /* (SNESRECOMP_JIT_BLOCK_TIME) the settle before this instruction has been made */
+    int presettled = 0;   /* the settle before this instruction has been made */
 #if SNESRECOMP_WAIT_REPLAY
     int port_break = 0;
 #endif
@@ -2905,17 +2708,16 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
     s_interp_bus_timing_active = 1;
     for (;;) {
         const uint32_t bpc = ((uint32_t)BINP_R(k) << 16) | in->pc;
-#if SNESRECOMP_JIT816
-        /* SNESRECOMP_JIT_BLOCK_TIME: a block is not entered without knowing
+        /* A list is not entered without knowing
          * how long there is, and here the event time has been dropped (the
          * big loop's step before this run, an access outside RAM and ROM).
          * Settle first -- what the step's end would do, done at this
-         * instruction boundary instead of the next -- so that the block is
+         * instruction boundary instead of the next -- so that the list is
          * entered and not interpreted an instruction at a time. Not when the
          * step before read a sound port: where the run stands after the
          * next step is what the port-poll learner goes by. (presettled: 2
          * while that settle is made, 1 once it has been for this address.) */
-        if (SNESRECOMP_JIT_BLOCK_TIME && !s_lean_event && !presettled
+        if (!s_lean_event && !presettled
 #if SNESRECOMP_WAIT_REPLAY
             && !s_step_port_mask
 #endif
@@ -2924,58 +2726,28 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             goto lean_after_step;
         }
         presettled = 0;
-#endif
-#ifdef N64_JIT_EXITS
-        if ((bpc ^ prev) >> 16) g_lean_break[1]++;
-        else if (bpc <= prev) g_lean_break[0]++;
-        else if (steps + 1 >= a->step_cap) g_lean_break[2]++;
-#endif
         if (steps + 1 >= a->step_cap) break;
 #if SNESRECOMP_WAIT_REPLAY
         if (port_break) break;   /* (a port poll: the big loop records and replays its lap) */
 #endif
         if (bpc <= prev || ((bpc ^ prev) >> 16)) {
-#if SNESRECOMP_JIT816
             if (BINP_R(e) || !bridge_lean_back_ok(in, bpc)) break;
-#ifdef N64_JIT_EXITS
-            if ((bpc ^ prev) >> 16) g_lean_break[1]--; else g_lean_break[0]--;   /* (not handed over) */
-#endif
-#else
-            break;
-#endif
         }
         const uint8_t *const pg = cpu_fast_map_page(bpc);
-#ifdef N64_JIT_EXITS
-        if (!pg) g_lean_break[3]++;
-#if !SNESRECOMP_JIT816
-        else if (k_burst_stop[pg[bpc & 0x1FFFu]]) { g_lean_break[4]++; g_lean_break_op[pg[bpc & 0x1FFFu]]++; }
-#endif
-#endif
-#if SNESRECOMP_JIT816
         /* (a block may begin with a call, return or jump: asked below) */
-        const int stop_op = pg ? k_burst_stop[pg[bpc & 0x1FFFu]] : 1;
+        const int stop_op = pg ? k_lean_stop[pg[bpc & 0x1FFFu]] : 1;
         if (!pg) break;
-        if (stop_op && !bridge_lean_ind_op(pg[bpc & 0x1FFFu]) && !jit_op_xfer(jit_decode(pg[bpc & 0x1FFFu]).op)) {
-#ifdef N64_JIT_EXITS
-            g_lean_break[4]++; g_lean_break_op[pg[bpc & 0x1FFFu]]++;
-#endif
+        if (stop_op && !bridge_lean_ind_op(pg[bpc & 0x1FFFu]) && !op816_xfer(op816_decode(pg[bpc & 0x1FFFu]).op)) {
             break;
         }
-#else
-        if (!pg || k_burst_stop[pg[bpc & 0x1FFFu]]) break;
-#endif
 #ifdef N64_STATE_AT_PC
         if (bpc == (uint32_t)(N64_STATE_AT_PC)) break;
 #endif
         if (check && a->auto_quiescent) {
-#ifdef N64_JIT_EXITS
-            if ((!BINP_R(i) && g_snes->inIrq) || (s_lle_master_deadline && g_master_cycles >= s_lle_master_deadline)) g_lean_break[5]++;
-#endif
             if (!BINP_R(i) && g_snes->inIrq && !(SNESRECOMP_PLANT == 5 && (steps & 1))) break;   /* (plant 5: a latched IRQ taken a block late, half the time) */
             if (s_lle_master_deadline && g_master_cycles >= s_lle_master_deadline) break;
         }
         uint32_t last = bpc;
-#if SNESRECOMP_JIT816
         /* Translated code for the instructions from here, if there is any
          * and nothing asks for the per-step forms: the SPC has guest time
          * (so a write needs no catch-up of its own), native mode, no guest
@@ -2984,22 +2756,12 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             const uint32_t jtcat = tcat_enter(TCAT_OPCODE);
             /* (set for each run: a run nested in a settle -- an interrupt
              * handler's -- has its own) */
-            s_jit_ret_limit = a->ret_limit;
-#if SNESRECOMP_COMPACT
+            s_c8_ret_limit = a->ret_limit;
             const BridgeLeanArgs *const up = s_lean_args;   /* (this run can be inside another's step) */
             s_lean_args = a;
             if (c8_wram(bpc) != ~0u) s_c8_resume = 0;   /* (an entry for code in RAM not compared here: c8_ram_start) */
             const uint32_t jn = c8_run(cpu, in, bpc, a->step_cap - steps - 1);
             s_lean_args = up;
-#elif SNESRECOMP_TIER1
-            /* (t1_run is not inlined, and jit816_run is as without Tier 1: the
-             * lean loop, whose place in the caches is pinned, grows by a call
-             * and the test for a key known to have no entry) */
-            uint32_t jn = t1_no(bpc) ? 0 : t1_run(cpu, in, bpc, a->step_cap - steps - 1);
-            if (!jn) jn = jit816_run(cpu, in, bpc, pg, a->step_cap - steps - 1);
-#else
-            const uint32_t jn = jit816_run(cpu, in, bpc, pg, a->step_cap - steps - 1);
-#endif
             tcat_leave(jtcat);
             if (jn) {
                 steps += (long)jn;
@@ -3010,7 +2772,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
 #ifdef N64_INTERP_REPORT
                 s_rep_insns += jn;
 #endif
-                last = g_jit816_prev;
+                last = g_c8_prev;
                 if (a->auto_quiescent) q_prev_pc = last;
                 goto lean_after_step;
             }
@@ -3020,22 +2782,14 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             const uint8_t sop = pg[bpc & 0x1FFFu];
             if (bridge_lean_ind_op(sop)) {
                 ind_target = bridge_lean_ind_target(in, bpc, pg, sop);
-                s_jit_cpu = cpu;
-                if (ind_target != 0xFFFFFFFFu && !jit_xfer_ok(ind_target)) ind_target = 0xFFFFFFFFu;
+                s_c8_cpu = cpu;
+                if (ind_target != 0xFFFFFFFFu && !op816_rom_target(ind_target)) ind_target = 0xFFFFFFFFu;
             }
             if (ind_target == 0xFFFFFFFFu) {   /* the big loop's */
-#ifdef N64_JIT_EXITS
-                g_lean_break[4]++; g_lean_break_op[sop]++;
-#endif
                 break;
             }
         }
-#endif
         steps++;
-#ifdef N64_JIT_EXITS
-        g_lean_break[7]++;
-        g_lean_interp_op[pg[bpc & 0x1FFFu]]++;
-#endif
 #ifdef N64_TIME_CATS
         g_tcat_iters++;
 #endif
@@ -3047,9 +2801,6 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
         g_coprocessor_master_cycles = g_master_cycles;
 #ifdef N64_INTERP_REPORT
         const uint32_t brep_mx = (uint32_t)(BINP_R(mf) ? 1u << 25 : 0) | (BINP_R(xf) ? 1u << 24 : 0);
-#endif
-#ifdef N64_JIT_REPORT
-        s_jr_slow = 0;
 #endif
         const uint32_t btcat = tcat_enter(TCAT_OPCODE);
         int bcyc = interp816_runOpcode(in);
@@ -3063,9 +2814,6 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
         interp_rep_add(s_rep_pc, kInterpRepPc, (bpc & 0xffffff) | brep_mx, (uint32_t)bcyc);
         interp_rep_add(s_rep_entry, kInterpRepEntry, (a->entry_pc24 & 0xffffff) | brep_mx, (uint32_t)bcyc);
 #endif
-#ifdef N64_JIT_REPORT
-        jr_step((bpc & 0xffffff) | brep_mx, pg[bpc & 0x1FFFu], 0);
-#endif
         if (bcyc <= 0) bcyc = 1;
         {
             const unsigned internal = (unsigned)bcyc > s_interp_bus_cycles
@@ -3075,27 +2823,15 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             g_master_cycles += master;
             s_apu_pending_master += master;
         }
-#if SNESRECOMP_JIT816
         if (ind_target != 0xFFFFFFFFu && pg[bpc & 0x1FFFu] == 0xFC) {
             /* A call: the loop goes on at the target (not a loop head). */
             const uint32_t landed = ((uint32_t)BINP_R(k) << 16) | in->pc;
             last = (landed & 0xFF0000u) | ((landed - 1u) & 0xFFFFu);
         }
     lean_after_step:
-#endif
         check = 0;
-        bridge_jit_line_charge();   /* (SNESRECOMP_JIT_LAZY_REFRESH: the step's, or the block's, pauses) */
+        bridge_line_charge();   /* (the step's, or the run's, pauses) */
         if (g_master_cycles >= s_lean_event) {
-#ifdef N64_JIT_EXITS
-            /* Why the lean loop settles: 0 the event time had been dropped
-             * (an access outside plain RAM and ROM, or the run's start);
-             * then what the next event is: 1 none (IRQ pending), 2 none
-             * (refresh state), 3 the beam's, 4 a refresh line, 5 the
-             * deadline, 6 the SPC catch-up. */
-            extern uint32_t g_lean_settle[7];
-            if (!s_lean_event) g_lean_settle[0]++;
-            int settle_kind = 3;
-#endif
             s_interp_bus_timing_active = 0;
             snes_refresh_charge_inline(g_master_cycles);
             g_coprocessor_master_cycles = g_master_cycles;
@@ -3108,16 +2844,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
             uint64_t ev = s_beam_next_event;
             if ((SNESRECOMP_PLANT != 4 && g_snes->inIrq) || !g_refresh_charged_upto || g_refresh_phase >= 1364u) {   /* (plant 4: a latched IRQ does not cut the next event short) */
                 ev = 0;
-#ifdef N64_JIT_EXITS
-                settle_kind = g_snes->inIrq ? 1 : 2;
-#endif
             } else {
-                const uint64_t line = g_refresh_charged_upto + (1364u - g_refresh_phase);
-#ifdef N64_JIT_EXITS
-                if (line < ev) settle_kind = 4;
-                if (a->auto_quiescent && s_lle_master_deadline && s_lle_master_deadline < (line < ev ? line : ev)) settle_kind = 5;
-#endif
-                if (!SNESRECOMP_JIT_LAZY_REFRESH && line < ev) ev = line;
                 if (a->auto_quiescent && s_lle_master_deadline && s_lle_master_deadline < ev)
                     ev = s_lle_master_deadline;
                 /* (the interval that applies: kApuFlushReady's once the SPC has guest time) */
@@ -3126,14 +2853,8 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
                     spc_at = (uint64_t)kApuFlushReady;
                 const uint64_t spc = s_apu_pending_master >= spc_at ? 0
                     : g_master_cycles + (spc_at - s_apu_pending_master);
-#ifdef N64_JIT_EXITS
-                if (spc < ev) settle_kind = 6;
-#endif
                 if (spc < ev) ev = spc;
             }
-#ifdef N64_JIT_EXITS
-            g_lean_settle[settle_kind]++;
-#endif
             s_lean_event = ev;
             check = 1;
             s_interp_bus_timing_active = 1;
@@ -3181,7 +2902,7 @@ static __attribute__((noinline)) void bridge_lean_run(CpuState *cpu, Interp816 *
  * due is settled, then a latched interrupt and the deadline are looked at.
  * What it does not know it hands over: C8_LOOP_OVER, with the pc in place,
  * and the big loop goes on from there. */
-#if !SNESRECOMP_LAZY_BEAM || !SNESRECOMP_JIT_LAZY_REFRESH || !SNESRECOMP_INTERP_REGS
+#if !SNESRECOMP_LAZY_BEAM || !SNESRECOMP_INTERP_REGS
 #error "the compact interpreter's loop goes by the lazy beam and refresh"
 #endif
 enum { C8_LOOP_OVER = -1 };
@@ -3189,7 +2910,7 @@ static uint32_t s_c8_over_pc;
 /* Is the run one of the two kinds, with nothing about it only the big loop knows? */
 static int c8_loop_ok(uint32_t pc24, uint32_t yield_pc, int stop_on_rti) {
     extern bool s_guest_scope_active;   /* common_rtl.c */
-#if defined(N64_STATE_AT_PC) || defined(N64_JIT_EXITS) || defined(N64_INTERP_REPORT) || defined(N64_JIT_REPORT) || defined(N64_RUNLOG_FROM)
+#if defined(N64_STATE_AT_PC) || defined(N64_INTERP_REPORT) || defined(N64_RUNLOG_FROM)
     return 0;   /* (reports the old loops make) */
 #endif
     if (yield_pc ? yield_pc != 0xFFFFFFFEu || !s_lle_master_deadline : !stop_on_rti) return 0;
@@ -3198,7 +2919,7 @@ static int c8_loop_ok(uint32_t pc24, uint32_t yield_pc, int stop_on_rti) {
     return !(c->superfx || c->cx4 || c->dsp1 || c->sdd1 || c->sa1) && !s_pre_opcode_hook_count &&
            !s_idle_poll_count && !s_guest_scope_active;
 }
-#define C8_LAP_FN(name) __attribute__((noinline, section(".text.c8" #name)))   /* (each at its own place: n64/icache_pos.txt) */
+#define C8_LAP_FN(name) __attribute__((noinline, section(".text.c8" #name)))   /* (each at its own place: n64/icache_pos_*.txt) */
 static C8_LAP_FN(end) int c8_loop_end(CpuState *cpu, uint32_t pc, int site) {
     s_interp_bus_timing_active = 0;
     if (site >= 0) lle_resume_set(pc, site, BINP_R(sp));
@@ -3312,7 +3033,7 @@ static C8_LAP_FN(lap) int c8_lap_step(CpuState *cpu, Interp816 *in, C8Lap *l, ui
     l->n = 0;
     return C8_LAP_OFF;
 }
-/* (its place, n64/icache_pos.txt: the lean loop's, before the reference
+/* (its place, n64/icache_pos_*.txt: the lean loop's, before the reference
  * interpreter's switch, which it takes turns with where code runs in RAM) */
 static __attribute__((noinline, section(".text.c8loop"))) int c8_loop(CpuState *cpu, uint32_t pc, int stop_on_rti, BridgeRunScratch *sc) {
     const int game = !stop_on_rti;
@@ -3332,7 +3053,7 @@ static __attribute__((noinline, section(".text.c8loop"))) int c8_loop(CpuState *
     BRIDGE_LEAN_EVENT_RESET();
     snes_refresh_charge_inline(g_master_cycles);
     if (game && g_master_cycles >= deadline) return c8_loop_end(cpu, pc, INTERP_RESUME_SITE_DEADLINE);
-    s_jit_ret_limit = 0xFFFFFFFFu;
+    s_c8_ret_limit = 0xFFFFFFFFu;
     const BridgeLeanArgs *const up = s_lean_args;
     s_lean_args = &la;
     s_interp_bus_timing_active = 1;
@@ -3355,7 +3076,7 @@ static __attribute__((noinline, section(".text.c8loop"))) int c8_loop(CpuState *
         int cyc = 0;
         if (n) {
             steps += (long)n; g_interp_bridge_steps += n;
-            last = g_jit816_prev;
+            last = g_c8_prev;
         } else {
             s_interp_bus_master = 0; s_interp_bus_cycles = 0;
             g_interp_wlog_pc24 = pc;
@@ -3368,7 +3089,7 @@ static __attribute__((noinline, section(".text.c8loop"))) int c8_loop(CpuState *
             steps++; g_interp_bridge_steps++;
         }
         pc = (uint32_t)BINP_R(k) << 16 | in->pc;
-        bridge_jit_line_charge();
+        bridge_line_charge();
         const int due = g_master_cycles >= s_lean_event;
         if (due) {
             s_interp_bus_timing_active = 0;
@@ -3559,12 +3280,12 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         const char *_e = getenv("SNESRECOMP_NO_POLLGATE");
         s_poll_gate = (_e && _e[0] && _e[0] != '0') ? 0 : 1;
     }
-#if SNESRECOMP_INTERP_BURST
-    /* (See the burst at the end of the loop.) Only where the big loop does
-     * nothing per step that the burst leaves out: the sparse detector, no
+#if SNESRECOMP_COMPACT
+    /* (See bridge_lean_run's call at the end of the loop.) Only where the big loop does
+     * nothing per step that the lean loop leaves out: the sparse detector, no
      * scheduler yield PC, stop PCs, hooks, declared polls, coprocessor,
      * traces; and not in the banks with per-PC special cases. */
-    const int burst_ok =
+    const int lean_ok =
         (auto_quiescent ? q_sparse : !yield_pc) &&
         !s_pre_opcode_hook_count && !s_idle_poll_count && !has_coprocessor && !trace &&
         !_ibrw && !wlog_state_sync && g_snes && ((entry_pc24 >> 16) & 0xFFu) < 0xC0u;
@@ -3578,13 +3299,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
     int wr_memo = 0;   /* 1: the lap was not stepped, so the replay's first is no saving over one that was */
     long wr_first = 0;
 #endif
-#ifdef N64_JIT_EXITS
-    { extern uint32_t g_big_count[2]; g_big_count[0]++; }
-#endif
     for (; steps < step_cap; steps++) {
-#ifdef N64_JIT_EXITS
-        { extern uint32_t g_big_count[2]; g_big_count[1]++; }
-#endif
 #ifdef N64_TIME_CATS
         g_tcat_iters++;
 #endif
@@ -3598,7 +3313,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         }
 #endif
         /* Settle the DRAM refresh tax owed by clocks charged since the last
-         * settlement (a translated block's): without this the first step
+         * settlement (a compact run's): without this the first step
          * after them samples the deadline and IRQs 40 master clocks early per
          * owed line. A no-op when the previous step was interpreted. */
         snes_refresh_charge_inline(g_master_cycles);
@@ -4221,12 +3936,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
 #ifdef N64_INTERP_REPORT
         const uint32_t rep_mx = (uint32_t)(BIN_R(mf) ? 1u << 25 : 0) | (BIN_R(xf) ? 1u << 24 : 0);
 #endif
-#ifdef N64_JIT_REPORT
-        s_jr_slow = 0;   /* (the opcode fetch above is not this instruction's access) */
-#endif
-#ifdef N64_JIT_EXITS
-        { extern uint32_t g_lean_break[8]; g_lean_break[6]++; }
-#endif
         const uint32_t tcat_op = tcat_enter(TCAT_OPCODE);
         int _cyc = interp816_runOpcode(&in);   /* executes the opcode; pushes/pops frames */
         tcat_leave(tcat_op);
@@ -4238,9 +3947,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
         s_rep_insns++;
         interp_rep_add(s_rep_pc, kInterpRepPc, (pc_before & 0xffffff) | rep_mx, (uint32_t)_cyc);
         interp_rep_add(s_rep_entry, kInterpRepEntry, (entry_pc24 & 0xffffff) | rep_mx, (uint32_t)_cyc);
-#endif
-#ifdef N64_JIT_REPORT
-        jr_step((pc_before & 0xffffff) | rep_mx, op, steps == 0);
 #endif
         s_idle_poll_now = 0;
         if (SNESRECOMP_INTERP_DIAG && s_interp_pctrace && steps < 4)
@@ -4405,21 +4111,12 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                 return 1;
             }
         }
-#if SNESRECOMP_INTERP_BURST
-        /* Burst: the instructions that follow in a straight line (forward,
-         * same bank, not a call, return, jump or halt) run in this small
-         * loop instead of going round the big one. Each does what a step of
-         * the big loop does for such an instruction -- the same checks
-         * before it, the same clock, refresh, beam and APU accounting after
-         * it, in the same order -- and anything the big loop would treat
-         * specially ends the burst before that instruction, untouched. What
-         * is left out is the code a plain instruction never needs (the
-         * detector away from loop heads, call and tail-jump handling, the
-         * diagnostics), which is most of the loop's size.
-         *
-         * This is also the contract a translated block has to meet. */
-#if SNESRECOMP_INTERP_BURST == 2
-        if (burst_ok && apu_batch_always && SNESRECOMP_LAZY_BEAM
+#if SNESRECOMP_COMPACT
+        /* The instructions that follow run in bridge_lean_run, by the compact
+         * interpreter, instead of going round this loop: anything this loop
+         * would treat specially ends that run before the instruction,
+         * untouched. */
+        if (lean_ok && apu_batch_always && SNESRECOMP_LAZY_BEAM
 #if SNESRECOMP_WAIT_REPLAY
             && !wr_n
 #endif
@@ -4438,94 +4135,6 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
             progress_write_epoch = la.progress_write_epoch;
             progress_dynamic_epoch = la.progress_dynamic_epoch;
         }
-#else
-#if SNESRECOMP_WAIT_REPLAY
-        if (burst_ok && !wr_n) {       /* (a lap being recorded is stepped) */
-#else
-        if (burst_ok) {
-#endif
-            uint32_t prev = pc_before;
-            for (;;) {
-                const uint32_t bpc = ((uint32_t)BIN_R(k) << 16) | in.pc;
-                if (bpc <= prev || ((bpc ^ prev) >> 16) || steps + 1 >= step_cap) break;
-                const uint8_t *const pg = cpu_fast_map_page(bpc);
-                if (!pg || k_burst_stop[pg[bpc & 0x1FFFu]]) break;
-#ifdef N64_STATE_AT_PC
-                if (bpc == (uint32_t)(N64_STATE_AT_PC)) break;
-#endif
-                if (auto_quiescent) {
-                    if (!BIN_R(i) && g_snes->inIrq) break;
-                    if (s_lle_master_deadline && g_master_cycles >= s_lle_master_deadline) break;
-                }
-                steps++;
-#ifdef N64_TIME_CATS
-                g_tcat_iters++;
-#endif
-                RtlGuestScopeCheckpoint();
-                snes_refresh_charge_inline(g_master_cycles);
-                if (auto_quiescent) q_prev_pc = bpc;   /* (forward: never a loop head) */
-                s_interp_bus_master = 0;
-                s_interp_bus_cycles = 0;
-                s_interp_bus_timing_active = 1;
-                g_interp_wlog_pc24 = bpc & 0xFFFFFFu;
-                g_coprocessor_master_cycles = g_master_cycles;
-#ifdef N64_INTERP_REPORT
-                const uint32_t brep_mx = (uint32_t)(BIN_R(mf) ? 1u << 25 : 0) | (BIN_R(xf) ? 1u << 24 : 0);
-#endif
-#ifdef N64_JIT_REPORT
-                s_jr_slow = 0;
-#endif
-                const uint32_t btcat = tcat_enter(TCAT_OPCODE);
-                int bcyc = interp816_runOpcode(&in);
-                tcat_leave(btcat);
-#ifdef N64_TIME_CATS
-                g_tcat_ops++;
-#endif
-#ifdef N64_INTERP_REPORT
-                s_rep_total += (uint32_t)bcyc;
-                s_rep_insns++;
-                interp_rep_add(s_rep_pc, kInterpRepPc, (bpc & 0xffffff) | brep_mx, (uint32_t)bcyc);
-                interp_rep_add(s_rep_entry, kInterpRepEntry, (entry_pc24 & 0xffffff) | brep_mx, (uint32_t)bcyc);
-#endif
-#ifdef N64_JIT_REPORT
-                jr_step((bpc & 0xffffff) | brep_mx, pg[bpc & 0x1FFFu], 0);
-#endif
-                s_interp_bus_timing_active = 0;
-                if (bcyc <= 0) bcyc = 1;
-                {
-                    const unsigned internal = (unsigned)bcyc > s_interp_bus_cycles
-                                                  ? (unsigned)bcyc - s_interp_bus_cycles : 0;
-                    const uint64_t master = s_interp_bus_master + (uint64_t)internal * 6u;
-                    g_interp_bridge_steps++;
-                    g_master_cycles += master;
-                    snes_refresh_charge_inline(g_master_cycles);
-                    g_coprocessor_master_cycles = g_master_cycles;
-                    bridge_beam_after_step(cpu);
-                    if (apu_batch_always || rtl_apu_extended_frame_timing() ||
-                        !interp_bridge_use_absolute_apu_timeline(
-                            rtl_apu_frame_timeline_active(),
-                            g_snes && cart_has_sa1(g_snes->cart), false)) {
-                        s_apu_pending_master += master;
-                        if (BRIDGE_APU_FLUSH_DUE(apu_flush_thresh)) bridge_apu_flush(cpu);
-                    }
-                    idle_cost[steps & 63].master = master;
-                    idle_cost[steps & 63].cyc = (uint8_t)bcyc;
-                    idle_cost[steps & 63].open_bus = g_open_bus;
-                    idle_cost[steps & 63].port_mask = 0;
-                }
-                if (auto_quiescent &&
-                    (progress_write_epoch != g_interp_bridge_write_epoch ||
-                     progress_dynamic_epoch != s_interp_dynamic_progress_epoch)) {
-                    progress_write_epoch = g_interp_bridge_write_epoch;
-                    progress_dynamic_epoch = s_interp_dynamic_progress_epoch;
-                    if (!bridge_apu_guest_time_ready())
-                    bridge_apu_flush(cpu);
-                    steps = 0;
-                }
-                prev = bpc;
-            }
-        }
-#endif   /* SNESRECOMP_INTERP_BURST == 2 */
 #endif
     }
 

@@ -2,9 +2,9 @@
  * interp_bridge — runs the guest 65816 for the frame drivers.
  *
  * The interpreter (interp816) shares the CpuState and the memory map
- * (cpu_read8/cpu_write8, cpu_state.h); translated blocks (jit816.inc) and
- * Tier 1's C (t1_bind.inc) run under its loop and leave to it whatever they
- * do not handle. A run ends when the interpreted routine returns past its
+ * (cpu_read8/cpu_write8, cpu_state.h); the compact interpreter
+ * (compact816.inc) runs the game under its loop and leaves to it whatever it
+ * does not handle. A run ends when the interpreted routine returns past its
  * entry stack depth, at an interrupt handler's RTI, or (a frame driver's
  * run) at the clock deadline or a stable wait.
  */

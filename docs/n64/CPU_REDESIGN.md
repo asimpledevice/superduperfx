@@ -9,9 +9,12 @@ loop between blocks" in [WORKLOG_2026-11.md](WORKLOG_2026-11.md) (the old TODO).
 Nothing here is built. Each step states how it is proved and what would
 make us stop.
 
+**Removed 2026-12-31** (owner decision). The branch `tier1-jit-ref`, at `385aa17`, has
+the JIT; paths and options named here are that branch's. The rest of this file is history.
+
 Status (2026-12-30): the default build no longer uses this translator. The 65816
 runs on the compact interpreter ([CODE_SIZE.md](CODE_SIZE.md), section 4); the JIT
-described here is kept for reference (`COMPACT=0 TIER1=0`). Of the options named
+described here was kept for reference (`COMPACT=0 TIER1=0`). Of the options named
 below, `BEAMSPARSE`, `PORTKEEP` and `SPCPORT` are plain code now
 ([BUILD_OPTIONS.md](BUILD_OPTIONS.md)).
 

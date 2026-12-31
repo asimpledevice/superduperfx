@@ -4,9 +4,9 @@ How to get the emulator, build the N64 host, and run each check: host-side
 differential tests, state hashes and timing in ares. For the reasoning
 behind particular checks, see the design documents. This page is the how-to.
 
-This page is for `main` (updated 2026-12-30). The default build runs the
-game's code on the compact interpreter; Tier 1, the coverage explorer and
-their tests are for the reference build, `COMPACT=0`. The HLE draft
+This page is for `main` (updated 2026-12-31). The default build runs the
+game's code on the compact interpreter; `COMPACT=0` is its reference. Tier 1,
+the JIT, the coverage explorer and their tests are on the branch `tier1-jit-ref`. The HLE draft
 (`HLEDRAFT=1`) is only on the `hle-draft` branch, kept for reference.
 
 **What never goes in the repository** (PolyForm Noncommercial; see
@@ -129,22 +129,15 @@ make -j4 ROM=/path/to/game.sfc
 ```
 
 The three test games are built from the ROM alone: no game configuration
-and no generated code supplied. With `COMPACT=0` (Tier 1) the first build of a
-game searches its code for 15 minutes (`T1COVSECS`) and keeps the record in
-`~/.cache/superduperfx/coverage` (`T1COVCACHE`); `T1COV=DIR` names a record
-to use instead (and means `COMPACT=0`). Compare builds made from the same
-record. Every other
+and no generated code supplied. Every other
 option and its default is listed with a comment in `n64/Makefile`, and by kind in
 [`BUILD_OPTIONS.md`](BUILD_OPTIONS.md).
 
 | Option | Meaning |
 |---|---|
-| `COMPACT=0` | Tier 1 in place of the interpreter, for reference; with `TIER1=0` too, the JIT alone |
-| `T1COV=DIR` | Tier 1 from the coverage files in DIR (`TIER1_C.md`) |
-| `SPCDRV=0` | the SPC700 (its translator) in place of the sound driver's interpreter, the reference (`CODE_SIZE.md`, section 4). Compare Pitfall with `FESKIP=0`. The interpreter's tests: `SPC_DRIVER_HLE.md` |
+| `COMPACT=0` | the reference: every 65816 instruction by `interp816.c` |
+| `SPCDRV=0` | the SPC700 (`spc.c`) in place of the sound driver's interpreter, the reference (`CODE_SIZE.md`, section 4). Compare Pitfall with `FESKIP=0`. The interpreter's tests: `SPC_DRIVER_HLE.md` |
 | `SPCPLAIN=2` | check mode: each plain store of the sound driver is checked, wrong ones counted (`[spcplain]`; `DSP_FRONT_END.md`) |
-| `T1OPT=0xff` | Tier 1 passes (bits, `t1opt.h`) |
-| `T1KEEP=990` | Tier 1 functions written, in thousandths of the region entries |
 | `EXTRA_CFLAGS=...` | defines for measurement and checks (below) |
 
 Defines used through `EXTRA_CFLAGS`:
@@ -153,7 +146,6 @@ Defines used through `EXTRA_CFLAGS`:
 |---|---|
 | `-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1` | hash WRAM, sound RAM and audio output every frame (`[state]` lines) |
 | `-DN64_STATE_HASH_BUT=0x53` | (with it) leave one address of sound RAM out of its hash: where `FESKIP=1` may differ in Pitfall |
-| `-DN64_T1_REPORT` | Tier 1 runs, instructions, refusals and misses per 60 frames (`[tier1]`) |
 | `-DN64_TIME_CATS` | time per frame by category: 65816 code, sound CPU, I/O, … (`[tcat]`, from frame 360) |
 | `-DSNESRECOMP_PLANT=n` | build a deliberate error, which a check must then catch |
 
@@ -170,7 +162,7 @@ several builds can run at once (`BUILD_DIR=` cannot be used for that: it
 breaks the RSP objects). It then runs the result in ares:
 
 ```bash
-ARES=/path/to/ares n64/profile/build_run.sh game.sfc OUTDIR "T1COV=DIR" "-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1" 81 40
+ARES=/path/to/ares n64/profile/build_run.sh game.sfc OUTDIR "" "-DN64_STATE_HASH -DN64_STATE_HASH_PERIOD=1" 81 40
 ```
 
 It writes `OUTDIR/build.log`, `game.z64`, `game.map` and the ares logs.
@@ -226,55 +218,16 @@ These run on the development machine with `gcc`. Each compares new code
 with the LLE reference interpreter (`runner/src/snes/interp816.c`). Each
 has planted errors (`PLANT`): a check counts only if its plant fails.
 
-**Coverage explorer** (`tools/n64/coverage`, `build.sh`). It runs a ROM
-headless and writes the coverage files that Tier 1 and the tests read:
-
-```bash
-tools/n64/coverage/cov game.sfc OUTDIR 900
-```
-
-`run_all.sh BUDGET OUTROOT ROM...` runs several ROMs. The current coverage
-was made with a 900 s budget. `cov ROM OUTDIR 0 MODE FRAMES` does one plain
-run from reset (with `T1TRACE`, a trace for `cache_sim`).
-
-**Lifter** (`tools/n64/lift`, `build.sh`):
-
-```bash
-tools/n64/lift/lift_test [TESTS] [SEED] [PLANT] [DENSE] [CTL]
-```
-
-Random programs, lifted and run by the IR evaluator, against interp816.
-
-**Tier 1** (`tools/n64/t1/build.sh [OUTDIR]` builds all of these):
-- `o_test [TESTS] [SEED] [OPT] [PLANT]`: the IR passes against the
-  unoptimized IR.
-- `c_test [TESTS] [SEED] [PLANT] [BUDGET]`: C written by the emitter
-  against the IR evaluator and interp816.
-- `p_test [TESTS] [SEED] [INSNS] [BUDGET]`: a game's whole Tier 1 program
-  against interp816.
-- `cache_sim`: replays a trace against a simulated code cache.
-
-o_test and c_test take random programs. With `T1_ROM` and `T1_COV` they
-take a game's code instead; p_test always needs them. The test programs
-compile C with `gcc` into a shared object, using:
-- `T1_INC=tools/n64/t1` (headers; needed);
-- `T1_TMP=DIR` (scratch; default `/tmp`).
-
-The suite used for Tier 1, per game:
-
-```bash
-T1_INC=tools/n64/t1 T1_TMP=/tmp/t1 T1_ROM=game.sfc T1_COV=DIR/cov.bin T1_FACTS=DIR/facts.bin T1_SITES=DIR/sites.txt T1_OPT=0xff p_test 200 3 3000
-```
-
-- Repeat it with `T1_OPT=0` and with `T1_NOTIME=1`.
-- Plants: `T1_PLANT=91`…`102`, each of which must fail. `t1c.h` and
-  `t1opt.h` list them; `TIER1_C.md` records which game catches which.
-- Then `c_test 800 21` and `lift_test`.
-
 **The compact interpreter** (the default, CODE_SIZE.md section 4):
-`tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` compares it with interp816
-on a game's own code, in a MIPS emulator (needs qemu-user-static); `plants.sh ROM cov.bin` must report every planted error on at least one of the three games (none shows them all; 8,000 runs each are enough, in about four minutes for the three side by side)
+`tools/n64/compact/run.sh ROM [N] [SEED]` compares it with interp816
+on a game's own code (found by a walk from the ROM's vectors; a quarter of the tests
+start at any ROM byte), in a MIPS emulator (needs qemu-user-static); `plants.sh ROM` must report every planted error on at least one of the three games (none shows them all; 8,000 runs each are enough, in about four minutes for the three side by side)
 as caught.
+
+**The torture ROM** (in ares): `n64/tools/cpu_torture.sh [SEED] [SECONDS]` makes a
+ROM of random 65816 programs (`cpu_torture.py`; no game data) and compares work RAM
+between `COMPACT=0` and the default build. `TORTURE_IO=1` adds registers, DMA and
+interrupts, `TORTURE_IND=1` indirect jumps, `PLANT=n` an error it must catch.
 
 **Planted errors on the N64.** Build with `-DSNESRECOMP_PLANT=n` and
 compare state with `state_cmp.py`. The run must differ from the

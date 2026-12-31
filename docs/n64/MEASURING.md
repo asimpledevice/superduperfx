@@ -30,7 +30,7 @@ The reference is the **truth build**: the interpret-only build, with every
 speedup under test off. A change that promises exact behaviour must leave
 game state identical to it. Its flags (2026-12-31):
 
-    make COMPACT=0 TIER1=0 JIT816=0 SPCDRV=0 RSPDSP=0 FESKIP=0 \
+    make COMPACT=0 SPCDRV=0 RSPDSP=0 FESKIP=0 \
          SCENE=0 RSPBG=0 COMPOSE_RSP=0 BLUE=0
 
 Usually the reference of the part under test is enough and runs far
@@ -43,7 +43,7 @@ build with each result.
   two builds' logs over the same frames (`n64/profile/state_cmp.py`).
 - Check all three test games (Super Mario World, Joe & Mac 2, Pitfall).
 - Where a check could pass by accident, plant an error and show the check
-  catches it (`PLANT=n` / `SNESRECOMP_PLANT` in the JIT torture test, and
+  catches it (`PLANT=n` / `SNESRECOMP_PLANT` in the torture test, `n64/tools/cpu_torture.sh`, and
   similar).
 
 An HLE change is not exact by design: say what differs and where it was

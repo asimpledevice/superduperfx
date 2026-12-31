@@ -1,16 +1,16 @@
-# Instruction-cache positions for the interpreter build (COMPACT=1) with SPCDRV=0, as
-# icache_pos.txt for the others: 32-byte lines (0-511), for
+# Instruction-cache positions for the interpreter build (COMPACT=1) with SPCDRV=0:
+# 32-byte lines (0-511), for
 # profile/layout_pack.py. Found by profile/icsim/icopt from thirteen windows
 # of the three games (starts, sound uploads, loading screens, play), with
 # the interpreter's own block (compact_order.ld) held where it is; the traces with
 # every line entered (docs/n64/ARES_TIMING.md, "Misses ares does not count").
-# What that build does not have is at the end, as in icache_pos.txt.
+# What that build does not have is at the end.
 .text.bridge_bus_read 430
 .text.spc_hle_io_write 432
 .text.spc_hle_due 299
 .text.cpu_fast_map_validate 449
 .text.spc_readOpcodeWord 454
-.text.bridge_jit_event_calc.part.0 456
+.text.bridge_c8_event_calc.part.0 456
 .text.RtlApuUnlock 464
 .text.data_cache_hit_writeback 407
 .text.apu_cpuWrite 468
@@ -67,7 +67,7 @@
 .text.rtl_apu_guest_cycle_at.constprop.0 13
 .text.audio_trace_on_output_priming 109
 .text.bridge_apu_flush.part.0 24
-.text.bridge_jit_event_update 38
+.text.bridge_c8_event_update 38
 .text.debugf 136
 .text.interp816_read 111
 .text.apu_yellow_wait 263
@@ -490,20 +490,6 @@ spc_hle_driver.o:* 0
 .text.dsp_peek 176
 .text.enter_blue 336
 .text.interp_bridge_nest_save 228
-.text.jit816_fpr_census 192
-.text.jit_rd16 360
-.text.jit_rd8 328
-.text.jit_tail_call 300
-.text.jit_tail_ret 431
-.text.jit_wr16 305
-.text.jit_wr8 365
-.text.n64_platform_code_alloc 203
-.text.n64_platform_code_ready 90
-.text.n64_platform_rom_file 202
-.text.n64_platform_rom_read 204
-.text.n64_platform_rom_read_begin 92
-.text.n64_platform_rom_read_done 240
-.text.n64_platform_rom_read_settle 46
 .text.ppu_read_raw 469
 .text.ppu_write_raw 337
 .text.recomp_nest_state_save 224
@@ -528,26 +514,7 @@ spc_hle_driver.o:* 0
 .text.unlikely.jbr 410
 .text.unlikely.jbr.constprop.0 203
 .text.unlikely.jfix_all.part.0 159
-.text.unlikely.jit816_flush 304
-.text.unlikely.jit_add 130
-.text.unlikely.jit_decode 383
-.text.unlikely.jit_emit_chain 341
-.text.unlikely.jit_find 113
-.text.unlikely.jit_latch 227
-.text.unlikely.jit_op_bus 375
-.text.unlikely.jit_op_x 86
-.text.unlikely.jit_ptr_dense 238
-.text.unlikely.jit_read.constprop.0 148
-.text.unlikely.jit_rmw_op 226
-.text.unlikely.jit_scan 333
-.text.unlikely.jit_set_nz 478
-.text.unlikely.jit_set_nz.constprop.0 442
-.text.unlikely.jit_set_nz.part.0 362
-.text.unlikely.jit_spill_axy 392
-.text.unlikely.jit_syncin 202
-.text.unlikely.jit_syncout_body 209
-.text.unlikely.jit_translate.constprop.0 209
-.text.unlikely.jit_xfer_ok 223
-.text.unlikely.jit_xfer_target.isra.0 206
 .text.unlikely.jli 154
 .text.unlikely.jput 116
+.text.unlikely.op816_decode 383
+.text.unlikely.op816_x 86

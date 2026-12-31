@@ -1,15 +1,13 @@
 #!/bin/bash
 # The compact interpreter (runner/src/snes/compact816.inc, compact816_core.S)
 # against interp816, built for MIPS and run in an emulator (Debian and Ubuntu:
-# qemu-user-static): run.sh ROM cov.bin [N] [SEED]; the test is cp_test.c.
+# qemu-user-static): run.sh ROM [N] [SEED]; the test is cp_test.c.
 # MUTATE='s/a/b/': a deliberate error, put by sed into copies of the sources;
 # the test must then fail (plants.sh runs a set of them).
 # Lists for code in RAM have their own test after.
 set -eu
 H="$(cd "$(dirname "$0")" && pwd)"; S="$H/../../../runner/src/snes"; T="${N64_INST:-/opt/libdragon}/bin/mips64-elf"
 O=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/compact.XXXXXX")}; mkdir -p "$O/snes"
-{ echo '#define SNESRECOMP_JIT_XFER 1'; echo '#define SNESRECOMP_JIT_INDIRECT 0'
-  sed -n '/^enum { JM_NONE/,/^static bool jit_op_xfer/p' "$S/jit816.inc"; } > "$O/snes/jit_decode.gen.inc"
 same=1
 for f in compact816.inc compact816_core.S compact816_hot.inc compact816_ids.h; do
   sed "${MUTATE:-}" "$S/$f" > "$O/snes/$f"; cmp -s "$S/$f" "$O/snes/$f" || same=0

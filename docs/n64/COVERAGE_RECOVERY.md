@@ -6,6 +6,9 @@ recomper can recover on its own, without per-game cfg files. Companion:
 [LIFTING_TRANSLATOR.md](LIFTING_TRANSLATOR.md). The tool is a host-side proof
 of concept in `tools/n64/coverage/`; nothing here runs on the N64.
 
+**Removed 2026-12-31** (owner decision). The branch `tier1-jit-ref`, at `385aa17`, has
+the explorer and Z3; paths and options named here are that branch's. The rest of this file is history.
+
 ## Summary
 
 - Code the explorer **ran** is almost exactly right: 99.99% of those bytes

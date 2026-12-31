@@ -380,7 +380,7 @@ uint8 cpu_read8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = 
 /* cpu_read8 and cpu_write8 for an address the caller has already found to
  * be a hardware register (is_hw_reg: $2000-$5FFF in banks $00-$3F and
  * $80-$BF, which is never WRAM): the same steps without the decode
- * (interp_bridge.c, SNESRECOMP_JIT_REG_DIRECT). */
+ * (interp_bridge.c, bridge_reg_read). */
 uint8 cpu_read8_hwreg(CpuState *cpu, uint32 bank_arg, uint32 addr_arg) { uint8 bank = (uint8)bank_arg; uint16 addr = (uint16)addr_arg;
     if (g_snes && g_snes->cart)
         cart_note_cpu_bus(g_snes->cart, bank, addr);
@@ -545,7 +545,7 @@ void cpu_write8(CpuState *cpu, uint32 bank_arg, uint32 addr_arg, uint32 v_arg) {
 /* Whether a byte store to WRAM is, in cpu_write8, nothing but the store
  * (and the open-bus and bus-address notes): no write log, no title hook, no
  * trace or reverse-debug build. For code that makes such stores itself (the
- * 65816 JIT's fast store path). */
+ * compact interpreter's handlers). */
 int cpu_wram_store_plain(void) {
 #if SNESRECOMP_TRACE || SNESRECOMP_REVERSE_DEBUG
     return 0;

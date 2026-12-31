@@ -17,7 +17,7 @@ mkdir -p "$W"
 for R in "$@"; do
   N=$(basename "$R" .sfc)
   cp "$R" "$W/cur.sfc"
-  if ! make -C "$HERE" -j8 JIT816=1 SCENE=1 RENDER=2 "EXTRA_CFLAGS=-DN64_RDP_LOG_ALL" ROM="$W/cur.sfc" > "$W/mk.log" 2>&1; then
+  if ! make -C "$HERE" -j8 SCENE=1 RENDER=2 "EXTRA_CFLAGS=-DN64_RDP_LOG_ALL" ROM="$W/cur.sfc" > "$W/mk.log" 2>&1; then
     echo "$N: build failed (see $W/mk.log)"; continue
   fi
   cp "$HERE/snesrecomp_interp.z64" "$W/cur.z64"

@@ -1591,7 +1591,7 @@ static void apu_feLagAllowed(Apu* apu, bool sources) {
 }
 /* What a store must not touch while it does: made when a store first asks
  * (apu_feStore), not each time the front end is brought up to date. */
-/* (Out of line: the layout, n64/icache_pos.txt, has a place for it.) */
+/* (Out of line: the layout, n64/icache_pos_*.txt, has a place for it.) */
 static __attribute__((noinline)) void apu_feLagPlan(Apu* apu) {
   DspFrontEnd *fe = &apu->fe;
   /* A batch is APU_DSP_MAX_PENDING samples at most, and a voice at the

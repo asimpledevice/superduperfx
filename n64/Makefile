@@ -101,39 +101,13 @@ ROMPAGE_SLOTS ?= 24
 N64_CFLAGS += -DN64_ROM_PAGE_SLOTS=$(ROMPAGE_SLOTS)
 
 # COMPACT=1 (the default, owner decision 2026-12-30): the compact interpreter
-# runs the whole game, with no Tier 1 and no translated code
-# (SNESRECOMP_COMPACT, compact816.inc; docs/n64/CODE_SIZE.md). COMPACT=0 is
-# the build before it, kept for reference: Tier 1, with the JIT for the rest
-# (docs/n64/TIER1_C.md), or the JIT alone with COMPACT=0 TIER1=0. TIER1=1 or
-# T1COV=<dir> by itself means COMPACT=0 too.
-COMPACT ?= $(if $(filter 1,$(TIER1))$(T1COV),0,1)
-ifeq ($(COMPACT),1)
-ifeq ($(TIER1),1)
-$(error COMPACT=1 runs the whole game on the compact interpreter: leave COMPACT or TIER1 out)
-endif
-override TIER1 := 0
-endif
-# With COMPACT=0, TIER1 is 1 when there is a coverage record to make it from
-# (owner decision 2026-12-17), else 0. T1COV=<dir> gives one; without it,
-# for a cartridge Tier 1 takes (plain LoROM: tools/t1_romid.py), the build
-# makes the record itself with the coverage explorer (tools/n64/coverage,
-# docs/n64/COVERAGE_RECOVERY.md) the first time, T1COVSECS seconds of it,
-# and keeps it in T1COVCACHE under the ROM's hash, outside the repository
-# (it is made from the ROM). Owner direction 2026-12-17.
-T1COVSECS ?= 900
-T1COVCACHE ?= $(HOME)/.cache/superduperfx/coverage
-T1COV ?=
-T1COV_AUTO :=
-ifeq ($(COMPACT)$(T1COV),0)
-ifneq ($(ROM),)
-T1ROMID := $(shell python3 tools/t1_romid.py "$(ROM)" 2>/dev/null)
-ifneq ($(T1ROMID),)
-T1COV := $(T1COVCACHE)/$(T1ROMID)
-T1COV_AUTO := 1
-endif
-endif
-endif
-TIER1 ?= $(if $(T1COV),1,0)
+# runs the game (SNESRECOMP_COMPACT, compact816.inc; docs/n64/CODE_SIZE.md).
+# COMPACT=0 is the reference: interp816.c, an instruction at a time.
+COMPACT ?= 1
+GONE_T1_JIT = TIER1 JIT816 INTERPREGS T1COV T1COVSECS T1COVCACHE T1OPT T1KEEP T1OOL T1OS T1RUN \
+	T1COLD T1CACHE T1UNIT T1CWAIT T1FAR Z3CACHE JITLINE JITBT JITDEAD JITCHAIN JITBACK JITXFER \
+	JITCHASH JITCSLOTS JITMEMO JITIOKEEP JITNZ JITREG JITKB JITRING JITDENSE
+$(foreach v,$(GONE_T1_JIT),$(if $(filter command environment,$(origin $(v))),$(error $(v) is gone with Tier 1 and the JIT (branch tier1-jit-ref; docs/n64/BUILD_OPTIONS.md): leave it out)))
 
 # RSPBG=1 (default): background layers are expanded on the RSP (n64/rspbg);
 # RSPBG=0 keeps the CPU expansion (the reference).
@@ -171,138 +145,6 @@ endif
 APUTIME ?= 0
 ifeq ($(APUTIME),1)
 N64_CFLAGS += -DSNESRECOMP_APU_TIME
-endif
-
-# TIER1=1 (docs/n64/TIER1_C.md step 2; on main not yet usable: Tier 1 keeps
-# no time, "Tier 1 on main" there): the game's Tier 1,
-# C made from the ROM and its coverage runs at build time by the host tool
-# tools/n64/t1/t1gen, runs where translated code would, before it
-# (SNESRECOMP_TIER1, runner/src/snes/t1_bind.inc). T1COV is the directory
-# with the coverage runs' cov.bin, and facts.bin and sites.txt if made.
-# The C is written into the build directory only: it is the game's code.
-# 0 is the reference.
-ifeq ($(TIER1),1)
-T1OPT ?= 0xff
-# T1KEEP: the hottest functions written, in thousandths of the coverage runs'
-# region entries (t1gen KEEP; 1000: all). The rest is the JIT's: all of SMW's
-# or JM2's covered code does not fit beside the runtime in 8 MB, nor SMW's
-# at 999 (its ROM is loaded whole).
-# (990 with T1OOL=1 and 64 KB stacks, owner
-# decision 2026-12-18; at 990 without them JM2 had 484 KB left at start, too
-# little for its first frames. docs/n64/TIER1_C.md, "Why the code cache is
-# slower on main".)
-T1KEEP ?= 990
-# T1OOL=1: Tier 1's general reads and writes call one shared copy of the
-# fast path instead of inlining it at each access (SNESRECOMP_T1_OOL,
-# t1_bind.inc): smaller code. The default by owner decision
-# 2026-12-18, so that 99% fits. 0 is the reference.
-T1OOL ?= 1
-N64_CFLAGS += -DSNESRECOMP_T1_OOL=$(T1OOL)
-# T1OS=1: Tier 1's generated functions compiled with -Os
-# (SNESRECOMP_T1_OS, t1_bind.inc; docs/n64/CODE_SIZE.md). 0 is the reference.
-T1OS ?= 0
-N64_CFLAGS += -DSNESRECOMP_T1_OS=$(T1OS)
-# T1RUN=n: Tier 1 tests the time once a run of instructions that costs at
-# most n master clocks (t1c.c, T1Plan; t1gen T1_RUN), not at each one.
-# 0 is the reference.
-T1RUN ?= 0
-HOSTCC ?= gcc
-T1SRC = ../tools/n64/t1
-N64_CFLAGS += -DSNESRECOMP_TIER1=1 -I$(BUILD_DIR)/t1
-$(BUILD_DIR)/t1/t1gen: $(wildcard $(T1SRC)/*.c $(T1SRC)/*.h $(T1SRC)/*.inc) $(RUNNER)/snes/lift816.c $(RUNNER)/snes/lift816.h
-	@mkdir -p $(dir $@)
-	$(HOSTCC) -O2 -I$(RUNNER)/snes -I$(RUNNER) -I$(T1SRC) -o $@ $(T1SRC)/t1gen.c $(T1SRC)/t1prog.c $(T1SRC)/t1c.c \
-		$(T1SRC)/t1opt.c $(RUNNER)/snes/lift816.c $(RUNNER)/snes/interp816.c
-$(BUILD_DIR)/t1/t1_game.c: $(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin
-	@test -n "$(T1COV)" || { echo "TIER1=1: set T1COV=/path/to/coverage (cov.bin, facts.bin, sites.txt)"; exit 1; }
-	T1_MASTER=1 T1_RUN=$(T1RUN) $(if $(filter 1,$(T1FAR)),T1_FAR=1 )$(BUILD_DIR)/t1/t1gen $(ROM) $(T1COV)/cov.bin $(if $(wildcard $(T1COV)/facts.bin),$(T1COV)/facts.bin,-) \
-		$(if $(wildcard $(T1COV)/sites.txt),$(T1COV)/sites.txt,-) $@ $(T1OPT) $(T1KEEP) $(BUILD_DIR)/t1/t1_cold.c $(T1UNIT)
-$(BUILD_DIR)/t1/t1_cold.c: $(BUILD_DIR)/t1/t1_game.c ;
-# (only when the record is missing: with one there, neither the explorer nor
-# the Z3 it links is needed, and a build does not make them)
-ifeq ($(T1COV_AUTO)$(wildcard $(T1COV)/cov.bin),1)
-# (the coverage explorer, built here from the runner's cores, and its record
-# made into a temporary directory first, so that an interrupted run leaves
-# none)
-COVSRC = ../tools/n64/coverage
-COVCF = -O2 -Wall -Wno-unused-function -Wno-misleading-indentation -I$(RUNNER)/snes -I$(RUNNER)
-# The explorer's concolic frontier (its default; owner decision 2026-12-17)
-# solves conditions wider than three bytes with Z3 (third_party/z3, its
-# SUPERDUPERFX.md): built once, about 18 minutes on four cores, into
-# Z3CACHE outside the build directory, so make clean keeps it. Without
-# cmake the explorer is built without Z3 (those conditions go unsolved).
-Z3CACHE ?= $(HOME)/.cache/superduperfx/z3-4.16.0
-Z3_CMAKE := $(shell command -v cmake 2>/dev/null)
-ifneq ($(Z3_CMAKE),)
-COVZ3LIB = $(Z3CACHE)/libz3.a
-COVZ3F = -DCOV_Z3 -I../third_party/z3/src/api
-COVZ3L = $(COVZ3LIB) -lstdc++ -lpthread
-$(COVZ3LIB):
-	@echo "    [Z3] building third_party/z3 once into $(Z3CACHE) (about 18 minutes)"
-	@mkdir -p $(Z3CACHE)
-	cmake -S ../third_party/z3 -B $(Z3CACHE)/build $(if $(shell command -v ninja 2>/dev/null),-G Ninja) -DCMAKE_BUILD_TYPE=Release \
-		-DZ3_BUILD_LIBZ3_SHARED=OFF -DZ3_BUILD_EXECUTABLE=OFF -DZ3_BUILD_TEST_EXECUTABLES=OFF -DZ3_ENABLE_EXAMPLE_TARGETS=OFF > $(Z3CACHE)/configure.log
-	cmake --build $(Z3CACHE)/build --target libz3 -j $(shell nproc) > $(Z3CACHE)/build.log
-	cp $(Z3CACHE)/build/libz3.a $@
-else
-$(warning cmake not found: the coverage explorer is built without Z3)
-endif
-$(BUILD_DIR)/cov/cov: $(COVSRC)/cov.c $(COVSRC)/conc.inc $(COVSRC)/tables.h $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c $(COVZ3LIB)
-	@mkdir -p $(dir $@)
-	$(HOSTCC) $(COVCF) $(COVZ3F) -w -o $@ $(COVSRC)/cov.c $(RUNNER)/snes/interp816.c $(RUNNER)/snes/spc.c $(RUNNER)/snes/dsp.c $(RUNNER)/snes/lift816.c \
-		$(RUNNER)/snes/dsp_shadow.c $(RUNNER)/snes/audio_shadow.c $(RUNNER)/audio_trace.c -lm $(COVZ3L)
-$(T1COV)/cov.bin: | $(BUILD_DIR)/cov/cov
-	@echo "    [COV] the coverage explorer on $(notdir $(ROM)), $(T1COVSECS) s (once; kept in $(T1COV))"
-	@rm -rf $(T1COV).tmp && mkdir -p $(T1COV).tmp
-	$(BUILD_DIR)/cov/cov "$(ROM)" $(T1COV).tmp $(T1COVSECS) > $(T1COV).tmp/stdout.txt 2>&1
-	@rm -rf $(T1COV) && mv $(T1COV).tmp $(T1COV)
-endif
-$(BUILD_DIR)/runner/snes/interp_bridge.o: $(BUILD_DIR)/t1/t1_game.c $(RUNNER)/snes/t1_bind.inc
-# T1COLD=1 (default; owner direction 2026-12-14): the covered code T1KEEP
-# leaves out of RAM is optimized and compiled all the same, into
-# $(BUILD_DIR)/t1/t1_cold.o: interp_bridge.c compiled a second time with that
-# code alone (T1_COLD_UNIT, t1_bind.inc), in load units of T1UNIT 65816
-# instructions at most, a section each (1, the default: a function a unit;
-# units of 400 made the cache swap 42 KB neighbourhoods for a few
-# instructions each, and measured slower). The object is not linked:
-# tools/n64/pack_t1_cold.py links each unit against the program into
-# rom:/t1c.pack. T1CACHE (KB; 0: none, the reference) is the code cache in
-# RAM that loads the units as their code is reached (SNESRECOMP_T1_CACHE,
-# t1_bind.inc; docs/n64/TIER1_C.md, "The code cache"). 256 is the default
-# by owner decision 2026-12-14, although it measured slower on SMW and
-# Pitfall (units come and go every frame): it is how the left-out code is
-# to run, and it grows when RAM allows. With 0 the pack is not read and the
-# program runs as with T1COLD=0, which skips the compile. Both
-# were 0 by owner decision 2026-12-17 (the cache measured
-# slower at T1KEEP=950); with T1KEEP=990, T1OOL=1 and far calls they are 1
-# and 256 by owner decision 2026-12-18 (docs/n64/TIER1_C.md).
-# T1CWAIT=1 (a test's) waits for a unit instead of leaving its code to the
-# JIT meanwhile.
-T1COLD ?= 1
-T1CACHE ?= 256
-T1UNIT ?= 1
-T1CWAIT ?= 0
-# T1FAR=1 (with T1COLD=1): a call or jump from Tier 1's
-# C to a function left out of RAM, or in another load unit, looks it up
-# (t1_far, t1_bind.inc) and calls it if it is in RAM, where with 0 it leaves
-# to the lean loop. The default by owner decision 2026-12-18.
-# 0 is the reference.
-T1FAR ?= 1
-N64_CFLAGS += -DSNESRECOMP_T1_CACHE=$(T1CACHE) -DSNESRECOMP_T1_CACHE_WAIT=$(T1CWAIT)
-ifeq ($(T1COLD),1)
-# (after the program is linked: the unit needs what the build makes first.
-# No jump tables: a unit is its code alone. No -fipa-ra: its calls reach the
-# program's copies of the runtime's static functions, not the ones compiled
-# beside it, so only the ABI says what they keep; and no clones of them, for
-# the same reason.)
-$(BUILD_DIR)/t1/t1_cold.o: $(RUNNER)/snes/interp_bridge.c $(RUNNER)/snes/t1_bind.inc $(BUILD_DIR)/t1/t1_cold.c | $(BUILD_DIR)/snesrecomp_interp.elf
-	@echo "    [CC] $< (the Tier 1 code left out of RAM)"
-	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) $(RUNTIME_RENAMES) -DT1_COLD_UNIT=1 -fno-jump-tables -fno-ipa-ra -fno-ipa-cp -fno-ipa-sra -fno-partial-inlining -o $@ $<
-$(BUILD_DIR)/filesystem/t1c.pack: $(BUILD_DIR)/snesrecomp_interp.elf $(BUILD_DIR)/t1/t1_cold.o ../tools/n64/pack_t1_cold.py
-	@mkdir -p $(dir $@)
-	python3 ../tools/n64/pack_t1_cold.py $(BUILD_DIR)/snesrecomp_interp.elf $(BUILD_DIR)/t1/t1_cold.o $@
-$(BUILD_DIR)/snesrecomp_interp.dfs: $(BUILD_DIR)/filesystem/t1c.pack
-endif
 endif
 
 # SPCDRV=1: the sound driver's own bytes are run from sound RAM by an
@@ -383,99 +225,16 @@ BLUE ?= 1
 # The 65816 registers A..P live in reserved FPU registers
 # (runner/src/cpu_regs.h).
 N64_CFLAGS += -DSNESRECOMP_CPU_REGS_FPU=1
-# INTERPREGS=1: the main CPU's interpreter core and the bridge keep the
-# 65816 registers in those FPU registers too (runner/src/snes/interp816_main.c).
-# The main core takes the struct core's place in the I-cache order; the
-# struct core, which only coprocessors then call, goes to plain .text.
-# JIT816=1: the 65816 JIT (runner/src/snes/jit816.inc). It runs inside the lean
-# interpreter loop and uses the registers of INTERPREGS=1, so it turns both on.
-# Default on (owner decision 2026-12-04); 0 is the reference, the interpreter.
-JIT816 ?= 1
-ifeq ($(JIT816),1)
-INTERPREGS := 1
-N64_CFLAGS += -DSNESRECOMP_JIT816=1 -DSNESRECOMP_INTERP_BURST=2
-# JITLINE=1: the refresh pause is not an event for translated code; it is
-# put in the clock where the clock is looked at (SNESRECOMP_JIT_LAZY_REFRESH,
-# interp_bridge.c; step 1b's first part). 0 is the reference.
-# On by default by owner decision of 2026-12-03.
-JITLINE ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_LAZY_REFRESH=$(JITLINE)
-# JITBT: a block's time tested on the way in (SNESRECOMP_JIT_BLOCK_TIME,
-# jit816.inc; step 1b's second and third parts). 1: the test; 2: and
-# instructions that cannot reach C drop their own. 0 is the reference.
-# 2 by default by owner decision of 2026-12-03.
-JITBT ?= 2
-N64_CFLAGS += -DSNESRECOMP_JIT_BLOCK_TIME=$(JITBT)
-# JITDEAD=1: a flag an instruction writes is not computed when nothing can
-# read it before it is written again, inside a run of instructions that
-# cannot leave the block (SNESRECOMP_JIT_DEAD_FLAGS, jit816.inc; step 4).
-# Needs JITBT=2. 0 is the reference. On by default (2026-12-03: the owner's
-# rule that the proper structure is the default once it is shown exact).
-JITDEAD ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_DEAD_FLAGS=$(JITDEAD)
-# JITCHAIN=1: translated blocks jump to the next block at a forward exit
-# when no event is due (docs/n64/CPU_REDESIGN.md step 1a); 0 is the reference.
-# On by default by owner decision, 2026-12-01.
-JITCHAIN ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN=$(JITCHAIN)
-# JITBACK=1 (with JITCHAIN=1): exits that are not forward chain too, under
-# the lean loop's progress rule. 0 is the reference. On by default by owner
-# decision, 2026-12-01 (exact on the torture ROM and the three games).
-JITBACK ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_BACK=$(JITBACK)
-# JITXFER=1 (with JITCHAIN=1): a block's call, jump or return leaves through
-# the chaining code too, not straight back to the lean loop
-# (SNESRECOMP_JIT_CHAIN_XFER, jit816.inc). 0 is the reference. On by
-# default in the HLE draft (2026-12-10, the owner's rule of 2026-12-03: exact on
-# the torture ROM and the three games; run time SMW -132, JM2 -329, Pitfall
-# -893 us a frame); other builds not timed, so 0 there.
-# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 0 is the reference)
-JITXFER ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_XFER=$(JITXFER)
-# JITCHASH=1: the chain table's slot from the address folded, not its low
-# bits alone (SNESRECOMP_JIT_CHAIN_HASH, jit816.inc). 0 is the reference. On
-# by default in the draft (2026-12-10: equal on the three games, torture seed 3;
-# run time SMW -149, JM2 0, Pitfall -65 us a frame); other builds not timed.
-# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 0 is the reference)
-JITCHASH ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_HASH=$(JITCHASH)
-# JITCSLOTS: the chain table's slots (SNESRECOMP_JIT_CHAIN_SLOTS, jit816.inc;
-# 16 bytes each). 256 is the reference. 512 in the draft (2026-12-11: SMW's
-# lookups missed half the time at 256, 30% at 512; 65816 time SMW -4.9%,
-# JM2 -2.6%, Pitfall -5.4%; 1024 is twice the 8 KB data cache and slower).
-# Game state equal on the three games; SMW runs 86 fewer instructions a frame
-# from frame 156 (a wait loop seen a few laps sooner, which costs no clock in
-# the draft).
-# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 256 is the reference)
-JITCSLOTS ?= 512
-N64_CFLAGS += -DSNESRECOMP_JIT_CHAIN_SLOTS=$(JITCSLOTS)
-# JITMEMO=1: the translated code's event time is worked out again only when
-# what it comes from has changed (SNESRECOMP_JIT_EVENT_MEMO, interp_bridge.c).
-# 0 is the reference. On by default in the HLE draft (2026-12-10: the check
-# build, -DSNESRECOMP_JIT_EVENT_MEMO_CHECK, found 0 differences in 1.9 million
-# answers over the three games and the torture ROM; run time on top of JITXFER
-# SMW -319, JM2 -69, Pitfall -397 us a frame); other builds not timed, so 0 there.
-# (on main too: owner decision 2026-12-17, docs/n64/BACKPORT.md; 0 is the reference)
-JITMEMO ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_EVENT_MEMO=$(JITMEMO)
-# JITIOKEEP=1: a register access from a translated block that cannot move
-# an event keeps the slice going (SNESRECOMP_JIT_IO_KEEP_EVENT, jit816.inc;
-# docs/n64/CPU_REDESIGN.md step 2). 0 is the reference. On by default by
-# owner decision, 2026-12-01 (exact on the torture ROM and the three games).
-JITIOKEEP ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_IO_KEEP_EVENT=$(JITIOKEEP)
-# JITNZ=1: the lazy N/Z value in a general register inside a block
-# (SNESRECOMP_JIT_NZ_REG, jit816.inc; docs/n64/CPU_REDESIGN.md step 4).
-# 0 is the reference.
-# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
-JITNZ ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_NZ_REG=$(JITNZ)
-# JITREG=1: byte accesses to hardware registers from translated blocks go
-# through register-only bus functions (SNESRECOMP_JIT_REG_DIRECT,
-# interp_bridge.c; docs/n64/CPU_REDESIGN.md step 3). 0 is the reference.
-# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
-JITREG ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_REG_DIRECT=$(JITREG)
+# With COMPACT=1 the main CPU's interpreter core and the bridge keep the 65816
+# registers in those FPU registers too (runner/src/snes/interp816_main.c), and
+# the wait detector is behind its one-word filter. The main core takes the
+# struct core's place in the I-cache order; the struct core, which only
+# coprocessors then call, goes to plain .text.
+ifeq ($(COMPACT),1)
+N64_CFLAGS += -DSNESRECOMP_COMPACT=1 -DSNESRECOMP_INTERP_REGS=1 -DSNESRECOMP_QUIESCENT_FILTER=1
+OBJS += $(BUILD_DIR)/runner/snes/compact816_core.o
+$(BUILD_DIR)/runner/snes/interp816.o: N64_CFLAGS += -fno-function-sections
+endif
 # STACKKB: each of the two stacks (the host's and Blue's) in KB
 # (N64_STACK_KB, src/n64_host.c). 64 by owner decision 2026-12-18 (was 256):
 # measured at most 9 KB deep on the three games.
@@ -496,34 +255,6 @@ N64_CFLAGS += -DSNESRECOMP_AUDIO_RATE=$(AUDIORATE)
 # src/n64_host.c); the measuring displays bring their own.
 STATUSLINE ?= 0
 N64_CFLAGS += -DN64_STATUS_LINE=$(STATUSLINE)
-# JITKB=n: the JIT's code buffer in KB (SNESRECOMP_JIT_CODE_KB; the default
-# is jit816.inc's). A small one makes a test fill it many times.
-ifeq ($(COMPACT),1)
-N64_CFLAGS += -DSNESRECOMP_COMPACT=1
-OBJS += $(BUILD_DIR)/runner/snes/compact816_core.o
-JITKB ?= 64
-endif
-ifneq ($(JITKB),)
-N64_CFLAGS += -DSNESRECOMP_JIT_CODE_KB=$(JITKB)
-endif
-# JITRING=1: the JIT's code buffer as a ring -- the oldest code is written
-# over, nothing is moved (SNESRECOMP_JIT_RING, jit816.inc). 0 is the
-# reference (collections that keep what ran).
-# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
-JITRING ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_RING=$(JITRING)
-# JITDENSE=1: the JIT's dense forms (SNESRECOMP_JIT_DENSE, jit816.inc; a prototype).
-# On by default by owner decision, 2026-12-02 (exact on the torture ROM and the three games).
-JITDENSE ?= 1
-N64_CFLAGS += -DSNESRECOMP_JIT_DENSE=$(JITDENSE)
-# The wait detector behind its one-word filter: exact, and faster on all three.
-N64_CFLAGS += -DSNESRECOMP_QUIESCENT_FILTER=1
-endif
-INTERPREGS ?= 0
-N64_CFLAGS += -DSNESRECOMP_INTERP_REGS=$(INTERPREGS)
-ifeq ($(INTERPREGS),1)
-$(BUILD_DIR)/runner/snes/interp816.o: N64_CFLAGS += -fno-function-sections
-endif
 N64_CFLAGS += -DSNESRECOMP_FAST_READ_MAP=1 -DSNESRECOMP_QUIESCENT_BACKEDGE=1 \
 	-DSNESRECOMP_LAZY_BEAM=1 -DSNESRECOMP_REVERSE_DEBUG=0 -DSNESRECOMP_INTERP_EDGE_TRACE=0 \
 	-DSNESRECOMP_WRAM_POLL_QUIESCENT=1 -DSNESRECOMP_PARK_TO_VBLANK=1 -DSNESRECOMP_WAIT_REPLAY=1 -DSNESRECOMP_BRIDGE_SCRATCH=1 \
@@ -634,11 +365,11 @@ $(BUILD_DIR)/snesrecomp_interp.elf: $(OBJS)
 # ICACHE_ORDER= (empty) links in the default order.
 ICACHE_ORDER ?= $(BUILD_DIR)/cache_order.ld
 # The functions' part is made for this build, from their cache
-# positions (icache_pos.txt) and the sizes they have here, cold code in the
+# positions (ICACHE_POS) and the sizes they have here, cold code in the
 # gaps (profile/layout_pack.py; docs/n64/WORKLOG_2026-11.md, "The layout made
 # by the build").
-# (The interpreter build, COMPACT=1, has its own, and with SPCDRV=0 another.)
-ICACHE_POS ?= $(if $(filter 1,$(COMPACT)),icache_pos_compact$(if $(filter 1,$(SPCDRV)),_spcint,_loop).txt,icache_pos.txt)
+# (With SPCDRV=0 another.)
+ICACHE_POS ?= icache_pos_compact$(if $(filter 1,$(SPCDRV)),_spcint,_loop).txt
 FUNC_ORDER = $(BUILD_DIR)/icache_order.ld
 $(FUNC_ORDER): $(ICACHE_POS) $(OBJS) profile/layout_pack.py
 	@python3 profile/layout_pack.py $(ICACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a --member-lib $(SDFX_NEWLIB_LIBDIR)/libc.a $(OBJS)
@@ -648,7 +379,7 @@ DCACHE_POS ?= dcache_pos.txt
 DATA_ORDER = $(BUILD_DIR)/data_order.ld
 $(DATA_ORDER): $(DCACHE_POS) $(OBJS) profile/data_pack.py profile/layout_pack.py
 	@python3 profile/data_pack.py $(DCACHE_POS) -o $@ --objdump $(N64_GCCPREFIX_TRIPLET)objdump --lib $(N64_LIBDIR)/libdragon.a $(OBJS)
-CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(TIER1)),tier1_order.ld) $(if $(filter 1,$(COMPACT)),compact_order.ld) data_order.ld $(DATA_ORDER)
+CACHE_ORDER_PARTS = $(FUNC_ORDER) $(if $(filter 1,$(COMPACT)),compact_order.ld) data_order.ld $(DATA_ORDER)
 $(BUILD_DIR)/cache_order.ld: $(CACHE_ORDER_PARTS)
 	@mkdir -p $(dir $@)
 	cat $^ > $@

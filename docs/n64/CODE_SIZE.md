@@ -207,9 +207,10 @@ moved what those loops clashed with: their sizes hold, their misses do not.)
 
 Structure B above. The whole game runs on the compact interpreter, with no
 Tier 1 and no translated code: a build switch at first (`COMPACT=1`), the default
-since 2026-12-30 (owner decision; `COMPACT=0` is Tier 1, for reference). "The
-default" further down in this section, before that date, is Tier 1. Code: `runner/src/snes/compact816.inc`; it stands
-where the lean loop calls `jit816_run`, with the same contract.
+since 2026-12-30 (owner decision; `COMPACT=0` was Tier 1 until that was removed on
+2026-12-31, and is the plain interpreter now). "The
+default" further down in this section, before that date, is Tier 1. Code: `runner/src/snes/compact816.inc`; it stood
+where the lean loop called `jit816_run`, with the same contract.
 
 **What it does**
 - An instruction is an 8-byte entry: handler, clocks, operand. A list of
@@ -1429,7 +1430,7 @@ Today's interpreter alone (`TIER1=0 JIT816=0`) takes about four times the run
 time of the first compact one on SMW and Joe & Mac 2; its Pitfall build
 stops while loading the ROM (the ROM was not paged there; it is in every build since 2026-12-30).
 
-**Tests.** `tools/n64/compact/run.sh ROM cov.bin [N] [SEED]` builds the
+**Tests.** `tools/n64/compact/run.sh ROM [N] [SEED]` (until 2026-12-31 with the explorer's `cov.bin` too) builds the
 interpreter for MIPS and runs it in an emulator (qemu-user-static) over a
 game's own code, from random registers and memory, against interp816:
 registers, flags, clock, WRAM, hardware accesses and their clocks, the last
