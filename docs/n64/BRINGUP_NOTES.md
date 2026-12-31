@@ -754,10 +754,10 @@ was the PPU's own sprite evaluation (STAT77 range/time-over flags and
 `ppu_evaluateSpritesFromLines` (runner/src/snes/ppu.c) answers lines
 evaluated without pixels from a table of in-range sprites and visible
 8-pixel slivers for all 256 line values, built once per OAM content and
-sprite size/interlace setting. Without widescreen margins those two
+sprite size/interlace setting. Those two
 counts decide everything such a line leaves behind; a line with more than
-32 sprites in range (where the rotation start matters) and widescreen
-margins use the full evaluation. The table is validated by a copy of OAM
+32 sprites in range (where the rotation start matters)
+uses the full evaluation. The table is validated by a copy of OAM
 by default; a host whose OAM only changes through the ports can name its
 PPU with `ppu_set_oam_write_tracking` to validate by `oamWriteCount`
 instead (the N64 host does).

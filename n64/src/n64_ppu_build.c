@@ -1,7 +1,7 @@
 /* RDP backend, runtime half: expand scanlines into palette-indexed planes.
  * See n64_ppu_rdp.h. The tile, sprite, window and colour-math rules mirror
  * runner/src/snes/ppu.c (PpuDrawBackground_4bpp/_2bpp, ppu_evaluateSprites,
- * PpuWindows_CalcWithExtra, PpuDrawWholeLine) for the cases handled here;
+ * PpuWindows_Calc, PpuDrawWholeLine) for the cases handled here;
  * anything else is reported so the caller renders that line in software.
  *
  * Background layers are expanded tile-major: consecutive lines with the same
@@ -396,7 +396,7 @@ void n64_ppu_build_begin(N64PpuFrame *f, const uint32_t *sw_rows) {
 /* ---- Windows ------------------------------------------------------------- */
 
 /* Window state of layer (0-3 BG, 4 OBJ, 5 colour) at x: the per-span bit
- * PpuWindows_CalcWithExtra computes. */
+ * PpuWindows_Calc computes. */
 static bool window_bit(const Ppu *ppu, int layer, int x) {
   const uint32_t flags = GET_WINDOW_FLAGS(ppu, layer);
   const int w1l = ppu->window1left, w1r = ppu->window1right;
@@ -794,7 +794,7 @@ static int obj_lines_collect(const uint32_t m[4], unsigned first, uint8_t found[
   return n;
 }
 
-/* Sprites for one line, mirroring ppu_evaluateSprites without widescreen:
+/* Sprites for one line, mirroring ppu_evaluateSprites:
  * OAM rotation, 32 sprites and 34 tiles per line, lower index wins. */
 static inline void obj_lines_ensure(const Ppu *ppu) {
   if (!s_obj_lines.valid || s_obj_lines.ppu != ppu || s_obj_lines.oam_count != ppu->oamWriteCount ||

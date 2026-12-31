@@ -8,7 +8,7 @@
 
 void ppu_draw_whole_line_reference(Ppu *, int);
 
-static uint32_t reference[kPpuBufWidth * 240], candidate[kPpuBufWidth * 240];
+static uint32_t reference[kPpuXPixels * 240], candidate[kPpuXPixels * 240];
 static uint16_t captured_vram[0x8000];
 
 int main(void) {
@@ -47,13 +47,10 @@ int main(void) {
     a->cgwsel = (uint8_t)rng_next(&random);
     a->cgadsub = (uint8_t)rng_next(&random);
     a->fixedColor = (uint16_t)rng_next(&random);
-    PpuSetExtraSpace(a, rng_next(&random) % (kPpuExtraLeftRight + 1));
-    PpuSetExtraSideSpace(a, rng_next(&random) % (a->extraLeftRight + 1),
-                            rng_next(&random) % (a->extraLeftRight + 1), 0);
     a->extraObjectCount = sample & 1;
     a->renderVram = sample & 2 ? captured_vram : NULL;
     g_snes_ppu_dbg_layer_mask = (uint8_t)rng_next(&random);
-    for (unsigned i = 0; i < kPpuBufWidth; ++i) {
+    for (unsigned i = 0; i < kPpuXPixels; ++i) {
       /* Include real ranks, transparent and arbitrary malformed ranks. */
       a->objBuffer.data[i] = sample & 4 ? (uint16_t)rng_next(&random) :
           (uint16_t)((SPRITE_PRIO_TO_PRIO(rng_next(&random) & 3, false) << 8) |
@@ -64,16 +61,16 @@ int main(void) {
     memset(reference, 0xa5, sizeof(reference));
     memcpy(candidate, reference, sizeof(candidate));
     a->renderBuffer = (uint8_t *)reference;
-    a->renderPitch = kPpuBufWidth * sizeof(uint32_t);
+    a->renderPitch = kPpuXPixels * sizeof(uint32_t);
     *b = *a;
     b->renderBuffer = (uint8_t *)candidate;
     ppu_draw_whole_line_reference(a, line);
     ppu_draw_whole_line_legacy(b, line);
     if (memcmp(reference, candidate, sizeof(reference))) {
-      for (unsigned x = 0; x < kPpuBufWidth * 240; ++x)
+      for (unsigned x = 0; x < kPpuXPixels * 240; ++x)
         if (reference[x] != candidate[x]) {
           fprintf(stderr, "Mode7 mismatch sample=%u line=%u x=%d ref=%08x native=%08x m7=%02x mosaic=%02x ext=%u direct=%u\n",
-              sample, line, (int)(x % kPpuBufWidth) - a->extraLeftRight,
+              sample, line, (int)(x % kPpuXPixels),
               reference[x], candidate[x], a->m7sel, a->mosaic,
               !!PPU_m7extBg(a), !!PPU_directColor(a));
           return 1;
@@ -86,8 +83,8 @@ int main(void) {
     }
     ++counts[!!PPU_m7extBg(a)][!!PPU_directColor(a)];
     ++lines;
-    digest = hash_bytes(digest, reference + (line - 1) * kPpuBufWidth,
-                         kPpuBufWidth * sizeof(uint32_t));
+    digest = hash_bytes(digest, reference + (line - 1) * kPpuXPixels,
+                         kPpuXPixels * sizeof(uint32_t));
   }
   printf("legacy_mode7: PASS lines=%u digest=%016llx ext/direct=%u,%u,%u,%u\n",
       lines, (unsigned long long)digest, counts[0][0], counts[0][1], counts[1][0], counts[1][1]);

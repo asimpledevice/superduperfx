@@ -21,41 +21,6 @@ Snes *g_snes;
 int snes_frame_counter;
 unsigned char g_snesrecomp_last_hdmaen;
 
-uint16_t WsShadowTile(int layer, int screen_x, uint32_t wrapped_y,
-                      uint16_t real_tile) {
-    (void)layer;
-    (void)screen_x;
-    (void)wrapped_y;
-    return real_tile;
-}
-
-bool WsShadowLayerActive(int layer) {
-    (void)layer;
-    return false;
-}
-
-uint32_t WsShadowWorldX(int layer) {
-    (void)layer;
-    return 0;
-}
-
-uint32_t WsShadowPresentWorldY(int layer, int screen_x) {
-    (void)layer;
-    (void)screen_x;
-    return 0;
-}
-
-uint32_t WsShadowScrollY(int layer) {
-    (void)layer;
-    return 0;
-}
-
-unsigned char g_ws_shadow_any; /* ppu.c reads it; the stubs below never shadow */
-void WsShadowOnVramWrite(uint16_t word_adr, uint16_t value) {
-    (void)word_adr;
-    (void)value;
-}
-
 static int check(bool condition, const char *message) {
     if (!condition) fprintf(stderr, "FAIL: %s\n", message);
     return condition ? 0 : 1;
@@ -155,14 +120,10 @@ int main(void) {
                       "mode 1: 8-pixel tiles, tile 1 fills pixels 0-15");
 
     /* Frame-model hosts may start at visible line 1. Mosaic must initialize
-     * its table there, skip empty window spans and make progress in widened
-     * margins. Exercise both the 4bpp and 2bpp drawers with guard bytes. */
-    enum { kWidePitch=(kPpuXPixels+2*kPpuExtraLeftRight)*4 };
-    uint8_t guarded[kWidePitch+32];
+     * its table there and skip empty window spans. Exercise both the 4bpp and 2bpp drawers with guard bytes. */
+    uint8_t guarded[kPitch+32];
     for(int layer=0;layer<=2;layer+=2) for(int size=1;size<=16;++size)
-    for(int wide=0;wide<2;++wide)
     for(int edge=0;edge<3;++edge) for(int invert=0;invert<2;++invert) {
-        int extra=wide?kPpuExtraLeftRight:0;
         setup_two_tone_bg1(ppu,1);
         if(layer==2) {
             ppu->screenEnabled[0]=4;ppu->bgTileAdr=0x0100;
@@ -173,9 +134,8 @@ int main(void) {
         ppu->windowsel=(uint32_t)(2+invert)<<(layer*4);
         ppu->window1left=edge==0?16:(edge==1?0:255);
         ppu->window1right=edge==0?239:(edge==1?255:255);
-        PpuSetExtraSpace(ppu,(uint16_t)extra);
         memset(guarded,0xa5,sizeof guarded);
-        size_t pitch=(kPpuXPixels+2*extra)*4;
+        size_t pitch=kPitch;
         PpuBeginDrawing(ppu,guarded+16,pitch,kPpuRenderFlags_NewRenderer);
         ppu_runLine(ppu,1); /* deliberately no pre-render call */
         for(int i=0;i<16;++i) {
@@ -185,7 +145,7 @@ int main(void) {
         failures+=check(ppu->mosaicModulo[255]==255-255%size,
                         "mosaic table is initialized without line zero");
         if(edge==0) {
-            failures+=check(pixel_is(guarded+16,extra+32,invert?255:0,0,0),
+            failures+=check(pixel_is(guarded+16,32,invert?255:0,0,0),
                             "mosaic respects the interior window mask");
         }
     }

@@ -34,7 +34,6 @@ typedef struct RtlEnhancedRendererFrame {
   int width;
   int height;
   uint32 render_flags;
-  uint16 widescreen_extra;
   int default_renderer_done;
 } RtlEnhancedRendererFrame;
 

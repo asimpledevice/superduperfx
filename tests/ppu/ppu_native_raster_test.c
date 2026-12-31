@@ -26,7 +26,6 @@ static int render_jobs(Ppu *reference) {
   uint32_t rng=0x178bc06fu;
   for (unsigned sample=0; sample<64; ++sample) {
     ppu_reset(reference); fill_render_case(reference,&rng);
-    PpuSetExtraSpace(reference,0);
     reference->bgmode=(uint8_t)(1|(rng_next(&rng)&0xf8));
     reference->inidisp=(uint8_t)(sample&15);
     reference->screenEnabled[0]=7; reference->screenEnabled[1]=0;
@@ -92,7 +91,6 @@ int main(void) {
   for (unsigned sample=0;sample<16;++sample) {
     ppu_reset(reference);
     fill_render_case(reference,&rng);
-    PpuSetExtraSpace(reference,0);
     reference->bgmode=1;
     reference->setini=0;
     reference->mosaic=0;

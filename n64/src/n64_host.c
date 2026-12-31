@@ -354,8 +354,6 @@ void n64_dsp_cycle_timed(Dsp *d) {
 
 struct SpcPlayer *g_spc_player;
 bool g_new_ppu = true;
-bool g_ws_active = false;
-int g_ws_extra = 0;
 
 void NORETURN Die(const char *error) {
   n64_platform_fatal(error ? error : "(null)");

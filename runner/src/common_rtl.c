@@ -23,7 +23,6 @@
 #include "snes/cx4.h"
 #include "snes/sa1.h"
 #include "snes/msu1.h"
-#include "snes/ws_shadow.h"
 #include "cpu_state.h"
 #include "cpu_trace.h"
 #include "debug_server.h"
@@ -855,7 +854,6 @@ bool RtlLoadSnapshotFromMemory(const void *data, size_t size) {
   RtlApuUnlock();
   if (memory.error) return false;
   g_snes->beamMasterLast = g_master_cycles;
-  PpuResetWidescreenOamHistory(g_snes->ppu);
   if (g_rtl_game_info && g_rtl_game_info->on_state_loaded)
     g_rtl_game_info->on_state_loaded(hdr[1]);
   ++s_state_generation;
@@ -923,8 +921,7 @@ typedef struct RtlRollbackResidue {
   uint8    hdma_pending_init;
   uint8    pad_v5[7];
   /* v6: the PPU's within-frame state -- the OAM write port (oamAdr,
-   * oamInHigh, oamSecondWrite, oamBuffer) and the widescreen OBJ motion
-   * classifier. Same shape of bug as hdma_pending_init above and found the
+   * oamInHigh, oamSecondWrite, oamBuffer). Same shape of bug as hdma_pending_init above and found the
    * same way: ppu_saveload's window stops at cgwsel, which is right for a
    * frame-boundary savestate (ppu_handleVblank reloads the OAM port from
    * oamaddl/oamaddh) and wrong for a mid-frame rollback. See ppu.h. */
@@ -1644,7 +1641,6 @@ static void WriteVramWord(Ppu *ppu, uint16 value) {
   uint32_t byte_addr = (uint32_t)(adr & 0x7fff) << 1;
   debug_server_on_vram_write(byte_addr,     (uint8_t)(value & 0xff));
   debug_server_on_vram_write(byte_addr + 1, (uint8_t)(value >> 8));
-  WsShadowOnVramWriteIfAny((uint16_t)(adr & 0x7fff), value);
   /* With incOnHigh=1 (VMAIN bit 7), the pointer advances after the high
    * byte ($2119). A 16-bit STA $2118 writes both bytes atomically, so
    * the pointer advances by one word — same as the real hardware path

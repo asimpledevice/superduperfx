@@ -19,9 +19,9 @@ static int known_planes(Ppu *p) {
     PpuDrawBackground_8bpp(p, 0, false, 0, 0xc000, 0x8000);
     for (int x = 0; x < 8; x++) {
       unsigned want = 0x8000 + (1u << (flip ? 7 - x : x));
-      if (p->bgBuffers[0].data[kPpuExtraLeftRight + x] != want)
+      if (p->bgBuffers[0].data[x] != want)
         return fail_at("known_planes", flip, x,
-            p->bgBuffers[0].data[kPpuExtraLeftRight + x], want);
+            p->bgBuffers[0].data[x], want);
     }
   }
   return 0;
@@ -29,7 +29,6 @@ static int known_planes(Ppu *p) {
 
 static void random_case(Ppu *p, uint32_t *rng, unsigned n) {
   ppu_reset(p);
-  PpuSetExtraSpaceCentered(p, (n & 1) ? 48 : 0);
   p->inidisp = 15;
   p->bgmode = 3 | ((n & 2) ? 0x10 : 0);
   p->screenEnabled[0] = p->screenEnabled[1] = 1;

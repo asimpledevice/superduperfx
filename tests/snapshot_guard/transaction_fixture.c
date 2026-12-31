@@ -25,7 +25,6 @@ CpuState g_cpu;
 int snes_frame_counter;
 static unsigned host_extra;
 static unsigned reconciled;
-static unsigned presentation_resets;
 static unsigned locks;
 static unsigned audio_resets;
 static unsigned save_captures;
@@ -49,7 +48,6 @@ void RtlApuUnlock(void) {
         ++dsp.sampleRead; ++expected_audio.read; ++audio_observations;
     }
 }
-void PpuResetWidescreenOamHistory(Ppu *p) { (void)p; ++presentation_resets; }
 void cart_saveload(Cart *c, SaveLoadInfo *s) { s->func(s, c->ram, c->ramSize); }
 static void save_extra(SaveLoadInfo *s) {
     ++save_captures; /* Legacy saves may capture title state, as MMX does. */

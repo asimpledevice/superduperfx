@@ -34,9 +34,7 @@ static inline void SnesRasterImageBegin(SnesRasterImage *image, const Ppu *p) {
 }
 /* Extra drawing callbacks/surfaces require their own capture contract. */
 static inline bool SnesRasterImageCanDefer(const Ppu *p) {
-  if (!p || p->extraLeftCur || p->extraRightCur || p->extraBottomCur ||
-      p->renderVram || p->extraObjectCount ||
-      p->widescreenLineEnhancer || (p->setini & 3)) return false;
+  if (!p || p->renderVram || p->extraObjectCount || (p->setini & 3)) return false;
   for (unsigned i = 0; i < kPpuOverlaySource_Count; ++i)
     if (p->overlayRenderBuffer[i]) return false;
   return true;
@@ -67,8 +65,6 @@ static inline bool SnesRasterImageMaterializePrefix(SnesRasterImage *image,
   p->renderPitch = 256 * 4;
   p->renderVram = NULL;
   p->extraObjects = NULL; p->extraObjectCount = 0;
-  p->hdFrame = NULL; p->hdCapture = NULL;
-  p->widescreenLineEnhancer = NULL; p->widescreenLineEnhancerContext = NULL;
   memset(p->overlayRenderBuffer, 0, sizeof(p->overlayRenderBuffer));
   ppu_drawCapturedLine(p, 0, false);
   for (unsigned y = 0; y < rows; ++y) {

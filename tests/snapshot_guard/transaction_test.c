@@ -33,7 +33,7 @@ int main(void) {
         assert(!memcmp(&ppu,&before_ppu,sizeof(ppu)) && !memcmp(&dma,&before_dma,sizeof(dma)));
         assert(!memcmp(&spc,&before_spc,sizeof(spc)) && !memcmp(ram,before_ram,sizeof(ram)));
         assert(!memcmp(sram,before_sram,sizeof(sram)) && !memcmp(jp,before_jp,jp_size));
-        assert(ram[70]==9 && host_extra==42 && !audio_resets && !reconciled && !presentation_resets && !locks);
+        assert(ram[70]==9 && host_extra==42 && !audio_resets && !reconciled && !locks);
         assert(snes_saveload_get_version()==7);
         assert(save_captures==before_captures && extra_loads==before_loads);
         FILE *f=fopen("truncated.sav","wb"); assert(f);
@@ -55,7 +55,7 @@ int main(void) {
     g_rtl_game_info=&game;
     assert(RtlLoadSnapshotFromMemory(snapshot,size));
     assert(cpu.a==0x1234 && ram[70]==8 && host_extra==17);
-    assert(reconciled==1 && presentation_resets==1 && audio_resets==1 && !locks);
+    assert(reconciled==1 && audio_resets==1 && !locks);
     /* The same guest load used by rollback preserves an actively consuming
      * host queue and resampler. The snapshot's queue is empty, so exposing it
      * at even one unlock fails the deterministic device observer. */

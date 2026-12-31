@@ -20,8 +20,8 @@ RUNNER_SRCS = \
 	audio_trace.c ppu_dma_trace.c cpu_fast_map.c \
 	snes/apu.c snes/cart.c snes/cpu.c snes/dma.c snes/dsp.c snes/dsp_frontend.c snes/dsp1.c \
 	snes/dsp1_hle.c snes/joypad.c snes/audio_shadow.c snes/dsp_shadow.c \
-	snes/ppu.c snes/hd_jobs.c snes/ppu_legacy.c snes/sa1.c \
-	snes/sdd1.c snes/ws_shadow.c snes/snes.c snes/snes_other.c snes/spc.c \
+	snes/ppu.c snes/ppu_legacy.c snes/sa1.c \
+	snes/sdd1.c snes/snes.c snes/snes_other.c snes/spc.c \
 	snes/superfx.c snes/interp816.c snes/interp816_main.c snes/interp_bridge.c \
 	snes/cx4.c
 

@@ -20,41 +20,6 @@ Snes *g_snes;
 int snes_frame_counter;
 unsigned char g_snesrecomp_last_hdmaen;
 
-uint16_t WsShadowTile(int layer, int screen_x, uint32_t wrapped_y,
-                      uint16_t real_tile) {
-    (void)layer;
-    (void)screen_x;
-    (void)wrapped_y;
-    return real_tile;
-}
-
-bool WsShadowLayerActive(int layer) {
-    (void)layer;
-    return false;
-}
-
-uint32_t WsShadowWorldX(int layer) {
-    (void)layer;
-    return 0;
-}
-
-uint32_t WsShadowPresentWorldY(int layer, int screen_x) {
-    (void)layer;
-    (void)screen_x;
-    return 0;
-}
-
-uint32_t WsShadowScrollY(int layer) {
-    (void)layer;
-    return 0;
-}
-
-unsigned char g_ws_shadow_any; /* ppu.c reads it; the stubs below never shadow */
-void WsShadowOnVramWrite(uint16_t word_adr, uint16_t value) {
-    (void)word_adr;
-    (void)value;
-}
-
 enum { kLines = 8, kPitch = kPpuXPixels * 4 };
 
 /* One BG layer (BG1 or BG2) of opaque colour 1 with tile priority `bg_prio`,

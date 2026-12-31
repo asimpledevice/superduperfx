@@ -63,8 +63,8 @@ static inline unsigned ppu_mode7_color(Ppu *p, uint16_t pixel, int x,
   if (direct && layer == 0)
     return ((index & 7) << 2) | ((index & 56) << 4) | ((index & 192) << 7);
   if (layer == 4 || layer == 6)
-    return PpuPixelColor(p, p->objBuffer.data[x + kPpuExtraLeftRight],
-                         x + kPpuExtraLeftRight) & 0x7fff;
+    return PpuPixelColor(p, p->objBuffer.data[x],
+                         x) & 0x7fff;
   return p->cgram[index] & 0x7fff;
 }
 
@@ -73,15 +73,14 @@ static inline bool ppu_mode7_window_test(unsigned mode, bool inside) {
 }
 
 static void ppu_draw_mode7_line_native(Ppu *p, int line) {
-  const int left = -p->extraLeftCur, right = 256 + p->extraRightCur;
-  uint8_t *dst = p->renderBuffer + (line - 1) * p->renderPitch +
-      (p->extraLeftRight + left) * 4;
+  const int left = 0, right = 256;
+  uint8_t *dst = p->renderBuffer + (line - 1) * p->renderPitch;
   if (PPU_forcedBlank(p)) {
     memset(dst, 0, (right - left) * 4);
     return;
   }
   const bool ext = PPU_m7extBg(p), direct = PPU_directColor(p);
-  uint8_t rows[2][kPpuBufWidth];
+  uint8_t rows[2][kPpuXPixels];
   unsigned screens = (p->screenEnabled[0] | p->screenEnabled[1]) & g_snes_ppu_dbg_layer_mask;
   if (screens & 1) ppu_mode7_row(p, left, right, 0, rows[0]);
   if (ext && (screens & 2)) {
@@ -124,7 +123,7 @@ static void ppu_draw_mode7_line_native(Ppu *p, int line) {
     for (int x = edges[span]; x < edges[span + 1]; ++x) {
       unsigned bg0 = (screens & 1) ? rows[0][x - left] : 0;
       unsigned bg1 = (ext && (screens & 2)) ? rows[1][x - left] : 0;
-      uint16_t object = p->objBuffer.data[x + kPpuExtraLeftRight];
+      uint16_t object = p->objBuffer.data[x];
       uint16_t top = ppu_mode7_top(main, bg0, bg1, object, ext);
       unsigned layer = (top >> 8) & 15;
       unsigned color = clip ? 0 : ppu_mode7_color(p, top, x, direct);

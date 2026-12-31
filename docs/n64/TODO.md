@@ -145,7 +145,7 @@ through with the date and the answer once decided.
   `glsl_shader.c`, `snes/dsp_regs.h`, since 2026-12-30 `util.{c,h}`, `widescreen.h` and
   `snes/color_lut.{c,h}`, whose licence texts are still in
   `third_party/psxrecomp_color_lut/`; CMake targets, the CLI package tools,
-  the debug server's `cx4_state`; since 2026-12-27 also `recompiler-rs/` and
+  the debug server's `cx4_state`; since 2026-12-31 the wide PPU model; since 2026-12-27 also `recompiler-rs/` and
   the native analyzer), and has no section for
   `third_party/newlib`, which is built into every ROM. A licence text:
   the owner edits it.
@@ -465,14 +465,25 @@ ROM, default options; checked again after `n64-bringup` was merged).
   Pitfall's loading 73.5 -> 76.3. Nothing was added there: the layout fills the gaps
   between the placed functions with other rarely run ones than before.
 
+**Removed 2026-12-31: widescreen and HD Mode 7** (`ws_shadow`, `hd_jobs`,
+`mode7_hd.h`, `mode7_reconstruct.h`, the wide forms in `ppu.c`, `ppu.h` and
+`ppu_legacy.c`, and their tests). Nothing on the N64 could switch them on; the one
+part that ran was the sprite motion history, a scan of 128 sprites a frame. `Ppu`
+loses about 115 KB. Old and new `ppu.c` gave the same pictures, sprite flags and
+state on 6,000 random register, VRAM and OAM sets of two frames each, in both
+renderers. Exact on the three games (207, 264 and 187 frames, 0 differ). Whole
+frame in ares: play SMW 19.19 -> 18.80 ms, Joe & Mac 2 17.40 -> 17.24, Pitfall
+18.27 -> 18.06; boot 78.6 -> 80.1, 55.4 -> 56.1, 58.4 -> 57.7; Pitfall's loading
+74.5 -> 75.4 (same placement lists, not searched again).
+
 **Still in the build, from the desktop project** (what ran was looked at in the
 three games, to about frame 1800, by the cache lines each function touched):
 
 | Unit | What it is | In the default build |
 |---|---|---|
-| `snes/ws_shadow.c`, the wide forms in `ppu.c` | widescreen | linked, never ran |
-| `snes/hd_jobs.c`, `snes/mode7_hd.h`, `mode7_reconstruct.h` | HD Mode 7 | linked, never ran |
 | `snes_runahead.c` | run-ahead | one hook, always off |
+| the wide replay in `snes/superfx.c` (`superfx_set_widescreen`) | a wider Super FX picture | linked, never ran; there is no Super FX game here to check its removal with |
+| overlay capture and extra objects in `ppu.c` | drawing layers or added sprites apart, for a desktop host | never switched on; tests use them |
 | `snes/ppu_legacy.c`, most of `ppu.c`'s drawing | the software picture | linked, never ran; `RENDER=0` and `RENDER=2` need it |
 | `snes/dsp_shadow.c`, `snes/audio_shadow.c` | checks of the S-DSP | stubs |
 | `cpu_trace.h`, `debug_server.h`, `SNESRECOMP_TRACE=1` | tracing; no code is left behind it | empty macros |

@@ -136,8 +136,7 @@ void debug_server_note_composed_frame(const void *argb, unsigned pitch,
 // the two answer different questions, and a disagreement between the two
 // renderers shows up as a difference here and nowhere else.
 void debug_server_on_ppu_line_drawn(int line, int renderer, unsigned bgmode);
-// Capture the renderer's computed window spans after host widescreen policy
-// has been applied. `edges` contains nr+1 signed screen-space boundaries.
+// Capture the renderer's computed window spans. `edges` contains nr+1 signed screen-space boundaries.
 void debug_server_on_ppu_window(int line, int layer, const int16_t *edges,
                                 unsigned nr, uint8_t bits);
 

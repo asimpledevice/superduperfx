@@ -6,14 +6,12 @@
 #include <string.h>
 #include "snes/ppu.h"
 #include "snes/snes.h"
-#include "snes/ws_shadow.h"
 #include "debug_server.h"
 
 Snes *g_snes;
 int snes_frame_counter;
 unsigned char g_snesrecomp_last_hdmaen;
 static unsigned line_calls, drawn_calls, oam_calls, window_calls;
-static unsigned shadow_calls, enhancer_calls;
 #ifdef SNESRECOMP_INTERP_PROFILE
 static uint64_t clock_calls;
 uint64_t snesrecomp_host_now_ns(void) { return ++clock_calls; }
@@ -34,34 +32,14 @@ void debug_server_on_oam_write(int high, uint16_t index, uint16_t value) {
 void debug_server_on_vram_write(uint32_t address, uint8_t value) {
   (void)address; (void)value;
 }
-uint16_t WsShadowTile(int layer, int x, uint32_t y, uint16_t scroll,
-                     uint16_t address, uint16_t tile) {
-  (void)layer; (void)x; (void)y; (void)scroll; (void)address;
-  ++shadow_calls; return tile;
-}
-bool WsShadowLayerActive(int layer) { (void)layer; ++shadow_calls; return false; }
-uint32_t WsShadowWorldX(int layer) { (void)layer; ++shadow_calls; return 0; }
-uint32_t WsShadowPresentWorldY(int layer, int x) {
-  (void)layer; (void)x; ++shadow_calls; return 0;
-}
-uint32_t WsShadowScrollY(int layer) { (void)layer; ++shadow_calls; return 0; }
-unsigned char g_ws_shadow_any; /* ppu.c reads it; the stubs below never shadow */
-void WsShadowOnVramWrite(uint16_t address, uint16_t value) {
-  (void)address; (void)value;
-}
-static void enhancer(Ppu *ppu, uint y, bool sub, void *context) {
-  (void)ppu; (void)y; (void)sub; (void)context; ++enhancer_calls;
-}
-
 #define CHECK(condition) do { if (!(condition)) { \
   fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); exit(1); \
 } } while (0)
 
-enum { WIDTH = 272, HEIGHT = 240 };
+enum { WIDTH = 256, HEIGHT = 240 };
 static Snes machine;
 static Ppu live, live_before, normal, detached, detached_before;
 static uint32_t pixels[WIDTH * HEIGHT], expected[WIDTH * HEIGHT];
-static SnesHdFrame *private_hd;
 static uint32_t seed = 0x6f13ad75;
 static uint32_t random32(void) {
   seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed;
@@ -94,8 +72,6 @@ static void fixture(unsigned test) {
   normal.fixedColor = (uint16_t)random32() & 0x7fff;
   normal.bgTileAdr = (uint16_t)random32();
   normal.obsel = (uint8_t)random32();
-  normal.extraLeftRight = normal.extraLeftCur = normal.extraRightCur = 8;
-  normal.wsOamMotionLastLine = 100;
   for (unsigned i = 0; i < 4; ++i) {
     normal.hScroll[i] = (uint16_t)random32();
     normal.vScroll[i] = (uint16_t)random32();
@@ -117,9 +93,6 @@ static void fixture(unsigned test) {
   normal.renderBuffer = (uint8_t *)expected;
   detached.renderBuffer = (uint8_t *)pixels;
   normal.renderPitch = detached.renderPitch = WIDTH * 4;
-  SnesHdFrameDestroy(private_hd);
-  private_hd = SnesHdFrameCreate(WIDTH, 1); CHECK(private_hd);
-  detached.hdFrame = private_hd; normal.hdFrame = NULL;
   memset(pixels, 0xa5, sizeof pixels); memset(expected, 0xa5, sizeof expected);
 }
 
@@ -134,7 +107,6 @@ int main(void) {
     fixture(test);
     for (unsigned r = 0; r < sizeof rows / sizeof rows[0]; ++r) {
       int line = rows[r];
-      normal.wsOamMotionLastLine = detached.wsOamMotionLastLine = (int16_t)line;
       normal.rangeOver = detached.rangeOver = (test & 2) != 0;
       normal.timeOver = detached.timeOver = (test & 4) != 0;
       ++snes_frame_counter;
@@ -142,16 +114,15 @@ int main(void) {
       uint32_t frame; int16_t cursor;
       ppu_wlog_position(&frame, &cursor);
       unsigned lines = line_calls, drawn = drawn_calls, oam = oam_calls;
-      unsigned windows = window_calls, shadows = shadow_calls;
+      unsigned windows = window_calls;
 #ifdef SNESRECOMP_INTERP_PROFILE
       uint64_t clocks = clock_calls;
 #endif
       detached_before = detached;
       PpuDrawDetachedLine(&detached, line);
       CHECK(memcmp(pixels, expected, sizeof pixels) == 0);
-      CHECK(!SnesHdFrameSeal(private_hd)); /* detached work never publishes */
       CHECK(line_calls == lines && drawn_calls == drawn && oam_calls == oam);
-      CHECK(window_calls == windows && shadow_calls == shadows);
+      CHECK(window_calls == windows);
 #ifdef SNESRECOMP_INTERP_PROFILE
       CHECK(clocks == clock_calls);
 #endif
@@ -161,9 +132,6 @@ int main(void) {
       CHECK(detached.rangeOver == detached_before.rangeOver);
       CHECK(detached.timeOver == detached_before.timeOver);
       CHECK(detached.evenFrame == detached_before.evenFrame);
-      CHECK(detached.wsOamMotionLastLine == detached_before.wsOamMotionLastLine);
-      CHECK(memcmp(detached.wsOamMotionGrace, detached_before.wsOamMotionGrace,
-                   sizeof detached.wsOamMotionGrace) == 0);
       CHECK(memcmp(&live, &live_before, sizeof live) == 0);
       hash(pixels + (line - 1) * WIDTH, WIDTH * 4);
       ++cases;
@@ -171,22 +139,15 @@ int main(void) {
   }
 
   /* A private repeat cannot steal the once-per-frame live OAM snapshot or
-   * publish debug/window callbacks. It also skips copied external enhancers. */
+   * publish debug/window callbacks. */
   fixture(31);
-  detached.widescreenLineEnhancer = enhancer;
-  detached.widescreenLineEnhancerContext = &machine;
   detached.rangeOver = detached.timeOver = true;
   detached.evenFrame = true;
-  detached.wsOamMotionLastLine = 112;
   ++snes_frame_counter;
   unsigned oam_before = oam_calls;
   PpuDrawDetachedLine(&detached, 0);
   CHECK(detached.rangeOver && detached.timeOver && detached.evenFrame);
-  CHECK(detached.wsOamMotionLastLine == 112);
   PpuDrawDetachedLine(&detached, 112);
-  CHECK(enhancer_calls == 0);
-  CHECK(detached.widescreenLineEnhancer == enhancer);
-  CHECK(detached.widescreenLineEnhancerContext == &machine);
   CHECK(oam_calls == oam_before);
   ppu_runLine(&normal, 112);
   CHECK(oam_calls == oam_before + 1);
@@ -202,6 +163,5 @@ int main(void) {
   CHECK(memcmp(&live, &live_before, sizeof live) == 0);
   printf("ppu_detached_line: PASS cases=%u digest=%016llx debug=%u/%u/%u/%u\n",
          cases, (unsigned long long)digest, line_calls, drawn_calls, oam_calls, window_calls);
-  SnesHdFrameDestroy(private_hd);
   return 0;
 }

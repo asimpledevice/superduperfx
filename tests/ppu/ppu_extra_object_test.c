@@ -8,19 +8,6 @@
 Snes *g_snes;
 int snes_frame_counter;
 unsigned char g_snesrecomp_last_hdmaen;
-uint16_t WsShadowTile(int layer,int x,uint32_t y,uint16_t scroll,
-                     uint16_t address,uint16_t tile) {
-  (void)layer;(void)x;(void)y;(void)scroll;(void)address;return tile;
-}
-bool WsShadowLayerActive(int layer) {(void)layer;return false;}
-uint32_t WsShadowWorldX(int layer) {(void)layer;return 0;}
-uint32_t WsShadowWorldY(int layer) {(void)layer;return 0;}
-uint32_t WsShadowScrollX(int layer) {(void)layer;return 0;}
-uint32_t WsShadowScrollY(int layer) {(void)layer;return 0;}
-uint32_t WsShadowPresentWorldY(int layer,int x) {(void)layer;(void)x;return 0;}
-unsigned char g_ws_shadow_any; /* ppu.c reads it; the stubs below never shadow */
-void WsShadowOnVramWrite(uint16_t address,uint16_t value) {(void)address;(void)value;}
-
 static Ppu p;
 static uint32_t frame[256*4];
 static uint16_t pixels[]={0x83e0,0x8000,0,0xfc00};
