@@ -29,7 +29,7 @@ default that is not exact (decided 2026-12-30).
   `PROFILE*`, `STATUSLINE`, `PLACEMENT_STRICT`, `AUTOVARINIT`, `EXTRA_CFLAGS`.
 - **Sizes and files**: `STACKKB`, `PICBUFS`, `ROMPAGE_SLOTS`, `ICACHE_ORDER`,
   `ICACHE_POS`, `DCACHE_POS`.
-- **Waiting for something**: `AUDIORATE=1` and `RSPDSP_PMOD_HLE=1` (to be listened
+- **Waiting for something**: `AUDIORATE=1` (to be removed? TODO.md, section 2) and `RSPDSP_PMOD_HLE=1` (to be listened
   to), `RSPDSP_VM_ECHO_SYNC=1` (to be compared on the console), `SAVE=1` (never run).
 
 ## Gone (2026-12-31)

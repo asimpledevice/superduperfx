@@ -944,7 +944,7 @@ typedef struct {
 } Slot;
 static Slot s_slot[kSlots];
 static uint32_t s_head, s_tail;        /* slots posted (tail) and found done (head) */
-static uint32_t s_posted, s_done_end, s_published;
+static uint32_t s_posted, s_done_end;
 static bool s_running;
 static int16_t s_ring[APU_STREAM_RING * 4 + 8] __attribute__((aligned(16)));
 /* Untracked voices (apu_dsp_batch.h). Those untracked by pitch modulation
@@ -1051,7 +1051,7 @@ void apu_yellow_start(const Dsp *dsp, uint8_t *aram, uint32_t at, uint8_t untrac
   put32(s_block.bytes + RSPDSP_P_ARAM, PhysicalAddr(aram));
   data_cache_hit_writeback_invalidate(&s_block, RSPDSP_STATE_SIZE);
   memcpy(&s_shadow, dsp, offsetof(Dsp, sampleBuffer));   /* decodes register writes from here on */
-  s_posted = s_done_end = s_published = at;
+  s_posted = s_done_end = at;
   s_running = true;
 }
 
@@ -1205,25 +1205,10 @@ bool apu_yellow_running(void) { return s_running; }
 
 const int16_t *apu_yellow_ring(uint32_t *mask) {
   *mask = APU_STREAM_RING - 1;
-  return s_ring;
+  return UncachedAddr(s_ring);
 }
 
-/* Green: the finished samples, with their lines dropped from the cache. */
-uint32_t apu_yellow_publish(void) {
-  const uint32_t p = apu_yellow_progress();
-  uint32_t from = s_published;
-  if ((uint32_t)(p - from) > APU_STREAM_RING) from = p - APU_STREAM_RING;
-  while (from != p) {
-    const uint32_t i = from & (APU_STREAM_RING - 1);
-    uint32_t n = APU_STREAM_RING - i;
-    if (n > p - from) n = p - from;
-    /* Whole lines (Green never writes the ring, so none is dirty). */
-    const uintptr_t a = (uintptr_t)&s_ring[i * 4] & ~(uintptr_t)15;
-    const uintptr_t e = ((uintptr_t)&s_ring[(i + n) * 4] + 15) & ~(uintptr_t)15;
-    data_cache_hit_invalidate((void *)a, (unsigned long)(e - a));
-    from += n;
-  }
-  s_published = p;
-  return p;
-}
+/* Green: the finished samples. The RSP reads nearly all of them (rsprsm); the
+ * CPU reads the few it needs past its cache. */
+uint32_t apu_yellow_publish(void) { return apu_yellow_progress(); }
 #endif

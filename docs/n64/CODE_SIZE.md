@@ -1084,8 +1084,7 @@ one walk with two lists would save (estimated; built another way the same day, 2
 CPU's, which hardly waits for the picture now (SMW 0.0, Pitfall 0.3 ms on `AVG`): it
 is room for work to move there.
 
-**What is left in the sound, and what could move to the RSP (2026-12-31; nothing here
-is built).** The default build `6b9bfcd`, ares, frames 900 to 1140, ms a frame
+**What is left in the sound, and what could move to the RSP (2026-12-31).** The default build `6b9bfcd`, ares, frames 900 to 1140, ms a frame
 (`PROFILE=1`, which adds a little):
 
 | CPU | SMW | Joe & Mac 2 | Pitfall |
@@ -1095,11 +1094,7 @@ is built).** The default build `6b9bfcd`, ares, frames 900 to 1140, ms a frame
 | Packing batches for the RSP | 0.25 | 0.51 | 0.32 |
 | Resampling the finished sound (`RtlRenderAudio`, in present) | 0.63 | 0.61 | 0.62 |
 
-1. *Resampling on the RSP.* 533 samples a frame are stretched to the output's rate
-   one at a time on the CPU. At most the 0.6 ms, on every game; `AUDIORATE=1` saves 0.2 to
-   0.35 and waits for ears. It cannot touch a game's state, and its output can be compared
-   with the CPU's. Some 67 ms of sound lie ready, so a late job does no harm. SMW is
-   0.8 ms from 60 frames a second.
+1. ~~*Resampling on the RSP.*~~ Built 2026-12-31, below.
 2. *The sound clock by the batch.* `spc_hle_advance` calls `apu_dspEdge` for each of
    some 533 samples a frame, which counts and asks if the batch is full. It could go
    to the batch's end in one step, exact. A guess: 0.1 to 0.2 ms.
@@ -1110,6 +1105,32 @@ is built).** The default build `6b9bfcd`, ares, frames 900 to 1140, ms a frame
 1 and 2 need no numbers from the console; 3 does: ares has the RSP idle for 7.5 to
 9.7 ms a frame, but there the RSP may spend part of that waiting for the RDP. The whole
 sound CPU on the RSP was built and removed in November and is not meant here.
+
+**The resampling on the RSP (2026-12-31).** `n64/rsprsm`: one command makes a buffer of the
+output (640 frames, 20 ms) from the S-DSP's ring, by the same linear interpolation as the
+CPU, four frames a pass, in 0.16 ms. The CPU keeps the fades and a buffer's last one or two frames,
+and no longer drops the ring from its cache (267 lines a frame). The position's fraction
+is cut to 16 bits, in the CPU's version too: at most 1 in 32,768 from before.
+
+- *Handing a buffer on.* It goes to the output at the next pump, a frame later, once the RSP
+  has written its number; some seven more are queued then. Only when two are due at once (a
+  slow frame) does the CPU wait.
+- *Red's ring, not the picture's queue.* Queued behind the picture's commands it was waited for
+  up to some milliseconds at a time (Joe & Mac 2's start: 0.56 ms a frame). In the ring, as the
+  S-DSP's batches, hardly.
+
+The sound step (the audio pump), ms a frame, ares:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Play, before -> after | 0.65 -> 0.07 | 0.64 -> 0.07 | 0.67 -> 0.14 (its loading included) |
+| To frame 540 | 0.74 -> 0.22 | 0.73 -> 0.23 | 0.72 -> 0.24 |
+| Whole frame, play | 17.54 -> 17.23 | 16.65 -> 16.66 | 16.85 -> 16.79 |
+
+Two of the games wait for the screen in most frames, so their whole frame does not show it.
+
+Checked: `rsprsm/test`, 3,000 random runs against the C reference, 0 differ; `-DN64_RSM_CHECK`
+makes every buffer of a game again on the CPU, 0 differ. Not yet on the console.
 
 **The driver's pass in one go (`SPCRUN=1`, 2026-12-29; the default with the
 lifted driver, owner decision the same day).** The idea was larger than what it gives: 0.2 to 0.6 ms of

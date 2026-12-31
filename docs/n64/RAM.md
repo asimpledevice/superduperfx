@@ -94,7 +94,7 @@ Largest, misses a frame (SMW / Joe & Mac 2 / Pitfall):
 - the decoded lists (`s_c8_ops`): 1,751 / 170 / 481. SMW runs the most different code.
 - the APU, mostly the sound CPU's 64 KB: 1,023 / 627 / 924.
 - batches for the RSP (`s_slot`) and the ring of finished sound (`s_ring`): 622 / 566 / 452.
-  Resampling on the RSP would take the CPU's reads of the ring away.
+  (Since then the RSP resamples and the CPU hardly reads the ring.)
   The batches are written, not read: claiming their lines without fetching them first
   (`cache` op 0x0D, as the picture's rows do) could save up to 0.15, 0.13 and 0.08 ms.
   Not tried: a line claimed and not written whole would send old bytes to the RSP.

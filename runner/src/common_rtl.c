@@ -2372,6 +2372,14 @@ static void rtl_render_copy(const DspRing *ring, uint32_t at, int16 *out, int n)
 }
 #endif
 
+#ifndef SNESRECOMP_RESAMPLE_HOST
+#define SNESRECOMP_RESAMPLE_HOST 0   /* 1: the host interpolates the plain stretch of an output block, and hands it on when done */
+#endif
+#if SNESRECOMP_RESAMPLE_HOST
+bool n64_rsm_post(const int16_t *ring, uint32_t mask, uint32_t at, uint32_t frac,
+                  uint64_t ratio, int16_t *out, int frames);
+#endif
+
 static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
   if (frames <= 0) return;
   uint32_t available = dsp_available(dsp);
@@ -2445,14 +2453,32 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
 
   const DspRing ring = dsp_ring(dsp);
   uint64_t pos = s_render_phase;
+#if SNESRECOMP_RESAMPLE_HOST
+  bool ask = ring.stride == 4u;
+#endif
   for (int i = 0; i < usable; i++, pos += ratio) {
+#if SNESRECOMP_RESAMPLE_HOST
+    /* All but a fade in and the last frame or two (the last is the fade
+     * out's anchor). The samples it reads are retired below, before it has
+     * read them: the ring has room for some 180 ms more than is queued, and
+     * the host is done long before. */
+    if (ask && !s_render_starved && !(i & 1) && usable - i > 64) {
+      const int n = (usable - i - 1) & ~1;
+      ask = false;
+      if (n64_rsm_post(ring.samples, ring.mask, ring.first + (uint32_t)(pos >> 32), (uint32_t)pos,
+                       ratio, out + i * 2, n)) {
+        i += n;
+        pos += (uint64_t)n * ratio;
+      }
+    }
+#endif
     const uint32_t at = ring.first + (uint32_t)(pos >> 32);
-    const int64_t frac = (int64_t)(pos & 0xFFFFFFFFu);
+    const int64_t frac = (int64_t)((uint32_t)pos >> 16);   /* (16 bits: what the RSP multiplies by) */
     const int16_t *const p0 = ring.samples + (at & ring.mask) * ring.stride;
     const int16_t *const p1 = ring.samples + ((at + 1) & ring.mask) * ring.stride;
     const int16 l0 = p0[0], r0 = p0[1], l1 = p1[0], r1 = p1[1];
-    int16 l = (int16)(l0 + (((int64_t)(l1 - l0) * frac) >> 32));
-    int16 r = (int16)(r0 + (((int64_t)(r1 - r0) * frac) >> 32));
+    int16 l = (int16)(l0 + (((int64_t)(l1 - l0) * frac) >> 16));
+    int16 r = (int16)(r0 + (((int64_t)(r1 - r0) * frac) >> 16));
     /* Fade in out of a starvation episode so the recovery edge is not a step.
      * The fade-out below ends at silence, so this ramps 0 -> signal.
      *

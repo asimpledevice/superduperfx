@@ -192,6 +192,19 @@ endif
 # BG layers drawn from the tile cache (n64/rsptile) as texture rectangles.
 # Needs RSPBG=1 (the VRAM snapshot) and the frame description.
 # Default on (owner decision 2026-12-04); 0 is the reference.
+# The finished sound at the output's rate, on the RSP (rsprsm/rsp_rsm.S;
+# the CPU does fades and what is left at a buffer's end). -DN64_RSM_CHECK makes
+# each run again on the CPU and compares.
+N64_CFLAGS += -DSNESRECOMP_RESAMPLE_HOST=1 -Irsprsm
+OBJS += $(BUILD_DIR)/rsprsm/rsm_rsp.o $(BUILD_DIR)/rsp_rsm.o
+$(BUILD_DIR)/rsprsm/rsm_rsp.o: rsprsm/rsm_rsp.c rsprsm/rsm_rsp.h rsprsm/rsm_layout.h
+	@mkdir -p $(dir $@)
+	@echo "    [CC] $<"
+	$(CC) -c $(CFLAGS) -o $@ $<
+$(BUILD_DIR)/rsp_rsm.o: rsprsm/rsp_rsm.S rsprsm/rsm_layout.h
+	@$(MAKE) --no-print-directory -f $(N64_INST)/include/n64.mk SOURCE_DIR=rsprsm \
+		BUILD_DIR=$(BUILD_DIR) RSPASFLAGS="$(N64_RSPASFLAGS)" $@
+
 SCENE ?= 1
 ifeq ($(SCENE),1)
 N64_CFLAGS += -DN64PPU_SCENE=1 -DN64PPU_DESC=1 -Irsptile

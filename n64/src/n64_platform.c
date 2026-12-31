@@ -1,5 +1,6 @@
 /* libdragon side of the N64 host. See n64_platform.h. */
 #include <libdragon.h>
+#include "rsm_rsp.h"
 #include "red.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -165,6 +166,7 @@ uint64_t n64_platform_time_us(void) { return get_ticks_us(); }
 
 int n64_platform_audio_init(int rate) {
   audio_init(rate, 4);
+  n64_rsm_init();
   return audio_get_frequency();
 }
 
@@ -183,9 +185,17 @@ void n64_platform_audio_rate(uint32_t rate_q8) {
 }
 
 void n64_platform_audio_pump(void (*render)(int16_t *stereo, int frames)) {
+  /* The RSP writes most of a buffer (rsprsm), so a buffer is handed to the
+   * output at the next pump, a frame later: some seven of 20 ms are queued
+   * then. When another is due at once (a slow frame), wait for it here: a
+   * fifth of a millisecond at most, unless the RSP has a longer command to end. */
+  static bool s_open;
+  if (s_open) { n64_rsm_wait(); audio_write_end(); s_open = false; }
   while (audio_can_write()) {
     short *buf = audio_write_begin();
     render(buf, audio_get_buffer_length());
+    if (n64_rsm_busy() && !audio_can_write()) { s_open = true; break; }
+    n64_rsm_wait();
     audio_write_end();
   }
 }
