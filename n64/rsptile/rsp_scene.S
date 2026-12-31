@@ -51,22 +51,16 @@ RSPQ_EndSavedState
     .align 4
 JOB:     .ds.b SCJ_SIZE
 JOBADR:  .ds.b 4
-    .align 3
-TMAP:    .ds.b 2 * 72               # the two screens' tilemap rows (+8: alignment)
+    .align 4
+TMAP:    .ds.b 144                  # the tilemap row, 64 entries from TMAP + (VRAM & 7): the screen of
+                                    # the first column, then the one after the wrap
+TBIG:    .ds.b 96                   # 16x16 tiles: the row as 8-pixel columns
+TIDX:    .ds.b 144 + 96             # for each entry above, its tile's cache index
+VK:      .ds.b 16                   # Row_loop's vector constants (vk)
     .align 3
 OUTB:    .ds.b OUTB_SIZE
     .align 3
 ZB:      .ds.b 512                  # empty-tile bitmap
-ROW_SC2:   .ds.b 4                  # SceneCmd_Bg: the row's second-screen offset
-ROW_PWRAP: .ds.b 4                  # SceneCmd_Bg: TMAP address of the column after the wrap
-# 16x16 tiles (SCJ_BIG): which half of its tilemap entry an 8-pixel column
-# and the row's lines are in. A tilemap entry then names four characters:
-# itself, the next (right half), and those 16 further on (lower half), the
-# halves swapped by the entry's flips. All 0 with 8x8 tiles.
-ROW_HC:    .ds.b 1                  # the next column's half (0 left, 1 right)
-ROW_HCUR:  .ds.b 1                  # this column's
-ROW_HR:    .ds.b 1                  # the row's half (0 upper, 1 lower)
-           .ds.b 1
     .align 3
 RECB:    .ds.b 512                  # tile records (SceneCmd_Tiles), 64 at a time
 # The tile groups in TMEM (Tile_slot): group number (tile >> 3, 0xffff:
@@ -108,12 +102,16 @@ SLOT_CLOCK: .ds.b 4
 # t0-t7, sp, at, ra) and the DMA helpers (t2, at, s4):
 #   s1 row g0      s2 row g1      v0 BG line y0      v1 output pointer
 #   a3 palette in tile 0 (-1: none)   k1 rectangles
-#   fp screen x of the current tile (sx)   s5 its tilemap entry in TMAP
-#   s6 the sx at which the map column wraps to the next screen
+#   fp screen x of the current tile (sx)   s5 its entry in TMAP or TBIG
+#   s6 the tiles to draw of the group of eight entries, bit 0 the current one
 #   t8, s7 the row's TEXTURE_RECTANGLE words without the x parts
 # Reloaded by Scene_reload after each RDPQ_Send and the row's DMAs:
-#   a0 priority bit (0 or 0x2000)   a1 sx0   a2 sx1   s0 cache
-#   s3 log2 of the tile's VRAM words   s4 character base
+#   a1 sx0   a2 sx1   s0 cache   s3 the rectangles' DsDx, DtDy word
+#define vk     $v24                 // VK: 0x2000, the priority bit wanted, 0x3ff, 1 << wsh,
+                                    // character base, 0x7fff, 1 << (16 - wsh)
+#define ventry $v01
+#define vtmp   $v02
+#define vidx   $v03
     .func SceneCmd_Bg
 SceneCmd_Bg:
     # Start only with SCENE_RDP_ROOM bytes of room in the RDP buffer: room
@@ -154,6 +152,27 @@ Scene_go:
     nop
     li a3, -1
     move k1, zero
+    li t0, 0x2000
+    sh t0, %lo(VK) + 0
+    lbu t0, %lo(JOB + SCJ_PRIO)
+    sll t0, t0, 13
+    sh t0, %lo(VK) + 2
+    li t0, 0x3ff
+    sh t0, %lo(VK) + 4
+    lbu t1, %lo(JOB + SCJ_WSH)
+    li t0, 1
+    sllv t0, t0, t1
+    sh t0, %lo(VK) + 6
+    lhu t0, %lo(JOB + SCJ_TILEADR)
+    sh t0, %lo(VK) + 8
+    li t0, 0x7fff
+    sh t0, %lo(VK) + 10
+    lui t0, 1
+    srlv t0, t0, t1
+    sh t0, %lo(VK) + 12
+    li t1, %lo(VK)
+    lqv vk, 0x00, t1
+    ctc2 zero, COP2_CTRL_VCO        # (veq looks at it)
     lbu s1, %lo(JOB + SCJ_R0)
 
 Row_loop:
@@ -176,13 +195,11 @@ Row_loop:
     #    + ((y0 & 0x100) && (xsc & 2) ? (wider ? 0x800 : 0x400) : 0)
     # (16x16 tiles: an entry covers 16 lines, so y0 >> 4 and y0 & 0x200)
     lbu t4, %lo(JOB + SCJ_XSC)
-    andi s6, t4, 1                  # wider (s6 is free until the tile loop)
+    lbu t3, %lo(JOB + SCJ_BIG)
+    andi t9, t4, 1                  # wider
     andi t5, t4, 0xfc
     sll t5, t5, 8
-    lbu t3, %lo(JOB + SCJ_BIG)
     srl t6, v0, 3
-    and t7, t6, t3
-    sb t7, %lo(ROW_HR)              # the lines' half of a 16-line entry
     srlv t6, t6, t3
     andi t6, t6, 31
     sll t6, t6, 5
@@ -193,31 +210,44 @@ Row_loop:
     beqz t6, 1f
     andi t7, t4, 2
     beqz t7, 1f
-    sll t7, s6, 10
+    sll t7, t9, 10
     addiu t7, t7, 0x400
     addu t5, t5, t7
-1:  sll t6, s6, 10
-    addu t6, t5, t6                 # second screen (64-wide maps)
-    andi t5, t5, 0x7fff
+1:  # Column m = hs >> 3 (16x16: >> 4) comes first; it is on screen
+    # (m >> 5) & 1 of a 64-wide map. After column 31 comes column 0 of the
+    # other screen (of the same one when 32 wide).
+    lhu t1, %lo(JOB + SCJ_HS)
+    addiu t3, t3, 8
+    srlv t1, t1, t3
+    and t1, t1, t9
+    xor t9, t1, t9
+    sll t1, t1, 10
+    addu t6, t5, t1                 # the first screen's row
+    sll t9, t9, 10
+    addu t5, t5, t9                 # the other's
     andi t6, t6, 0x7fff
-    sll t5, t5, 1
+    andi t5, t5, 0x7fff
     sll t6, t6, 1
-    sw t6, %lo(ROW_SC2)
-    lw t7, %lo(JOB + SCJ_VRAM)
-    addu s0, t7, t5
+    sll t5, t5, 1
+    lw t7, %lo(JOB + SCJ_VRAM)      # (4-aligned: scene_rsp.c)
+    addu t6, t6, t7
+    addu s0, t5, t7
     li t1, ~7
+    and t6, t6, t1
     and s0, s0, t1
-    li s4, %lo(TMAP)
-    jal DMAInAsync
-    li t0, DMA_SIZE(72, 1)
-    lw t7, %lo(JOB + SCJ_VRAM)
-    lw t6, %lo(ROW_SC2)
-    addu s0, t7, t6
-    li t1, ~7
-    and s0, s0, t1
-    li s4, %lo(TMAP) + 72
+    # The rows end to end. DMAs go by 8 bytes: with VRAM at 4 mod 8 the first
+    # one's last 4 bytes fall on the second's first two entries, put back after.
+    li s4, %lo(TMAP) + 64
     jal DMAIn
     li t0, DMA_SIZE(72, 1)
+    lw t5, %lo(TMAP) + 68
+    move s0, t6
+    andi t7, t7, 7
+    sll t0, t7, 1
+    li s4, %lo(TMAP)
+    jal DMAIn
+    addiu t0, t0, DMA_SIZE(64, 1)
+    sw t5, %lo(TMAP) + 68
     jal Scene_reload
     nop
 
@@ -245,98 +275,42 @@ Row_loop:
     sll t3, t0, 14
     addu s7, t2, t3                 # w1 = s7 + (x0 << 14)
 
-    # The first tile's entry and where the map wraps: column m = hs >> 3,
-    # screen (m >> 5) & 1 of a 64-wide map, then column 0 of the other
-    # screen (of the same one when 32 wide).
-    lw t0, %lo(JOB + SCJ_VRAM)
-    andi t0, t0, 7
-    addiu t7, t0, %lo(TMAP)         # screen A's column 0
+    # The first tile: sx = -(hs & 7), at column m of the row.
     lhu t1, %lo(JOB + SCJ_HS)
     andi t2, t1, 7
-    subu fp, zero, t2               # sx of tile 0 = -fine
+    subu fp, zero, t2
+    addiu t7, t7, %lo(TMAP)         # (t7: VRAM & 7 still)
     lbu t3, %lo(JOB + SCJ_BIG)
-    srl t0, t1, 3
-    and t0, t0, t3                  # the first column's half of its 16-pixel entry
-    sb t0, %lo(ROW_HC)
-    addiu t2, t3, 3
-    srlv t1, t1, t2                 # m: the tilemap column (hs >> 3, or >> 4)
-    srl t4, t1, 5
-    andi t4, t4, 1
-    and t4, t4, s6                  # screen of column m
-    xor t9, t4, s6                  # screen after the wrap
-    andi t5, t1, 31
-    sll t6, t5, 1
-    addu s5, t7, t6
-    beqz t4, 1f
-    li t6, 32
-    addiu s5, s5, 72
-1:  beqz t9, 1f
-    subu t6, t6, t5
-    addiu t7, t7, 72
-1:  sw t7, %lo(ROW_PWRAP)
-    sllv t6, t6, t2                 # 8 or 16 pixels an entry
-    sll t0, t0, 3
-    subu t6, t6, t0                 # less the half of the first entry already past
-    addu s6, t6, fp                 # sx at the wrap
+    srl t1, t1, 3
+    bnez t3, Row_big
+    andi t2, t1, 31
+    sll t2, t2, 1
+    addu s5, t7, t2
 
-Tile_loop:
-    slti t3, fp, 256
+    # Eight entries at a time: which have the pass's priority (s6), and each
+    # one's cache index, ((base + ((e & 0x3ff) << wsh)) & 0x7fff) >> wsh. What
+    # is read past the 33 columns of a row is right of the span.
+Group_loop:
+    slt t3, fp, a2
     beqz t3, Row_next
-    nop
-    bne fp, s6, 1f
-    nop
-    lw s5, %lo(ROW_PWRAP)
-1:  lhu t5, 0(s5)                   # entry
-    # The next column's entry: the next one, or with 16x16 tiles the same
-    # one again for its right half.
-    lbu t6, %lo(JOB + SCJ_BIG)
-    lbu t7, %lo(ROW_HC)
-    sb t7, %lo(ROW_HCUR)
-    beqz t6, 2f
-    addiu s5, s5, 2
-    xori t3, t7, 1
-    sb t3, %lo(ROW_HC)
-    bnez t7, 2f
-    nop
-    addiu s5, s5, -2
-2:
-    # Priority.
-    andi t6, t5, 0x2000
-    bne t6, a0, Tile_next
-    # Clip to the span: x0 = max(sx, sx0), x1 = min(sx + 8, sx1).
-    move t0, fp
-    slt t3, fp, a1
-    beqz t3, 1f
-    addiu t1, fp, 8
-    move t0, a1
-1:  slt t3, a2, t1
-    beqz t3, 1f
-    nop
-    move t1, a2
-1:  slt t3, t0, t1
+    lqv ventry, 0x00, s5
+    lrv ventry, 0x10, s5
+    vand vtmp, ventry, vk, e(0)
+    vand vidx, ventry, vk, e(2)
+    veq vtmp, vtmp, vk, e(1)
+    vmudn vidx, vidx, vk, e(3)
+    cfc2 s6, COP2_CTRL_VCC
+    vaddc vidx, vidx, vk, e(4)
+    andi s6, s6, 0xff
+    vand vidx, vidx, vk, e(5)
+    beqz s6, Tile_next
+    vmudl vidx, vidx, vk, e(6)
+    sqv vidx, (TIDX - TMAP), s5
+    srv vidx, (TIDX - TMAP) + 0x10, s5
+Tile_loop:
+    andi t3, s6, 1
     beqz t3, Tile_next
-
-    # Tile index: ((tileadr + (e & 0x3ff) << wsh) & 0x7fff) >> wsh.
-    andi t3, t5, 0x3ff
-    # 16x16 tiles: + (half column ^ hflip) + 16 * (half row ^ vflip).
-    lbu t4, %lo(JOB + SCJ_BIG)
-    beqz t4, 5f
-    lbu t4, %lo(ROW_HCUR)
-    srl t6, t5, 14
-    andi t6, t6, 1
-    xor t4, t4, t6
-    addu t3, t3, t4
-    lbu t4, %lo(ROW_HR)
-    srl t6, t5, 15
-    xor t4, t4, t6
-    sll t4, t4, 4
-    addu t3, t3, t4
-    andi t3, t3, 0x3ff
-5:
-    sllv t3, t3, s3
-    addu t3, t3, s4
-    andi t3, t3, 0x7fff
-    srlv t3, t3, s3
+    lhu t3, %lo(TIDX - TMAP)(s5)
     # Empty tiles draw nothing.
     srl t4, t3, 3
     lbu t4, %lo(ZB)(t4)
@@ -344,7 +318,20 @@ Tile_loop:
     srlv t4, t4, t6
     andi t4, t4, 1
     bnez t4, Tile_next
+    # Clip to the span: x0 = max(sx, sx0), x1 = min(sx + 8, sx1).
+    move t0, fp
+    slt t2, fp, a1
+    beqz t2, 1f
+    addiu t1, fp, 8
+    move t0, a1
+1:  slt t2, a2, t1
+    beqz t2, 1f
     nop
+    move t1, a2
+1:  slt t2, t0, t1
+    beqz t2, Tile_next
+    nop
+    lhu t5, 0(s5)                   # entry
     jal Tile_slot                   # t9 = the tile's first row in TMEM
     move t9, s0
     srl t6, t5, 10
@@ -372,12 +359,8 @@ Tile_loop:
     andi t7, v0, 7
     addiu t3, t3, 8
 1:  andi t6, t5, 0x8000
-    lui t4, 0x1000                  # DsDx 4.0
-    lbu t2, %lo(JOB + SCJ_BLEND)
-    sll t2, t2, 1
-    srlv t4, t4, t2                 # 1-cycle mode: 1.0
     beqz t6, 1f
-    ori t4, t4, 0x0400              # DtDy +1.0
+    move t4, s3                     # DtDy +1.0
     xori t7, t7, 7                  # 7 - row
     ori t4, t4, 0xFC00              # DtDy -1.0
 1:  sll t3, t3, 21                  # s << 5 << 16
@@ -400,11 +383,63 @@ Tile_loop:
     li v1, %lo(OUTB)
 
 Tile_next:
-    b Tile_loop
+    srl s6, s6, 1
+    addiu s5, s5, 2
+    bnez s6, Tile_loop
     addiu fp, fp, 8
+    # No more in this group: on to the next (sx = its first one's + 64).
+    addiu t3, fp, 7
+    andi t3, t3, 56
+    subu t3, zero, t3
+    andi t3, t3, 56
+    addu fp, fp, t3
+    srl t3, t3, 2
+    b Group_loop
+    addu s5, s5, t3
 Row_next:
     b Row_loop
     move s1, s2
+
+    # 16x16 tiles: an entry is two 8-pixel columns, and names four
+    # characters: itself, the next (right half), and those 16 further on
+    # (lower half), the halves swapped by its flips. The row's 17 entries as
+    # 34 entries of 8x8 tiles; v0: the BG line.
+Row_big:
+    andi t1, t1, 1                  # the first column's half
+    sll t1, t1, 1
+    addiu s5, t1, %lo(TBIG)
+    lhu t2, %lo(JOB + SCJ_HS)
+    srl t2, t2, 4
+    andi t2, t2, 31
+    sll t2, t2, 1
+    addu t7, t7, t2
+    li t0, %lo(TBIG)
+    srl t9, v0, 3
+    andi t9, t9, 1                  # the line's half
+1:  lhu t5, 0(t7)
+    addiu t7, t7, 2
+    srl t4, t5, 15
+    xor t4, t4, t9
+    sll t4, t4, 4
+    addu t4, t4, t5                 # + 16 in the lower half
+    srl t6, t5, 14
+    andi t6, t6, 1                  # hflip: the right half first
+    addu t3, t4, t6
+    xori t6, t6, 1
+    addu t4, t4, t6
+    andi t3, t3, 0x3ff
+    andi t4, t4, 0x3ff
+    andi t5, t5, 0xfc00
+    or t3, t3, t5
+    or t4, t4, t5
+    sh t3, 0(t0)
+    sh t4, 2(t0)
+    addiu t0, t0, 4
+    li t3, %lo(TBIG) + 68
+    bne t0, t3, 1b
+    nop
+    b Group_loop
+    nop
     .endfunc
 
 # Start of a command: no group in TMEM; the load descriptors 1-4 (RGBA16,
@@ -508,14 +543,15 @@ Slot_have:
 # register list above SceneCmd_Bg).
     .func Scene_reload
 Scene_reload:
-    lbu a0, %lo(JOB + SCJ_PRIO)
-    sll a0, a0, 13
+    lbu t3, %lo(JOB + SCJ_BLEND)
+    lui s3, 0x1000                  # DsDx 4.0
+    sll t3, t3, 1
+    srlv s3, s3, t3                 # 1-cycle mode: 1.0
+    ori s3, s3, 0x0400              # DtDy 1.0
     lhu a1, %lo(JOB + SCJ_SX0)
     lhu a2, %lo(JOB + SCJ_SX1)
-    lw s0, %lo(JOB + SCJ_CACHE)
-    lbu s3, %lo(JOB + SCJ_WSH)
     jr ra
-    lhu s4, %lo(JOB + SCJ_TILEADR)
+    lw s0, %lo(JOB + SCJ_CACHE)
     .endfunc
 
     .func Scene_done

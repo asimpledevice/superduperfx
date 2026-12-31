@@ -26,9 +26,9 @@
 static uint32_t s_rng = 0x2468aceu;
 static uint32_t rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
 
-/* VRAM at 4 mod 8, like the PPU's array. */
+/* VRAM at 4 mod 8, like the PPU's array, and (odd rounds) at 0. */
 static uint8_t s_vram_base[0x10000 + 32] __attribute__((aligned(16)));
-static uint16_t *const s_vram = (uint16_t *)(s_vram_base + 4);
+static uint16_t *s_vram = (uint16_t *)(s_vram_base + 4);
 static uint16_t s_tlut[256] __attribute__((aligned(16)));
 static uint16_t s_want[224][256];
 enum { kOx = 32, kOy = 8 };
@@ -95,6 +95,7 @@ int main(void) {
   int bad_passes = 0, total = 0, big_passes = 0;
   char t[64];
   for (int round = 0; round < ROUNDS; round++) {
+    s_vram = (uint16_t *)(s_vram_base + (round & 1 ? 0 : 4));
     random_vram();
     n64_tile_cache_sync(s_vram);
     rspq_wait();

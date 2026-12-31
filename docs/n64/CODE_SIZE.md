@@ -1078,7 +1078,8 @@ this. The console's one reading of the RDP is 9.5 ms busy (SMW, 2026-12-29).
 | Drawn (not empty) | 1,684 | 485 | 1,062 |
 
 An entry of the wrong priority costs about 0.34 us: 1.2, 0.5 and 0.6 ms a frame that
-one walk with two lists would save (estimated). It shortens the RSP's frame, not the
+one walk with two lists would save (estimated; built another way the same day, 2.1,
+0.9 and 1.2 ms: [PPU_DESIGN.md](PPU_DESIGN.md), "The scene's walk"). It shortens the RSP's frame, not the
 CPU's, which hardly waits for the picture now (SMW 0.0, Pitfall 0.3 ms on `AVG`): it
 is room for work to move there.
 

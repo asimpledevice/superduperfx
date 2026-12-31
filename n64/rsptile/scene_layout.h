@@ -4,7 +4,7 @@
 #ifndef N64_SCENE_LAYOUT_H
 #define N64_SCENE_LAYOUT_H
 
-#define SCJ_VRAM     0   /* u32 RDRAM address of the VRAM image (2-aligned) */
+#define SCJ_VRAM     0   /* u32 RDRAM address of the VRAM image (4-aligned) */
 #define SCJ_CACHE    4   /* u32 tile cache (C4 for 4bpp layers, C2 for 2bpp) */
 #define SCJ_HS       8   /* u16 */
 #define SCJ_VS      10   /* u16 */

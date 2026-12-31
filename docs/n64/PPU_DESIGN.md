@@ -556,8 +556,8 @@ by two bytes and switches screens once at the column wrap. Result:
 `SceneCmd_Bg` RSP time 13.5 -> 9.8 ms a frame; present's RDP commands
 15.7-16.0 -> 11.7-11.8 ms; present 18.0 -> 14.4 ms. RENDER=2 identical
 (SMW through frame 570, Pitfall 90, Joe & Mac 2 390). Next candidates:
-one tilemap walk for both priorities (each layer is walked twice today),
-and several tiles per TMEM load.
+one tilemap walk for both priorities (each layer is walked twice today; made cheap
+instead, 2026-12-31: "The scene's walk"), and several tiles per TMEM load.
 
 **What draws from planes now** (SCENE=1): lines with BG mode 2-7 or big
 tiles; sprite lines that fail the rules above. Software lines are as
@@ -1082,6 +1082,37 @@ facts (F1-F5) are the work worth doing now; the rest waits for them.
 (2026-12-30: Pitfall's waterfall did need two-screen math, but only the half-add
 that is one blended background: "One background at 50%", at the end. B2 is for
 the rest: plain add, subtract, less than full brightness, a fixed colour.)
+
+## The scene's walk, eight entries at a time (2026-12-31)
+
+A layer is walked once for each priority, and half of what a walk looked at was of
+the other one, at about 0.34 us an entry ([CODE_SIZE.md](CODE_SIZE.md), "Where a frame
+goes"). One walk with a list for the second pass was the first idea. Instead
+`SceneCmd_Bg` tests a row's entries by eights on the vector unit: one compare gives a
+bit for each of the pass's priority, a group without one is left at once, and the
+same few instructions work out the eight tiles' cache indices. Passes still know
+nothing of each other.
+
+For that a row lies in DMEM end to end, the first column's screen and then the
+other's, so no column asks where the map wraps; 16x16 tiles are first written out as
+8-pixel columns, so no column asks for the size either.
+
+RSP, ms a frame, frames 900 to 1140, ares:
+
+| | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Scene, before | 7.18 | 3.10 | 4.10 |
+| after | 5.12 | 2.16 | 2.92 |
+| Idle, before | 5.5 | 9.0 | 8.5 |
+| after | 7.5 | 9.7 | 9.7 |
+
+Whole frame in play: Joe & Mac 2 17.06 to 16.71 ms (it waited for the picture),
+SMW 18.22 to 18.20, Pitfall 17.28 to 17.26; no window slower by more than 0.03.
+
+Checked: `rsptile/scenetest`, 480 random passes against the C reference, with VRAM
+at 0 and at 4 mod 8 (a planted error differs in 270); the PPU test ROM's 32 scenes,
+no frame differs from the software picture; state on the three games (207, 307 and
+187 frames, none differ). Not run on the console.
 
 ## A sweep of outside PPU test ROMs (2026-12-07)
 

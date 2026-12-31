@@ -377,8 +377,7 @@ See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
   lines already deferred.
 - Sprite fallback lines (range or time over, priority overlap): an exact
   answer on the RDP.
-- Smaller: math and black TLUTs on the RSP; one tilemap walk for both
-  priorities; TMEM groups kept across commands; quiet lines in one call; a
+- Smaller: math and black TLUTs on the RSP; TMEM groups kept across commands; quiet lines in one call; a
   backdrop-only CGRAM change without a new palette set; the combiner
   multiply for fades and the point-sampled mosaic.
 - Interlace and mode 5 run at about 1.8 s a frame; the test-ROM sweep was
