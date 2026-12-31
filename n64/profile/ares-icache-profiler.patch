@@ -10,6 +10,11 @@ the data-cache profiler's dcprof::message(c) if that patch is applied:
 Runtime: ARES_ICPROF=<out.txt> enables it (the JIT emits its hooks only
 then); ARES_ICPROF_PHASE=<physical address of g_n64_profile_phase>;
 ARES_ICTRACE=<trace.bin> also records the code-line trace for icsim/trg.
+ARES_ICPROF_FROM / _TO=<frame>: the window by the frame log ("[n64] frames N:");
+0 is from the first line. ARES_ICTRACE_EVERY=<n>: only the first
+ARES_ICTRACE_BURST (default 70000) of every n entries, and <trace.bin>.marks with
+each burst's place and frame: even samples of a whole run, for
+layout_search.py. The data-cache patch has the same (ARES_DCTRACE_EVERY, 100000).
 The window is the host's DCPROF_START/DCPROF_STOP markers (N64_DCPROF=<frame>).
 
 diff --git a/ares/n64/cpu/cpu.hpp b/ares/n64/cpu/cpu.hpp
@@ -94,7 +99,7 @@ new file mode 100644
 index 0000000..42316b2
 --- /dev/null
 +++ b/ares/n64/icprof.hpp
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,130 @@
 +#pragma once
 +// Local patch: instruction-cache miss profiler for headless analysis.
 +// Windowed by the same IS-Viewer markers as the data-cache profiler
@@ -141,6 +146,7 @@ index 0000000..42316b2
 +inline FILE* trace;
 +inline u64 traceLeft;
 +inline u32 traceLast = ~0u;
++inline u32 frameNow = 0;  // (local) the last frame the log named
 +inline u32 tbuf[1u << 16]; inline u32 tn;
 +inline auto traceFlush() -> void { if(trace && tn) fwrite(tbuf, 4, tn, trace); tn = 0; }
 +inline auto access(u32 paddr) -> void {
@@ -148,6 +154,21 @@ index 0000000..42316b2
 +  const u32 w = (paddr & 0x7fffe0u) | stage();
 +  if(w == traceLast) return;
 +  traceLast = w;
++  { // ($ARES_ICTRACE_EVERY: only the first $ARES_ICTRACE_BURST of every so many entries,
++    //  with the frame each burst began in, to $ARES_ICTRACE.marks: a whole run, evenly)
++    static const u64 every = getenv("ARES_ICTRACE_EVERY") ? strtoull(getenv("ARES_ICTRACE_EVERY"), nullptr, 0) : 0;
++    static const u64 burst = getenv("ARES_ICTRACE_BURST") ? strtoull(getenv("ARES_ICTRACE_BURST"), nullptr, 0) : 70000;
++    static u64 at = 0, kept = 0; static FILE* marks = nullptr;
++    if(every) {
++      const u64 k = at++ % every;
++      if(k >= burst) return;
++      if(k == 0) {
++        if(!marks) { char b[512]; snprintf(b, sizeof b, "%s.marks", getenv("ARES_ICTRACE")); marks = fopen(b, "w"); }
++        fprintf(marks, "%llu %u\n", (unsigned long long)kept, frameNow); fflush(marks);
++      }
++      kept++;
++    }
++  }
 +  tbuf[tn++] = w;
 +  if(tn == (1u << 16)) traceFlush();
 +  if(!--traceLeft) { traceFlush(); fclose(trace); trace = nullptr; }
@@ -186,9 +207,14 @@ index 0000000..42316b2
 +
 +inline auto message(char c) -> void {
 +  static char buf[64]; static u32 n = 0;
++  { static bool first = true; if(first) { first = false; const char* z = getenv("ARES_ICPROF_FROM"); if(z && !strcmp(z, "0")) { on = true; if(const char* t = getenv("ARES_ICTRACE")) { trace = fopen(t, "wb"); const char* m = getenv("ARES_ICTRACE_MAX"); traceLeft = m ? strtoull(m, nullptr, 0) : (32ull << 20); } } } }  // (0 = from the first message)
 +  if(c == '\n') {
 +    buf[n] = 0;
-+    if(!strcmp(buf, "DCPROF_START")) {
++    // (window by the frame log, "[n64] frames N:" with N from the environment)
++    unsigned fr = 0; const bool fl = sscanf(buf, "[n64] frames %u:", &fr) == 1;
++    if(fl) frameNow = fr;
++    const char* ef = getenv("ARES_ICPROF_FROM"); const char* et = getenv("ARES_ICPROF_TO");
++    if(!strcmp(buf, "DCPROF_START") || (fl && ef && fr == (unsigned)atoi(ef))) {
 +      on = true; hits = misses = 0; for(auto& m : stageMiss) m = 0;
 +      if(const char* t = getenv("ARES_ICTRACE")) {
 +        trace = fopen(t, "wb");
@@ -196,7 +222,7 @@ index 0000000..42316b2
 +        traceLeft = m ? strtoull(m, nullptr, 0) : (32ull << 20);
 +      }
 +    }
-+    if(!strcmp(buf, "DCPROF_STOP")) {
++    if(!strcmp(buf, "DCPROF_STOP") || (fl && et && fr == (unsigned)atoi(et))) {
 +      on = false; dump();
 +      if(trace) { traceFlush(); fclose(trace); trace = nullptr; }
 +    }

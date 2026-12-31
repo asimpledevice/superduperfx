@@ -1508,3 +1508,58 @@ byte, each some 2,000 cache lines and 470 instruction misses.
 State: no frame differs (SMW 207 frames compared, Joe & Mac 2 307, Pitfall
 187). The C tests (with 12,436 random run-aheads against the
 reference, 3,027 of them stopped by a changed port) and the Python tests pass.
+
+## The layout searched once more (2026-12-31)
+
+With the recompilers, Tier 1, the JIT, widescreen and HD Mode 7 gone, the positions
+of code and variables were searched again, once, as decided on 2026-12-30: from every
+game's boot, loading and play.
+
+**Samples of the whole run, not whole windows.** The older traces were of chosen
+windows, and a list broke what they did not show. Now ares writes a short burst
+at even steps from power-on to frame 1900 (70,000 line fetches of every 900,000,
+100,000 data accesses of every 2,000,000; both profiler patches have it), so no
+stretch of that is left out. Every second burst is searched; the others only
+score the result.
+
+**A start anywhere is better than today's list.** Searches begun from random
+positions ended lower than those begun from the list in use, and a second round
+from the best one with 10 to 15% of it moved, lower again.
+`profile/layout_search.py` does all of this, for code and for variables.
+
+**300 functions, not 463.** 522 functions gave the same times within 0.15 ms in play
+(Pitfall's boot and loading 0.7 less) and left 181 KB of gaps; 300 leave 0.2 KB.
+
+Whole frame, ms, ares; before is `2a5bbbf`:
+
+| | Before | Code | Code and variables |
+|---|---:|---:|---:|
+| Super Mario World, boot (to 120) | 80.1 | 71.8 | 65.4 |
+| start (180 to 480) | 33.0 | 32.1 | 30.9 |
+| play (8 windows) | 18.80 | 18.31 | 17.70 |
+| Joe & Mac 2, boot | 56.1 | 47.1 | 33.8 |
+| start | 41.5 | 37.7 | 35.2 |
+| play (15) | 17.24 | 17.14 | 16.97 |
+| Pitfall, boot | 57.7 | 53.9 | 38.2 |
+| start | 44.6 | 41.2 | 35.7 |
+| loading (2) | 75.4 | 64.1 | 57.4 |
+| play (10) | 18.06 | 17.76 | 17.50 |
+
+No window is slower by more than 0.02 ms. The variables' old list was made when `Ppu`
+was some 115 KB larger, which is part of what they gain.
+
+**A game the search has not seen.** Searched without one game's traces and scored
+on that game (misses, simulated, against the build before):
+
+| Left out | Code: boot, start, play, loading | Variables: the same |
+|---|---|---|
+| Super Mario World | -8%, +5%, +3% | -32%, -9%, -3% |
+| Joe & Mac 2 | -42%, -15%, -10% | -73%, -23%, -13% |
+| Pitfall | **+100%**, +26%, +7%, -13% | -88%, -50%, -14%, -46% |
+
+The list before had seen all three, so about even in play is good; Pitfall's boot
+is the warning. A new game may start slowly until its traces are in a search.
+Not measured in ares.
+
+State: no frame differs (SMW 207 frames compared, Joe & Mac 2 307, Pitfall 187).
+Not run on the console.

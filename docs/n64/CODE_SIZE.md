@@ -1388,7 +1388,8 @@ functions in this build. Whole frame, ms, in ares; "no positions" is
   times as often in that game's start. Today's list has the same blind spots,
   in code nobody has traced.
 - So the list stays as it is until the code settles, and is then searched for
-  once, with traces from every game's start, loading and play.
+  once, with traces from every game's start, loading and play. Done 2026-12-31, with
+  300 functions ([WORKLOG](WORKLOG_2026-11.md), "The layout searched once more").
 
 What would make the list matter less is fewer busy lines. In a second of play
 the 200 busiest functions cover 3200 to 3800 cache lines, of which 650 to 1000

@@ -17,8 +17,11 @@ ares does not time the RDP.
 Only Super Mario World has been run there with the compact interpreter (2026-12-29,
 the last item below; it played well, but slowly). Not run there: Joe & Mac 2 and
 Pitfall with it, and what came on 2026-12-30: the sound driver's interpreter as
-the default, the variables it learns, ROM paging without a switch. A new ROM set of
-the three games from `main` is the first step for most of these.
+the default, the variables it learns, ROM paging without a switch. ROMs of the three
+games with the numbers on screen (`-DN64_HW_LINE`) were made 2026-12-31, after the
+layout search. Their `AVG` (frames 480 to 1200) in ares: SMW 20.1 ms (cpu 12.9, ppu
+4.1, wait 0.0), Joe & Mac 2 17.2 (8.9, 3.2, 2.5), Pitfall 25.2 (18.6, 3.7, 0.3; two
+loading windows are in it).
 
 - Whole-frame time of the default build, per game, against ares's console
   clock ([ARES_TIMING.md](ARES_TIMING.md)).
@@ -406,12 +409,11 @@ From [HARDWARE_MAP.md](HARDWARE_MAP.md) section 10 and its rows.
 - libdragon's `memset` has no place in the layout: it has no section of its own in
   the link.
 
-- Search for the positions once more when the code settles, not after each
-  change, with traces of every game's start, loading and play: a list breaks
-  what its traces do not show. A list of 200 functions does as well in play as
-  today's 478; measured 2026-12-30 ([CODE_SIZE.md](CODE_SIZE.md), section 4,
-  "Can the list of positions be short?"). How: [WORKLOG](WORKLOG_2026-11.md),
-  "Instruction-cache layout".
+- ~~Search for the positions once more when the code settles, with traces of every
+  game's start, loading and play.~~ Done 2026-12-31 (`profile/layout_search.py`;
+  [WORKLOG](WORKLOG_2026-11.md), "The layout searched once more"). Not after each
+  change: again when much of the code has moved, or when a new game starts slowly
+  (a game left out of the search had up to twice the misses in its boot).
 - Split rare paths out of the big busy functions: of the 200 busiest
   functions' lines only 20 to 27% are busy in play (same place).
 - In Joe & Mac 2's and Pitfall's first 60 frames the older C interpreter

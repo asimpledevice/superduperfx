@@ -50,7 +50,7 @@ new file mode 100644
 index 0000000..2bfdce1
 --- /dev/null
 +++ b/ares/n64/dcprof.hpp
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,102 @@
 +#pragma once
 +// Local patch: data-cache miss profiler for headless analysis. The game
 +// toggles it by printing "DCPROF_START" / "DCPROF_STOP" lines on the
@@ -79,10 +79,22 @@ index 0000000..2bfdce1
 +// offline cache simulation, up to $ARES_DCTRACE_MAX accesses (default 64M).
 +inline FILE* trace;
 +inline u64 traceLeft;
++inline u32 frameNow = 0;
 +inline auto touch(u32 paddr, bool store) -> void {
 +  alloc();
 +  access[paddr >> 4 & 0x7ffff]++;
 +  if(trace && traceLeft) {
++    static const u64 every = getenv("ARES_DCTRACE_EVERY") ? strtoull(getenv("ARES_DCTRACE_EVERY"), nullptr, 0) : 0;  // (samples, as icprof's)
++    static u64 at = 0, kept = 0; static FILE* marks = nullptr;
++    if(every) {
++      const u64 k = at++ % every;
++      if(k >= 100000) return;
++      if(k == 0) {
++        if(!marks) { char b[512]; snprintf(b, sizeof b, "%s.marks", getenv("ARES_DCTRACE")); marks = fopen(b, "w"); }
++        fprintf(marks, "%llu %u\n", (unsigned long long)kept, frameNow); fflush(marks);
++      }
++      kept++;
++    }
 +    u32 w = (paddr & 0x7fffffu) | (store ? 0x80000000u : 0);
 +    fwrite(&w, 4, 1, trace);
 +    if(!--traceLeft) { fclose(trace); trace = nullptr; }
@@ -119,9 +131,13 @@ index 0000000..2bfdce1
 +
 +inline auto message(char c) -> void {
 +  static char buf[64]; static u32 n = 0;
++  { static bool first = true; if(first) { first = false; const char* z = getenv("ARES_DCPROF_FROM"); if(z && !strcmp(z, "0")) { on = true; if(const char* t = getenv("ARES_DCTRACE")) { trace = fopen(t, "wb"); const char* m = getenv("ARES_DCTRACE_MAX"); traceLeft = m ? strtoull(m, nullptr, 0) : (64ull << 20); } } } }  // (0 = from the first message)
 +  if(c == '\n') {
 +    buf[n] = 0;
-+    if(!strcmp(buf, "DCPROF_START")) {
++    unsigned fr = 0; const bool fl = sscanf(buf, "[n64] frames %u:", &fr) == 1;
++    if(fl) frameNow = fr;
++    const char* ef = getenv("ARES_DCPROF_FROM"); const char* et = getenv("ARES_DCPROF_TO");
++    if(!strcmp(buf, "DCPROF_START") || (fl && ef && fr == (unsigned)atoi(ef))) {
 +      on = true;
 +      if(const char* t = getenv("ARES_DCTRACE")) {
 +        trace = fopen(t, "wb");
@@ -129,7 +145,7 @@ index 0000000..2bfdce1
 +        traceLeft = m ? strtoull(m, nullptr, 0) : (64ull << 20);
 +      }
 +    }
-+    if(!strcmp(buf, "DCPROF_STOP")) {
++    if(!strcmp(buf, "DCPROF_STOP") || (fl && et && fr == (unsigned)atoi(et))) {
 +      on = false; dump();
 +      if(trace) { fclose(trace); trace = nullptr; }
 +    }
