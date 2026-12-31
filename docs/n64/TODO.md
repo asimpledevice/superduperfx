@@ -23,6 +23,14 @@ layout search. Their `AVG` (frames 480 to 1200) in ares: SMW 20.1 ms (cpu 12.9, 
 4.1, wait 0.0), Joe & Mac 2 17.2 (8.9, 3.2, 2.5), Pitfall 25.2 (18.6, 3.7, 0.3; two
 loading windows are in it).
 
+- **Next: the three games with the log on the SD card** (`HWLOG=1`, 2026-12-31;
+  [MEASURING.md](MEASURING.md), "Where"), with the resampler on the RSP. Wanted: the RDP's times,
+  the RSP's idle share, how the frame differs from ares, and a session of real play to
+  repeat there. What it writes to the card has only run on a disk in RAM. Never
+  listened to: the resampler.
+- The USB log of ordinary builds: libdragon waits up to 100 ms for a line nobody reads.
+  The console numbers of 2026-12-29 leave at most some 0.6 ms a frame for it. Compare, and
+  perhaps leave it out by default.
 - Whole-frame time of the default build, per game, against ares's console
   clock ([ARES_TIMING.md](ARES_TIMING.md)).
 - RDP and RSP time of the scene: `p` and `t` on the status line, per-tile
@@ -360,6 +368,10 @@ See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
 - Pitfall's waterfall (its attract sequence, from about frame 4620 without input), now
   blended by the RDP, on the console: that it looks right, and the RDP's time
   ([PPU_DESIGN.md](PPU_DESIGN.md), "One background at 50%").
+- SMW after Start at the title (frames 360 to 540 with Start pressed every 64 from
+  250): 55 to 78 ms a frame in ares, 20 to 43 of it in present, 12 building the
+  picture and 9 to 14 waiting for the RSP. Found 2026-12-31 by the log; probably the next item. No run
+  without a pad gets there.
 - Two-screen colour math other than that is still composed, some 40 ms for a full
   screen: plan B2 there.
 - Never wait on the RDP: double-buffered tile caches and TLUTs (`rdpq_fence`

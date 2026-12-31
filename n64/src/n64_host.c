@@ -741,6 +741,10 @@ static int host_main(void) {
 #endif
   n64_platform_log("[n64] SNES initialized, entering main loop\n");
 
+#ifdef N64_HW_LOG
+  { extern void n64_hwlog_init(const uint8_t *title); n64_hwlog_init(s_rom_window + 0x7fc0); }   /* (LoROM) */
+#endif
+
   uint32_t frame = 0;
   uint64_t acc_run = 0, acc_draw = 0, acc_present = 0;
 #if N64_PIPELINE
@@ -799,6 +803,8 @@ static int host_main(void) {
     char line[64];
 #ifdef N64_HW_LINE
     hw_line(line, sizeof line, frame, t0, (uint32_t)(t1 - t0), (uint32_t)(t2 - t1p));
+#elif defined(N64_HW_LOG)
+    { extern void n64_hwlog_line(char *, size_t, uint32_t); n64_hwlog_line(line, sizeof line, frame); }
 #elif !N64_STATUS_LINE && !defined(N64_PRESENT_PROF)
     line[0] = 0;
 #else
@@ -928,6 +934,12 @@ static int host_main(void) {
       s_pp_finish = s_pp_audio = 0;
       for (int i = 0; i < 5; i++) g_present_prof[i] = 0;
     }
+#elif defined(N64_HW_LOG)
+    { extern void n64_hwlog_frame(uint32_t, uint32_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t);
+      const uint64_t pa = n64_platform_time_us();
+      n64_platform_audio_pump(render_audio);
+      n64_hwlog_frame(frame, inputs, t0, (uint32_t)(t1 - t0), (uint32_t)(t2 - t1p), (uint32_t)(t1p - t1 + pa - t2),
+                      (uint32_t)(n64_platform_time_us() - pa)); }
 #else
     n64_platform_audio_pump(render_audio);
 #endif

@@ -631,7 +631,7 @@ static __attribute__((noinline)) int compare(const N64PpuFrame *f, const surface
 #if defined(N64_PRESENT_PROF) || defined(N64_HW_LINE)
 char g_present_line[48];   /* a second status line the host formats */
 #endif
-#ifdef N64_HW_LINE
+#if defined(N64_HW_LINE) || defined(N64_HW_LOG)
 uint32_t g_hw_get_us;      /* waited for a free picture buffer */
 #endif
 #ifdef N64_PRESENT_PROF
@@ -689,11 +689,11 @@ int n64_ppu_draw_and_show(const N64PpuFrame *f, const char *status, int compare_
   n64_ppu_present_sync();   /* (a caller that built the frame has made it already) */
   DRAW_WHERE(0x21);
   uint32_t pt = PP_T();
-#ifdef N64_HW_LINE
+#if defined(N64_HW_LINE) || defined(N64_HW_LOG)
   const uint32_t hw0 = TICKS_READ();
 #endif
   surface_t *fb = display_get();
-#ifdef N64_HW_LINE
+#if defined(N64_HW_LINE) || defined(N64_HW_LOG)
   g_hw_get_us += (uint32_t)TICKS_TO_US((uint64_t)(uint32_t)(TICKS_READ() - hw0));
 #endif
   DRAW_WHERE(0x22);

@@ -26,7 +26,7 @@ default that is not exact (decided 2026-12-30).
 
 - **Checks and measuring**: `SPCPLAIN=2` (each plain store of the sound driver asks
   all the same), `APUTIME`,
-  `PROFILE*`, `STATUSLINE`, `PLACEMENT_STRICT`, `AUTOVARINIT`, `EXTRA_CFLAGS`.
+  `PROFILE*`, `HWLOG` (with `BUILDID`; [MEASURING.md](MEASURING.md), "Where"), `STATUSLINE`, `PLACEMENT_STRICT`, `AUTOVARINIT`, `EXTRA_CFLAGS`.
 - **Sizes and files**: `STACKKB`, `PICBUFS`, `ROMPAGE_SLOTS`, `ICACHE_ORDER`,
   `ICACHE_POS`, `DCACHE_POS`.
 - **Waiting for something**: `RSPDSP_PMOD_HLE=1` (to be listened

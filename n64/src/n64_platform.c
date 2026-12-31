@@ -118,7 +118,9 @@ void n64_platform_init(void) {
   register_VI_handler(yield_test_vi);
 #endif
   debug_init_isviewer();
+#ifndef N64_HW_LOG   /* a line nobody reads can hold the CPU up for 100 ms (libdragon's usb.c) */
   debug_init_usblog();
+#endif
   display_init(RESOLUTION_320x240, DEPTH_16_BPP, N64_PICTURE_BUFFERS, GAMMA_NONE, FILTERS_DISABLED);
   joypad_init();
   rdpq_init();
@@ -196,6 +198,17 @@ uint32_t n64_platform_read_pad(void) {
     for (unsigned i = 0; i < sizeof list / sizeof list[0]; i++)
       if (f >= list[i].frame && f < list[i].frame + 3) return list[i].mask;
     return 0; }
+#endif
+#ifdef N64_INPUT_CHANGES
+  /* A session played on the console, again (profile/hwlog.py --replay): a file
+   * of {frame, buttons}, each held until the next. */
+  { static const struct { uint32_t frame, mask; } list[] = {
+#include N64_INPUT_CHANGES
+    };
+    static uint32_t s_frame, s_at;
+    const uint32_t f = s_frame++;
+    while (s_at + 1 < sizeof list / sizeof list[0] && list[s_at + 1].frame <= f) s_at++;
+    return f >= list[s_at].frame ? list[s_at].mask : 0; }
 #endif
 #ifdef N64_INPUT_SCRIPT
   /* Scripted input for unattended runs (ares): press N64_INPUT_SCRIPT_MASK

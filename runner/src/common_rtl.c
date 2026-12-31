@@ -2356,6 +2356,8 @@ bool n64_rsm_post(const int16_t *ring, uint32_t mask, uint32_t at, uint32_t frac
                   uint64_t ratio, int16_t *out, int frames);
 #endif
 
+uint32_t g_rtl_audio_dry;   /* times the output ran out of samples */
+
 static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
   if (frames <= 0) return;
   uint32_t available = dsp_available(dsp);
@@ -2475,6 +2477,7 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
     s_render_priming = true;
     s_render_phase = 0;
     s_render_fade_out = RTL_AUDIO_FADE_FRAMES;
+    g_rtl_audio_dry++;
     audio_trace_on_output_underflow(available, (uint32_t)(frames - usable));
     rtl_render_wait(out + usable*2, frames - usable);
   }

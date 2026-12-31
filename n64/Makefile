@@ -263,6 +263,14 @@ N64_CFLAGS += -DN64_PICTURE_BUFFERS=$(PICBUFS)
 # src/n64_host.c); the measuring displays bring their own.
 STATUSLINE ?= 0
 N64_CFLAGS += -DN64_STATUS_LINE=$(STATUSLINE)
+# HWLOG=1: for the console, a run's times written to the flash cart's SD card as
+# text (src/n64_hwlog.c, docs/n64/MEASURING.md); no USB log. BUILDID names the build in it.
+HWLOG ?= 0
+ifeq ($(HWLOG),1)
+BUILDID ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+N64_CFLAGS += -DN64_HW_LOG=1 '-DN64_BUILD_ID="$(BUILDID)"'
+OBJS += $(BUILD_DIR)/n64_hwlog.o
+endif
 N64_CFLAGS += -DSNESRECOMP_FAST_READ_MAP=1 -DSNESRECOMP_QUIESCENT_BACKEDGE=1 \
 	-DSNESRECOMP_LAZY_BEAM=1 -DSNESRECOMP_REVERSE_DEBUG=0 -DSNESRECOMP_INTERP_EDGE_TRACE=0 \
 	-DSNESRECOMP_WRAM_POLL_QUIESCENT=1 -DSNESRECOMP_PARK_TO_VBLANK=1 -DSNESRECOMP_WAIT_REPLAY=1 -DSNESRECOMP_BRIDGE_SCRATCH=1 \

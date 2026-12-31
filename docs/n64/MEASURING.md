@@ -20,6 +20,20 @@ apply to this project.
   second, and ms a frame for the run stage, the PPU stage, waiting (a free
   picture buffer and the RDP) and the RDP's busy time, which ares does not
   count. Without touching the pad the frames are those of an ares run.
+- **The log on the SD card** (`HWLOG=1`, 2026-12-31; preferred on the console). The ROM
+  writes `sdfx_<game title>.txt` to the root of the flash cart's SD card
+  (`n64/src/n64_hwlog.c`): every 60 frames the average of each stage, the worst frame
+  and its parts, the RDP's busy times, the RSP's idle share, ROM pages read and how often the sound ran dry;
+  and every change of the pad. It is written at a press of Start (300 frames apart
+  or more) and otherwise every 1,800 frames, so switching off loses the last half
+  minute or so; each start of the ROM adds a run to the file. A write's time is
+  logged and left out of the frame's. The file's name is on screen for the first 300
+  frames; `LOG FAILED` stays. `n64/profile/hwlog.py` reads it, and `--replay` makes the
+  pad's changes into a file that plays the same session in ares
+  (`-DN64_INPUT_CHANGES`). In ares, which has no SD card, `-DN64_HWLOG_RAMDISK`
+  writes to a disk in RAM, reads the file back and compares. It costs about 0.1 ms
+  a frame. These builds have no USB log: libdragon waits up to 100 ms for each line
+  that nobody reads.
 - **The native profile host** (`n64/profile/build.sh`, then
   `n64/profile/check_hashes.sh`) for quick exactness checks of the runtime
   on the PC. It is a tool: its run times are not N64 numbers.
