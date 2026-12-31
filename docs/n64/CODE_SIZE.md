@@ -992,7 +992,7 @@ over frames 900 to 1140, ares, ms a frame:
 | Present: the sound output's resampling (`RtlRenderAudio`) | 0.62 | 0.62 | 0.57 |
 | Present: drawing the timing text | 0.20 | 0.15 | 0.19 |
 
-1. ~~*Resampling the finished sound*~~: built (`AUDIORATE=1`), below.
+1. ~~*Resampling the finished sound*~~: built (`AUDIORATE=1`), below; removed since.
 2. *The front end*: the RSP reads sample blocks from sound RAM itself
    ([DSP_FRONT_END.md](DSP_FRONT_END.md), item 5: "decide after 3", and 3 is
    built). It changes the microcode, and the RSP's load must be measured.
@@ -1007,7 +1007,8 @@ that alone.
 
 **Sound sent as it is, and no timing text (2026-12-29).** `STATUSLINE=0`, the
 default by owner decision, leaves the two times off the screen (the measuring
-displays bring their own). `AUDIORATE=1`, off until it has been listened to,
+displays bring their own). `AUDIORATE=1` (removed 2026-12-31, never listened to: the RSP
+resamples since, which left it nothing to save)
 sends every finished sample once, in order, and the same servo as before sets
 `AI_DACRATE` in place of a resampling ratio: steps of 0.066%, about a hundredth
 of a semitone, some 2.6 a second in a model of ten minutes at full speed, with
@@ -1054,7 +1055,7 @@ search, `d2d777d`; ares, frames 900 to 1140, ms a frame. CPU: samples every 0.25
 | of it sprites by line (`line_sprites`; the stage is 1.1 to 1.6 less since, same day) | 0.68 | 0.28 | 0.68 |
 | of it HDMA (`dma_doHdma`) | 0.68 | 0.24 | 0.24 |
 | **Present** (Joe & Mac 2: some 3 of it waiting for the screen) | 2.28 | 4.77 | 1.76 |
-| of it resampling the sound (`AUDIORATE=0`) | 0.62 | 0.62 | 0.63 |
+| of it resampling the sound (on the RSP since, same day) | 0.62 | 0.62 | 0.63 |
 
 RSP: every clock, counted in ares (a local patch of `RSP::main`, by overlay and
 block); the frame times are the same with it.

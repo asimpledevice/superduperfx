@@ -214,10 +214,7 @@ through with the date and the answer once decided.
 - ~~The resampling on the RSP, then the sound clock by the batch ([CODE_SIZE.md](CODE_SIZE.md),
   section 4, "What is left in the sound"): build them?~~ Decided 2026-12-31: yes, in that
   order.
-- `AUDIORATE=1` as the default ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound
-  sent as it is")? 0.2 to 0.35 ms of the present stage on each game. Since the
-  resampling is on the RSP (2026-12-31) it has nothing left to save, and reads
-  the ring past the cache: remove it?
+- ~~`AUDIORATE=1`: keep, now that the RSP resamples?~~ Decided 2026-12-31: removed.
 - ~~Two independent S-DSPs, before or after the RSP's 16 ms a picture?~~
   Decided 2026-12-29: put off, at most 0.8, 0.3 and 0 ms
   ([DSP_FRONT_END.md](DSP_FRONT_END.md), item 5).

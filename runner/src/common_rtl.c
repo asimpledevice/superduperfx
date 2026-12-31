@@ -2348,30 +2348,6 @@ int RtlAudioOutputRate(void) {
   return s_render_output_rate;
 }
 
-#ifndef SNESRECOMP_AUDIO_RATE
-#define SNESRECOMP_AUDIO_RATE 0   /* 1: the servo sets the output's own rate; samples go out as they are */
-#endif
-#if SNESRECOMP_AUDIO_RATE
-void n64_platform_audio_rate(uint32_t rate_q8);   /* samples a second, 24.8 */
-typedef uint32_t __attribute__((may_alias)) RenderPair;    /* L and R */
-typedef uint64_t __attribute__((may_alias)) RenderPair2;
-/* `n` samples from the ring on, two to a store: the output buffer is uncached. */
-static void rtl_render_copy(const DspRing *ring, uint32_t at, int16 *out, int n) {
-  while (n > 0) {
-    const uint32_t i = at & ring->mask;
-    int run = (int)(ring->mask + 1u - i);
-    if (run > n) run = n;
-    const RenderPair *s = (const RenderPair *)(ring->samples + i * ring->stride);
-    const uint32_t step = ring->stride / 2u;
-    at += (uint32_t)run; n -= run;
-    if (((uintptr_t)out & 7u) && run) { *(RenderPair *)out = *s; out += 2; s += step; run--; }
-    for (; run >= 2; run -= 2, out += 4, s += 2u * step)
-      *(RenderPair2 *)out = (uint64_t)s[0] << 32 | s[step];   /* (big-endian) */
-    if (run) { *(RenderPair *)out = *s; out += 2; }
-  }
-}
-#endif
-
 #ifndef SNESRECOMP_RESAMPLE_HOST
 #define SNESRECOMP_RESAMPLE_HOST 0   /* 1: the host interpolates the plain stretch of an output block, and hands it on when done */
 #endif
@@ -2406,26 +2382,6 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
                 ((int64_t)RTL_AUDIO_TARGET_NATIVES * RTL_AUDIO_SERVO_GAIN_DIV);
   if (dev > RTL_AUDIO_SERVO_MAX_Q32) dev = RTL_AUDIO_SERVO_MAX_Q32;
   if (dev < -RTL_AUDIO_SERVO_MAX_Q32) dev = -RTL_AUDIO_SERVO_MAX_Q32;
-#if SNESRECOMP_AUDIO_RATE
-  /* The output plays them at the servo's rate: every sample once, in order. */
-  n64_platform_audio_rate((RTL_AUDIO_NATIVE_RATE << 8) +
-                          (uint32_t)(int32_t)(((int64_t)(RTL_AUDIO_NATIVE_RATE << 8) * dev) >> 32));
-  const int usable = available < (uint32_t)frames ? (int)available : frames;
-  const DspRing ring = dsp_ring(dsp);
-  int i = 0;
-  for (; i < usable && s_render_starved; i++) {   /* (the fade in, as below) */
-    const int16_t *const p = ring.samples + ((ring.first + (uint32_t)i) & ring.mask) * ring.stride;
-    out[i * 2] = (int16)(((int32_t)p[0] * s_render_fade_pos) / RTL_AUDIO_FADE_FRAMES);
-    out[i * 2 + 1] = (int16)(((int32_t)p[1] * s_render_fade_pos) / RTL_AUDIO_FADE_FRAMES);
-    if (++s_render_fade_pos >= RTL_AUDIO_FADE_FRAMES) s_render_starved = 0;
-  }
-  rtl_render_copy(&ring, ring.first + (uint32_t)i, out + i * 2, usable - i);
-  if (usable > 0) {
-    s_render_hold_l = out[(usable - 1) * 2];
-    s_render_hold_r = out[(usable - 1) * 2 + 1];
-    dsp_advance(dsp, (uint32_t)usable);
-  }
-#else
   /* Natives to advance per output frame (32.32): the rate ratio, trimmed by
    * the servo. */
   const uint64_t base = ((uint64_t)RTL_AUDIO_NATIVE_RATE << 32) / (uint32_t)s_render_output_rate;
@@ -2509,7 +2465,6 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
     dsp_advance(dsp, retire);
     s_render_phase = (uint32_t)consumed_span;
   }
-#endif
 
   if (usable < frames) {
     /* One fade per starvation episode, followed by a real refill. Draining

@@ -170,20 +170,6 @@ int n64_platform_audio_init(int rate) {
   return audio_get_frequency();
 }
 
-/* The output's rate from the next sample on (common_rtl.c, the audio servo):
- * AI_DACRATE, the video clock divided. One step is 0.066% at 32 kHz, a
- * hundredth of a semitone; it moves only when a step is off by three quarters,
- * so a servo resting between two steps does not go back and forth. */
-void n64_platform_audio_rate(uint32_t rate_q8) {
-  static uint32_t s_clock, s_div;
-  if (!s_clock) s_clock = get_tv_type() == TV_PAL ? 49656530u : get_tv_type() == TV_MPAL ? 48628322u : 48681818u;
-  const uint32_t want = (uint32_t)(((uint64_t)s_clock << 16) / rate_q8);   /* the divider, 24.8 */
-  const int32_t off = (int32_t)(want - (s_div << 8));
-  if (off > -192 && off < 192) return;
-  s_div = (want + 128) >> 8;
-  *(volatile uint32_t *)0xA4500010 = s_div - 1;
-}
-
 void n64_platform_audio_pump(void (*render)(int16_t *stereo, int frames)) {
   /* The RSP writes most of a buffer (rsprsm), so a buffer is handed to the
    * output at the next pump, a frame later: some seven of 20 ms are queued

@@ -259,11 +259,6 @@ N64_CFLAGS += -DN64_STACK_KB=$(STACKKB)
 # 3 by owner decision, 2026-12-29 (docs/n64/CODE_SIZE.md, section 4).
 PICBUFS ?= 3
 N64_CFLAGS += -DN64_PICTURE_BUFFERS=$(PICBUFS)
-# AUDIORATE=1: the finished sound goes to the output sample for sample, and the
-# output's own rate takes up the drift (SNESRECOMP_AUDIO_RATE, common_rtl.c).
-# 0: resampled by the CPU, the reference.
-AUDIORATE ?= 0
-N64_CFLAGS += -DSNESRECOMP_AUDIO_RATE=$(AUDIORATE)
 # STATUSLINE=1: the frame number and times on screen (N64_STATUS_LINE,
 # src/n64_host.c); the measuring displays bring their own.
 STATUSLINE ?= 0
