@@ -150,7 +150,8 @@ number and the milliseconds spent in the guest frame and the PPU.
 | Diagnostics shrunk | 519,300 | 5,052 | 395,976 |
 
 The diagnostic ring sizes are now `#ifndef`-overridable in the shared
-runtime, and `SNESRECOMP_INTERP_PAGE_MAP=0` drops the interpreter page map.
+runtime, and `SNESRECOMP_INTERP_PAGE_MAP=0` drops the interpreter page map
+(the map itself went 2026-12-31).
 Desktop defaults are unchanged. Heap use at boot is roughly 1.5 MB (ROM copy,
 PPU 205 KB, APU 82 KB, DSP 34 KB, the 256x224 XRGB frame and two
 320x240 16-bit display buffers).

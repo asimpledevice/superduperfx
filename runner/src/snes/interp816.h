@@ -90,14 +90,6 @@ void     interp816_saveload(Interp816 *cpu, SaveLoadInfo *sli);
 uint64_t interp816_insns_total(void);
 uint64_t interp816_cycles_total(void);
 
-/* Always-on interpreted-execution map, indexed by guest page (pc24 >> 8):
- * which code the interpreter is actually running, so a static-coverage
- * burndown can name its dominant class from measurement instead of from a
- * guess. See the comment block at the definitions in interp816.c. */
-uint64_t interp816_page_cycles(unsigned page);
-uint64_t interp816_page_insns(unsigned page);
-unsigned interp816_page_count(void);
-
 /* Historical bridge callback retained for source compatibility. Current
  * bridge dispatch uses explicit JSR/JSL interception rather than BRK traps. */
 extern int interp816_opcode_hook(uint32_t addr);

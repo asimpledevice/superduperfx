@@ -267,11 +267,11 @@ N64_CFLAGS += -DSNESRECOMP_FAST_READ_MAP=1 -DSNESRECOMP_QUIESCENT_BACKEDGE=1 \
 # of .bss. Shrink them to token sizes (powers of two: the rings index with
 # masks) so the runtime fits in 8 MB. Behaviour is unchanged; only how much
 # history the diagnostics keep.
-N64_CFLAGS += -DSNESRECOMP_AUDIO_TRACE_HISTORY=0 -DSNESRECOMP_INTERP_PAGE_MAP=0 \
+N64_CFLAGS += -DSNESRECOMP_AUDIO_TRACE_HISTORY=0 \
 	-DAUDIO_TRACE_PORT_RING=16u -DFP_RING=16 -DDMA_RING_LEN=16 \
 	-DPPU_RING_LEN=16 -DSUPERFX_JOB_CAP=16u -DPPU_WLOG_CAP=16u \
 	-DSPC_TRACE_RING=16 -DITRACE_RECENT_LEN=16 -DINTERP_EDGE_RING_LEN=16 \
-	-DINTERP_SCOPE_NAMES=256u
+	-DINTERP_RESUME_RING_LEN=16
 
 # libdragon exports dma_read, dma_write and cart_init too. Rename the
 # runtime's copies in every unit that sees runtime headers; n64_platform.c

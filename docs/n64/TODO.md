@@ -492,7 +492,7 @@ three games, to about frame 1800, by the cache lines each function touched):
 | `snes/dsp_shadow.c`, `snes/audio_shadow.c` | checks of the S-DSP | stubs |
 | `cpu_trace.h`, `debug_server.h`, `SNESRECOMP_TRACE=1` | tracing; no code is left behind it | empty macros |
 | `ppu_dma_trace.c`, `audio_trace.c` | records for the debug server | stubs |
-| `RecompStackPush`, `interp_scope_name` | names of compiled functions, for reports | run at every entry of the interpreter; 5 KB |
+| `RecompStackPush`, `RecompStackPop` | the run stack, for reports | run at every entry of the interpreter (the names it made there went 2026-12-31) |
 | `msu1.h`, the stubs in `n64/src/n64_stubs.c` | MSU-1, stubbed off | calls kept |
 
 ## The audit after the interpreter (2026-12-30)

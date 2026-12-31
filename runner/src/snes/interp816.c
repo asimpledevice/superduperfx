@@ -171,164 +171,14 @@ uint64_t s_interp816_opcodes_run = 0; /* dev perf: per-bridge-call opcode count 
 uint64_t interp816_insns_total(void)  { return s_interp816_insns; }
 uint64_t interp816_cycles_total(void) { return s_interp816_cycles; }
 
-/* ── Always-on interpreted-execution map, by 256-byte guest page ───────────
- *
- * interp_stats answers "how much of the guest is interpreted"; it cannot
- * answer "WHICH code". Without that second answer a coverage burndown is
- * guesswork: a session reads 99% interpreted, picks the routine it happens to
- * be looking at, and finds out after a regen whether that was the dominant
- * class. This is the instrument that names the class BEFORE the work.
- *
- * Accumulated from instruction zero in every configuration, Release included
- * (rings are always on, never armed and hoped for): a probe queries the
- * window it cares about, it never arms a recorder and re-runs a workload.
- * Page granularity (pc24 >> 8) is 64K counters -- 1 MB of BSS, one indexed
- * 64-bit add per interpreted instruction, which is noise beside the
- * interpreter's own per-opcode cost -- and it is fine enough to name a
- * routine against the cfg symbol map while being immune to the aliasing a
- * hashed-PC sampler suffers from.
- *
- * Cycles, not instructions, is the headline: interp_stats reports the same
- * unit, so a page's share here compares directly with the whole-run total. Instructions are kept beside
- * it because a page that is all long-cycle opcodes and a page that is a tight
- * two-cycle loop want different fixes. */
-/* SNESRECOMP_INTERP_PAGE_MAP=0 drops the map (1 MiB of counters) for
- * memory-constrained hosts; the accessors then report zero. */
-#ifndef SNESRECOMP_INTERP_PAGE_MAP
-#define SNESRECOMP_INTERP_PAGE_MAP 1
-#endif
-#if SNESRECOMP_INTERP_PAGE_MAP
-#define INTERP816_PAGE_COUNT 0x10000u
-#else
-#define INTERP816_PAGE_COUNT 1u
-#endif
-uint64_t s_interp_page_cycles[INTERP816_PAGE_COUNT];
-uint64_t s_interp_page_insns[INTERP816_PAGE_COUNT];
-
-uint64_t interp816_page_cycles(unsigned page) {
-    return page < INTERP816_PAGE_COUNT ? s_interp_page_cycles[page] : 0;
-}
-uint64_t interp816_page_insns(unsigned page) {
-    return page < INTERP816_PAGE_COUNT ? s_interp_page_insns[page] : 0;
-}
-unsigned interp816_page_count(void) { return INTERP816_PAGE_COUNT; }
-
-/* Dev hotspot sampler (SNESRECOMP_PHASE_MS): top EXACT PCs executed by the
- * interpreter, dumped via interp816_perf_dump(). Keyed by a 12-bit hash of
- * the full pc24 so the dump shows the precise hot instruction, not a page. */
-#define INTERP_PC_BUCKETS 4096
-uint32_t s_pc_buckets[INTERP_PC_BUCKETS];
-uint32_t s_pc24[INTERP_PC_BUCKETS];
-uint32_t s_pc_bucket_total = 0;
-uint32_t s_pc_sample_skip = 0;
-uint32_t s_oh_count[256], s_oh_tot[256]; /* per-opcode: samples, host-ns */
-uint32_t s_oh_sample; /* 1-in-64 probe counter */
-int s_oh_on = -1;
-#define OPCODE_HIST_BEGIN() do { uint64_t _oh_t0 = 0; if (s_oh_on < 0) { const char *_e = getenv("SNESRECOMP_INTERP_OPCODE_HIST"); s_oh_on = (_e && _e[0] && _e[0] != '0') ? 1 : 0; } int _oh_s = (s_oh_on == 1 && (s_oh_sample++ & 63u) == 0); if (_oh_s) _oh_t0 = snesrecomp_host_now_ns();
-#define OPCODE_HIST_END(_op) if (_oh_s) { uint64_t _dt = snesrecomp_host_now_ns() - _oh_t0; s_oh_count[(_op)]++; s_oh_tot[(_op)] += (uint32_t)(_dt < 0xFFFFFFFFu ? _dt : 0xFFFFFFFFu); } } while(0)
-void interp816_perf_dump(void) {
-    uint32_t idx[INTERP_PC_BUCKETS];
-    for (int i = 0; i < INTERP_PC_BUCKETS; i++) idx[i] = i;
-    for (int i = 1; i < INTERP_PC_BUCKETS; i++) {
-        uint32_t v = idx[i]; int j = i - 1;
-        while (j >= 0 && s_pc_buckets[idx[j]] < s_pc_buckets[v]) { idx[j+1] = idx[j]; j--; }
-        idx[j+1] = v;
-    }
-    fprintf(stderr, "[phase] top interp PCs (sampled %u):\n", s_pc_bucket_total);
-    for (int k = 0; k < 16 && k < INTERP_PC_BUCKETS; k++) {
-        int i = idx[k];
-        if (!s_pc_buckets[i]) break;
-        fprintf(stderr, "  $%06X  %u (%.1f%%)\n", s_pc24[i],
-                s_pc_buckets[i], 100.0 * s_pc_buckets[i] / s_pc_bucket_total);
-    }
-    memset(s_pc_buckets, 0, sizeof(s_pc_buckets));
-    memset(s_pc24, 0, sizeof(s_pc24));
-    s_pc_bucket_total = 0;
-}
-
-/* Dump the opcode-cost histogram (SNESRECOMP_INTERP_OPCODE_HIST) sorted by
- * total host-ns, with per-opcode sample count and avg ns/opcode. */
-void interp816_opcode_hist_dump(void) {
-    uint64_t sum = 0;
-    int cnt = 0;
-    int idx[256];
-    for (int i = 0; i < 256; i++) {
-        idx[i] = i;
-        sum += s_oh_tot[i];
-        cnt += s_oh_count[i];
-    }
-    for (int i = 1; i < 256; i++) {
-        uint32_t v = idx[i];
-        int j = i - 1;
-        while (j >= 0 && s_oh_tot[idx[j]] < s_oh_tot[v]) { idx[j+1] = idx[j]; j--; }
-        idx[j+1] = v;
-    }
-    fprintf(stderr, "[opcode_hist] samples=%d totalhost_ns=%llu\n",
-            cnt, (unsigned long long)sum);
-    for (int k = 0; k < 24 && k < 256; k++) {
-        int i = idx[k];
-        if (!s_oh_count[i]) break;
-        fprintf(stderr, "  op=%02X cnt=%u tot_ns=%u avg=%llu (%.1f%%)\n",
-                i, s_oh_count[i], s_oh_tot[i],
-                (unsigned long long)(s_oh_tot[i] / (s_oh_count[i] ? s_oh_count[i] : 1)),
-                100.0 * s_oh_tot[i] / (sum ? sum : 1));
-    }
-    memset(s_oh_count, 0, sizeof(s_oh_count));
-    memset(s_oh_tot, 0, sizeof(s_oh_tot));
-}
-
 #else
 extern uint32_t g_interp816_cur_pc;
 extern uint64_t s_interp816_insns, s_interp816_cycles, s_interp816_opcodes_run;
-extern uint64_t s_interp_page_cycles[], s_interp_page_insns[];
-extern uint32_t s_pc_buckets[], s_pc24[], s_pc_bucket_total, s_pc_sample_skip;
-extern uint32_t s_oh_count[256], s_oh_tot[256], s_oh_sample;
-extern int s_oh_on;
-uint64_t snesrecomp_host_now_ns(void);
-#ifndef SNESRECOMP_INTERP_PAGE_MAP
-#define SNESRECOMP_INTERP_PAGE_MAP 1
-#endif
-#define INTERP_PC_BUCKETS 4096
-#define OPCODE_HIST_BEGIN() do { uint64_t _oh_t0 = 0; if (s_oh_on < 0) { const char *_e = getenv("SNESRECOMP_INTERP_OPCODE_HIST"); s_oh_on = (_e && _e[0] && _e[0] != '0') ? 1 : 0; } int _oh_s = (s_oh_on == 1 && (s_oh_sample++ & 63u) == 0); if (_oh_s) _oh_t0 = snesrecomp_host_now_ns();
-#define OPCODE_HIST_END(_op) if (_oh_s) { uint64_t _dt = snesrecomp_host_now_ns() - _oh_t0; s_oh_count[(_op)]++; s_oh_tot[(_op)] += (uint32_t)(_dt < 0xFFFFFFFFu ? _dt : 0xFFFFFFFFu); } } while(0)
 #endif
 
-/* The dev hotspot sampler and the per-opcode host-time histogram each read
- * a static on every instruction to see whether an environment variable
- * turned them on. Nothing sets one on the N64, and that load was the hottest
- * instruction of the core in a PC-sample profile (a data-cache miss), so
- * they are compiled in only on request. */
-#ifndef SNESRECOMP_INTERP_DEV_PROBES
-#define SNESRECOMP_INTERP_DEV_PROBES 0
-#endif
-#if !SNESRECOMP_INTERP_DEV_PROBES
-#undef OPCODE_HIST_BEGIN
-#undef OPCODE_HIST_END
-#define OPCODE_HIST_BEGIN() do {
-#define OPCODE_HIST_END(_op) } while (0)
-#endif
 int interp816_runOpcode(Interp816* cpu) {
   cpu->cyclesUsed = 0;
   s_interp816_opcodes_run++;
-#if SNESRECOMP_INTERP_DEV_PROBES
-  /* getenv() walks the whole environment block on MSVC (~us) - cache it so
-   * the hot path pays a branch, not a CRT call, per interpreted instruction.
-   * Same value as getenv, so behaviour is bit-identical. */
-  {
-    static int s_phase_ms = -1;
-    if (s_phase_ms < 0) s_phase_ms = getenv("SNESRECOMP_PHASE_MS") ? 1 : 0;
-    if (s_phase_ms) {
-      if (++s_pc_sample_skip >= 8) {
-          s_pc_sample_skip = 0;
-          uint32_t pc = ((uint32_t)I816_R(k) << 16) | cpu->pc;
-          uint32_t h = (pc * 2654435761u) >> (32 - 12);
-          s_pc_buckets[h]++;
-          s_pc24[h] = pc;
-          s_pc_bucket_total++;
-      }
-    }
-  }
-#endif
   if(cpu->stopped) return 1;
 
   bool interruptPending = cpu->nmiWanted || cpu->irqWanted;
@@ -354,24 +204,9 @@ int interp816_runOpcode(Interp816* cpu) {
   uint32_t _pcb = ((uint32_t)I816_R(k) << 16) | (uint16_t)(cpu->pc - 1);
   g_interp816_cur_pc = _pcb;
   cpu->cyclesUsed = cyclesPerOpcode[opcode];
-  /* Dev opcode-cost histogram (SNESRECOMP_INTERP_OPCODE_HIST). Measures host
-   * ns spent INSIDE doOpcode per opcode, sampled every 64 instructions so the
-   * probe itself doesn't skew the number under test. Dumped via
-   * interp816_opcode_hist_dump(). No behaviour change. */
-  OPCODE_HIST_BEGIN();
   interp816_doOpcode(cpu, opcode);
-  OPCODE_HIST_END(opcode);
   s_interp816_insns++;
   s_interp816_cycles += (uint64_t)cpu->cyclesUsed;
-#if SNESRECOMP_INTERP_PAGE_MAP
-  {
-    /* Charge the page the OPCODE stood on (_pcb), not the post-execute PC,
-     * so a branch or a jump is attributed to the routine that issued it. */
-    const unsigned _pg = (unsigned)((_pcb >> 8) & 0xFFFFu);
-    s_interp_page_cycles[_pg] += (uint64_t)cpu->cyclesUsed;
-    s_interp_page_insns[_pg]++;
-  }
-#endif
   return cpu->cyclesUsed;
 }
 

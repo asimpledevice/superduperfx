@@ -356,15 +356,15 @@ int main(void) {
       CHECK(rc == 1, "rc=%d exp 1", rc);
       CHECK((cpu_A() & 0xFF) == 0x09, "A.lo=%02X exp 09", cpu_A() & 0xFF);
       CHECK(cpu_S() == 0x01FF, "S=%04X exp 01FF", cpu_S());
-      /* Attribution scope: the run pushed its interp@$ entry name, popped it
+      /* Attribution scope: the run pushed its entry, popped it
        * on exit, and restored g_last_recomp_func. */
       CHECK(g_push_count >= 1, "push_count=%d exp >=1 (interp scope pushed)",
             g_push_count);
       CHECK(g_interp_push_count == g_push_count,
             "interpreter attribution must use observer scopes");
       CHECK(g_push_count >= 1 && g_push_log[0] &&
-            strcmp(g_push_log[0], "interp@$008000") == 0,
-            "pushed name '%s' exp 'interp@$008000'",
+            strcmp(g_push_log[0], "interp") == 0,
+            "pushed name '%s' exp 'interp'",
             g_push_count >= 1 && g_push_log[0] ? g_push_log[0] : "(null)");
       CHECK(g_push_depth == 0, "push_depth=%d exp 0 (balanced)", g_push_depth);
       CHECK(!g_pop_underflow, "pop underflow");

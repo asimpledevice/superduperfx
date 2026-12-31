@@ -1682,11 +1682,8 @@ static struct {
   uint8_t count[256];
   uint16_t tiles[256];
 } s_spr_lines;
-/* The copy is compared with the live OAM on every line. The VR4300's data
- * cache is direct-mapped (8 KB), so a copy at the same cache index as the
- * live OAM would evict it word by word. Place it half the cache away from
- * wherever the PPU was allocated. */
-static uint32_t s_spr_copy_pool[(8192 + 1024) / 4] __attribute__((aligned(16)));
+/* The copy, for a PPU that is not tracked (the tests'; the game's is). */
+static uint32_t s_spr_copy[544 / 4];
 /* A PPU whose OAM only changes through ppu_write and ppu_saveload, which
  * bump oamWriteCount: its table is validated by the counter instead of by
  * reading all of OAM on every line. */
@@ -1696,12 +1693,6 @@ static void ppu_spr_lines_forget(const Ppu *ppu, bool freeing) {
   if (s_spr_lines.ppu == ppu) s_spr_lines.ppu = NULL;
   if (freeing && s_oam_tracked_ppu == ppu) s_oam_tracked_ppu = NULL;
 }
-static uint32_t *spr_copy_for(const Ppu *ppu) {
-  const uintptr_t base = (uintptr_t)s_spr_copy_pool;
-  const uintptr_t want = ((uintptr_t)ppu->oam + 4096 - base) & 0x1ffc;
-  return (uint32_t *)(base + want);
-}
-
 static int ppu_evaluateSpritesFromLines(Ppu *ppu, int line) {
   static const uint8 spriteSizes[8][2] = {
     {8, 16}, {8, 32}, {8, 64}, {16, 32},
@@ -1740,7 +1731,7 @@ static int ppu_evaluateSpritesFromLines(Ppu *ppu, int line) {
     s_spr_lines.ppu = ppu;
     s_spr_lines.key = key;
     s_spr_lines.valid = 0;
-    s_spr_lines.copy = spr_copy_for(ppu);
+    s_spr_lines.copy = s_spr_copy;
     memcpy(s_spr_lines.copy, ppu->oam, 512);
     memcpy((uint8_t *)s_spr_lines.copy + 512, ppu->highOam, 32);
     return -1;

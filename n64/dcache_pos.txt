@@ -49,7 +49,6 @@
 .bss.s_obj_lines 420
 .bss.s_obj_rec 142
 .bss.s_objscene 141
-.bss.s_oh_count 270
 .bss.s_port_heads 246
 .bss.s_port_memo 186
 .bss.s_ring 316

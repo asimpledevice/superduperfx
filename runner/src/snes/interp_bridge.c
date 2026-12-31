@@ -1039,7 +1039,9 @@ void interp_bridge_guest_scope_unwind(void) {
  * continuously, in every build: a late observer reads it backward (debug
  * server `resume_ring`, or the interp dump at a halt/trap) instead of
  * deciding before the run which assignments to print. */
+#ifndef INTERP_RESUME_RING_LEN
 #define INTERP_RESUME_RING_LEN 1024
+#endif
 static InterpResumeEvent g_resume_ring[INTERP_RESUME_RING_LEN];
 static uint64_t g_resume_ring_n = 0;
 
@@ -4183,43 +4185,6 @@ static __attribute__((noinline)) int bridge_run_core_stack(
                             yield_flag_addr, yield_flag_value, stop_on_rti, &local);
 }
 
-/* ── interpreter attribution scope ────────────────────────────────────────
- *
- * Every bridge run pushes a synthesized name (interp@$XXXXXX, the entry PC)
- * onto the diagnostic run stack and installs it as g_last_recomp_func for the
- * run's duration, so that write logs can name the run that made a write.
- *
- * Names are interned in a fixed open-addressed table: RecompStackPush keeps
- * the pointer, not a copy, so it must outlive the run. On table overflow a
- * shared static name is returned rather than evicting — attribution degrades
- * to "some interpreted code", never to a dangling pointer.
- */
-#ifndef INTERP_SCOPE_NAMES
-#define INTERP_SCOPE_NAMES 4096u /* power of two; ~1400 tier sites seen in MMX */
-#endif
-static char s_interp_scope_names[INTERP_SCOPE_NAMES][20];
-static uint32_t s_interp_scope_pc[INTERP_SCOPE_NAMES];
-static uint8_t s_interp_scope_used[INTERP_SCOPE_NAMES];
-
-static const char *interp_scope_name(uint32_t pc24) {
-    pc24 &= 0xFFFFFFu;
-    uint32_t h = (pc24 * 2654435761u) & (INTERP_SCOPE_NAMES - 1u);
-    for (uint32_t probe = 0; probe < INTERP_SCOPE_NAMES; probe++) {
-        uint32_t slot = (h + probe) & (INTERP_SCOPE_NAMES - 1u);
-        if (!s_interp_scope_used[slot]) {
-            s_interp_scope_used[slot] = 1;
-            s_interp_scope_pc[slot] = pc24;
-            snprintf(s_interp_scope_names[slot],
-                     sizeof(s_interp_scope_names[slot]),
-                     "interp@$%06X", (unsigned)pc24);
-            return s_interp_scope_names[slot];
-        }
-        if (s_interp_scope_pc[slot] == pc24)
-            return s_interp_scope_names[slot];
-    }
-    return "interp@(table full)";
-}
-
 /* Wrapper: mark the interp tier as APU-driving for the whole run (nesting-safe
  * save/restore) so rtl_accumulate_apu_catchup skips the per-touch synthetic
  * estimate — the core advances the SPC per opcode instead. */
@@ -4231,12 +4196,11 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
     g_interp_apu_driving = 1;
     if (yield_pc) s_lle_sched_depth++;
     s_interp_bridge_depth++;
-    /* Attribution scope (see interp_scope_name above). Saved/restored rather
-     * than assumed clean: runs nest. */
+    /* The run stack's entry, for reports; which code runs is in
+     * g_interp_wlog_pc24. Saved and restored: runs nest. */
     const char *_saved_func = g_last_recomp_func;
-    const char *_scope_name = interp_scope_name(entry_pc24);
-    g_last_recomp_func = _scope_name;
-    RecompStackPush(_scope_name);
+    g_last_recomp_func = "interp";
+    RecompStackPush("interp");
 #ifdef N64_INTERP_REPORT
     extern uint32_t snesrecomp_apu_ticks(void);
     const uint32_t rep_t0 = snesrecomp_apu_ticks();
