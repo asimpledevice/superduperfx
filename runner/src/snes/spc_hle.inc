@@ -589,14 +589,15 @@ static void spc_hle_advance(Apu *apu, uint32_t n) {
 #endif
   const uint32_t to_edge = (32u - (apu->cycles & 31u)) & 31u;
   if (n > to_edge) {
-    for (uint32_t e = (n - 1u - to_edge) / 32u + 1u; e; --e) {
+    uint32_t e = (n - 1u - to_edge) / 32u + 1u;
 #if SNESRECOMP_APU_DEFER_DSP
-      apu_dspEdge(apu);
+    apu_dspEdges(apu, e);
 #else
+    for (; e; --e) {
       dsp_cycle(apu->dsp);
       APU_FE_EDGE(apu);
-#endif
     }
+#endif
   }
   apu->cycles += n;
   apu->portClock += n;

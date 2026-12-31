@@ -1095,14 +1095,16 @@ is room for work to move there.
 | Resampling the finished sound (`RtlRenderAudio`, in present) | 0.63 | 0.61 | 0.62 |
 
 1. ~~*Resampling on the RSP.*~~ Built 2026-12-31, below.
-2. *The sound clock by the batch.* `spc_hle_advance` calls `apu_dspEdge` for each of
-   some 533 samples a frame, which counts and asks if the batch is full. It could go
-   to the batch's end in one step, exact. A guess: 0.1 to 0.2 ms.
+2. ~~*The sound clock by the batch.*~~ Built 2026-12-31: `spc_hle_advance` and the SPC700's
+   wait skip count all their sample edges at once up to a batch's end (`apu_dspEdges`,
+   `apu.c`), where they called `apu_dspEdge` for each. Exact. Run stage, ms: SMW
+   12.93 -> 12.85, Joe & Mac 2 9.40 -> 9.31, Pitfall 11.63 -> 11.55; less than the 0.1 to 0.2
+   guessed, since most steps cross only one edge.
 3. *The S-DSP on the RSP finding its own samples* ([DSP_FRONT_END.md](DSP_FRONT_END.md),
    item 5): at most 0.8, 0.3 and 0 ms. The wait for the picture that ate SMW's gain
    in that trial is nearly gone since. 16 bytes of its microcode's code memory are free.
 
-1 and 2 need no numbers from the console; 3 does: ares has the RSP idle for 7.5 to
+3 needs numbers from the console: ares has the RSP idle for 7.5 to
 9.7 ms a frame, but there the RSP may spend part of that waiting for the RDP. The whole
 sound CPU on the RSP was built and removed in November and is not meant here.
 
@@ -1110,7 +1112,7 @@ sound CPU on the RSP was built and removed in November and is not meant here.
 output (640 frames, 20 ms) from the S-DSP's ring, by the same linear interpolation as the
 CPU, four frames a pass, in 0.16 ms. The CPU keeps the fades and a buffer's last one or two frames,
 and no longer drops the ring from its cache (267 lines a frame). The position's fraction
-is cut to 16 bits, in the CPU's version too: at most 1 in 32,768 from before.
+is cut to 16 bits, in the CPU's version too: at most one step of 65,536 from before.
 
 - *Handing a buffer on.* It goes to the output at the next pump, a frame later, once the RSP
   has written its number; some seven more are queued then. Only when two are due at once (a

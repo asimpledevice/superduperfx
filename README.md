@@ -37,12 +37,12 @@ console-calibrated clock (ares does not time the RDP):
 
 | | CPU emulation | Drawing | Display | Whole frame |
 |---|---:|---:|---:|---:|
-| Super Mario World | 12.7 ms | 2.5 | 2.2 | **17.5 ms** |
+| Super Mario World | 12.7 ms | 2.5 | 2.0 | **17.2 ms** |
 | Joe & Mac 2 | 9.3 ms | 1.5 | 6.0 | **16.7 ms** |
-| Pitfall | 11.6 ms | 1.5 | 3.8 | **16.8 ms** |
+| Pitfall | 11.5 ms | 1.5 | 3.8 | **16.8 ms** |
 
 From frame 480 to about 1,300 (SMW), 1,700 (Pitfall) and 1,800; the display's time includes
-waiting for the screen. Pitfall's without its loading (53.1 ms). Its waterfall scene took 25.4 ms on
+waiting for the screen. Pitfall's without its loading (52.5 ms). Its waterfall scene took 25.4 ms on
 2026-12-30, down from 93.2, now that the RDP blends it
 ([`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md), "One background at 50%").
 

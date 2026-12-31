@@ -239,14 +239,15 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
   /* The sample edges at the multiples of 32 in [cycles, cycles + skip). */
   const uint32_t to_edge = (32u - (apu->cycles & 31u)) & 31u;
   if (skip > to_edge) {
-    for (uint32_t e = (skip - 1u - to_edge) / 32u + 1u; e; --e) {
+    uint32_t e = (skip - 1u - to_edge) / 32u + 1u;
 #if SNESRECOMP_APU_DEFER_DSP
-      apu_dspEdge(apu);
+    apu_dspEdges(apu, e);
 #else
+    for (; e; --e) {
       APU_NATIVE_DSP_CYCLE(apu->dsp);
       APU_FE_EDGE(apu);
-#endif
     }
+#endif
   }
   apu->cycles += skip;
   apu->portClock += skip;

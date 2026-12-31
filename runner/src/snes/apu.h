@@ -207,6 +207,7 @@ struct Apu {
 #if SNESRECOMP_DSP_FRONTEND
 /* An S-DSP sample edge (after the sample): the front end's clock. */
 #define APU_FE_EDGE(apu) ((apu)->dspEdges++)
+#define APU_FE_EDGES(apu, n) ((apu)->dspEdges += (n))
 /* Before an SPC write to ARAM: the front end reads blocks at their sample,
  * so it must have processed every sample before this write. */
 #ifndef SNESRECOMP_FE_LAG
@@ -296,6 +297,7 @@ void apu_feEchoLog(Apu* apu, uint16_t adr, int isWrite);
 #else
 #define APU_FE_ECHO_LOG(apu, adr, w) ((void)0)
 #define APU_FE_EDGE(apu) ((void)0)
+#define APU_FE_EDGES(apu, n) ((void)0)
 #define APU_FE_BEFORE_ARAM_WRITE(apu) ((void)0)
 #define APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr) ((void)0)
 #endif

@@ -689,6 +689,38 @@ static inline void apu_dspEdge(Apu* apu) {
   else if (!(apu->dspEdges & (APU_STREAM_RING - 1))) apu_dspSyncFor(apu, APU_DSP_SYNC_FULL_BATCH);
 #endif
 }
+/* The next n sample edges: apu_dspEdge n times, a batch at a time. */
+static __attribute__((noinline)) void apu_dspEdgesBatch(Apu* apu, uint32_t n) {
+  while (n) {
+    if (!apu->dspPending) apu_dspStartBatch(apu);
+    uint32_t room = APU_DSP_MAX_PENDING - apu->dspPending;
+#if SNESRECOMP_DSP_STREAM
+    const uint32_t end = APU_STREAM_RING - (apu->dspEdges & (APU_STREAM_RING - 1));
+    if (end < room) room = end;
+#endif
+    const uint32_t k = n < room ? n : room;
+    APU_FE_EDGES(apu, k);
+    apu->dspPending += k;
+    n -= k;
+    if (k == room) apu_dspSyncFor(apu, APU_DSP_SYNC_FULL_BATCH);
+  }
+}
+static inline void apu_dspEdges(Apu* apu, uint32_t n) {
+  /* Inside a batch, short of its end and of the ring's: only counted. */
+  const uint32_t pending = apu->dspPending;
+#if SNESRECOMP_DSP_STREAM
+  _Static_assert(APU_STREAM_RING % APU_DSP_MAX_PENDING == 0, "a ring's end is a block's end");
+  const uint32_t in_block = (apu->dspEdges & (APU_DSP_MAX_PENDING - 1)) + n;
+#else
+  const uint32_t in_block = 0;
+#endif
+  if (pending && pending + n < APU_DSP_MAX_PENDING && in_block < APU_DSP_MAX_PENDING) {
+    APU_FE_EDGES(apu, n);
+    apu->dspPending = pending + n;
+    return;
+  }
+  apu_dspEdgesBatch(apu, n);
+}
 #else
 void apu_dspSync(Apu* apu) { (void)apu; }
 void apu_dspFrameSync(Apu* apu) { (void)apu; }
