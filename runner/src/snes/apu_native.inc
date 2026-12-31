@@ -260,110 +260,6 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
  * the wait skip fast-forwarded (n64 dumps the busiest addresses). */
 uint32_t g_spc_pc_cycles[0x10000];
 uint32_t g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;
-/* With the translator on, the interpreter's instructions by why they were
- * not translated code, and by opcode: [why][op] = { count, cycles }.
- * 0 no block can start here (marked), 1 not a block start (reached by
- * stepping), 2 the block did not fit in the time left, 3 the block was
- * refused or not made, 4 outside the translator's range, 5 translated
- * code left before it. */
-uint32_t g_spc_why[6][256][2];
-int g_spc_why_now;
-#endif
-
-#if SNESRECOMP_SPC_DBT
-/* The runtime's side of the SPC translator (apu.h). */
-uint32_t g_spc_dbt_edges;   /* edges run by translated code (self-check) */
-uint8_t g_spc_dbt_wait[8192];   /* pcs where the wait skip fast-forwarded a loop */
-int spc_dbt_edge(Apu *apu, uint32_t cycle) {
-  apu->cycles = cycle;
-  g_spc_dbt_edges++;
-#if SNESRECOMP_APU_DEFER_DSP
-  const uint32_t pending = apu->dspPending;
-  apu_dspEdge(apu);
-  return (pending == 0 || apu->dspPending != pending + 1)
-#ifdef SNESRECOMP_FE_EDGE_FLAG   /* bit 1: the front end has a sample to process before a store */
-         | ((!apu->feValid || (apu->feLag ? APU_FE_BEHIND(apu) : APU_FE_DUE(apu))) ? 2 : 0)
-#endif
-         ;
-#else
-  APU_NATIVE_DSP_CYCLE(apu->dsp);
-  APU_FE_EDGE(apu);
-  return 0;
-#endif
-}
-void spc_dbt_fe(Apu *apu) {
-  APU_FE_BEFORE_ARAM_WRITE(apu);
-#if SNESRECOMP_DSP_STREAM
-  /* A voice is untracked (the front end may just have found it so): every
-   * store goes in the ledger, which translated code leaves to the slow
-   * path. The exact test keeps these bits while it lasts. */
-  if (apu->fe.untracked) { memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog); APU_VARS_NEW(kVarsOther); }
-#endif
-}
-void spc_dbt_slow_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
-  /* A store to a page the deferred S-DSP watches: apu_spcWriteRam's slow
-   * path (the front end has been caught up). */
-  apu->cycles = cycle;
-#if SNESRECOMP_DSP_STREAM
-  /* The audio split: the page's bit says "maybe". (apu_spcWriteRam after
-   * its front-end and code-line steps, which translated code has made.) */
-  apu_dbtWriteSlow(apu, (uint16_t)adr, (uint8_t)val);
-#else
-  apu_dspWriteSlow(apu, (uint16_t)adr, (uint8_t)val);
-#endif
-}
-uint32_t spc_dbt_read_any(Apu *apu, uint32_t adr, uint32_t cycle) {
-  apu->cycles = cycle;   /* a read of a page the S-DSP may write: it syncs */
-  return apu_spcReadRam(apu, (uint16_t)adr);
-}
-uint32_t spc_dbt_io_read(Apu *apu, uint32_t adr, uint32_t cycle) {
-  apu->cycles = cycle;   /* (a sync it causes starts a new epoch itself) */
-  return apu_cpuRead(apu, (uint16_t)adr);
-}
-void spc_dbt_io_write(Apu *apu, uint32_t adr, uint32_t val, uint32_t cycle) {
-  apu->cycles = cycle;
-  apu_cpuWrite(apu, (uint16_t)adr, (uint8_t)val);
-}
-uint32_t g_spc_dbt_total;   /* SPC cycles run (statistics) */
-/* Whether the run loop should hand the instruction at pc to the
- * translator: a block is there, or nobody has tried yet and pc is where a
- * block may start, a control-flow target (reached by a jump, branch, call
- * or return, or where translated code left at a block boundary). A pc the
- * interpreter reached by stepping through straight-line code (a block that
- * did not fit in the time left, say) gets no block of its own: every
- * suffix of a block would. */
-#ifdef SPC_DBT_START_OFF
-bool g_spc_dbt_enabled = false;   /* (bisection: the translator built in but never used) */
-#else
-bool g_spc_dbt_enabled = true;
-#endif   /* (the translator's self-test runs a reference with it off) */
-static inline bool apu_native_dbtWants(uint16_t pc, bool at_target) {
-  if (__builtin_expect(!g_spc_dbt_enabled, 0)) return false;
-  void **const pg = g_spc_dbt_map[pc >> 8];
-  if (!pg) return at_target;
-  void *const e = pg[pc & 255];
-  return e ? e != (void *)1 : at_target;
-}
-/* After the interpreter ran the instruction at ppc: whether pc may start a
- * block: ppc transferred control (SPC instructions are 1-3 bytes long), or
- * ppc is one the translator does not cover (marked (void *)1), so a block
- * stopped before it. */
-static inline bool apu_native_dbtTransfer(uint16_t ppc, uint16_t pc) {
-  if ((uint16_t)(pc - ppc) > 3u) return true;
-  void **const pg = g_spc_dbt_map[ppc >> 8];
-  return pg && pg[ppc & 255] == (void *)1;
-}
-#endif
-
-#if defined(SNESRECOMP_SPC_PC_PROFILE) && SNESRECOMP_SPC_DBT
-static int apu_native_why(uint16_t pc) {
-  if (pc < 0x200 || pc >= 0xff00) return 4;
-  void **const pg = g_spc_dbt_map[pc >> 8];
-  return pg && pg[pc & 255] == (void *)1 ? 0 : 1;
-}
-#define SPC_WHY(pc, w, cyc) do { const uint8_t op_ = apu->ram[pc]; g_spc_why[w][op_][0]++; g_spc_why[w][op_][1] += (cyc); } while (0)
-#else
-#define SPC_WHY(pc, w, cyc) ((void)0)
 #endif
 #ifdef N64_SPCHLE_LOG   /* (interpreted SPC700 instructions: [0] with the driver's interpreter on, [1] handed over or without it) */
 uint32_t g_spc_ops_by[2];
@@ -373,20 +269,11 @@ bool spc_hle_active(void);
 #define SPC_OPS_NOTE() ((void)0)
 #endif
 static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
-#if SNESRECOMP_SPC_DBT
-  g_spc_dbt_total += clocks;
-#endif
 #if SNESRECOMP_SPC_WAIT_SKIP
   /* A wait loop's read is reached at the start of a run (a catch-up that
    * stopped inside the loop) or by a taken branch back to it: only then is
    * it looked for, and only with room for a pass (at least 7 cycles). */
   bool wait_check = true;
-#endif
-#if SNESRECOMP_SPC_DBT
-  bool at_target = false;   /* (a catch-up starts wherever the last one stopped) */
-#ifdef SNESRECOMP_SPC_PC_PROFILE
-  int why_tried = -1;
-#endif
 #endif
   while (clocks) {
     apu_drainPortQueue(apu);
@@ -395,18 +282,6 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
         !apu->spc->stopped) {
       const uint32_t skipped = apu_native_waitSkip(apu, clocks);
       if (skipped) {
-#if SNESRECOMP_SPC_DBT
-        /* A wait loop the skip handles: translated code leaves before it
-         * (spc_dbt_may_run), so the skip gets to fast-forward it. */
-        const uint16_t wpc = apu->spc->pc;
-#ifndef SPC_DBT_NO_WAITMARK
-        if (!(g_spc_dbt_wait[wpc >> 3] & (1u << (wpc & 7)))) {
-          g_spc_dbt_wait[wpc >> 3] |= (uint8_t)(1u << (wpc & 7));
-          g_spc_dbt_epoch += 2;   /* links into it go back through C */
-        }
-#endif
-        at_target = true;      /* (the loop's pc: a branch target) */
-#endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
         g_spc_skip_cycles += skipped;
         g_spc_skip_count++;
@@ -414,49 +289,6 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
         clocks -= skipped;
         continue;
       }
-    }
-#endif
-#if SNESRECOMP_SPC_DBT
-    /* A translated block: it runs to its end or an exit, handling the sample
-     * edges inside it itself, but never past a queued CPU write or the end
-     * of the run. */
-    if (!apu->cpuCyclesLeft && !apu->spc->stopped && apu_native_dbtWants(apu->spc->pc, at_target)) {
-      uint32_t limit = clocks;
-      if (apu->portQHead != apu->portQTail) {
-        const ApuPortWrite *write =
-            &apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)];
-        const uint64_t distance = write->target_cycle - apu->portClock;
-        if (limit > distance) limit = (uint32_t)distance;
-      }
-      const uint16_t bpc = apu->spc->pc;
-      const uint32_t c0 = apu->cycles;
-#ifdef SNESRECOMP_SPC_PC_PROFILE
-      extern uint32_t g_spc_dbt_stats[8];
-      const uint32_t nofit0 = g_spc_dbt_stats[5];
-#endif
-      const uint32_t ran = spc_dbt_run(apu, limit);
-#if SNESRECOMP_DSP_STREAM
-      APU_VARS_NEW(kVarsRun); APU_FE_WATCH_OLD(apu); apu->feAsked = 0;   /* (its stores may have moved where a voice reads next, and do not say so) */
-#endif
-#ifdef SNESRECOMP_SPC_PC_PROFILE
-      why_tried = ran ? (g_spc_dbt_exit_o ? 5 : -1) :
-                  g_spc_dbt_stats[5] != nofit0 ? 2 : bpc < 0x200 || bpc >= 0xff00 ? 4 :
-                  (g_spc_dbt_map[bpc >> 8] && g_spc_dbt_map[bpc >> 8][bpc & 255] == (void *)1) ? 0 : 3;
-#endif
-      at_target = g_spc_dbt_exit_o == 0;   /* left at a block boundary */
-      if (ran) {
-        apu->cycles = c0 + ran;
-        apu->portClock += ran;
-        clocks -= ran;
-#if SNESRECOMP_SPC_WAIT_SKIP
-        { /* (or it stopped before a wait loop the skip handled before) */
-          const uint16_t npc = apu->spc->pc;
-          wait_check = npc <= bpc || (g_spc_dbt_wait[npc >> 3] & (1u << (npc & 7)));
-        }
-#endif
-        continue;
-      }
-      apu->cycles = c0;
     }
 #endif
     if (!apu->cpuCyclesLeft) {
@@ -471,25 +303,13 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #if SNESRECOMP_SPC_WAIT_SKIP
       wait_check = apu->spc->pc < ppc;
 #endif
-#if SNESRECOMP_SPC_DBT
-      /* (or translated code left ppc to the interpreter: it goes on after it) */
-      at_target = apu_native_dbtTransfer(ppc, apu->spc->pc) || g_spc_dbt_bailed;
-      g_spc_dbt_bailed = false;
-#endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
       g_spc_pc_cycles[ppc] += apu->cpuCyclesLeft;
       g_spc_run_cycles += apu->cpuCyclesLeft;
-#if SNESRECOMP_SPC_DBT
-      SPC_WHY(ppc, why_tried >= 0 ? why_tried : apu_native_why(ppc), apu->cpuCyclesLeft);
-      why_tried = -1;
-#endif
 #endif
     }
 #if SNESRECOMP_APU_NATIVE
     if (g_apu_ahead_stop) {   /* (apu_runAhead: it has changed a polled port) */
-#if SNESRECOMP_SPC_DBT
-      g_spc_dbt_total -= clocks - 1u;
-#endif
       clocks = 1;
     }
 #endif
@@ -525,9 +345,6 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
          * skip (or runs the instruction). */
         if (wait_check && apu_native_waitCandidate(apu)) break;
 #endif
-#if SNESRECOMP_SPC_DBT
-        if (apu_native_dbtWants(spc->pc, at_target)) break;   /* a translated block, or one to try */
-#endif
         apu->cycles = c0 + used;
         const uint16_t ppc = spc->pc;
         SPC_OPS_NOTE();
@@ -535,23 +352,14 @@ static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
 #if SNESRECOMP_SPC_WAIT_SKIP
         wait_check = spc->pc < ppc;
 #endif
-#if SNESRECOMP_SPC_DBT
-        at_target = apu_native_dbtTransfer(ppc, spc->pc);
-#endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
         g_spc_pc_cycles[ppc] += left;
         g_spc_run_cycles += left;
-#if SNESRECOMP_SPC_DBT
-        SPC_WHY(ppc, apu_native_why(ppc), left);
-#endif
 #else
         (void)ppc;
 #endif
 #if SNESRECOMP_APU_NATIVE
         if (g_apu_ahead_stop) {
-#if SNESRECOMP_SPC_DBT
-          g_spc_dbt_total -= clocks - (used + 1u);
-#endif
           clocks = win = used + 1u;
         }
 #endif

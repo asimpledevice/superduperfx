@@ -213,7 +213,7 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 | [`DSP_FRONT_END.md`](docs/n64/DSP_FRONT_END.md) | the S-DSP front end on the CPU ("earless DSP"): what it costs, running late, parked voices, plain stores |
 | [`BUILD_OPTIONS.md`](docs/n64/BUILD_OPTIONS.md) | the build options: the reference of each part, what else there is, what is gone |
 | [`BACKPORT.md`](docs/n64/BACKPORT.md) | what came from `hle-draft` to `main` (2026-12-16), with its numbers |
-| [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (`SPCDBT`) |
+| [`SPC_TRANSLATOR.md`](docs/n64/SPC_TRANSLATOR.md) | the SPC700 translator (removed 2026-12-31; history) |
 | [`SPC_DRIVER_HLE.md`](docs/n64/SPC_DRIVER_HLE.md), [`SPC_DRIVER_SURVEY.md`](docs/n64/SPC_DRIVER_SURVEY.md) | the host the sound driver's interpreter runs in, and what the driver as C showed; how games deliver their driver |
 | [`ARES_TIMING.md`](docs/n64/ARES_TIMING.md) | how far ares's clock can be trusted |
 | [`LESSONS.md`](docs/n64/LESSONS.md) | ideas from other N64 projects |

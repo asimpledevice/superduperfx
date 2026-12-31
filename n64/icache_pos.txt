@@ -423,17 +423,6 @@ spc_hle_driver.o:* 0
 .text.snes_writeReg_raw 120
 .text.spc_adrDp 161
 .text.spc_adrDpWord 119
-.text.spc_dbt_code_written 295
-.text.spc_dbt_edge 174
-.text.spc_dbt_fe 381
-.text.spc_dbt_io_read 488
-.text.spc_dbt_io_write 480
-.text.spc_dbt_link 188
-.text.spc_dbt_may_run 120
-.text.spc_dbt_page_marked 314
-.text.spc_dbt_run 31
-.text.spc_dbt_slow_write 113
-.text.spc_dbt_valid.part.0 105
 .text.spc_doBranch 481
 .text.spc_hle_advance 422
 .text.spc_hle_call 364
@@ -461,7 +450,6 @@ spc_hle_driver.o:* 0
 .text.spc_read_.isra.0 422
 .text.spc_runOpcode 403
 .text.spc_setFlags 73
-.text.spc_tables 274
 .text.spc_write 168
 .text.surface_make_sub 185
 .text.sync_range 216

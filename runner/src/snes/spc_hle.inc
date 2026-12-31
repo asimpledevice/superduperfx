@@ -18,7 +18,7 @@
  * its counter that the loop would make, so the timer is in the state the
  * SPC700 would have it in.
  *
- * Handing over. The SPC700 (the translator, spc.c) has the driver from the
+ * Handing over. The SPC700 (spc.c) has the driver from the
  * boot until its main loop's wait is found (spc_hle_watch), and again when
  * the interpreter comes to an instruction it does not have, or a transfer
  * (spc_hle_lost), in the middle of the pass: everything the SPC700 needs to

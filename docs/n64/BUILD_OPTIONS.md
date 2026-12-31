@@ -15,9 +15,8 @@ with the build before it, and with the part's reference below.
 | `COMPACT=0 TIER1=0 JIT816=0` | the 65816 run by `interp816.c`, an instruction at a time |
 | `COMPACT=0 TIER1=0` | the 65816's JIT |
 | `COMPACT=0` | Tier 1, the lifted C; kept for reference ([TIER1_C.md](TIER1_C.md)). `TIER1=1` or `T1COV=DIR` mean it too |
-| `SPCDRV=0` | the SPC700 in place of the sound driver's interpreter |
-| `SPCDRV=0 SPCDBT=0` | and without its translator |
-| `RSPDSP=0 SPCDRV=0 SPCDBT=0` | the S-DSP in C, run in step on the CPU (the two others need the RSP's) |
+| `SPCDRV=0` | the SPC700 (`spc.c`, an instruction at a time) in place of the sound driver's interpreter |
+| `RSPDSP=0 SPCDRV=0` | the S-DSP in C, run in step on the CPU (the driver's interpreter needs the RSP's) |
 | `SCENE=0 RSPBG=0 COMPOSE_RSP=0` | the picture's layers built by the CPU |
 | `RENDER=0`, `RENDER=2` | the software picture; the RDP's compared with it |
 | `BLUE=0` | everything on one stack |
@@ -28,8 +27,7 @@ default that is not exact (decided 2026-12-30).
 ## The rest
 
 - **Checks and measuring**: `SPCPLAIN=2` (each plain store of the sound driver asks
-  all the same), `SPCDBT_TEST=1` (a ROM that tests the SPC700's translator, with
-  batches the CPU joins, as the audio split's S-DSP is one per system), `APUTIME`,
+  all the same), `APUTIME`,
   `PROFILE*`, `STATUSLINE`, `PLACEMENT_STRICT`, `AUTOVARINIT`, `EXTRA_CFLAGS`.
 - **Sizes and files**: `STACKKB`, `PICBUFS`, `ROMPAGE_SLOTS`, `ICACHE_ORDER`,
   `ICACHE_POS`, `DCACHE_POS`.
@@ -45,6 +43,11 @@ default that is not exact (decided 2026-12-30).
   `JITMEMO`, `JITIOKEEP`, `JITREG`, `JITCHAIN`, `JIT816`, `INTERPREGS`. They change its
   code, or it does not build without them (`JITCHAIN=0`, `JITLINE=0`, `JITREG=0`), so they
   need another name some day, not removal.
+
+## Gone (2026-12-31)
+
+- `SPCDBT`, `SPCDBT_TEST`: the SPC700's translator ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)).
+  The last commit with it is `385aa17`.
 
 ## Gone (2026-12-30)
 

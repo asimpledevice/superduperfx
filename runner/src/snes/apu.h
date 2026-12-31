@@ -180,8 +180,7 @@ struct Apu {
    * wherever the SPC's store, or read, there may have to leave the fast
    * path -- the page is in echoRegion, one of its stamps was set, or a
    * voice is untracked -- and cleared when the exact test finds it need
-   * not (apu_streamWriteSlowNow / apu_streamReadSlowNow). The same tables
-   * the batches' marks use, so the SPC translator's checks serve both.) */
+   * not (apu_streamWriteSlowNow / apu_streamReadSlowNow).) */
   uint32_t dspRegAt[0x80];
   uint8_t dspUntracked;      /* the front end's untracked voices at dspAt (the Dsp's time) */
   uint8_t dspConflict;       /* those of them untracked by an echo conflict */
@@ -242,8 +241,7 @@ void apu_feStore(Apu* apu, uint16_t adr);
  * as long as nothing happens that could end it, over any number of
  * batches: a voice led elsewhere or out of its room (DspFrontEnd.moved), a
  * store to a directory entry in use, a still voice's first pitch, the echo
- * come to a page of variables, newly translated code, a run of translated
- * code (whose stores say nothing), a voice untracked, a new front end.
+ * come to a page of variables, a voice untracked, a new front end.
  * SNESRECOMP_SPC_PLAIN=2: every plain store asks all the same, and
  * g_apu_vars_bad counts those that should not have been plain. */
 #ifndef SNESRECOMP_SPC_PLAIN
@@ -255,7 +253,7 @@ extern uint32_t g_apu_vars_bad, g_apu_vars_stat[5];
 extern uint16_t g_apu_vars_dir;       /* with a yes: the directory, */
 extern uint32_t g_apu_vars_entry[8];  /* and which of its entries are in use, a bit each */
 #if SNESRECOMP_SPC_PLAIN == 2         /* (what ended a yes) */
-enum { kVarsVoice, kVarsEntry, kVarsPitch, kVarsEcho, kVarsCode, kVarsRun, kVarsOther, kVarsEnds };
+enum { kVarsVoice, kVarsEntry, kVarsPitch, kVarsEcho, kVarsOther, kVarsEnds };
 extern uint32_t g_apu_vars_end[kVarsEnds];
 #define APU_VARS_END(k) (g_apu_vars_end[k] += g_apu_vars_plain == 1)
 #else
@@ -389,52 +387,6 @@ void spc_hle_run(Apu* apu, uint32_t clocks);
 void spc_hle_rejoin(Apu* apu);          /* the interpreter takes the driver over again, if it can here */
 #endif
 
-/* SPC700 dynamic translation (SNESRECOMP_SPC_DBT, the N64 host's
- * n64/src/spc_dbt.c): the runtime's side. The translator runs blocks of SPC
- * code compiled to MIPS from apu_runCycles_native, and they call back here
- * for what only the runtime may do, with apu->cycles set as the interpreter
- * would have it: a sample edge (returns nonzero when it started or synced a
- * deferred S-DSP batch, so the page marks may have changed), the S-DSP front
- * end's catch-up before an ARAM write, and I/O-page accesses. */
-#ifndef SNESRECOMP_SPC_DBT
-#define SNESRECOMP_SPC_DBT 0
-#endif
-#if SNESRECOMP_SPC_DBT
-int spc_dbt_edge(Apu* apu, uint32_t cycle);
-void spc_dbt_fe(Apu* apu);
-void spc_dbt_slow_write(Apu* apu, uint32_t adr, uint32_t val, uint32_t cycle);
-uint32_t spc_dbt_io_read(Apu* apu, uint32_t adr, uint32_t cycle);
-uint32_t spc_dbt_read_any(Apu* apu, uint32_t adr, uint32_t cycle);
-void spc_dbt_io_write(Apu* apu, uint32_t adr, uint32_t val, uint32_t cycle);
-/* The translator's side: run a block at the SPC's pc if one fits in
- * `limit` cycles (returns the cycles it ran, 0: none ran); forget every
- * block; an SPC store hit translated code. */
-uint32_t spc_dbt_run(Apu* apu, uint32_t limit);
-/* The offset (cycles into its block) of the instruction the last run
- * stopped before: 0 when it left at a block boundary. */
-extern uint32_t g_spc_dbt_exit_o;
-extern bool g_spc_dbt_bailed;
-/* Bits by pc: a wait loop the run loop's wait skip handles starts there. */
-extern uint8_t g_spc_dbt_wait[8192];
-extern bool g_spc_dbt_enabled;   /* run-time switch (spc_dbt_test.c) */
-/* Page bits (as Spc.dspWatchSync): some translated block reads the page. */
-extern uint8_t g_spc_dbt_rpages[32];
-void spc_dbt_flush(void);
-void spc_dbt_code_written(uint16_t adr);
-bool spc_dbt_store_free(uint16_t adr);   /* no translated code changes by a store there */
-void spc_dbt_code_page_written(uint16_t adr);
-void spc_dbt_page_marked(uint32_t page);   /* a new sync mark on a page some block reads */
-void spc_dbt_reset_volatile(void);
-/* Bit (adr >> 5) & 7 of byte adr >> 8: a 32-byte line holds translated
- * code. g_spc_dbt_map[page][offset]: NULL not tried yet, (void *)1 not
- * translatable, else a block. */
-extern uint8_t g_spc_dbt_code[256];
-/* Translated blocks' validity epoch: += 2 when page marks, code lines or
- * wait loops change; bit 0 flips with the direct page (P), so a block
- * validated under one P is current again when P flips back. */
-extern uint32_t g_spc_dbt_epoch;
-extern void **g_spc_dbt_map[256];
-#endif
 void apu_saveload(Apu *apu, SaveLoadInfo *sli);
 
 /* Immediate visibility is reserved for boot and synchronous protocol code
@@ -478,7 +430,7 @@ bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed);
 bool apu_driver_active(void);
 bool apu_asleep(Apu* apu, uint64_t *wake);
 #endif
-extern uint8_t g_apu_ahead_mask;   /* not 0 while it does: translated code leaves port writes to the interpreter */
+extern uint8_t g_apu_ahead_mask;   /* not 0 while it does */
 extern bool g_apu_ahead_stop;
 #endif
 /* Drop pending events and reset the guest-to-SPC mapping. */

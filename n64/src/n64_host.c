@@ -524,7 +524,10 @@ static void heap_anchor(long color) {
  * -1 keeps libdragon's stack. */
 #ifndef N64_STACK_COLOR
 #ifdef N64_RSPDSP
-#define N64_STACK_COLOR 0x1d70  /* found with dcache_pos.txt, 2026-12-28 */
+/* Found with dcache_pos.txt, 2026-12-28 (0x1d70), less the 0xb0 bytes that
+ * host_main's own frame lost on 2026-12-31: what counts is where the frames
+ * below it lie (0xb0 off, dma_doHdma's shared lines with s_hdma_last, 0.5 ms). */
+#define N64_STACK_COLOR 0x1cc0
 #else
 #define N64_STACK_COLOR 0x11e0
 #endif
@@ -539,7 +542,7 @@ static int host_main(void);
  * of the 16-byte cache line). The interpreter's hot locals sit on Blue's
  * stack; see docs/n64 on the 2026-11-19 data-cache profile. */
 #ifndef N64_BLUE_STACK_SHIFT
-#define N64_BLUE_STACK_SHIFT (-0x2f0)   /* found with dcache_pos.txt, 2026-12-28 (0: the two on the same lines) */
+#define N64_BLUE_STACK_SHIFT (-0x240)   /* (its top at 0x1a80: found with dcache_pos.txt, 2026-12-28) */
 #endif
 /* N64_STACK_KB: each stack's size (n64 STACKKB). Measured 2026-12-18
  * (N64_MEM_REPORT, the three games to frame 7,200, Tier 1 at 99% with and
@@ -593,9 +596,6 @@ static int host_main(void) {
   n64_platform_init();
   if (!n64_platform_has_expansion_pak())
     Die("This build needs the Expansion Pak (8 MB).");
-#ifdef N64_SPC_DBT_TEST
-  { extern void spc_dbt_test(void); spc_dbt_test(); }   /* (does not return) */
-#endif
 
   int rom_size = 0;
   /* ROM paging: the cartridge reads its ROM through a window that pages
@@ -841,16 +841,16 @@ static int host_main(void) {
       n64_platform_log("[spcplain] frames to %lu: %lu plain stores, %lu wrong; not plain: %lu no front end, %lu not asked yet, %lu a no; asked and free %lu\n",
                        (unsigned long)frame, (unsigned long)s[0], (unsigned long)g_apu_vars_bad, (unsigned long)s[1],
                        (unsigned long)s[2], (unsigned long)s[3], (unsigned long)s[4]);
-      n64_platform_log("[spcplain]   a yes ended by: voice %lu, entry %lu, pitch %lu, echo %lu, code %lu, translator %lu, other %lu\n",
+      n64_platform_log("[spcplain]   a yes ended by: voice %lu, entry %lu, pitch %lu, echo %lu, other %lu\n",
                        (unsigned long)g_apu_vars_end[0], (unsigned long)g_apu_vars_end[1], (unsigned long)g_apu_vars_end[2], (unsigned long)g_apu_vars_end[3],
-                       (unsigned long)g_apu_vars_end[4], (unsigned long)g_apu_vars_end[5], (unsigned long)g_apu_vars_end[6]);
+                       (unsigned long)g_apu_vars_end[4]);
       memset(g_apu_vars_end, 0, sizeof g_apu_vars_end);
       memset(g_apu_vars_stat, 0, sizeof g_apu_vars_stat);
-      extern uint16_t g_apu_vars_why[3][256];
-      for (int k = 0; k < 3; k++)
+      extern uint16_t g_apu_vars_why[2][256];
+      for (int k = 0; k < 2; k++)
         for (int p = 0; p < 256; p++)
           if (g_apu_vars_why[k][p])
-            n64_platform_log("[spcplain]   page %02x kept from it by %s: %u times\n", p, k == 0 ? "a voice" : k == 1 ? "the echo" : "translated code", g_apu_vars_why[k][p]);
+            n64_platform_log("[spcplain]   page %02x kept from it by %s: %u times\n", p, k == 0 ? "a voice" : "the echo", g_apu_vars_why[k][p]);
       memset(g_apu_vars_why, 0, sizeof g_apu_vars_why);
     }
 #endif
@@ -1343,75 +1343,6 @@ static int host_main(void) {
     if (frame % 300 == 299) { extern void jit_report_dump(void); jit_report_dump(); }
 #endif
 #endif
-#if SNESRECOMP_SPC_DBT
-    if (frame % 60 == 59) {
-      extern uint32_t g_spc_dbt_stats[8], g_spc_dbt_total;
-      n64_platform_log("[spcdbt] 60 frames: SPC cycles %lu; blocks made %lu (%lu KB), flushes %lu, runs %lu, cycles %lu; "
-                       "refused %lu, no room %lu, untranslatable %lu\n",
-                       (unsigned long)g_spc_dbt_total,
-                       (unsigned long)g_spc_dbt_stats[0], (unsigned long)(g_spc_dbt_stats[7] >> 10),
-                       (unsigned long)g_spc_dbt_stats[1], (unsigned long)g_spc_dbt_stats[2],
-                       (unsigned long)g_spc_dbt_stats[3], (unsigned long)g_spc_dbt_stats[4],
-                       (unsigned long)g_spc_dbt_stats[5], (unsigned long)g_spc_dbt_stats[6]);
-      if (frame % 600 == 599) {   /* (all so far) why the translations were dropped, and what translation emits */
-        extern uint32_t g_spc_dbt_flush_why[7], g_spc_dbt_words[4], g_spc_dbt_stub_n[8], g_spc_dbt_stub_words[8];
-        n64_platform_log("[spcdbt-flush] reset or memory replaced %lu, no block records %lu, no room %lu, store into code %lu, "
-                         "S-DSP page with code %lu; held then, in all: %lu words, %lu blocks\n",
-                         (unsigned long)g_spc_dbt_flush_why[0], (unsigned long)g_spc_dbt_flush_why[1],
-                         (unsigned long)g_spc_dbt_flush_why[2], (unsigned long)g_spc_dbt_flush_why[3],
-                         (unsigned long)g_spc_dbt_flush_why[4], (unsigned long)g_spc_dbt_flush_why[5],
-                         (unsigned long)g_spc_dbt_flush_why[6]);
-        n64_platform_log("[spcdbt-words] blocks %lu, SPC instructions %lu, main path words %lu, cold path words %lu\n",
-                         (unsigned long)g_spc_dbt_words[3], (unsigned long)g_spc_dbt_words[0],
-                         (unsigned long)g_spc_dbt_words[1], (unsigned long)g_spc_dbt_words[2]);
-        { extern uint32_t g_spc_dbt_cat[11];
-          n64_platform_log("[spcdbt-main] link stubs %lu, exit edge+budget %lu, back edges %lu, edge tests %lu, front-end tests %lu, "
-                           "stores %lu, segment time %lu, Z and N %lu, nops (all) %lu; exits %lu, stores %lu\n",
-                           (unsigned long)g_spc_dbt_cat[0], (unsigned long)g_spc_dbt_cat[1], (unsigned long)g_spc_dbt_cat[2],
-                           (unsigned long)g_spc_dbt_cat[3], (unsigned long)g_spc_dbt_cat[4], (unsigned long)g_spc_dbt_cat[5],
-                           (unsigned long)g_spc_dbt_cat[6], (unsigned long)g_spc_dbt_cat[7], (unsigned long)g_spc_dbt_cat[8],
-                           (unsigned long)g_spc_dbt_cat[9], (unsigned long)g_spc_dbt_cat[10]); }
-        n64_platform_log("[spcdbt-stubs] count/words by kind: leave %lu/%lu, edges %lu/%lu, watched store %lu/%lu, edges(4) %lu/%lu, "
-                         "io read %lu/%lu, io write %lu/%lu, watched read %lu/%lu, other %lu/%lu\n",
-                         (unsigned long)g_spc_dbt_stub_n[0], (unsigned long)g_spc_dbt_stub_words[0],
-                         (unsigned long)g_spc_dbt_stub_n[1], (unsigned long)g_spc_dbt_stub_words[1],
-                         (unsigned long)g_spc_dbt_stub_n[3], (unsigned long)g_spc_dbt_stub_words[3],
-                         (unsigned long)g_spc_dbt_stub_n[4], (unsigned long)g_spc_dbt_stub_words[4],
-                         (unsigned long)g_spc_dbt_stub_n[5], (unsigned long)g_spc_dbt_stub_words[5],
-                         (unsigned long)g_spc_dbt_stub_n[6], (unsigned long)g_spc_dbt_stub_words[6],
-                         (unsigned long)g_spc_dbt_stub_n[7], (unsigned long)g_spc_dbt_stub_words[7],
-                         (unsigned long)g_spc_dbt_stub_n[2], (unsigned long)g_spc_dbt_stub_words[2]);
-      }
-      { static uint32_t s_epoch0;
-        extern uint32_t g_spc_dbt_marked[2];
-        n64_platform_log("[spcdbt]   epochs %lu; new sync marks on read pages %lu, blocks made stale %lu\n",
-                         (unsigned long)(g_spc_dbt_epoch - s_epoch0), (unsigned long)g_spc_dbt_marked[0],
-                         (unsigned long)g_spc_dbt_marked[1]);
-        g_spc_dbt_marked[0] = g_spc_dbt_marked[1] = 0;
-        s_epoch0 = g_spc_dbt_epoch; }
-      { extern uint32_t g_spc_dbt_refused[4], g_spc_dbt_code_flushes;
-        n64_platform_log("[spcdbt]   refused: direct page %lu, watched read %lu, watched write %lu, code %lu; "
-                         "flushes by code stores %lu\n",
-                         (unsigned long)g_spc_dbt_refused[0], (unsigned long)g_spc_dbt_refused[1],
-                         (unsigned long)g_spc_dbt_refused[2], (unsigned long)g_spc_dbt_refused[3],
-                         (unsigned long)g_spc_dbt_code_flushes);
-        { extern uint16_t g_spc_dbt_code_adr[8];
-          n64_platform_log("[spcdbt]   last code stores at %04x %04x %04x %04x %04x %04x %04x %04x\n", g_spc_dbt_code_adr[0],
-                           g_spc_dbt_code_adr[1], g_spc_dbt_code_adr[2], g_spc_dbt_code_adr[3], g_spc_dbt_code_adr[4],
-                           g_spc_dbt_code_adr[5], g_spc_dbt_code_adr[6], g_spc_dbt_code_adr[7]); }
-        memset(g_spc_dbt_refused, 0, sizeof g_spc_dbt_refused);
-        extern uint32_t g_spc_dbt_chainend[8];
-        n64_platform_log("[spcdbt]   links (slow path): patched %lu, no block %lu, not valid %lu, no time %lu, "
-                         "wait loop %lu, went on %lu\n",
-                         (unsigned long)g_spc_dbt_chainend[0], (unsigned long)g_spc_dbt_chainend[1],
-                         (unsigned long)g_spc_dbt_chainend[2], (unsigned long)g_spc_dbt_chainend[3],
-                         (unsigned long)g_spc_dbt_chainend[4], (unsigned long)g_spc_dbt_chainend[5]);
-        memset(g_spc_dbt_chainend, 0, sizeof g_spc_dbt_chainend);
-        g_spc_dbt_code_flushes = 0; }
-      memset(g_spc_dbt_stats, 0, sizeof g_spc_dbt_stats);
-      g_spc_dbt_total = 0;
-    }
-#endif
 #ifdef SNESRECOMP_SPC_PC_PROFILE
     if (frame % 300 == 299) {
       extern uint32_t g_spc_pc_cycles[0x10000]; extern uint32_t g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;
@@ -1420,7 +1351,7 @@ static int host_main(void) {
                        (unsigned long)g_spc_skip_count);
       const uint8_t *ram = g_snes->apu->ram;
       { /* Executed cycles by opcode (the opcode now at each address), with
-         * the running share: which opcodes a translator must cover. */
+         * the running share: the opcodes that matter. */
         static uint64_t by_op[256];
         uint64_t total = 0;
         memset(by_op, 0, sizeof by_op);
@@ -1464,25 +1395,6 @@ static int host_main(void) {
                          (unsigned long)(best * 1000ull / (g_spc_run_cycles ? g_spc_run_cycles : 1) % 10));
         g_spc_pc_cycles[bpc] = 0;
       }
-#if SNESRECOMP_SPC_DBT
-      { extern uint32_t g_spc_why[6][256][2];
-        static const char *const names[6] = { "no block can start here", "not a block start", "no time left",
-                                              "refused or not made", "out of range", "translated code left before it" };
-        for (int w = 0; w < 6; w++) {
-          uint32_t n = 0, cyc = 0;
-          for (int op = 0; op < 256; op++) { n += g_spc_why[w][op][0]; cyc += g_spc_why[w][op][1]; }
-          n64_platform_log("[spcwhy] %s: %lu instructions, %lu cycles:", names[w], (unsigned long)n, (unsigned long)cyc);
-          for (int k = 0; k < 14; k++) {
-            int best = -1; uint32_t bn = 0;
-            for (int op = 0; op < 256; op++) if (g_spc_why[w][op][0] > bn) { bn = g_spc_why[w][op][0]; best = op; }
-            if (best < 0) break;
-            n64_platform_log(" %02x:%lu", best, (unsigned long)bn);
-            g_spc_why[w][best][0] = 0;
-          }
-          n64_platform_log("\n");
-        }
-        memset(g_spc_why, 0, sizeof g_spc_why); }
-#endif
       memset(g_spc_pc_cycles, 0, sizeof g_spc_pc_cycles);
       g_spc_skip_cycles = g_spc_skip_count = g_spc_run_cycles = 0;
     }

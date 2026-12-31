@@ -34,13 +34,10 @@
 .text.snes_read 354
 .text.cpu_write16 361
 .text.bridge_bus_read_word.part.0 405
-.text.spc_dbt_edge 115
 .text.spc_adrDp 444
-.text.spc_dbt_io_read 420
 .text.n64_platform_log 159
 .text.c8state 494
 .text.data_cache_hit_writeback_invalidate 273
-.text.translate 506
 .text.dsp_fe_run 45
 .text.rdpq_detach_cb 127
 .text.__get_exception_name.isra.0 291
@@ -84,7 +81,6 @@
 .text.rtl_apu_run_ahead 150
 .text.apu_dspWriteSlow 482
 .text.apu_feLog 237
-.text.spc_dbt_fe 482
 .text.RecompStackPush 480
 .text.interp816_pullByte 109
 .text.ppu_write 196
@@ -202,8 +198,6 @@
 .text.spc_read_.isra.0 248
 .text.snes_set_hdma_beam_enabled 95
 .text.interp816_readOpcode 124
-.text.spc_tables 274
-.text.spc_dbt_code_written 380
 .text.apu_feState 105
 .text.dsp_brrHistory 116
 .text.apu_varsWalk 433
@@ -268,14 +262,13 @@ libc_a-memset.o:.text 175
 .text.apu_spcWriteRam 366
 .text.interp816_pushWord 107
 .text.spc_hle_advance 422
-.text.spc_dbt_link 422
 .text.joypad_detect_callback 368
 .text.n64_tile_cache_empty2 419
 .text.apu_native_waitSkip 17
 .text.spc_hle_pass_done 166
 .text.draw_cb.1 126
 .text.sys_hw_memset16 208
-.text.host_main 154
+.text.host_main 160
 .text.bridge_reg_write 312
 .text.ppu_rasterRenderBegin 210
 .text.spc_pushWord 193
@@ -329,11 +322,9 @@ libc_a-memset.o:.text 175
 .text.ppu_checkOverscan 188
 .text.snes_advance_master_cycles 187
 .text.rtl_render_wait 205
-.text.spc_dbt_may_run 260
 .text.PpuRunLineJob 209
 .text.rdpq_set_color_image 340
 .text.rdpq_tex_blit 127
-.text.spc_dbt_slow_write 54
 .text.dma_read 30
 .text.apu_cpuRead 334
 .text.apu_varsAhead 187
@@ -346,9 +337,7 @@ libc_a-memset.o:.text 175
 .text.surface_make_sub 186
 .text.apu_feLagAllowed 147
 .text.n64_platform_audio_pump 236
-.text.spc_dbt_valid.part.0 229
 .text.snes_beam_frame_driver_run_frame 490
-.text.spc_dbt_run 91
 .text.dma_read_async 345
 .text.RtlGuestScopeCheckpoint 159
 .text.walk_drop 340
@@ -377,7 +366,6 @@ libc_a-memset.o:.text 175
 .text.n64_ppu_present_sync 13
 .text.joypad_read_iobit 212
 .text.n64_ppu_desc_line 236
-.text.spc_dbt_page_marked 207
 .text.__display_callback 325
 .text.unlikely.bridge_wait_replay.isra.0 447
 .text.n64_bgrsp_snapshot 447
@@ -392,7 +380,6 @@ libc_a-memset.o:.text 175
 .text.kirq_begin_wait_vi 142
 .text.__vi_interrupt 328
 .text.line_sprites 331
-.text.spc_dbt_io_write 222
 .text.cpu_write8 135
 .text.blue_run_until_quiescent 447
 .text.snes_master_clocks_until_line 204
@@ -475,7 +462,6 @@ libc_a-memset.o:.text 175
 .text.__retarget_lock_release_recursive 225
 spc_hle_driver.o:* 0
 .text.spci 412
-.text.add_page 54
 .text.ld 417
 .text.cpu_fast_map_rebuild 437
 spc_int.o:.text.st 241
@@ -485,7 +471,6 @@ spc_int.o:.text.st 241
 .text.spci_load 482
 .text.spci_store 405
 .text.spci_step 26
-.text.addr_of 302
 .text.spc_hle_var_store 102
 .text.unlikely.bridge_vblank_ff 247
 @end 228

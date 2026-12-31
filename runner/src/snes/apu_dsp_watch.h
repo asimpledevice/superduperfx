@@ -22,16 +22,6 @@ void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val);
 #if SNESRECOMP_ECHO_IN_PLACE && !(SNESRECOMP_APU_DEFER_DSP && SNESRECOMP_DSP_FRONTEND)
 #error "SNESRECOMP_ECHO_IN_PLACE needs SNESRECOMP_APU_DEFER_DSP and SNESRECOMP_DSP_FRONTEND"
 #endif
-/* An SPC store to a 32-byte line holding translated code (the SPC
- * translator, SNESRECOMP_SPC_DBT) drops the translations: every variant
- * below checks it. */
-#if SNESRECOMP_SPC_DBT
-#define APU_DBT_BEFORE_ARAM_WRITE(adr) \
-  do { if (__builtin_expect(g_spc_dbt_code[(adr) >> 8] & (1u << (((adr) >> 5) & 7)), 0)) \
-         spc_dbt_code_written(adr); } while (0)
-#else
-#define APU_DBT_BEFORE_ARAM_WRITE(adr) ((void)0)
-#endif
 #if SNESRECOMP_DSP_STREAM
 /* The audio split: the SPC's ARAM accesses leave the fast path only on
  * pages where the S-DSP may still touch an echo line (its ring in use, or a
@@ -47,11 +37,10 @@ void apu_streamLedger(Apu* apu, uint16_t adr);
 #define SNESRECOMP_STREAM_SLOW_BITS 1   /* 0: test the stamps on every access; 2: both, compared */
 #endif
 extern uint32_t g_apu_stream_slow_bad;
-/* (An untracked voice: every store goes in the ledger, which the slow path
- * keeps. The fast path keeps it too, but translated code's does not.) */
+/* (An untracked voice: every store goes in the ledger, which both paths keep.) */
 static inline bool apu_streamWriteExact(const Apu* apu, uint32_t p) {
   return ((apu->echoRegion[p >> 3] >> (p & 7)) & 1) || apu_streamLate(apu, apu->echoPageTouch[p]) ||
-         apu_streamLate(apu, apu->echoPageDirty[p]) || (SNESRECOMP_SPC_DBT && apu->fe.untracked);
+         apu_streamLate(apu, apu->echoPageDirty[p]);
 }
 static inline bool apu_streamReadExact(const Apu* apu, uint32_t p) {
   return (apu->fe.echo_writes && ((apu->echoRegion[p >> 3] >> (p & 7)) & 1)) ||
@@ -106,33 +95,9 @@ extern uint32_t g_fe_pagestat[6], g_fe_pagehit[256];
 #else
 #define APU_FE_PAGE_NOTE(apu, adr, val) ((void)0)
 #endif
-/* A store by translated code (spc_dbt.c, st) to a page whose bit is set. It
- * has brought the front end up to date without an address (spc_dbt_fe) and
- * dropped translations of the line. (The pages of the voices' walks have
- * their bit set for this: apu_feWalkPages. Without it a store into a parked
- * voice's walk would not end the park.) */
-void apu_feWalkStore(Apu* apu, uint16_t adr);
-static inline void apu_dbtWriteSlow(Apu* apu, uint16_t adr, uint8_t val) {
-  if (APU_DSP_PAGE_BIT(apu->feWalkPage, adr) && apu->fe.walks) apu_feWalkStore(apu, adr);
-  if (__builtin_expect(apu_streamWriteIsSlow(apu, adr >> 8), 0)) {
-    apu_dspWriteSlow(apu, adr, val);
-  } else {
-    if (apu->fe.untracked) apu_streamLedger(apu, adr);
-    apu->ram[adr] = val;
-  }
-}
 APU_SPC_WRITE_RAM(Apu* apu, uint16_t adr, uint8_t val) {
-#ifdef SNESRECOMP_TEST_DBT_STORES   /* (host tests: every store made as translated code makes it) */
-  APU_FE_BEFORE_ARAM_WRITE(apu);
-  APU_FE_WATCH_OLD(apu);   /* (as after a run of it: apu_native.inc) */
-  if (apu->fe.untracked) memset(apu->spc->dspWatchLog, 0xff, sizeof apu->spc->dspWatchLog);   /* (spc_dbt_fe) */
-  if (APU_DSP_PAGE_BIT(apu->spc->dspWatchLog, adr)) apu_dbtWriteSlow(apu, adr, val);
-  else apu->ram[adr] = val;
-  return;
-#endif
   APU_FE_PAGE_NOTE(apu, adr, val);
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
-  APU_DBT_BEFORE_ARAM_WRITE(adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
   APU_FE_STORE_NOTE(apu, adr, val);
   const uint32_t p = adr >> 8;
@@ -169,7 +134,6 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
 APU_SPC_WRITE_RAM(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
-  APU_DBT_BEFORE_ARAM_WRITE(adr);
 #if SNESRECOMP_APU_DEFER_DSP_VERIFY
   if (apu->dspPending) { apu_dspLogRam(apu, adr, val); return; }
 #endif
@@ -197,7 +161,6 @@ static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {
 APU_SPC_WRITE_RAM(Apu* apu, uint16_t adr, uint8_t val) {
   APU_FE_BEFORE_ARAM_WRITE_AT(apu, adr);
   APU_FE_ECHO_LOG(apu, adr, 1);
-  APU_DBT_BEFORE_ARAM_WRITE(adr);
   apu->ram[adr] = val;
 }
 static inline uint8_t apu_spcReadRam(Apu* apu, uint16_t adr) {

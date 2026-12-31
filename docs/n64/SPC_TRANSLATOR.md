@@ -3,8 +3,14 @@
 Runs the SPC700 sound driver as MIPS code generated at run time, exactly:
 the state hashes (WRAM, ARAM, S-DSP output) match the interpreter's.
 
+Status (2026-12-31): **removed** (owner decision). What the sound driver's
+interpreter hands over runs on the SPC700's interpreter (`spc.c`). The last commit
+with the translator is `385aa17`. What it did for the default build, and what its
+going cost and saved: [TODO.md](TODO.md), "The audit after the interpreter". The rest of
+this file is history.
+
 Status (2026-12-30): the sound driver runs on an interpreter of its own now
-(`SPCDRV=1`; [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). This translator is still in the
+(`SPCDRV=1`; [SPC_DRIVER_HLE.md](SPC_DRIVER_HLE.md)). This translator was still in the
 default build for what runs outside it (the boot, a driver's start-up, long
 transfers); with `SPCDRV=0` it runs everything.
 

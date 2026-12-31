@@ -37,13 +37,10 @@
 .text.snes_read 354
 .text.cpu_write16 361
 .text.bridge_bus_read_word.part.0 396
-.text.spc_dbt_edge 396
 .text.spc_adrDp 61
-.text.spc_dbt_io_read 425
 .text.n64_platform_log 414
 .text.c8state 448
 .text.data_cache_hit_writeback_invalidate 418
-.text.translate 71
 .text.dsp_fe_run 56
 .text.rdpq_detach_cb 237
 .text.__get_exception_name.isra.0 136
@@ -87,7 +84,6 @@
 .text.rtl_apu_run_ahead 152
 .text.apu_dspWriteSlow 254
 .text.apu_feLog 21
-.text.spc_dbt_fe 229
 .text.RecompStackPush 284
 .text.interp816_pullByte 195
 .text.ppu_write 196
@@ -205,8 +201,6 @@
 .text.spc_read_.isra.0 248
 .text.snes_set_hdma_beam_enabled 278
 .text.interp816_readOpcode 10
-.text.spc_tables 274
-.text.spc_dbt_code_written 339
 .text.apu_feState 481
 .text.dsp_brrHistory 186
 .text.apu_varsWalk 351
@@ -271,7 +265,6 @@ libc_a-memset.o:.text 175
 .text.apu_spcWriteRam 366
 .text.interp816_pushWord 366
 .text.spc_hle_advance 421
-.text.spc_dbt_link 208
 .text.joypad_detect_callback 160
 .text.n64_tile_cache_empty2 312
 .text.apu_native_waitSkip 17
@@ -332,11 +325,9 @@ libc_a-memset.o:.text 175
 .text.ppu_checkOverscan 220
 .text.snes_advance_master_cycles 187
 .text.rtl_render_wait 511
-.text.spc_dbt_may_run 498
 .text.PpuRunLineJob 209
 .text.rdpq_set_color_image 122
 .text.rdpq_tex_blit 127
-.text.spc_dbt_slow_write 413
 .text.dma_read 110
 .text.apu_cpuRead 334
 .text.apu_varsAhead 187
@@ -349,9 +340,7 @@ libc_a-memset.o:.text 175
 .text.surface_make_sub 186
 .text.apu_feLagAllowed 157
 .text.n64_platform_audio_pump 239
-.text.spc_dbt_valid.part.0 238
 .text.snes_beam_frame_driver_run_frame 333
-.text.spc_dbt_run 350
 .text.dma_read_async 407
 .text.RtlGuestScopeCheckpoint 133
 .text.walk_drop 85
@@ -380,7 +369,6 @@ libc_a-memset.o:.text 175
 .text.n64_ppu_present_sync 231
 .text.joypad_read_iobit 233
 .text.n64_ppu_desc_line 235
-.text.spc_dbt_page_marked 418
 .text.__display_callback 323
 .text.unlikely.bridge_wait_replay.isra.0 27
 .text.n64_bgrsp_snapshot 507
@@ -395,7 +383,6 @@ libc_a-memset.o:.text 175
 .text.kirq_begin_wait_vi 210
 .text.__vi_interrupt 321
 .text.line_sprites 329
-.text.spc_dbt_io_write 195
 .text.cpu_write8 135
 .text.blue_run_until_quiescent 347
 .text.snes_master_clocks_until_line 220

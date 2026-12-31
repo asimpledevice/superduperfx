@@ -10,7 +10,7 @@ BG expansion on the RSP pipelined with emulation and the tile cache with
 the scene builder (`RSPBG=1`, `SCENE=1`; [PPU_DESIGN.md](PPU_DESIGN.md)),
 TLB paging of the ROM (always on), lazy N/Z in the
 65816 JIT (`JITNZ=1`; [CPU_REDESIGN.md](CPU_REDESIGN.md)) and an SPC700
-translator (`SPCDBT=1`; [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)). The work
+translator (removed 2026-12-31; [SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)). The work
 list is [TODO.md](TODO.md).
 
 sodium64 aims at "playable", not exact. Many of its speed wins are

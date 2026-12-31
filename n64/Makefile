@@ -63,15 +63,9 @@ $(BUILD_DIR)/rsp_snesdsp.o $(BUILD_DIR)/rsp_snesdsp_ne.o: rspdsp/rsp_snesdsp.S r
 # joins, and writes its audio to the ring Green plays from. The voice-major
 # variant (rspdsp/rsp_snesdsp_vm.S) runs the batches with voices untracked by
 # pitch modulation. RSPDSP=0 is the reference for all of it.
-# (SPCDBT_TEST=1 runs two APUs, and the split's S-DSP is one per system: that
-# test ROM has batches the CPU joins instead.)
-ifeq ($(SPCDBT_TEST),1)
-N64_CFLAGS += -DSNESRECOMP_DSP_LAUNCH_HOOK=snesdsp_rsp_apu_launch -DSNESRECOMP_DSP_JOIN_HOOK=snesdsp_rsp_apu_join
-else
 N64_CFLAGS += -DRSPDSP_BLOCKS=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
 	-DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_DSP_RECORDS=1
 N64_RSPASFLAGS += -DRSPDSP_BLOCKS=1 -DRSPDSP_STREAM=1
-endif
 # RSPDSP_PMOD_HLE=1: pitch modulation as HLE instead (rspdsp/rsp_snesdsp_ph.S:
 # the previous voice's output of the previous sample; not bit-exact, the
 # voice-major variant stays the LLE reference).
@@ -316,9 +310,10 @@ endif
 # spc_int.c for the rest), with the SPC700's cycle count, exact, whatever
 # driver is there: its main loop and its variables are found as it runs
 # (spc_hle.inc; docs/n64/CODE_SIZE.md, "The sound driver interpreted"). The
-# default (owner decisions 2026-12-25 and 2026-12-30). 0: the SPC700 (the
-# translator, SPCDBT=1), the reference.
-SPCDRV ?= $(if $(filter 1,$(SPCDBT_TEST)),0,1)
+# default (owner decisions 2026-12-25 and 2026-12-30). 0: the SPC700's
+# interpreter in C (runner/src/snes/spc.c), the reference; it also has the driver's
+# start and its uploads with 1.
+SPCDRV ?= 1
 $(foreach v,SPCINT SPCLEARN SPCHLE SPCIR SPCCOV,$(if $(filter command environment,$(origin $(v))),$(error $(v) is gone with the lifted C driver: SPCDRV=1 interprets the sound driver, SPCDRV=0 leaves it to the SPC700)))
 ifeq ($(SPCDRV),1)
 OBJS += $(BUILD_DIR)/runner/snes/spc_int.o $(BUILD_DIR)/runner/snes/spc_int_core.o
@@ -347,21 +342,8 @@ ifeq ($(FESKIP)$(SPCDRV),10)
 $(warning FESKIP=1 skips no voice without SPCDRV=1)
 endif
 
-# SPCDBT=1: SPC700 code translated to MIPS at run time (src/spc_dbt.c).
-# Default on (owner decision 2026-12-04); 0 is the reference, the SPC
-# interpreter.
-SPCDBT ?= 1
-ifeq ($(SPCDBT),1)
-N64_CFLAGS += -DSNESRECOMP_SPC_DBT=1
-OBJS += $(BUILD_DIR)/spc_dbt.o
-endif
-# SPCDBT_TEST=1 (with SPCDBT=1 and SPCDRV=0): the ROM runs the translator's differential
-# test (src/spc_dbt_test.c: random SPC programs, translated against
-# interpreted) and prints the result instead of starting the game.
-SPCDBT_TEST ?= 0
-ifeq ($(SPCDBT_TEST),1)
-N64_CFLAGS += -DN64_SPC_DBT_TEST
-OBJS += $(BUILD_DIR)/spc_dbt_test.o
+ifneq ($(origin SPCDBT),undefined)
+$(error SPCDBT is gone with the SPC700's translator (docs/n64/SPC_TRANSLATOR.md): its interpreter runs instead)
 endif
 
 # SCENE=1: the scene builder (docs/n64/PPU_DESIGN.md step 4): main-screen

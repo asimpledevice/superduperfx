@@ -13,9 +13,6 @@
 .bss.g_ppu_reg_stamp 239
 .bss.g_ram 265
 .bss.g_scene_mode_passes 500
-.bss.g_spc_dbt_code 505
-.bss.g_spc_dbt_map 455
-.bss.g_spc_dbt_stats 107
 .bss.g_spc_hle_stats 434
 .bss.lowpri 56
 .bss.s_bridge_dynamic_values 183
@@ -43,7 +40,6 @@
 .bss.s_obj_rec 289
 .bss.s_objscene 2
 .bss.s_oh_count 82
-.bss.s_pages 506
 .bss.s_port_heads 237
 .bss.s_ring 316
 .bss.s_scene_tkey 199

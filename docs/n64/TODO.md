@@ -248,9 +248,10 @@ through with the date and the answer once decided.
   3. The interpreter (`COMPACT=1`) becomes the default build. Tier 1 and the JIT
      stay, for reference: there may be lessons left in them, or a way back.
   4. The `0` of the 22 finished steps: dropped. A reference is kept for each part.
-- After the audit of 2026-12-30 (last section): the SPC700's translator out, with
-  `SPCDBT` and `SPCDRV=0`'s use of it? And Tier 1 and the JIT out of the tree, kept
-  as a tag? (Decided the same day, before the audit: they stay.)
+- ~~After the audit of 2026-12-30 (last section): the translator, Tier 1 and the JIT
+  out?~~ 2026-12-31, decided: the translator is out; Tier 1, the JIT and Z3 go once a tag
+  that keeps them (`tier1-jit-reference`, at `385aa17`) is on GitHub. Pushing the tag
+  from a cloud session was refused (HTTP 403), so they are still here.
 - ~~Which cartridges?~~ 2026-12-30, decided: LoROM only at first. HiROM and the
   others wait.
 - ~~ares's left out instruction-cache misses ([ARES_TIMING.md](ARES_TIMING.md)): count
@@ -517,13 +518,20 @@ In ares, three games, to about frame 1800.
   Mac 2 86.9 -> 57.2, Pitfall 102.7 -> 57.6, Super Mario World 87.0 -> 87.7 (its
   boot is the sound upload); frames 121 to 480 33.7 -> 33.8, 40.9 -> 41.9,
   46.3 -> 44.6; play 19.80 -> 19.88, 17.51 -> 17.54, 18.08 -> 18.26.
-- **The SPC700's translator** (`SPCDBT=1`, `spc_dbt.c`) is a JIT and in the default
-  build: 48 KB of code and 450 KB of RAM, for the little the sound interpreter
-  hands over (boot ROM, uploads). Without it (`SPCDBT=0`; whole frame, ms, the
-  positions not searched for again): first 120 frames SMW 84.2 -> 81.6, Joe &
-  Mac 2 86.7 -> 93.7, Pitfall 101.5 -> 100.0; frames 121 to 480 33.0 -> 33.6,
-  40.5 -> 45.1, 45.2 -> 45.0; play 19.4 -> 20.4, 17.3 -> 17.5, 18.0 -> 18.4. The
-  play figures may be layout: not looked into, nor was the state compared.
+- ~~**The SPC700's translator** (`SPCDBT=1`) was in the default build, for the boot
+  ROM and uploads.~~ Removed 2026-12-31 (owner decision): 52 KB less code, 446 KB less
+  RAM besides. Exact (207, 307 and 187 frames, 0 differ). Whole frame, ms, in
+  ares, against the commit before: first 120 frames SMW 87.7 -> 78.8, Joe & Mac 2
+  57.2 -> 55.4, Pitfall 57.6 -> 58.4; frames 121 to 480 33.8 -> 33.0, 41.9 -> 41.4,
+  44.6 -> 44.6; Pitfall's loading 75.4 -> 74.5; play 19.88 -> 19.84, 17.54 -> 17.52,
+  18.26 -> 18.14. **The 0.2 to 1.0 ms that `SPCDBT=0` had cost in play was where code
+  and data lie**, not the interpreting: built in but never used, it cost nothing.
+  `host_main` held the translator's reports; without them it was 1 KB shorter,
+  and its loop over the lines came to lie on `ppu_rasterApplyLine`, which it calls
+  (900 instruction misses a frame in SMW); its stack frame was 176 bytes smaller,
+  which put `dma_doHdma`'s on `s_hdma_last` (1,400 data misses a frame). Moved back:
+  `host_main`'s position by 6 lines, the main stack's top by 176 bytes. So a change to
+  `host_main` or to its locals can cost half a millisecond by itself.
 - **Tier 1 and the JIT themselves** are not in the default build. The interpreter
   shares the opcode table and a few variables with `jit816.inc` (2,965 lines).
   In the tree they are some 14,000 lines with their tools and tests, and
