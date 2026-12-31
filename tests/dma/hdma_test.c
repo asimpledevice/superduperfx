@@ -56,6 +56,11 @@ void ppu_dmaRun(Ppu *ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex, const u
                 struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {
     (void)ppu; (void)bAdr; (void)mode; (void)offIndex; (void)ram; (void)cart; (void)bank; (void)a; (void)step; (void)n;
 }
+uint8_t *cart_getRomPtr(Cart *cart, uint8_t bank, uint16_t adr) { (void)cart; (void)bank; (void)adr; return NULL; }
+bool snes_wmdataRun(Snes *snes, const uint8_t *src, uint32_t a, int step, uint32_t n) {
+    (void)snes; (void)src; (void)a; (void)step; (void)n;
+    return false;
+}
 void ppu_write(Ppu *ppu, uint8_t adr, uint8_t val) {
     (void)ppu;
     g_ppu_reg_stamp[adr & 0x3f] = ++ppu_reg_writes;

@@ -2548,16 +2548,16 @@ bool ppu_dmaRunOk(uint8_t bAdr, uint8_t mode) {
   return true;
 }
 void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
-                const uint8_t *ram, struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {
-  /* The source is read where it is (work RAM by pointer, the cartridge
-   * through cart_read): a copy on the stack in between shared data-cache
+                const uint8_t *src, struct Cart *cart, uint8_t bank, uint32_t a, int step, uint32_t n) {
+  /* The source is read where it is (by src, its bank, where that lies in one
+   * piece, else through cart_read): a copy on the stack in between shared data-cache
    * lines with the PPU's own state and cost two misses a byte. The stamps
    * are those the writes one at a time leave: a register's is the count at
    * its last write, and only the last four bytes can be a last write. */
   static const uint8_t kOff[8][4] = { {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1}, {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1} };
   const uint8_t *const off = kOff[mode & 7];
   const uint32_t base = g_ppu_reg_writes;
-#define DMA_SRC(x) (ram ? ram[(x) & 0xffff] : cart_read(cart, bank, (uint16_t)(x)))
+#define DMA_SRC(x) (src ? src[(x) & 0xffff] : cart_read(cart, bank, (uint16_t)(x)))
   uint32_t k = 0;
   /* The two shapes games use every frame, a word at a time (what the byte
    * writes below do to the same state, pair by pair; ppu_writeData is some
@@ -2589,11 +2589,11 @@ void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
 #ifdef N64_DMA_STAT   /* bytes a word at a time, bytes one at a time, and the first shapes that went one at a time */
   { extern uint32_t g_dma_bulk_why[8]; extern void n64_platform_log(const char *fmt, ...);
     static int shown;
-    g_dma_bulk_why[5] += k; g_dma_bulk_why[6] += n - k; g_dma_bulk_why[7] += ram ? 0 : n;
+    g_dma_bulk_why[5] += k; g_dma_bulk_why[6] += n - k; g_dma_bulk_why[7] += src ? 0 : n;
     if (n - k > 8 && shown < 12) { shown++;
       n64_platform_log("[dmastat] a byte at a time: %lu of %lu bytes to $21%02x mode %u (VMAIN high %d remap %u step %u; OAM high %d second %d) from %s\n",
                        (unsigned long)(n - k), (unsigned long)n, bAdr, mode & 7, ppu->vramIncrementOnHigh, ppu->vramRemapMode,
-                       ppu->vramIncrement, ppu->oamInHigh, ppu->oamSecondWrite, ram ? "work RAM" : "the cartridge"); } }
+                       ppu->vramIncrement, ppu->oamInHigh, ppu->oamSecondWrite, src ? "one piece" : "cart_read"); } }
 #endif
   for (; k < n; k++, a += (uint32_t)step) {
     const uint8_t adr = (uint8_t)(bAdr + off[(offIndex + k) & 3]);

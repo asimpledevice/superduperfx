@@ -127,6 +127,8 @@ void snes_reset(Snes* snes, bool hard);
 // used by dma, cpu
 uint8_t snes_readBBus(Snes* snes, uint8_t adr);
 void snes_writeBBus(Snes* snes, uint8_t adr, uint8_t val);
+/* n bytes from src[a & 0xffff], a stepping by step, to $2180; false: not done. */
+bool snes_wmdataRun(Snes* snes, const uint8_t *src, uint32_t a, int step, uint32_t n);
 uint8_t snes_read(Snes* snes, uint32_t adr);
 void snes_write(Snes* snes, uint32_t adr, uint8_t val);
 uint8_t snes_readReg(Snes* snes, uint16_t adr);

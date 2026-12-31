@@ -20,6 +20,8 @@ void wlog_addr_note_direct(uint32_t wa, uint8_t v, const char *via) {
     (void)via;
 }
 
+int cpu_wram_store_plain(void) { return 1; }
+
 static uint8_t ram[0x20000];
 static uint8_t ppu_regs[0x40];
 
@@ -128,11 +130,16 @@ void ppudma_record_dma(int channel, int fromB, uint8_t aBank, uint16_t aAdr,
     (void)size;
 }
 
-uint8_t cart_read(Cart *cart, uint8_t bank, uint16_t adr) {
+/* A LoROM cartridge of 256 KB, for the DMA to $2180. */
+static uint8_t rom[0x40000];
+uint8_t *cart_getRomPtr(Cart *cart, uint8_t bank, uint16_t adr) {
     (void)cart;
-    (void)bank;
-    (void)adr;
-    return 0;
+    if (adr < 0x8000) return NULL;
+    return &rom[((uint32_t)(bank & 0x7f) << 15 | (adr & 0x7fff)) % sizeof rom];
+}
+uint8_t cart_read(Cart *cart, uint8_t bank, uint16_t adr) {
+    const uint8_t *const p = cart_getRomPtr(cart, bank, adr);
+    return p ? *p : 0;
 }
 
 void cart_write(Cart *cart, uint8_t bank, uint16_t adr, uint8_t val) {
@@ -145,6 +152,54 @@ void cart_write(Cart *cart, uint8_t bank, uint16_t adr, uint8_t val) {
 static int check(bool condition, const char *message) {
     if (!condition) fprintf(stderr, "FAIL: %s\n", message);
     return condition ? 0 : 1;
+}
+
+/* dma_bulk's DMA from ROM to work RAM's port, against dma_cycle's: the same
+ * RAM, port address and channel afterwards. */
+void dma_bulk(Dma *dma);
+extern uint32_t g_dma_bulk_stat[2];
+static int test_wmdata_run(void) {
+    static uint8_t ram_ref[sizeof ram];
+    static Cart cart;
+    static const struct { uint8_t ctl, bank; uint16_t a, n; uint32_t wa; bool run; const char *what; } T[] = {
+        { 0x00, 0x03, 0x9001,   14, 0x01234, true,  "DMA to $2180" },
+        { 0x02, 0x83, 0xfff0,   16, 0x1fffa, true,  "DMA to $2180, to the bank's end, the port wraps" },
+        { 0x10, 0x01, 0x8100,  100, 0x00010, true,  "DMA to $2180, source counts down" },
+        { 0x08, 0x01, 0x8100,  100, 0x10010, true,  "DMA to $2180, source fixed" },
+        { 0x00, 0x01, 0xfffc,   10, 0x00800, false, "DMA to $2180, source leaves the ROM" },
+        { 0x01, 0x01, 0x8000,   10, 0x00900, false, "DMA to $2180 and $2181" },
+        { 0x00, 0x7e, 0x4000,   10, 0x00a00, false, "DMA to $2180 from work RAM" },
+    };
+    int failures = 0;
+    cart.type = CART_LOROM;
+    for (uint32_t i = 0; i < sizeof rom; i++) rom[i] = (uint8_t)(i * 2654435761u >> 24);
+    for (unsigned t = 0; t < sizeof T / sizeof *T; t++) {
+        uint32_t end[2][3];
+        for (int bulk = 0; bulk < 2; bulk++) {
+            Snes snes = {0};
+            Dma *dma = dma_init(&snes);
+            if (!dma) return 1;
+            dma_reset(dma);
+            snes.dma = dma; snes.ram = ram; snes.cart = &cart; snes.ramAdr = T[t].wa;
+            for (uint32_t i = 0; i < sizeof ram; i++) ram[i] = (uint8_t)(i * 7u);
+            const uint8_t v[7] = { T[t].ctl, 0x80, (uint8_t)T[t].a, (uint8_t)(T[t].a >> 8), T[t].bank, (uint8_t)T[t].n, (uint8_t)(T[t].n >> 8) };
+            for (int i = 0; i < 7; i++) dma_write(dma, (uint16_t)(0x4320 + i), v[i]);
+            dma_startDma(dma, 0x04, false);
+            const uint32_t runs = g_dma_bulk_stat[0];
+            if (bulk) {
+                dma_bulk(dma);
+                failures += check((g_dma_bulk_stat[0] != runs) == T[t].run, T[t].what);
+            }
+            while (dma_cycle(dma)) {}
+            end[bulk][0] = snes.ramAdr;
+            end[bulk][1] = (uint32_t)dma->channel[2].aAdr << 16 | dma->channel[2].size;
+            end[bulk][2] = (uint32_t)dma->dmaTimer << 16 | (uint32_t)dma->channel[2].offIndex << 8 | dma->channel[2].dmaActive;
+            if (!bulk) memcpy(ram_ref, ram, sizeof ram);
+            else failures += check(!memcmp(ram_ref, ram, sizeof ram) && !memcmp(end[0], end[1], sizeof end[0]), T[t].what);
+            dma_free(dma);
+        }
+    }
+    return failures;
 }
 
 int main(void) {
@@ -306,6 +361,7 @@ int main(void) {
                       "subsequent clocks advance while IRQ remains pending");
 
     dma_free(dma);
+    failures += test_wmdata_run();
     if (failures) return 1;
     puts("hdma_timing_test: ok");
     return 0;

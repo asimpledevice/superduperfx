@@ -575,7 +575,7 @@ void dma_hdma_pending_init_set(Dma* dma, uint8_t mask) {
 }
 
 /* General DMA to the PPU's data ports (VRAM, OAM, CGRAM) from work RAM or a
- * plain cartridge, a channel at a time as runs of bytes instead of four
+ * plain cartridge, and from its ROM to work RAM's port ($2180), a channel at a time as runs of bytes instead of four
  * dma_cycle calls, a bus read and a register write a byte. Called after
  * dma_startDma; channels it does not take (and every channel from the
  * first such on, to keep their order) are left active for dma_cycle. The
@@ -587,7 +587,8 @@ static bool dma_bulkChannel(Dma* dma, DmaChannel* c) {
   Cart *const cart = snes->cart;
   if (c->fromB || !cart || dma_debug_enabled()) { g_dma_bulk_why[0]++; return false; }
   if (cart->type != CART_LOROM && cart->type != CART_HIROM) { g_dma_bulk_why[1]++; return false; }
-  if (!ppu_dmaRunOk(c->bAdr, c->mode)) { g_dma_bulk_why[2]++; return false; }
+  const bool wmdata = c->bAdr == 0x80 && (c->mode == 0 || c->mode == 2 || c->mode == 6);   /* ($2180 alone) */
+  if (!wmdata && !ppu_dmaRunOk(c->bAdr, c->mode)) { g_dma_bulk_why[2]++; return false; }
   const uint32_t n = c->size ? c->size : 0x10000u;
   /* The source's addresses, which must not wrap in the bank and must all
    * be work RAM, or all the cartridge's (reads without side effects). */
@@ -597,14 +598,26 @@ static bool dma_bulkChannel(Dma* dma, DmaChannel* c) {
   if (last < 0 || last > 0xffff) { g_dma_bulk_why[3]++; return false; }
   const uint32_t lo = step < 0 ? (uint32_t)last : first, hi = step < 0 ? first : (uint32_t)last;
   const uint8_t bank = c->aBank;
-  const uint8_t *ram = NULL;
+  const uint8_t *src = NULL;   /* the source's bank, where it lies in one piece */
   if (bank == 0x7e || bank == 0x7f) {
-    ram = snes->ram + ((uint32_t)(bank & 1) << 16);
+    src = snes->ram + ((uint32_t)(bank & 1) << 16);
   } else if (bank < 0x40 || (bank >= 0x80 && bank < 0xc0)) {
-    if (hi < 0x2000) ram = snes->ram;
+    if (hi < 0x2000) src = snes->ram;
     else if (lo < 0x8000) { g_dma_bulk_why[4]++; return false; }   /* registers, or a mix */
   }
-  ppu_dmaRun(g_ppu, c->bAdr, c->mode, c->offIndex, ram, cart, bank, first, step, n);
+  const bool from_cart = !src;
+  if (from_cart) {
+    /* ROM: its place is worked out once, not for each byte. (Not in one
+     * piece, or not ROM: cart_read, a byte at a time, in ppu_dmaRun.) */
+    const uint8_t *const p = cart_getRomPtr(cart, bank, (uint16_t)lo), *const q = cart_getRomPtr(cart, bank, (uint16_t)hi);
+    if (p && q && q - p == (ptrdiff_t)(hi - lo)) src = p - lo;
+  }
+  if (wmdata) {
+    /* (work RAM to work RAM is not a transfer the machine makes: the byte path's) */
+    if (!from_cart || !src || !snes_wmdataRun(snes, src, first, step, n)) { g_dma_bulk_why[2]++; return false; }
+  } else {
+    ppu_dmaRun(g_ppu, c->bAdr, c->mode, c->offIndex, src, cart, bank, first, step, n);
+  }
   c->aAdr = (uint16_t)(first + (uint32_t)step * n);
   c->size = 0;
   c->offIndex = 0;

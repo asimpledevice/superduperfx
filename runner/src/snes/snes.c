@@ -22,6 +22,7 @@
 #include "../debug_server.h"
 #include "../audio_trace.h"
 #include "../cpu_trace.h"
+#include "../cpu_state.h"
 #include "sdd1.h"
 #include "../ppu_dma_trace.h"
 
@@ -424,6 +425,22 @@ void snes_writeBBus(Snes* snes, uint8_t adr, uint8_t val) {
       break;
     }
   }
+}
+
+/* A DMA to $2180 as one run: what snes_writeBBus does for each byte. */
+bool snes_wmdataRun(Snes* snes, const uint8_t *src, uint32_t a, int step, uint32_t n) {
+#if SNESRECOMP_TRACE || SNESRECOMP_REVERSE_DEBUG
+  return false;   /* (these builds note each byte) */
+#endif
+  if (s_wram_write_log_hook && (s_wram_write_log_hook != wlog_addr_note_direct || !cpu_wram_store_plain())) return false;
+  uint8_t *const ram = snes->ram;
+  uint32_t wa = snes->ramAdr & 0x1ffffu;
+  for (; n; n--, a += (uint32_t)step) {
+    ram[wa] = src[a & 0xffff];
+    wa = (wa + 1u) & 0x1ffffu;
+  }
+  snes->ramAdr = wa;
+  return true;
 }
 
 uint16_t SwapInputBits(uint16_t x) {
