@@ -37,11 +37,12 @@ console-calibrated clock (ares does not time the RDP):
 
 | | CPU emulation | Drawing | Display | Whole frame |
 |---|---:|---:|---:|---:|
-| Super Mario World | 12.1 ms | 3.6 | 1.9 | **17.7 ms** |
-| Joe & Mac 2 | 9.0 ms | 3.3 | 4.7 | **17.0 ms** |
-| Pitfall | 11.4 ms | 3.0 | 3.1 | **17.5 ms** |
+| Super Mario World | 12.7 ms | 2.5 | 2.2 | **17.5 ms** |
+| Joe & Mac 2 | 9.3 ms | 1.5 | 6.0 | **16.7 ms** |
+| Pitfall | 11.6 ms | 1.5 | 3.8 | **16.8 ms** |
 
-Pitfall's without its loading (57.4 ms). Its waterfall scene took 25.4 ms on
+From frame 480 to about 1,300 (SMW), 1,700 (Pitfall) and 1,800; the display's time includes
+waiting for the screen. Pitfall's without its loading (53.1 ms). Its waterfall scene took 25.4 ms on
 2026-12-30, down from 93.2, now that the RDP blends it
 ([`PPU_DESIGN.md`](docs/n64/PPU_DESIGN.md), "One background at 50%").
 
@@ -178,6 +179,7 @@ N64 design and measurement, in [`docs/n64/`](docs/n64/):
 |---|---|
 | [`TESTING.md`](docs/n64/TESTING.md) | ares setup and every check, step by step |
 | [`MEASURING.md`](docs/n64/MEASURING.md) | how speed and exactness are measured |
+| [`RAM.md`](docs/n64/RAM.md) | where the 8 MB go, and whether more would help |
 | [`BRINGUP_NOTES.md`](docs/n64/BRINGUP_NOTES.md) | bring-up to 2026-11-25: toolchain, the first build options, the measurements behind them |
 | [`WORKLOG_2026-11.md`](docs/n64/WORKLOG_2026-11.md) | the old TODO: measurements and decisions, 2026-11-13 to 12-01 |
 | [`HARDWARE_MAP.md`](docs/n64/HARDWARE_MAP.md) | SNES hardware to N64 hardware, feature by feature |

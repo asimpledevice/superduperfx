@@ -1084,6 +1084,33 @@ one walk with two lists would save (estimated; built another way the same day, 2
 CPU's, which hardly waits for the picture now (SMW 0.0, Pitfall 0.3 ms on `AVG`): it
 is room for work to move there.
 
+**What is left in the sound, and what could move to the RSP (2026-12-31; nothing here
+is built).** The default build `6b9bfcd`, ares, frames 900 to 1140, ms a frame
+(`PROFILE=1`, which adds a little):
+
+| CPU | SMW | Joe & Mac 2 | Pitfall |
+|---|---:|---:|---:|
+| Moving the sound clock on (`spc_hle_advance`, `due`, `set_stop`, `sync`, `run`, timers) | 0.69 | 0.76 | 1.00 |
+| Following the voices (the S-DSP front end) | 1.82 | 0.88 | 1.13 |
+| Packing batches for the RSP | 0.25 | 0.51 | 0.32 |
+| Resampling the finished sound (`RtlRenderAudio`, in present) | 0.63 | 0.61 | 0.62 |
+
+1. *Resampling on the RSP.* 533 samples a frame are stretched to the output's rate
+   one at a time on the CPU. At most the 0.6 ms, on every game; `AUDIORATE=1` saves 0.2 to
+   0.35 and waits for ears. It cannot touch a game's state, and its output can be compared
+   with the CPU's. Some 67 ms of sound lie ready, so a late job does no harm. SMW is
+   0.8 ms from 60 frames a second.
+2. *The sound clock by the batch.* `spc_hle_advance` calls `apu_dspEdge` for each of
+   some 533 samples a frame, which counts and asks if the batch is full. It could go
+   to the batch's end in one step, exact. A guess: 0.1 to 0.2 ms.
+3. *The S-DSP on the RSP finding its own samples* ([DSP_FRONT_END.md](DSP_FRONT_END.md),
+   item 5): at most 0.8, 0.3 and 0 ms. The wait for the picture that ate SMW's gain
+   in that trial is nearly gone since. 16 bytes of its microcode's code memory are free.
+
+1 and 2 need no numbers from the console; 3 does: ares has the RSP idle for 7.5 to
+9.7 ms a frame, but there the RSP may spend part of that waiting for the RDP. The whole
+sound CPU on the RSP was built and removed in November and is not meant here.
+
 **The driver's pass in one go (`SPCRUN=1`, 2026-12-29; the default with the
 lifted driver, owner decision the same day).** The idea was larger than what it gives: 0.2 to 0.6 ms of
 run stage. Of the sound's 4.6, 3.9 and 5.7 ms (SMW, Joe & Mac 2, Pitfall) only

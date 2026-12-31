@@ -211,6 +211,9 @@ through with the date and the answer once decided.
   4, "A third picture buffer")?~~ Decided 2026-12-29: yes (`PICBUFS=3`; ares:
   SMW 36.8 to 45.9 frames a second, Joe & Mac 2 43.1 to 48.7, Pitfall 53.1 to
   54.4; the owner's console: SMW 31.3 to 38.7).
+- The resampling on the RSP, then the sound clock by the batch ([CODE_SIZE.md](CODE_SIZE.md),
+  section 4, "What is left in the sound"): build them? Proposed 2026-12-31, in that
+  order. The first would make `AUDIORATE=1` below pointless.
 - `AUDIORATE=1` as the default ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound
   sent as it is")? 0.2 to 0.35 ms of the present stage on each game. To be
   listened to on the console first.
