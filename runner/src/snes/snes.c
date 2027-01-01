@@ -713,13 +713,36 @@ static int s_beam_hold;
 
 void snes_beam_hold(int hold) { s_beam_hold = hold; }
 
-void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
-  if (s_beam_hold) return;
-  if (master_clock < snes->beamMasterLast) {
-    snes->beamMasterLast = master_clock;
-    return;
+/* The clocks the beam can surely go with nothing happening: short of the start
+ * of line 225 or of the field's end, or of the V comparator's line before
+ * those. 0: not known here (HDMA the beam runs, an H comparator without a V
+ * one, the pad read's timer running), and snes_advance_beam walks. */
+static inline uint32_t snes_beam_quiet(const Snes *snes) {
+  const uint32_t h = snes->hPos, v = snes->vPos;
+  if (snes->autoJoyTimer || !snes->hdmaBeamOff) return 0;
+  uint32_t lim = v < 225u ? 225u : 262u;
+  if (v == 225u && !h) return 0;
+  if ((snes->hIrqEnabled || snes->vIrqEnabled) && !s_raster_irq_beam_off) {
+    if (!snes->vIrqEnabled) return 0;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 60)   /* (planted error 60: the comparator's line stepped over) */
+    if (snes->vTimer >= v && snes->vTimer < lim) lim = snes->vTimer;
+#endif
   }
-  uint64_t delta=master_clock-snes->beamMasterLast;
+  return v < lim ? (lim - v) * 1364u - h - 1u : 0;
+}
+/* The rest of snes_sync_master_clock: a walk to another line, or one on which
+ * something can happen. (Out of line: what most syncs need stays small, in the
+ * place the cache layout has for it.) */
+static __attribute__((noinline)) void snes_sync_far(Snes *snes, uint64_t delta) {
+  uint32_t quiet = snes_beam_quiet(snes);
+  if (quiet) {   /* the lines on which nothing happens, in one step */
+    if (delta < quiet) quiet = (uint32_t)delta;
+    const uint32_t h = snes->hPos + quiet, lines = h / 1364u;
+    snes->hPos = (uint16_t)(h - lines * 1364u);
+    snes->vPos = (uint16_t)(snes->vPos + lines);
+    snes->beamMasterLast += quiet;
+    delta -= quiet;
+  }
   while(delta) {
     uint32_t chunk=delta>UINT32_MAX?UINT32_MAX:(uint32_t)delta;
     uint64_t before=snes->beamMasterLast;
@@ -731,6 +754,24 @@ void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
       break;
     delta-=chunk;
   }
+}
+__attribute__((noinline)) void snes_sync_master_clock(Snes *snes, uint64_t master_clock) {
+  if (s_beam_hold) return;
+  if (master_clock < snes->beamMasterLast) {
+    snes->beamMasterLast = master_clock;
+    return;
+  }
+  const uint64_t delta = master_clock - snes->beamMasterLast;
+  /* On this line still, and the line has no stop: no HDMA of the beam's, no
+   * pad read's timer, not the comparator's line, not the start of line 225. */
+  const uint64_t h = snes->hPos + delta;
+  if (h >= 1364u || !snes->hPos || snes->autoJoyTimer || !snes->hdmaBeamOff ||
+      (snes->vIrqEnabled ? snes->vPos == snes->vTimer : snes->hIrqEnabled)) {
+    snes_sync_far(snes, delta);
+    return;
+  }
+  snes->hPos = (uint16_t)h;
+  snes->beamMasterLast = master_clock;
 }
 
 #ifndef SNESRECOMP_PLANT   /* a planted error, to see the torture test catch it (n64/tools/jit816_torture.sh, PLANT=n): never in a real build */

@@ -7,17 +7,18 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def test_beam_events_and_midspan_sync(tmp_path):
+@pytest.mark.parametrize('plant', [0, 60])   # 60: a planted error (the V comparator's line stepped over), which must be found
+def test_beam_events_and_midspan_sync(tmp_path, plant):
     cc = shutil.which('gcc') or shutil.which('cc')
     if cc is None:
         pytest.skip('C compiler unavailable')
     exe = tmp_path / 'beam_events.exe'
-    subprocess.run([cc, '-std=c11', '-O1', '-DSNESRECOMP_REVERSE_DEBUG=0',
+    subprocess.run([cc, '-std=c11', '-O1', '-DSNESRECOMP_REVERSE_DEBUG=0', f'-DSNESRECOMP_PLANT={plant}',
         '-ffunction-sections', '-fdata-sections', '-Irunner/src',
         '-Irunner/src/snes', '-Itests/dma', 'tests/dma/beam_events_test.c',
         'runner/src/snes/snes.c', 'runner/src/snes/dma.c',
         'runner/src/snes/sdd1.c', '-lm', '-o', str(exe)], cwd=ROOT, check=True)
-    subprocess.run([str(exe)], check=True)
+    assert (subprocess.run([str(exe)], capture_output=True).returncode == 0) == (plant == 0)
 
 
 def test_render_hdma_first_slot(tmp_path):

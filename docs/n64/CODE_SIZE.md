@@ -1675,8 +1675,15 @@ What has a cause of its own. **The gains are estimates, except where "built" giv
 2. **The sound front end's upkeep.** `dsp_fe_run` is 1.25 ms in SMW, 0.28 of it copying each block's nine bytes one at a time
    (0.2 to win). In Pitfall, planning the watch on what voices may read (`apu_feLagPlan`, `apu_feWatchRange` and the `memset` of the
    whole map) is some 0.6: clear only what was set, 0.2.
+   **Tried 2027-01-01, dropped: no gain** (SMW -0.03 to -0.04 ms, Pitfall +0.01 to +0.06, Joe & Mac 2 -0.01 to -0.02). Both were the cache, not
+   the instructions: the block's bytes and the map's lines have to be fetched either way, and with eight voices most of the map is set again at once.
 3. **The beam's walk** (`snes_advance_beam`, `snes_sync_master_clock`), 0.79 and 0.71 ms: a line at a time, each with every check.
    Straight to the next line on which something happens: 0.3 to 0.5.
+   **Built 2027-01-01, another way.** Most walks end on the line they began on, so it is those that had to be cheap: `snes_sync_master_clock`
+   now moves the beam itself when it stays on its line and the line has no stop, and only else calls the walk (`snes_sync_far`, which also
+   takes lines with nothing on them in one step). Run stage with the pad: SMW 12.34 to 12.11 ms (levels 0.27 less), Joe & Mac 2 10.23 to 10.15,
+   Pitfall 14.54 to 14.51. The same test put into the old walk, or larger in this function, **lost** 0.05 and 0.4 to 0.55 in SMW: the
+   function had grown over `spci_step`'s lines of the instruction cache. It is 152 bytes now, 220 before.
 4. **Single steps.** SMW takes 55 a frame: `PLP` 20, `STA a,X` 17, `BIT a` 12, `JML [a]` 5. Pitfall 12, of them `CMP a` 11.
    Handlers for these: 0.4 to 0.6 in SMW, 0.1 in Pitfall.
 5. **Register accesses**: 122 a frame in SMW, 100 in Pitfall, each through 4 or 5 functions. They are most of the "single steps and the bus"

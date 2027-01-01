@@ -69,6 +69,40 @@ int main(void) {
   s.hPos = 1360; s.vPos = 261;
   snes_advance_master_cycles(&s, 12);
   assert(s.hPos == 8 && s.vPos == 0 && !s.inVblank && !s.rdnmiPending);
+  /* One long walk, which steps over lines on which nothing happens, against
+   * the same clocks walked a few at a time: every field comes out the same,
+   * with any comparator, and with the beam's HDMA on and off. */
+  unsigned seed = 7, latched = 0, far = 0;
+  #define RND(n) ((seed = seed * 1664525u + 1013904223u) >> 8) % (n)
+  for (int t = 0; t < 3000; ++t) {
+    Snes a = {0};
+    a.dma = &dma;
+    a.hPos = RND(1364); a.vPos = RND(262);
+    if (RND(5) == 0) a.hPos = 0;
+    if (RND(9) == 0) a.vPos = 225;
+    a.hdmaBeamOff = RND(4) != 0;
+    a.inVblank = a.vPos >= 225;
+    a.autoJoyRead = RND(2);
+    a.autoJoyTimer = RND(3) ? 0 : RND(4225);
+    a.hIrqEnabled = RND(3) == 0; a.vIrqEnabled = RND(2);
+    a.hTimer = RND(360); a.vTimer = RND(3) ? RND(262) : (a.vPos + RND(4)) % 262;
+    Snes b = a;
+    const uint32_t n = RND(3) ? 1 + RND(1364 * 300) : 1 + RND(3000);
+    snes_sync_master_clock(&a, n);
+    for (uint32_t at = 0; at < n && !b.inIrq;) {
+      at += 1 + RND(60);
+      if (at > n) at = n;
+      snes_sync_master_clock(&b, at);
+    }
+    assert(a.hPos == b.hPos && a.vPos == b.vPos && a.beamMasterLast == b.beamMasterLast);
+    assert(a.inIrq == b.inIrq && a.inVblank == b.inVblank && a.rdnmiPending == b.rdnmiPending);
+    assert(a.dbgIrqLatches == b.dbgIrqLatches);
+    assert(a.inIrq || a.autoJoyTimer == b.autoJoyTimer);   /* (a latch keeps the charge of its whole span: above) */
+    assert(a.dbgIrqMissed == b.dbgIrqMissed && a.dbgIrqOvershot == b.dbgIrqOvershot);
+    latched += a.inIrq; far += n > 2 * 1364;
+  }
+  #undef RND
+  assert(latched > 300 && far > 1000);
   puts("beam events: mid-span clocks, HBlank-side IRQs/resume, joypad timer and field latches PASS");
   return 0;
 }
