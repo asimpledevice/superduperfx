@@ -131,6 +131,8 @@ static uint32_t c8_hv_work(uint32_t mask);
 static uint32_t c8_port_work(uint32_t mask);
 static bool s_c8_poll;
 #define C8_PORT_HEAD(pc, to) ((void)0)
+#define C8_PORT_RD(k, fetch, latch) c8_reg(k, 0, fetch, latch)
+#define C8_PORT_WR(k, v, fetch, latch) c8_reg(k, v, fetch, latch)
 #define C8_POLLED() ((void)0)
 #define C8_NOT_AHEAD() ((void)0)
 static uint32_t g_ret_limit;

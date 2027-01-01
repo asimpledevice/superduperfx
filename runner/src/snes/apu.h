@@ -407,6 +407,8 @@ bool apu_runUntilPortQueueEmpty(Apu* apu, uint32_t max_cycles);
 /* The SPC cycle (portClock time) that guest cycle `guest_cycle` maps to;
  * false if guest time is not anchored yet. */
 bool apu_guestTarget(const Apu* apu, uint64_t guest_cycle, uint64_t *target);
+/* (apu_runToGuestCycle with the target in hand.) */
+bool apu_runToTarget(Apu* apu, uint64_t target, uint32_t max_cycles);
 bool apu_runToGuestCycle(Apu* apu, uint64_t guest_cycle,
                          uint32_t max_cycles);
 /* HLE for a declared live transfer protocol: wait for the driver-ready AA/BB

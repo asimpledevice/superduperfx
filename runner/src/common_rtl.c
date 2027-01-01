@@ -1884,6 +1884,57 @@ static __attribute__((noinline)) bool rtl_apu_asleep_until(uint8_t mask, const u
   return *quiet > g_master_cycles;
 }
 #endif
+/* Guest time, base + (master - start) * K / D, without the 64-bit division: in
+ * the usual span (under 2^21 clocks, some five frames) a multiplication
+ * gives the same, exactly: M is K * 2^37 / D rounded up, and 2^21 * (M * D -
+ * K * 2^37) < 2^37. */
+typedef struct { uint64_t start, base; } RtlApuOrigin;
+static inline RtlApuOrigin rtl_apu_origin(void) {
+  return g_extended_frame_timing
+      ? (RtlApuOrigin){ g_apu_frame_clock.start_master, g_apu_frame_clock.start_guest }
+      : (RtlApuOrigin){ g_apu_frame_start_master, (uint64_t)snes_frame_counter * RTL_APU_CYCLES_PER_FRAME };
+}
+static inline uint64_t rtl_apu_guest_at(const RtlApuOrigin o, uint64_t master) {
+  const uint64_t x = master - o.start;
+  _Static_assert(kRtlAheadK == 2136 && kRtlAheadD == 44671, "the multiplier is these two's");
+  return o.base + (x < (1u << 21) ? (x * 0x187b5f54full) >> 37 : x * kRtlAheadK / kRtlAheadD);
+}
+/* The first master clock whose guest time is g (g >= base). */
+static inline uint64_t rtl_apu_master_of(const RtlApuOrigin o, uint64_t g) {
+  const uint64_t y = g - o.base;
+  if (y < 96000u) return o.start + ((uint32_t)y * (uint32_t)kRtlAheadD + kRtlAheadK - 1u) / (uint32_t)kRtlAheadK;
+  return o.start + (y * kRtlAheadD + kRtlAheadK - 1u) / kRtlAheadK;
+}
+/* A sound port's accesses for the compact interpreter (c8_port_rd, c8_port_wr),
+ * at the clock as it stands: what a read or a queued write does by way of
+ * the bus, in one step. NULL, false: not now (an observer, no guest time yet,
+ * the queue nearly full, a long way to go) and nothing done; the bus does it. */
+const uint8_t *rtl_apu_port_now(void) {
+  Apu *const apu = g_snes->apu;
+  uint64_t target;
+  if (s_apu_port_observer_count || !g_apu_frame_time_valid || !apu->portTimeValid) return NULL;
+  const RtlApuOrigin o = rtl_apu_origin();
+  if (g_master_cycles < o.start || !apu_guestTarget(apu, rtl_apu_guest_at(o, g_master_cycles), &target)) return NULL;
+  if (target > apu->portClock + (1u << 19)) return NULL;
+  RtlApuLock();
+  g_apu_last_sync_master = g_master_cycles;
+  apu_runToTarget(apu, target, 1u << 20);
+  RtlApuUnlock();
+  return apu->outPorts;
+}
+bool rtl_apu_port_put(uint32_t port, uint32_t v, bool word) {
+  Apu *const apu = g_snes->apu;
+  if (s_apu_port_observer_count || !g_apu_frame_time_valid || !apu->portTimeValid ||
+      apu_portQueueDepth(apu) >= APU_PORT_QUEUE_LEN - 8u) return false;
+  const RtlApuOrigin o = rtl_apu_origin();
+  if (g_master_cycles < o.start) return false;
+  const uint64_t g = rtl_apu_guest_at(o, g_master_cycles);
+  RtlApuLock();
+  if (word) apu_schedulePortWrite(apu, (uint8_t)(port + 1u), (uint8_t)(v >> 8), g);   /* (the high byte first: WriteRegWord) */
+  apu_schedulePortWrite(apu, (uint8_t)port, (uint8_t)v, g);
+  RtlApuUnlock();
+  return true;
+}
 /* For the bridge's port-poll replay: the 65816 polls the ports of `mask`, at
  * nothing else, from now to master clock `bound`, and expects val. Run the
  * SPC ahead to there, or to its first change of one of them. True: every
@@ -1894,17 +1945,13 @@ bool rtl_apu_run_ahead(uint64_t bound, uint8_t mask, const uint8_t val[4], uint6
   Apu *const apu = g_snes->apu;
   for (int p = 0; p < 4; p++)
     if ((mask >> p & 1) && apu->outPorts[p] != val[p]) return false;   /* (changed already: the next poll's to see) */
-  /* Guest time as rtl_apu_guest_cycle has it: base + (master - start) * K / D. */
-  const uint64_t start = g_extended_frame_timing ? g_apu_frame_clock.start_master : g_apu_frame_start_master;
-  const uint64_t base = g_extended_frame_timing ? g_apu_frame_clock.start_guest
-                                                : (uint64_t)snes_frame_counter * RTL_APU_CYCLES_PER_FRAME;
-  enum { K = kRtlAheadK, D = kRtlAheadD };
-  if (g_master_cycles < start || bound <= g_master_cycles) return false;
+  const RtlApuOrigin o = rtl_apu_origin();
+  if (g_master_cycles < o.start || bound <= g_master_cycles) return false;
   uint64_t target;
-  if (!apu_guestTarget(apu, base + (bound - start) * K / D, &target)) return false;
+  if (!apu_guestTarget(apu, rtl_apu_guest_at(o, bound), &target)) return false;
   bool changed;
 #if SNESRECOMP_SPC_HLE
-  if (apu_driver_active()) return rtl_apu_asleep_until(mask, val, target, bound, start, base, quiet);
+  if (apu_driver_active()) return rtl_apu_asleep_until(mask, val, target, bound, o.start, o.base, quiet);
 #endif
   if (target > apu->portClock + 4096u) target = apu->portClock + 4096u;
   RtlApuLock();
@@ -1917,9 +1964,8 @@ bool rtl_apu_run_ahead(uint64_t bound, uint8_t mask, const uint8_t val[4], uint6
   const uint64_t x = changed ? apu->portClock : apu->portClock + 1u;
   if (x <= apu->portLastTarget || x <= apu->portTargetAnchor) return false;
   const uint64_t g = x - apu->portTargetAnchor + apu->portGuestAnchor;
-  if (g <= base) return false;
-  /* The first master clock whose guest time is g. */
-  *quiet = start + ((g - base) * D + K - 1u) / K;
+  if (g <= o.base) return false;
+  *quiet = rtl_apu_master_of(o, g);
   return true;
 }
 #endif

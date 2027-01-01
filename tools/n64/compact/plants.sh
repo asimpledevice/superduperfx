@@ -64,19 +64,21 @@ s/ret = from + 2u, key/ret = from + 3u, key/
 s/^    C8_EPOCH(2);$/    C8_EPOCH(1);/
 s/if (s - 2u >= 0x1ffeu ||/if (/
 s/ || opc == 0xabu || opc == 0xfcu;/ || opc == 0xabu;/
-s/k = by_left < by_port ? (uint32_t)by_left : by_port/k = by_port/
+s/k = by_left < by_port ? by_left : by_port/k = by_port/
 s/f->n8 += 16u \* k;/f->n8 += 8u * k;/
 s/(b >> 5 \& 1u) \&\& s_c8_left > (int64_t)(lap - c)/(b >> 5 \& 1u ^ 1u) \&\& s_c8_left > (int64_t)(lap - c)/
 s/cpu_set_flag_C((reg \& m) >= v)/cpu_set_flag_C((reg \& m) > v)/
 s/C8_SET_NZ(w ? v : v << 8);$/C8_SET_NZ(v);/
 s/(w == 1 ? 1u : 3u) << (ad \& 3u) | (fetch + 6u \* w)/(w == 1 ? 1u : 3u) << (ad \& 3u) | (fetch + 6u)/
-s/c8_reg(adr | (w ? C8_REG_WORD : 0), 0/c8_reg(adr, 0/
+s/C8_PORT_RD(adr | (w ? C8_REG_WORD : 0)/C8_PORT_RD(adr/
 s/stop |= ram \&\& (x)/stop |= false \&\& (x)/
 s/if (c8_ram_same(r, r->at + d))/if (true)/
 s/return t + w > a \&\& t < a + 4u \* kC8List + 4u;/return t + w > a \&\& t < a + 4u;/
 s/c8_wram(key) < 0x2000u/c8_wram(key) < 0x100u/
 s/\*const e = C8_RAM + r->at + r->len;/*const e = C8_RAM + r->at + r->len - 1;/
 s/(m != CM_S || c8_ram_near(key, v, w))/(m == CM_S \&\& c8_ram_near(key, v, w))/
+s/C8_PORT_WR(adr, v, n \* /C8_PORT_WR(adr, v, 2u * /
+s/const uint32_t v = r == C8_R_A ? cpu_A() : r == C8_R_X ? cpu_X()/const uint32_t v = r == C8_R_A ? cpu_A() : r == C8_R_X ? cpu_Y()/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad

@@ -21,6 +21,7 @@
  *
  * Compiled also for a test (tools/n64/compact/cp_test.c), which gives the
  * C8_* names below its own meanings. */
+#define C8_PORT_FN(name) __attribute__((section(".text." #name), noinline))   /* (placed by icache_pos_compact_spcint.txt) */
 #define C8_RAM_FN(name) __attribute__((section(".text.c8ram." #name)))   /* (not among the handlers: their places would move) */
 #ifndef C8_HOST
 #define C8_RAM g_ram
@@ -39,6 +40,8 @@
 #define C8_WAITED(f, k, n) ((void)0)
 #define C8_NOT_AHEAD() (BRIDGE_LEAN_EVENT_RESET(), bridge_c8_event_update(), s_c8_left = (int64_t)(C8_EVENT - g_master_cycles))
 #define C8_PORT_HEAD(pc, to) c8_port_head(pc, to)
+#define C8_PORT_RD(k, fetch, latch) c8_port_rd(k, fetch, latch)
+#define C8_PORT_WR(k, v, fetch, latch) c8_port_wr(k, v, fetch, latch)
 #define C8_POLLED() (s_step_port_mask = 0)   /* (the run goes on: nothing for the port-poll learner) */
 #define C8_FN __attribute__((section(".text.compact")))
 #define C8_STEP_FN __attribute__((section(".text.compact.step")))   /* (beside the handlers) */
@@ -205,6 +208,70 @@ static C8_STEP_FN __attribute__((noinline)) uint32_t c8_reg(uint32_t k, uint32_t
     s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
     return v;
 }
+/* A sound port's read in a wait (c8h_poll), and a write to one: c8_reg's
+ * bookkeeping and the bus's, without the way through them. An upload makes
+ * three such accesses a byte and little else.
+ *
+ * The clock is brought to the access and the pauses owed are charged
+ * (c8_port_at). The beam is not walked: nothing here looks at it, and its
+ * next event is still to come, which is asked. The two events stay as they
+ * are, so the work left to them is what it was less the access, and
+ * s_c8_event moves only when a pause went into the clock. Where any of
+ * this does not hold, c8_reg does it from the clock as it stands. */
+static inline __attribute__((always_inline)) void c8_port_charge(void) {
+    const uint64_t c = g_master_cycles;
+    bridge_line_charge();
+    if (g_master_cycles != c) bridge_c8_event_update();
+}
+static inline __attribute__((always_inline)) bool c8_port_at(void) {
+    { const uint64_t now = C8_EVENT - (uint64_t)s_c8_left, d = now - g_master_cycles;
+      g_master_cycles = now; g_coprocessor_master_cycles = now; s_apu_pending_master += d; }
+    c8_port_charge();
+    s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
+    return s_lean_event && s_beam_next_event && !g_snes->inIrq && g_master_cycles < s_beam_next_event;
+}
+static inline __attribute__((always_inline)) void c8_port_done(uint32_t m) {
+    g_master_cycles += m; s_apu_pending_master += m;
+    c8_port_charge();
+    if (g_master_cycles >= s_beam_next_event) {   /* (an event has come due: as after any other access) */
+        BRIDGE_LEAN_EVENT_RESET();
+        bridge_lean_settle_here(s_c8_cpu); bridge_c8_event_update();
+    }
+    s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
+}
+static inline __attribute__((always_inline)) void c8_port_seen(uint32_t adr, uint8_t v) {
+    BridgeDynamicValue *const d = &s_bridge_dynamic_values[(adr ^ (adr >> 8) ^ (adr >> 16)) & 63u];
+    if (!d->valid || d->address != adr || d->value != v) { d->valid = 1; d->address = adr; d->value = v; s_interp_dynamic_progress_epoch++; }
+}
+static C8_PORT_FN(c8_port_rd) uint32_t c8_port_rd(uint32_t k, uint32_t fetch, uint32_t latch) {
+    extern const uint8_t *rtl_apu_port_now(void);
+    const uint32_t adr = k & 0xffffffu, w = k & C8_REG_WORD;
+    const uint8_t *out;
+    if (!c8_port_at() || !(out = rtl_apu_port_now())) return c8_reg(k, 0, fetch, latch);
+    uint32_t v = out[adr & 3u];
+    s_apu_pending_master = 0;
+    s_interp_volatile_read_epoch++; s_interp_continuous_read_epoch++;
+    s_port_reads++; s_port_vol++; s_port_cont++;
+    /* (for the port-poll replay, which takes the waits that c8h_port leaves to it) */
+    s_step_port_mask |= (uint8_t)(1u << (adr & 3u)); s_step_port_val[adr & 3u] = (uint8_t)v;
+    c8_port_seen(adr, (uint8_t)v);
+    if (w) { const uint8_t hi = out[(adr + 1u) & 3u]; c8_port_seen(adr + 1u, hi); g_open_bus = hi;
+        s_step_port_mask |= (uint8_t)(1u << ((adr + 1u) & 3u)); s_step_port_val[(adr + 1u) & 3u] = hi;
+        v |= (uint32_t)hi << 8; }
+    else { if (!s_idle_poll_now) s_interp_idle_live_epoch++; g_open_bus = (uint8_t)v; }
+    g_snes->cart->cpuBusAddress = adr;
+    c8_port_done(fetch + (w ? 12u : 6u));
+    return v;
+}
+static C8_PORT_FN(c8_port_wr) void c8_port_wr(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch) {
+    extern bool rtl_apu_port_put(uint32_t port, uint32_t v, bool word);
+    const uint32_t w = k & C8_REG_WORD;
+    if (!c8_port_at() || !rtl_apu_port_put(k & 3u, v, w != 0)) { c8_reg(k, v, fetch, latch); return; }
+    g_interp_bridge_write_epoch++;
+    g_open_bus = (uint8_t)(w ? v >> 8 : v);
+    g_snes->cart->cpuBusAddress = k & 0xffffffu;
+    c8_port_done(fetch + (w ? 12u : 6u));
+}
 /* How long $4212's bits in mask surely stay as they were just read: the least
  * work (s_c8_left's clocks) after which the beam, walked to that point, can
  * show another value. The beam stands where that read found it. */
@@ -352,6 +419,17 @@ static inline bool c8_ram_near(uint32_t key, uint32_t v, uint32_t w) {
  * them into bridge_reg_read and bridge_bus_write another way, 180 bytes more,
  * and Pitfall's uploads took 6 ms more) */
 static C8_RAM_FN(speed) __attribute__((noinline)) uint32_t c8_ram_speed(uint32_t a) { return C8_SPEED(a); }
+/* A new list's stores to sound ports: entries for c8h_portw. (Not in
+ * c8_make_in: larger, it would move what lies after it.) */
+static C8_PORT_FN(c8_ports) uint32_t c8_ports(uint32_t first) {
+    for (uint32_t i = first; i < s_c8_n; i++) {
+        C8Op *const o = &s_c8_ops[i];
+        const uint32_t k = o->k;
+        if (o->h == s_c8_hx[CH_GEN] && (k & (C8_REG_WR | 0x40ffc0u)) == (C8_REG_WR | 0x2140u) && k >> C8_REG_OP & 7u &&
+            (!(k & C8_REG_WORD) || (k & 0x3fu) != 0x3fu)) o->h = s_c8_hx[CH_PORTW];
+    }
+    return first;
+}
 #define C8_MAY(x) (stop |= ram && (x))
 #define C8_STOP (ram && stop)
 static inline __attribute__((always_inline)) uint32_t c8_make_in(uint32_t key, const bool ram) {
@@ -531,7 +609,7 @@ static inline __attribute__((always_inline)) uint32_t c8_make_in(uint32_t key, c
         s_c8_ops[i].clk = (uint16_t)sum;
     }
     g_c8_stats[1] += s_c8_n - first;
-    return first;
+    return c8_ports(first);
 }
 static C8_FN __attribute__((noinline)) uint32_t c8_make(uint32_t key) { return c8_make_in(key, false); }
 #undef C8_CODE
@@ -918,6 +996,20 @@ C8H_FN int c8h_plb(C8Frame *f) {   /* (the context after it: looked up) */
     c8h_take(f, t, op);
     return t ? C8_ENTER : c8h_done(f, to, from);
 }
+/* STA, STX, STY, STZ to a sound port known in advance: c8h_gen's case, without
+ * the rest of it. */
+__attribute__((used)) C8_PORT_FN(c8h_portw) int c8h_portw(C8Frame *f) {
+    c8h_begin(f);
+    const C8Op *const op = CUR;
+    const uint32_t k = KEY(op), adr = op->k, r = adr >> C8_REG_OP & 7u, n = adr & C8_REG_LONG ? 4u : 3u;
+    s_c8_left = f->left + op->clk;
+    const uint32_t v = r == C8_R_A ? cpu_A() : r == C8_R_X ? cpu_X() : r == C8_R_Y ? cpu_Y() : 0;
+    C8_PORT_WR(adr, v, n * C8_SPEED(k & 0xffffffu), ((k & 0xff0000u) | ((k + n - 1u) & 0xffffu)) << 8 | (n == 4u ? adr >> 16 & 0xffu : adr >> 8 & 0xffu));
+    f->left = s_c8_left;
+    if (f->left > 0) return C8_ENTER;
+    if (f->ip->h == s_c8_hx[CH_PRE]) { f->ip++; f->n8 -= 8u; }
+    return c8h_leave(f);
+}
 /* JSR (a,X): the table in plain memory, the stack in the first 8 KB. (The
  * context stays; as after any call, the progress rule is not asked.) */
 __attribute__((section(".text.compact.last"), used)) int c8h_jsrx(C8Frame *f) {
@@ -952,7 +1044,7 @@ static C8_FN void c8h_poll(uint32_t at, uint32_t ports, uint32_t c) {
     default: c8_step(at, ~0u, 0); return;
     }
     const uint32_t m = w ? 0xffffu : 0xffu;
-    uint32_t v = c8_reg(adr | (w ? C8_REG_WORD : 0), 0, c - 6u * (w + 1u), last << 8 | c8_byte(last)) & m;
+    uint32_t v = C8_PORT_RD(adr | (w ? C8_REG_WORD : 0), c - 6u * (w + 1u), last << 8 | c8_byte(last)) & m;
     if (opc == 0xcdu || opc == 0xcfu || opc == 0xecu || opc == 0xccu) { cpu_set_flag_C((reg & m) >= v); v = (reg - v) & m; }
     else if (opc == 0xaeu) cpu_set_X((uint16_t)v);
     else if (opc == 0xacu) cpu_set_Y((uint16_t)v);
@@ -977,14 +1069,16 @@ C8_FN __attribute__((used, noinline)) int c8h_port(C8Frame *f) {
         if ((sel == 0 ? n : sel == 1 ? cpu_flag_V() : sel == 2 ? cpu_flag_C() : z) == (b >> 5 & 1u) && s_c8_left > (int64_t)(lap - c)) {
             C8_PORT_HEAD(br, a);
             const uint32_t w = c8_port_work(op->k & 0xffu);
-            const int64_t by_left = (s_c8_left + c - 1) / lap; const uint32_t by_port = (w + c - 1u) / lap + 1u;
+            /* (left cut short: laps not taken now are taken at the next poll) */
+            const uint32_t left = s_c8_left < 1 << 30 ? (uint32_t)s_c8_left : 1u << 30;
+            const uint32_t by_left = (left + c - 1u) / lap, by_port = (w + c - 1u) / lap + 1u;
             if (w == ~0u) {   /* the wait is the port-poll replay's (interp_bridge.c): as any other port's read, it ends the run */
                 s_c8_poll = false; g_c8_stats[5]++;
                 C8_NOT_AHEAD();
                 f->left = s_c8_left;
                 return c8h_leave(f);
             }
-            const uint32_t k = by_left < by_port ? (uint32_t)by_left : by_port;
+            const uint32_t k = by_left < by_port ? by_left : by_port;
             if (k) {
                 C8_WAITED(f, k, 2u);
                 s_c8_left -= (int64_t)k * lap - c;

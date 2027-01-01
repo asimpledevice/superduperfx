@@ -1372,6 +1372,8 @@ c8a_anyw1:
 	.endr
 	ROW CH_JSRX, -1, 0, c8a_jsrx   /* (here, so that the handlers above keep their places) */
 	TOC c8a_jsrx, c8h_jsrx
+	ROW CH_PORTW, -1, 0, c8a_portw
+	TOC c8a_portw, c8h_portw
 	.balign 4
 	.pushsection .rodata.c8tab, "a", @progbits   /* (the table's end) */
 	.2byte -1, 0, 0, 0

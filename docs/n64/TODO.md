@@ -309,7 +309,7 @@ through with the date and the answer once decided.
 - Handlers for `PLP`, `PLD` and `JML [a]`, which are single steps of the reference
   interpreter now. (~~`JSR (a,X)`~~: done 2026-12-31.)
 - What the audit of 2026-12-31 found, in order ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Is the CPU
-  done?"): sound uploads (section 4, "Loading"), ~~DMA from the cartridge, `JSR (a,X)`~~ (done the same
+  done?"): ~~sound uploads~~ (section 4; a third off, 2027-01-01), ~~DMA from the cartridge, `JSR (a,X)`~~ (done the same
   day: Pitfall's level 25.5 -> 21.3 ms a frame), then small things.
 - Hints and what a session learns: section 2.
 
@@ -348,8 +348,9 @@ this file on the branch `tier1-jit-ref`):
 - Pitfall's own run is not reproducible between builds after about frame
   800 ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)): find out whether that is
   a determinism fault.
-- Sound uploads: ways to make a byte cheaper are written down, none built
-  ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound uploads: what could be done"). What was known before:
+- Sound uploads: a direct way to the port is built (2027-01-01, Pitfall's upload frames 58.8 -> 41.0 ms run stage); skipping
+  idle turns of any loop was tried and saves nothing. Left: 3 and 5 of the list in
+  [CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound uploads: what could be done". What was known before:
 - Loading (Pitfall's, frames 600-720 and 1800-1980): what is left after
   the SPC runs ahead in a poll ([WORKLOG](WORKLOG_2026-11.md), "The sound
   CPU runs ahead"): about 350 waits a game frame, one a byte, some 2,000

@@ -246,12 +246,8 @@ bool apu_guestTarget(const Apu* apu, uint64_t guest_cycle, uint64_t *target) {
   return true;
 }
 
-bool apu_runToGuestCycle(Apu* apu, uint64_t guest_cycle,
-                         uint32_t max_cycles) {
-  uint64_t target;
-  if (!apu_guestTarget(apu, guest_cycle, &target))
-    return true;
-
+/* False: max_cycles were not enough. */
+bool apu_runToTarget(Apu* apu, uint64_t target, uint32_t max_cycles) {
   for (;;) {
     /* Bus writes at the boundary precede that cycle's SPC work. Drain them
      * directly: executing a cycle just to apply a due write advances past the
@@ -265,6 +261,12 @@ bool apu_runToGuestCycle(Apu* apu, uint64_t guest_cycle,
     apu_runCycles(apu, span);
     max_cycles -= span;
   }
+}
+
+bool apu_runToGuestCycle(Apu* apu, uint64_t guest_cycle,
+                         uint32_t max_cycles) {
+  uint64_t target;
+  return !apu_guestTarget(apu, guest_cycle, &target) || apu_runToTarget(apu, target, max_cycles);
 }
 
 bool apu_waitForTransferReady(Apu* apu, uint8_t request_port,

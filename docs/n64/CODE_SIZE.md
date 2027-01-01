@@ -1610,7 +1610,7 @@ The interpreter itself is where it was: about 94 cycles an instruction in SMW (5
    (`CMP $2140`, `BNE`, `INC A`, `STA $2140`) sends one byte a turn and waits for its echo, so
    the 65816 and the SPC700's emulator change places three times a byte. Pitfall's loading has the
    same loop at another address: 568 a frame, 16 of its some 45 ms. Ways to make it
-   cheaper: "Sound uploads: what could be done", below.
+   cheaper: "Sound uploads: what could be done", below; the first is built.
 2. ~~**DMA from the cartridge.**~~ Done 2026-12-31. Starting DMA was 3.6 ms a frame in Pitfall's level
    (20 starts), 1.0 to 1.2 in SMW (17): `ppu_dmaRun` asked `cart_read` for each byte. It now finds the
    ROM's place once a stretch. The transfers `dma_bulk` left to the byte-by-byte way were Pitfall's
@@ -1635,13 +1635,13 @@ lines and both run for every byte; the new code moved the one by 3 lines, and ch
 compiler puts inside the other. Putting back only one of the two gave little (60.8, 60.0), both
 58.8: that is what is built (`bridge_timing_bus_on` out of line, a gap in `compact_order.ld`).
 The rest was not found; `c8h_poll`, 3 lines off its old place, is the suspect. Left so, because the ways below would write
-these functions anew.
+these functions anew. (They did, the next day: way 1 below more than takes it back.)
 
 Nothing here brings SMW to 16.7: its send stage (4 ms) is the picture's. After this, what is left of the
 CPU is the interpreter's cost an instruction, the sound driver and the uploads, each a design question and
 not a leak. The console's own numbers (TODO, section 1) may change the order.
 
-### Sound uploads: what could be done (2026-12-31, ideas; nothing built)
+### Sound uploads: what could be done (way 1 built, way 2 tried and dropped, 2027-01-01)
 
 **Who receives.** Counted by SPC700 address (`-DSNESRECOMP_SPC_PC_PROFILE`). The sender is the same loop
 in SMW and Pitfall. The receivers are three:
@@ -1675,10 +1675,45 @@ converted, the run ahead set up, the event worked out again, three times a byte)
 4. *The upload done at once* (the sound RAM filled, the handshake skipped). Not exact: loading
    would end earlier than on the machine. Was done once for known titles; not for `main`.
 
-Order proposed: 1, then 2, measured on SMW 554-573 and Pitfall 1440-1559. What has to hold: the port
-writes' queue may set its clocks again when the SPC700 is ahead (`apu_schedulePortWrite`), which 1 must do at the same
-writes, or the state differs. A guess, not measured: 1 takes a third off SMW's loading frames.
-It is no gain in play, where the ports are read 0 to 2 times a frame.
+5. *A block copied at once, its time charged* (between 3 and 4; owner and agent, 2026-12-31): the
+   bytes moved in one step and both CPUs given the exact time the handshake would have taken. Exact if the
+   time a byte is known, which needs the sender's and the receiver's loops recognised, as 3 does.
+
+**Way 1, built 2027-01-01: a direct way to the port**, not the one loop sketched above. The 65816's port
+read in a wait (`c8_port_rd`) and its port write (`c8_port_wr`, by a handler of its own, `c8h_portw`, which the
+list gets when it is made) bring the clock up, convert it with one multiplication where a 64-bit division was
+(exact below 2^21 clocks: all tried), run the SPC700 there and take the value, in place of some fourteen
+functions. Where a thing it needs does not hold (an interrupt latched, a beam event due, the
+queue nearly full, an observer) the old way does it. Nothing in it knows the game or the receiver.
+
+Average run stage of 60 frames, ms, the same pad input, ares:
+
+| | before | after |
+|---|---:|---:|
+| Pitfall, uploads (481-540, 1141-1200) | 58.81, 59.92 | 40.96, 42.31 |
+| Joe & Mac 2, loading (121-180, 1441-1500) | 55.83, 49.89 | 42.97, 40.02 |
+| SMW, boot upload (1-60) | 103.63 | 70.33 |
+| SMW, loading (421-480, 1621-1680) | 48.32, 53.63 | 35.77, 38.77 |
+| Play, all three | | -0.1 to +0.3, most within 0.05 |
+
+Learned on the way:
+- **Where the new functions lie decided it.** With the same code and no place chosen, Pitfall's upload was 62.2 (slower
+  than before); placed, with the port's other functions, 41.0. Placing: a code-line trace of five windows, `icopt` with
+  only those fourteen functions free, the rest held (`icache_pos_compact_spcint.txt`). `snes_refresh_charge` was
+  free too at first and went onto `c8h_gen`: up to +0.8 ms in SMW, in windows the traces did not have. It is held.
+- **A function that grows moves what follows it in the handlers' block**: `c8h_gen` 144 bytes larger put `c8h_back` five
+  lines on, +1.2 ms a frame in Pitfall's level. Hence a handler for the port's stores and a pass of its own
+  over a new list (`c8_ports`), not a test in `c8h_gen` or `c8_make`.
+- A poll has to leave its port and value in `s_step_port_mask`: the wait replay takes the
+  waits that `c8h_port` leaves to it. Without, the state is right and a wait is stepped (34 -> 56 ms).
+
+**Way 2, tried and dropped.** A rule for any loop was built in the SPC700 emulator (same registers and flags at a
+backward branch, nothing stored, no port write landed, no timer read that ticked) and run on port
+traces of all three games: the replies, the S-DSP's writes, the RAM and the registers were the same, and it saved 32 to
+136 of 4.2 to 6.7 million instructions. The guess that Pitfall's loader idles was wrong: between two bytes, 48
+SPC700 cycles apart, it makes one turn, all of it work (SMW's: 28). What idling there is,
+`apu_native_waitSkip` already takes. So the SPC700's side can only get cheaper by running its instructions
+faster, or by 3 or 5.
 
 ## 5. Tier 1 made smaller: what was measured
 

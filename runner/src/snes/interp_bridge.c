@@ -539,7 +539,7 @@ static uint64_t bridge_c8_event_calc(const uint64_t E, const uint64_t c) {
     if (T <= first) w = T;
     else if (T <= first + 40u) w = first;                          /* (the pause itself takes the clock there) */
     else {
-        const uint64_t t1 = T - first - 40u, lines = t1 / 1404u, rem = t1 - lines * 1404u;
+        const uint64_t t1 = T - first - 40u, lines = t1 >> 32 ? t1 / 1404u : (uint32_t)t1 / 1404u, rem = t1 - lines * 1404u;
         w = first + lines * 1364u + (rem <= 1364u ? rem : 1364u);
     }
     return c + w;
