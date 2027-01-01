@@ -28,6 +28,8 @@ loading windows are in it).
   the RSP's idle share, how the frame differs from ares, and a session of real play to
   repeat there. What it writes to the card has only run on a disk in RAM. Never
   listened to: the resampler.
+  New ROMs made 2027-01-01 from `312230d`, with the faster uploads and port waits
+  (`CODE_SIZE.md`, section 4); the first set (`fcf8be4`) has neither. The log's first line names the build.
 - The USB log of ordinary builds: libdragon waits up to 100 ms for a line nobody reads.
   The console numbers of 2026-12-29 leave at most some 0.6 ms a frame for it. Compare, and
   perhaps leave it out by default.
