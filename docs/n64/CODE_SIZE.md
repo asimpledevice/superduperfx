@@ -1666,10 +1666,12 @@ instruction miss and 40 a data miss. Sampling adds some 8%: without it the run s
 No function is over 1.3 ms. Instruction misses are spread too: the largest is `c8_loop`, 0.2. Of the data misses, the decoded
 instructions (`s_c8_ops`) are the most: 2,165 of SMW's 8,378 a frame, 1,293 of Pitfall's 7,157.
 
-What has a cause of its own. **The gains are estimates, nothing is built:**
+What has a cause of its own. **The gains are estimates, except where "built" gives what was measured:**
 
 1. **DMA's word loops** (`ppu_dmaRun`), 0.60 and 0.62 ms. SMW sends 1,400 bytes a frame, some 80 cycles a word: each
    word reads and stores the PPU's pointer, step and counters anew. In registers over the run, and palette bytes by the word: 0.3 to 0.4 in both.
+   **Built 2027-01-01** (video, sprite and palette memory; `tests/ppu/ppu_dma_run_test.c` against the bytes one at a time). Run stage with
+   the pad: SMW 12.50 to 12.34 ms, Pitfall 14.94 to 14.88, Joe & Mac 2 10.93 to 10.87: **half the estimate or less.**
 2. **The sound front end's upkeep.** `dsp_fe_run` is 1.25 ms in SMW, 0.28 of it copying each block's nine bytes one at a time
    (0.2 to win). In Pitfall, planning the watch on what voices may read (`apu_feLagPlan`, `apu_feWatchRange` and the `memset` of the
    whole map) is some 0.6: clear only what was set, 0.2.

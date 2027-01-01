@@ -2559,32 +2559,76 @@ void ppu_dmaRun(Ppu* ppu, uint8_t bAdr, uint8_t mode, unsigned offIndex,
   const uint32_t base = g_ppu_reg_writes;
 #define DMA_SRC(x) (src ? src[(x) & 0xffff] : cart_read(cart, bank, (uint16_t)(x)))
   uint32_t k = 0;
-  /* The two shapes games use every frame, a word at a time (what the byte
-   * writes below do to the same state, pair by pair; ppu_writeData is some
-   * 70 instructions a byte). Anything else, and what is left of these, goes
-   * a byte at a time. */
-  if (bAdr == 0x18 && (mode & 7) == 1 && !(offIndex & 3) && ppu->vramRemapMode == 0 &&
-      ppu->vramIncrementOnHigh) {
-    /* VMDATAL then VMDATAH, stepping after the high byte, no remap. */
-    for (; k + 2 <= n; k += 2, a += 2u * (uint32_t)step) {
-      const uint16_t p = ppu->vramPointer;
-      ppu->vram[p & 0x7fff] = (uint16_t)(DMA_SRC(a) | DMA_SRC(a + (uint32_t)step) << 8);
+  /* The shapes games use every frame, a word at a time: what the byte
+   * writes below do to the same state, pair by pair, with the PPU's pointers
+   * and counts in registers until the end (read and stored for each word,
+   * as the compiler must, a word was some 80 cycles). Anything else, and what
+   * is left of these, goes a byte at a time. */
+  if (src && (a & ~0xffffu) == 0) {
+    const uint8_t *sp = src + a;
+    const ptrdiff_t st = step;
+    if (bAdr == 0x18 && (mode & 7) == 1 && !(offIndex & 3) && ppu->vramRemapMode == 0 &&
+        ppu->vramIncrementOnHigh) {
+      /* VMDATAL then VMDATAH, stepping after the high byte, no remap. */
+      uint16_t *const vram = ppu->vram;
+      uint32_t p = ppu->vramPointer, marked = ~0u;
+      const uint32_t inc = ppu->vramIncrement;
+      for (; k + 2 <= n; k += 2, sp += 2 * st) {
+        vram[p & 0x7fff] = (uint16_t)(sp[0] | sp[st] << 8);
 #if SNESRECOMP_PLANT == 2   /* (plant 2: one word in 128 of a DMA to VRAM wrong) */
-      if ((p & 0x7f) == 0x55) ppu->vram[p & 0x7fff] ^= 0x0100;
+        if ((p & 0x7f) == 0x55) vram[p & 0x7fff] ^= 0x0100;
 #endif
-      ppu_markVramDirty(ppu, p);
-      ppu->vramPointer = (uint16_t)(p + ppu->vramIncrement);
+        if (p >> 7 != marked) { marked = p >> 7; ppu_markVramDirty(ppu, (uint16_t)p); }
+        p = (p + inc) & 0xffff;
+      }
+      ppu->vramPointer = (uint16_t)p;
+      ppu->vramWriteCount += k;
+    } else if (!off[1] && !off[2] && !off[3]) {
+      const uint32_t words = n >> 1;
+      if (bAdr == 0x04 && !ppu->oamSecondWrite && words) {
+        /* OAMDATA: whole words, of the low table and then of the high one. */
+        uint32_t w = 0, adr = ppu->oamAdr;
+        bool high = ppu->oamInHigh;
+        uint8_t lo = ppu->oamBuffer;
+        if (!high) {
+          uint16_t *const oam = ppu->oam;
+          for (; w < words && !high; ++w, sp += 2 * st) {
+            lo = sp[0];
+            oam[adr] = (uint16_t)(lo | sp[st] << 8);
+            adr = (adr + 1) & 0xff;
+            high = adr == 0;
+          }
+          ppu->oamWriteCount += w;
+        }
+        const uint32_t first = w;
+        for (; w < words && high; ++w, sp += 2 * st) {
+          uint8_t *const h = ppu->highOam + ((adr & 0xf) << 1);
+          h[0] = sp[0];
+          h[1] = sp[st];
+          adr = (adr + 1) & 0xff;
+          high = adr != 0;
+        }
+        ppu->oamWriteCount += 2 * (w - first);
+        ppu->oamAdr = (uint8_t)adr;
+        ppu->oamInHigh = high;
+        ppu->oamBuffer = lo;
+        k = 2 * w;
+      } else if (bAdr == 0x22 && !ppu->cgramSecondWrite && words) {
+        uint16_t *const cgram = ppu->cgram;
+        uint32_t adr = ppu->cgramPointer;
+        uint8_t lo = 0;
+        for (uint32_t w = 0; w < words; ++w, sp += 2 * st) {
+          lo = sp[0];
+          cgram[adr] = (uint16_t)(lo | sp[st] << 8);
+          adr = (adr + 1) & 0xff;
+        }
+        ppu->cgramPointer = (uint8_t)adr;
+        ppu->cgramBuffer = lo;
+        ppu->cgramWriteCount += words;
+        k = 2 * words;
+      }
     }
-    ppu->vramWriteCount += k;
-  } else if (bAdr == 0x04 && !off[1] && !off[2] && !off[3]) {
-    /* OAMDATA: whole words of the low table. */
-    for (; k + 2 <= n && !ppu->oamInHigh && !ppu->oamSecondWrite; k += 2, a += 2u * (uint32_t)step) {
-      const uint8_t lo = DMA_SRC(a);
-      ppu->oamBuffer = lo;
-      ppu->oam[ppu->oamAdr++] = (uint16_t)(lo | DMA_SRC(a + (uint32_t)step) << 8);
-      ppu->oamWriteCount++;
-      if (ppu->oamAdr == 0) ppu->oamInHigh = true;
-    }
+    a += k * (uint32_t)step;
   }
 #ifdef N64_DMA_STAT   /* bytes a word at a time, bytes one at a time, and the first shapes that went one at a time */
   { extern uint32_t g_dma_bulk_why[8]; extern void n64_platform_log(const char *fmt, ...);

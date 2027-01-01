@@ -50,6 +50,19 @@ echo "=== PPU raster journal ==="
 "$CC" -std=c11 -Wall -Wextra -O1     -DSNESRECOMP_REVERSE_DEBUG=0     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes"     "$ROOT/tests/ppu/ppu_raster_journal_test.c"     "$ROOT/runner/src/snes/ppu.c"     "$ROOT/runner/src/snes/ppu_legacy.c"     -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_raster_journal_test"
 "$OUT/ppu_raster_journal_test"
 
+echo "=== DMA to the PPU as one run matches the writes one at a time ==="
+for plant in 0 2; do   # (2: a wrong word, which the test must see)
+    "$CC" -std=c11 -Wall -Wextra -O1 \
+        -DSNESRECOMP_REVERSE_DEBUG=0 -DSNESRECOMP_PLANT=$plant \
+        -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
+        "$ROOT/tests/ppu/ppu_dma_run_test.c" \
+        "$ROOT/runner/src/snes/ppu.c" \
+        "$ROOT/runner/src/snes/ppu_legacy.c" \
+        -ffunction-sections $GC_SECTIONS_LINKER -lm -o "$OUT/ppu_dma_run_test_$plant"
+done
+"$OUT/ppu_dma_run_test_0"
+if "$OUT/ppu_dma_run_test_2"; then echo "FAIL: the planted error was not seen"; exit 1; fi
+
 echo "=== DMA / HDMA ==="
 # sdd1.c is upstream's vendored S-DD1 decoder and is not -Werror clean here:
 # sdd1.c:773 reads `(a16 >= 0x00 && 0)`, an always-true comparison on a
