@@ -21,7 +21,7 @@ RUNNER_SRCS = \
 	snes/apu.c snes/cart.c snes/cpu.c snes/dma.c snes/dsp.c snes/dsp_frontend.c snes/dsp1.c \
 	snes/dsp1_hle.c snes/joypad.c snes/audio_shadow.c snes/dsp_shadow.c \
 	snes/ppu.c snes/ppu_legacy.c snes/sa1.c \
-	snes/sdd1.c snes/snes.c snes/snes_other.c snes/spc.c \
+	snes/sdd1.c snes/snes.c snes/snes_other.c snes/spc_int.c \
 	snes/superfx.c snes/interp816.c snes/interp816_main.c snes/interp_bridge.c \
 	snes/cx4.c
 
@@ -152,13 +152,13 @@ endif
 # spc_int.c for the rest), with the SPC700's cycle count, exact, whatever
 # driver is there: its main loop and its variables are found as it runs
 # (spc_hle.inc; docs/n64/CODE_SIZE.md, "The sound driver interpreted"). The
-# default (owner decisions 2026-12-25 and 2026-12-30). 0: the SPC700's
-# interpreter in C (runner/src/snes/spc.c), the reference; it also has the driver's
-# start and its uploads with 1.
+# default (owner decisions 2026-12-25 and 2026-12-30). 0: its
+# C half an instruction at a time (spc_runOpcode), all in step, the reference; that
+# also has the driver's start and its uploads with 1.
 SPCDRV ?= 1
 $(foreach v,SPCINT SPCLEARN SPCHLE SPCIR SPCCOV,$(if $(filter command environment,$(origin $(v))),$(error $(v) is gone with the lifted C driver: SPCDRV=1 interprets the sound driver, SPCDRV=0 leaves it to the SPC700)))
 ifeq ($(SPCDRV),1)
-OBJS += $(BUILD_DIR)/runner/snes/spc_int.o $(BUILD_DIR)/runner/snes/spc_int_core.o
+OBJS += $(BUILD_DIR)/runner/snes/spc_int_core.o
 N64_CFLAGS += -DSNESRECOMP_SPC_HLE=1 -DSNESRECOMP_FE_VAR_PAGES=1
 endif
 
@@ -286,7 +286,7 @@ N64_CFLAGS += -DSNESRECOMP_FAST_READ_MAP=1 -DSNESRECOMP_QUIESCENT_BACKEDGE=1 \
 N64_CFLAGS += -DSNESRECOMP_AUDIO_TRACE_HISTORY=0 \
 	-DAUDIO_TRACE_PORT_RING=16u -DFP_RING=16 -DDMA_RING_LEN=16 \
 	-DPPU_RING_LEN=16 -DSUPERFX_JOB_CAP=16u -DPPU_WLOG_CAP=16u \
-	-DSPC_TRACE_RING=16 -DITRACE_RECENT_LEN=16 -DINTERP_EDGE_RING_LEN=16 \
+	-DITRACE_RECENT_LEN=16 -DINTERP_EDGE_RING_LEN=16 \
 	-DINTERP_RESUME_RING_LEN=16
 
 # libdragon exports dma_read, dma_write and cart_init too. Rename the
@@ -310,11 +310,8 @@ RENDER ?= 1
 # hosts never had it. AUTOVARINIT=pattern restores it (debugging).
 AUTOVARINIT ?= uninitialized
 # Interpreter cores compiled compactly so their working set fits the 16 KB
-# I-cache (runner/src/snes/interp816.c, spc.c).
+# I-cache (runner/src/snes/interp816.c).
 N64_CFLAGS += -DSNESRECOMP_COMPACT_INTERP=1
-# No SPC halt trace (runner/src/snes/spc.c): it checks an environment
-# variable on every SPC instruction.
-N64_CFLAGS += -DSNESRECOMP_SPC_HALT_TRACE=0
 N64_CFLAGS += -ftrivial-auto-var-init=$(AUTOVARINIT)
 N64_CFLAGS += -DN64_RENDER=$(RENDER) $(EXTRA_CFLAGS)
 

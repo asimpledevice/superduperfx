@@ -1,4 +1,7 @@
-
+/* A second SPC700, for the tests only: what runner/src/snes/spc_int.c is
+ * checked against. It was the runtime's own until 2027-01-01 and shares no
+ * code with the interpreter that took its place, so an error in one does not
+ * hide in the other. Not in any build of the program. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +14,6 @@
 #include "apu.h"
 #include "apu_dsp_watch.h"
 
-/* (bytes, and its own name: n64/data_order.ld pins it by section) */
 static const uint8_t k_spc_cycles[256] = {
   2, 8, 4, 5, 3, 4, 3, 6, 2, 6, 5, 4, 5, 4, 6, 8,
   2, 8, 4, 5, 4, 5, 5, 6, 5, 5, 6, 5, 2, 2, 4, 6,
@@ -45,14 +47,6 @@ static uint16_t spc_pullWord(Spc* spc);
 static void spc_pushWord(Spc* spc, uint16_t value);
 static uint16_t spc_readWord(Spc* spc, uint16_t adrl, uint16_t adrh);
 static void spc_writeWord(Spc* spc, uint16_t adrl, uint16_t adrh, uint16_t value);
-/* SNESRECOMP_COMPACT_INTERP=1 (the N64 build): the core is compiled for size
- * so its working set fits the VR4300's 16 KB I-cache (see interp816.c). */
-#ifndef SNESRECOMP_COMPACT_INTERP
-#define SNESRECOMP_COMPACT_INTERP 0
-#endif
-#if SNESRECOMP_COMPACT_INTERP && defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize ("Os")
-#endif
 #if defined(__GNUC__)
 #define SPC_UNREACHABLE() __builtin_unreachable()
 #else
@@ -132,59 +126,13 @@ void spc_saveload(Spc *spc, SaveLoadInfo *sli) {
   sli->func(sli, &spc->a, offsetof(Spc, cyclesUsed) - offsetof(Spc, a));
 }
 
-/* Opt-in SPC instruction trace (SNESRECOMP_SPC_TRACE=1): ring of the last
- * executed (pc, opcode) pairs, dumped when the core halts on SLEEP/STOP so
- * the exact path into the halt can be inspected. */
-#ifndef SPC_TRACE_RING
-#define SPC_TRACE_RING 65536
-#endif
-static uint16_t s_spc_trace_pc[SPC_TRACE_RING];
-static uint8_t s_spc_trace_op[SPC_TRACE_RING];
-static uint32_t s_spc_trace_head = 0;
-static uint32_t s_spc_trace_count = 0;
-static int s_spc_trace_on = -1;
-
-/* SNESRECOMP_SPC_HALT_TRACE=0 (the N64 build) drops the trace ring and its
- * per-instruction environment check. */
-#ifndef SNESRECOMP_SPC_HALT_TRACE
-#define SNESRECOMP_SPC_HALT_TRACE 1
-#endif
-
 int spc_runOpcode(Spc* spc) {
   spc->cyclesUsed = 0;
   if(spc->stopped) return 1;
   uint8_t opcode = spc_readOpcode(spc);
-#if !SNESRECOMP_SPC_HALT_TRACE
   spc->cyclesUsed = k_spc_cycles[opcode];
   spc_doOpcode(spc, opcode);
   return spc->cyclesUsed;
-#else
-  if (s_spc_trace_on < 0)
-    s_spc_trace_on = getenv("SNESRECOMP_SPC_TRACE") ? 1 : 0;
-  if (s_spc_trace_on) {
-    s_spc_trace_pc[s_spc_trace_head] = (uint16_t)(spc->pc - 1);
-    s_spc_trace_op[s_spc_trace_head] = opcode;
-    s_spc_trace_head = (s_spc_trace_head + 1) % SPC_TRACE_RING;
-    if (s_spc_trace_count < SPC_TRACE_RING) s_spc_trace_count++;
-  }
-  spc->cyclesUsed = k_spc_cycles[opcode];
-  spc_doOpcode(spc, opcode);
-  if (spc->stopped && s_spc_trace_on) {
-    fprintf(stderr, "[spc] HALT at pc=%04x opcode=%02x (%s) after %u traced insns\n",
-            (unsigned)(spc->pc - 1), opcode,
-            opcode == 0xef ? "SLEEP" : (opcode == 0xff ? "STOP" : "other"),
-            s_spc_trace_count);
-    uint32_t n = s_spc_trace_count < SPC_TRACE_RING ? s_spc_trace_count : SPC_TRACE_RING;
-    uint32_t first = 0;  /* dump the whole ring */
-    uint32_t start = (s_spc_trace_head + SPC_TRACE_RING - n) % SPC_TRACE_RING;
-    for (uint32_t k = first; k < n; k++) {
-      uint32_t idx = (start + k) % SPC_TRACE_RING;
-      fprintf(stderr, "[spc] %04x: %02x\n", s_spc_trace_pc[idx], s_spc_trace_op[idx]);
-    }
-    s_spc_trace_count = 0;  /* dump once */
-  }
-  return spc->cyclesUsed;
-#endif
 }
 
 static inline uint8_t spc_readOpcode(Spc* spc) {

@@ -249,7 +249,7 @@ echo "=== APU guest-time pacing ==="
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/runtime_dispatch/apu_port_guest_time_test.c" \
     "$ROOT/runner/src/snes/apu.c" \
-    "$ROOT/runner/src/snes/spc.c" \
+    "$ROOT/runner/src/snes/spc_int.c" \
     "$ROOT/runner/src/snes/dsp.c" \
     $GC_SECTIONS_LINKER -o "$OUT/apu_port_guest_time_test"
 "$OUT/apu_port_guest_time_test"
@@ -259,7 +259,7 @@ for cfg in "" "-DSNESRECOMP_APU_DEFER_DSP=1"; do
   "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 $cfg \
       -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
       "$ROOT/tests/audio/apu_native_test.c" \
-      "$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" \
+      "$ROOT/runner/src/snes/spc_int.c" "$ROOT/runner/src/snes/dsp.c" \
       "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
       "$ROOT/runner/src/audio_trace.c" -o "$OUT/apu_native_test"
   "$OUT/apu_native_test"
@@ -310,6 +310,9 @@ for plant in 38 39; do
 done
 echo "skipped voices: the planted errors are caught"
 
+echo "=== The SPC700 an instruction at a time vs a second one ==="
+bash "$ROOT/tools/n64/spc_hle/test/run_one_test.sh" 200000
+
 echo "=== The sound driver interpreted: handed to the SPC700 and taken back ==="
 echo "    (its C half, here and in the tests that follow: the assembly's test is run_int_test.sh)"
 echo "    (a made-up driver; planted error 18, a register not handed over, must be seen)"
@@ -355,7 +358,7 @@ for plant in 52 53 54 20 22 32; do
 done
 
 echo "=== Echo in place: deferred S-DSP owning its echo ring vs lockstep ==="
-EIP_SRCS=("$ROOT/runner/src/snes/spc.c" "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_frontend.c"
+EIP_SRCS=("$ROOT/runner/src/snes/spc_int.c" "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_frontend.c"
           "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" "$ROOT/runner/src/audio_trace.c")
 "$CC" -std=gnu11 -O2 -w -DSNESRECOMP_APU_NATIVE=1 -DEIP_BASIC=1 -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" \
     "$ROOT/tests/audio/echo_in_place_test.c" "${EIP_SRCS[@]}" -o "$OUT/echo_in_place_ref"
@@ -616,7 +619,7 @@ RTL_UNIT_FLAGS="-std=c11 -O2 -flto -fwhole-program -ffunction-sections -fdata-se
 echo "=== audio delivery + console reset ==="
 "$CC" $RTL_UNIT_FLAGS "$ROOT/tests/audio_delivery_test.c" \
     "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/audio_trace.c" \
-    "$ROOT/runner/src/snes/apu.c" "$ROOT/runner/src/snes/spc.c" \
+    "$ROOT/runner/src/snes/apu.c" "$ROOT/runner/src/snes/spc_int.c" \
     "$ROOT/runner/src/snes/dsp_shadow.c" "$ROOT/runner/src/snes/audio_shadow.c" \
     -Wl,--gc-sections -lm -o "$OUT/audio_delivery_test"
 "$OUT/audio_delivery_test"

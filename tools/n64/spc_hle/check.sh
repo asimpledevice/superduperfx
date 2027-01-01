@@ -11,9 +11,9 @@ set -e
 [ $# = 3 ] || { sed -n 5p "$0"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$HERE/../../.."; S="$ROOT/runner/src/snes"
 ROM="$1"; TRACE="$2"; W="$3"; mkdir -p "$W"
-SRC="$HERE/harness.c $S/spc.c $S/dsp.c $S/dsp_shadow.c $S/audio_shadow.c $ROOT/runner/src/audio_trace.c"
+SRC="$HERE/harness.c $S/dsp.c $S/dsp_shadow.c $S/audio_shadow.c $ROOT/runner/src/audio_trace.c"
 CC="gcc -std=gnu11 -O2 -w -I $ROOT/runner/src -I $S"
-$CC $SRC -o "$W/harness_ref"
+$CC $SRC "$HERE/test/spc700_ref.c" -o "$W/harness_ref"
 printf '#include <stdint.h>\nvoid apu_echo_cache_drop(const void *p, uint32_t n) {}\nuint8_t apu_echo_read_uncached(const uint8_t *p) { return *p; }\n' > "$W/cache.c"
 $CC -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
     -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_SPC_HLE=1 \

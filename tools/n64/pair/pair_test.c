@@ -1,6 +1,6 @@
 /* Both CPUs in one small loop (runner/src/snes/apu_pair.inc) against the plain
  * way: interp816 an instruction at a time, and at each port access the SPC700
- * brought to that instant by apu_runCycles_native. On the host, with no game's
+ * brought to that instant a cycle at a time. On the host, with no game's
  * code: run.sh [N] [SEED].
  *
  * Two kinds of test, in turns:
@@ -8,7 +8,8 @@
  *   phase, with events at random;
  * - made-up code on both sides, most of it of the instructions the loop
  *   knows, entered anywhere.
- * A child process goes the new way, its parent the plain one for as many
+ * A child process goes the new way (and, outside the loop, by the run loop,
+ * apu_runCycles_native), its parent the plain one for as many
  * 65816 instructions. Compared: both CPUs' registers and flags, the clock and
  * the refresh phase, WRAM, the sound RAM, the ports, the SPC700's clock and
  * the rest of its instruction, timers, samples made, the S-DSP's registers,
@@ -19,9 +20,23 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#define APU_NATIVE_PLAIN plain_spc
 #include "snes/apu.c"
 #include "snes/interp816.h"
 #include "snes/spc_hle.h"
+/* The reference: a cycle at a time, every instruction spc_runOpcode's, no wait skipped. */
+static bool s_plain;
+static bool plain_spc(Apu *apu, uint32_t clocks) {
+  if (!s_plain) return false;
+  for (; clocks; clocks--) {
+    apu_drainPortQueue(apu);
+    if (!apu->cpuCyclesLeft) apu->cpuCyclesLeft = (uint8_t)spc_runOpcode(apu->spc);
+    if (!(apu->cycles & 31u)) apu_dspEdge(apu);
+    apu->cpuCyclesLeft--; apu->cycles++; apu->portClock++;
+  }
+  apu_native_timers_sync(apu);
+  return true;
+}
 uint64_t g_apu_timer0_total_ticks; int snes_frame_counter;
 void RtlApuLock(void) {} void RtlApuUnlock(void) {}
 void apu_echo_cache_drop(const void *p, uint32_t n) {} uint8_t apu_echo_read_uncached(const uint8_t *p) { return *p; }
@@ -246,6 +261,7 @@ int main(int argc, char **argv) {
       }
       int st; waitpid(c, &st, 0);
       if (st) { printf("test %d: the child ended with %x\n", i, st); fflush(stdout); _exit(1); }
+      s_plain = true;
       for (uint32_t k = 0; k < sh->o.n; k++) plain();
       out_of(&mine, sh->clock + 2000);
       const Out *const o = &sh->o; const char *why = NULL;

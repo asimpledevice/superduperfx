@@ -102,6 +102,7 @@ static const uint8_t kApuWaitRead[256] = {
   [0xe5] = 2, [0xe9] = 2, [0xec] = 2, [0x65] = 2, [0x1e] = 2, [0x5e] = 2,
   [0x78] = 3,
 };
+#define APU_WAITS kApuWaitRead
 static inline bool apu_native_waitCandidate(const Apu *apu) {
   const uint16_t pc = apu->spc->pc;
   const unsigned form = kApuWaitRead[apu_native_fetch(apu, pc)];
@@ -116,14 +117,12 @@ static inline bool apu_native_waitCandidate(const Apu *apu) {
   }
   return adr >= 0xf4 && adr != 0xf8 && adr != 0xf9 && adr != 0xfa && adr != 0xfb && adr != 0xfc;
 }
-/* Out of line: the run loop stays the size its I-cache slot was planned for
- * (n64/icache_order.ld). */
 static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t clocks) {
   Spc *spc = apu->spc;
   const uint16_t pc = spc->pc;
   const uint8_t op = apu_native_fetch(apu, pc);
   /* The read: register (0 A, 1 X, 2 Y, 3 memory vs immediate), MOV or CMP,
-   * address, length and cycles (spc.c's cyclesPerOpcode). */
+   * address, length and cycles (spc_int.c's k_cyc). */
   unsigned reg, len, cyc;
   bool cmp;
   uint16_t adr;
@@ -253,129 +252,55 @@ static __attribute__((noinline)) uint32_t apu_native_waitSkip(Apu *apu, uint32_t
   apu->portClock += skip;
   return skip;
 }
-#endif
-
-
-#ifdef SNESRECOMP_SPC_PC_PROFILE
-/* Profiling builds: SPC cycles executed by instruction address, and cycles
- * the wait skip fast-forwarded (n64 dumps the busiest addresses). */
-uint32_t g_spc_pc_cycles[0x10000];
-uint32_t g_spc_skip_cycles, g_spc_skip_count, g_spc_run_cycles;
-#endif
-#ifdef N64_SPCHLE_LOG   /* (interpreted SPC700 instructions: [0] with the driver's interpreter on, [1] handed over or without it) */
-uint32_t g_spc_ops_by[2];
-bool spc_hle_active(void);
-#define SPC_OPS_NOTE() (g_spc_ops_by[!spc_hle_active()]++)
 #else
-#define SPC_OPS_NOTE() ((void)0)
+#define APU_WAITS NULL
+#endif
+
+#include "apu_spc.inc"
+
+#ifdef APU_NATIVE_PLAIN   /* (tools/n64/pair/pair_test.c's reference: a cycle at a time) */
+static bool APU_NATIVE_PLAIN(Apu *apu, uint32_t clocks);
 #endif
 static void apu_runCycles_native(Apu *apu, uint32_t clocks) {
-#if SNESRECOMP_SPC_WAIT_SKIP
-  /* A wait loop's read is reached at the start of a run (a catch-up that
-   * stopped inside the loop) or by a taken branch back to it: only then is
-   * it looked for, and only with room for a pass (at least 7 cycles). */
-  bool wait_check = true;
+  const uint32_t end = apu->cycles + clocks;
+  const uint8_t mask = g_apu_ahead_mask;
+#ifdef APU_NATIVE_PLAIN
+  if (APU_NATIVE_PLAIN(apu, clocks)) return;
 #endif
-  while (clocks) {
+  while (apu->cycles != end) {
     apu_drainPortQueue(apu);
 #if SNESRECOMP_SPC_WAIT_SKIP
-    if (wait_check && !apu->cpuCyclesLeft && clocks >= 7 && apu_native_waitCandidate(apu) &&
-        !apu->spc->stopped) {
-      const uint32_t skipped = apu_native_waitSkip(apu, clocks);
+    /* A wait's read is come to at the start of a run (a catch-up that
+     * stopped inside the loop) or by a branch back to it, where the loop
+     * below stops: only then is it looked for, and only with room for a pass
+     * (at least 7 cycles). */
+    if (!apu->cpuCyclesLeft && end - apu->cycles >= 7u && apu_native_waitCandidate(apu) && !apu->spc->stopped) {
+      const uint32_t skipped = apu_native_waitSkip(apu, end - apu->cycles);
       if (skipped) {
 #ifdef SNESRECOMP_SPC_PC_PROFILE
         g_spc_skip_cycles += skipped;
         g_spc_skip_count++;
 #endif
-        clocks -= skipped;
         continue;
       }
     }
 #endif
-    if (!apu->cpuCyclesLeft) {
-#if SNESRECOMP_SPC_DIAGNOSTICS
-      g_spc_pc_histogram[apu->spc->pc]++;
-      if (apu->spc->pc > g_spc_pc_max_seen)
-        g_spc_pc_max_seen = apu->spc->pc;
-#endif
-      const uint16_t ppc = apu->spc->pc;
-      SPC_OPS_NOTE();
-      apu->cpuCyclesLeft = spc_runOpcode(apu->spc);
-#if SNESRECOMP_SPC_WAIT_SKIP
-      wait_check = apu->spc->pc < ppc;
-#endif
-#ifdef SNESRECOMP_SPC_PC_PROFILE
-      g_spc_pc_cycles[ppc] += apu->cpuCyclesLeft;
-      g_spc_run_cycles += apu->cpuCyclesLeft;
-#endif
-    }
-#if SNESRECOMP_APU_NATIVE
-    if (g_apu_ahead_stop) {   /* (apu_runAhead: it has changed a polled port) */
-      clocks = 1;
-    }
-#endif
-    unsigned sample_phase = apu->cycles & 31u;
-#if SNESRECOMP_APU_DEFER_DSP
-    if (!sample_phase) apu_dspEdge(apu);
-#else
-    if (!sample_phase) { APU_NATIVE_DSP_CYCLE(apu->dsp); APU_FE_EDGE(apu); }
-#endif
-    /* The window to the next event: the next sample edge, the next queued
-     * CPU port write, or the end of the run. Inside it nothing but the SPC
-     * itself happens, so the instructions that start in it run back to back
-     * here, each with apu->cycles at its own start, as the loop above would
-     * run them one iteration at a time. */
-    uint32_t win = 32u - sample_phase;
-    if (win > clocks) win = clocks;
+    /* To the next queued port write, or the end. */
+    uint32_t to = end;
     if (apu->portQHead != apu->portQTail) {
-      const ApuPortWrite *write =
-          &apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)];
-      uint64_t distance = write->target_cycle - apu->portClock;
-      if (win > distance) win = (uint32_t)distance;
+      const ApuPortWrite *write = &apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1u)];
+      const uint64_t distance = write->target_cycle - apu->portClock;
+      if (distance < end - apu->cycles) to = apu->cycles + (uint32_t)distance;
     }
-    uint32_t left = apu->cpuCyclesLeft;
-    uint32_t used = left < win ? left : win;
-    left -= used;
-#if !SNESRECOMP_SPC_DIAGNOSTICS
-    if (!left && used < win) {
-      const uint32_t c0 = apu->cycles;
-      Spc *const spc = apu->spc;
-      do {
-#if SNESRECOMP_SPC_WAIT_SKIP
-        /* A possible wait loop: back to the loop above, which looks for a
-         * skip (or runs the instruction). */
-        if (wait_check && apu_native_waitCandidate(apu)) break;
-#endif
-        apu->cycles = c0 + used;
-        const uint16_t ppc = spc->pc;
-        SPC_OPS_NOTE();
-        left = (uint32_t)spc_runOpcode(spc);
-#if SNESRECOMP_SPC_WAIT_SKIP
-        wait_check = spc->pc < ppc;
-#endif
-#ifdef SNESRECOMP_SPC_PC_PROFILE
-        g_spc_pc_cycles[ppc] += left;
-        g_spc_run_cycles += left;
-#else
-        (void)ppc;
-#endif
-#if SNESRECOMP_APU_NATIVE
-        if (g_apu_ahead_stop) {
-          clocks = win = used + 1u;
-        }
-#endif
-        const uint32_t room = win - used;
-        const uint32_t step = left < room ? left : room;
-        left -= step;
-        used += step;
-      } while (!left && used < win);
-      apu->cycles = c0;
-    }
-#endif
-    apu->cpuCyclesLeft = (uint8_t)left;
-    apu->cycles += used;
-    apu->portClock += used;
-    clocks -= used;
+    const uint32_t was = apu->cycles;
+    ApuPairSpc s = { .next = was + apu->cpuCyclesLeft, .edge = (was + 31u) & ~31u, .done = was,
+                     .waits = SNESRECOMP_SPC_WAIT_SKIP ? APU_WAITS : NULL };
+    apu_pairSpc(apu, &s, to, mask);
+    apu->cycles = s.done;
+    apu->portClock += s.done - was;
+    apu->cpuCyclesLeft = (uint8_t)((int32_t)(s.next - s.done) > 0 ? s.next - s.done : 0);
+    if (s.stop) { g_apu_ahead_stop = true; break; }   /* (apu_runAhead: it has changed a polled port) */
   }
+  g_apu_ahead_mask = mask;
   apu_native_timers_sync(apu);
 }

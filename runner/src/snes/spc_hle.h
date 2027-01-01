@@ -94,7 +94,7 @@ extern uint8_t g_spc_hle_changed;
  * to one waits only for the end of the catch-up or the batch, whichever is
  * first; the edges that went by are made at the next access that can tell: any
  * other store (spc_hle_edge), a register. */
-#if !SNESRECOMP_SPC_PLAIN
+#if SNESRECOMP_SPC_HLE && !SNESRECOMP_SPC_PLAIN
 #error "the sound driver's interpreter needs SNESRECOMP_SPC_PLAIN"
 #endif
 int32_t spc_hle_edge(int32_t left);
@@ -138,7 +138,7 @@ static inline void hle_mul(void) {
   A = (uint8_t)r; Y = (uint8_t)(r >> 8);
   fZ = fN = Y;
 }
-/* DIV YA,X as runner/src/snes/spc.c has it. */
+/* DIV YA,X. */
 static inline void hle_div(void) {
   const uint16_t value = (uint16_t)(A | Y << 8);
   int result = 0xffff, mod = A;

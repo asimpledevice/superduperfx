@@ -46,5 +46,8 @@ s/if (wide \&\& (adr \& 0x1fffu) == 0x1fffu) goto out;//
 s/acc = 2u + 2u \* wide/acc = 2u + wide/
 s/if (!PLAIN(lo) || !PLAIN(hi)) goto other;//
 s/c = r >= v; nz = (r - v) \& 0xffu;/c = r > v; nz = (r - v) \& 0xffu;/
+s/distance < end - apu->cycles) to = apu->cycles + (uint32_t)distance/distance < end - apu->cycles) to = apu->cycles + (uint32_t)distance + 1/
+s/^    apu->portClock += s.done - was;/    apu->portClock += s.done - was + 1;/
+s/\.edge = (was + 31u)/.edge = (was + 32u)/
 P
 wait; for k in $(seq $i); do cat "$T/$k.txt"; done

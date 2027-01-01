@@ -18,7 +18,7 @@
  * its counter that the loop would make, so the timer is in the state the
  * SPC700 would have it in.
  *
- * Handing over. The SPC700 (spc.c) has the driver from the
+ * Handing over. The SPC700 (spc_runOpcode, spc_int.c) has the driver from the
  * boot until its main loop's wait is found (spc_hle_watch), and again when
  * the interpreter comes to an instruction it does not have, or a transfer
  * (spc_hle_lost), in the middle of the pass: everything the SPC700 needs to
@@ -55,8 +55,6 @@ static uint8_t s_hle_spin = 8, s_hle_read = 6; /* a turn of a timer wait; the re
 extern uint16_t g_spci_wait, g_spci_iter;
 extern int32_t g_spci_ports;
 void spci_forget(void);
-SpcHleRegs g_spc_hle_regs;
-Apu *g_spc_hle_apu;
 int32_t g_spc_hle_left;
 uint32_t g_spc_hle_mark;
 uint8_t g_spc_hle_echo;
@@ -476,13 +474,14 @@ static __attribute__((noinline)) void spc_hle_watch(Apu *apu, uint16_t pc0) {
   s_hle_heads[i].counts = s_hle_counts;
   s_hle_heads[i].cycle = (uint32_t)apu->cycles;
 }
-/* One instruction of the SPC700's, watched (while a known wait may still be
+/* One instruction of the SPC700's, or what is left of its cycles (`room` at
+ * most), watched (while a known wait may still be
  * come to, no other is looked for). */
-static void spc_hle_step(Apu *apu) {
+static void spc_hle_step(Apu *apu, uint32_t room) {
   const bool watch = !apu->cpuCyclesLeft && (!s_hle_drv.wait || !s_hle.seek);
   const uint16_t pc0 = apu->spc->pc;
   const uint64_t was = apu->cycles;
-  apu_runCycles_native(apu, 1);
+  apu_runCycles_native(apu, apu->cpuCyclesLeft && apu->cpuCyclesLeft < room ? apu->cpuCyclesLeft : 1);   /* (what is left of one goes by at once) */
   if (watch && apu->cycles != was) spc_hle_watch(apu, pc0);
 }
 #ifdef N64_SPCHLE_LOG   /* (a measurement build's: each hand-over and take-back, and the SPC cycles the SPC700 ran between) */
@@ -668,7 +667,7 @@ static void spc_hle_lle(Apu *apu) {
   s_hle.seek = s_hle.seek > left ? s_hle.seek - left : 0;
   while (apu->cycles < s_hle.run_end) {
     const uint64_t was = apu->cycles;
-    spc_hle_step(apu);
+    spc_hle_step(apu, (uint32_t)(s_hle.run_end - apu->cycles));
     if (apu->cycles == was) return;
     if (apu->spc->pc == d->wait && !apu->cpuCyclesLeft) {
       spc_hle_rejoin(apu);

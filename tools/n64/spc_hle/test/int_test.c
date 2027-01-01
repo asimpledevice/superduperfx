@@ -1,7 +1,7 @@
 /* The sound driver's interpreter, three ways on made-up code and memory
  * (run_int_test.sh runs it in a MIPS emulator): the assembly
  * (spc_int_core.S), the C it falls back on (spc_int.c, spci_step) and the
- * SPC700 (spc.c). The two interpreters must do the same down to each call
+ * SPC700 (spc700_ref.c; an instruction at a time, spc_int.c is one_test.c's). The two interpreters must do the same down to each call
  * they make of the host and the clock at it; against the SPC700 the
  * registers, the flags the driver's C keeps, memory, the I/O accesses
  * and the cycles must agree. */
@@ -19,7 +19,8 @@ uint32_t spci_step(uint32_t pc);
 void spci_core(uint32_t pc, uint32_t wait, uint8_t *ram, const uint8_t *watch);
 extern uint8_t g_spci_vars[0x2000]; extern uint32_t g_spci_p; extern int32_t g_spci_ports; extern SpciIo g_spci_io;
 
-SpcHleRegs g_spc_hle_regs; Apu *g_spc_hle_apu; int32_t g_spc_hle_left; uint8_t g_spc_hle_changed;
+int ref_runOpcode(Spc *spc);
+int32_t g_spc_hle_left; uint8_t g_spc_hle_changed;
 uint8_t g_apu_vars_plain;
 extern uint16_t g_spc_vars[]; extern uint32_t g_spc_vars_n;
 
@@ -141,7 +142,7 @@ int main(int argc, char **argv) {
           if (op == 0x0d || op == 0x8e || op == 0xdf || op == 0xbe || op == 0x7f || op == 0x0f || op == 0xef || op == 0xff) { if (i || pass) { ok = false; break; } }
           if (op == 0x0d || op == 0x8e || op == 0xdf || op == 0xbe || op == 0x7f || op == 0x0f || op == 0xef || op == 0xff) goto unlifted;
         }
-        cyc += (uint32_t)spc_runOpcode(&S);
+        cyc += (uint32_t)ref_runOpcode(&S);
         if (pass && i < len - fall && S.pc == wait) { ok = false; break; }
       }
       if (!ok) break;

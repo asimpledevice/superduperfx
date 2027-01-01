@@ -13,7 +13,7 @@ with the build before it, and with the part's reference below.
 | Setting | What it puts back |
 |---|---|
 | `COMPACT=0` | the 65816 run by `interp816.c`, an instruction at a time |
-| `SPCDRV=0` | the SPC700 (`spc.c`, an instruction at a time) in place of the sound driver's interpreter |
+| `SPCDRV=0` | the SPC700 an instruction at a time (`apu_spc.inc`, `spc_int.c`) in place of the sound driver's interpreter |
 | `RSPDSP=0 SPCDRV=0` | the S-DSP in C, run in step on the CPU (the driver's interpreter needs the RSP's) |
 | `SCENE=0 RSPBG=0 COMPOSE_RSP=0` | the picture's layers built by the CPU |
 | `RENDER=0`, `RENDER=2` | the software picture; the RDP's compared with it |

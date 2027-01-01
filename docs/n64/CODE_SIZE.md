@@ -1431,7 +1431,8 @@ compared. `FESKIP=0` is exact, and costs Pitfall 3.1 ms a frame in play (20.85
 against 17.77 with the build's list; 21.02 against 17.86 learned) and 2.1 in its
 loading; the other two games nothing. Decided 2026-12-30: it stays on.
 
-**Is the SPC700 emulator still needed? (the owner's question, 2026-12-30.)** Yes,
+**Is the SPC700 emulator still needed? (the owner's question, 2026-12-30.)** (No longer, since
+2027-01-01: "The SPC700 emulator removed", below.) Then: yes,
 for what is left to it: the boot ROM and the upload; a driver's start-up, until
 its main loop is found; a pass that reads the ports over 1,024 times (a transfer);
 `PUSH PSW`, `POP PSW`, `DAA`, `DAS`, `RETI`, `BRK`, `SLEEP`, `STOP` and code in the boot
@@ -1764,12 +1765,35 @@ built. Not built:
 - *The fast half: watch a byte, then repeat.* One byte is run as now and what both CPUs did is noted; while the next
   would go the same way, it is worked out in one step. No loop has to be known beforehand. The time cannot be
   copied from the byte before, since a wait can end a lap sooner or later: it has to be worked out for each byte.
-- *The SPC700 emulator replaced.* The driver's interpreter (188 of 256 opcodes in assembly) would take over what
-  the emulator still does: the boot ROM, a start from any address, a driver's start-up, the opcodes it hands over. That
-  is less code to keep; for uploads the small loop has most of the gain already.
+- *The SPC700 emulator replaced:* built since, next.
 
 One set of handlers for both CPUs is still no ("One interpreter for both processors?", above): the answer
 there is about play, with 3 changes of place a frame, and for uploads the small loop does the joining.
+
+**The SPC700 emulator removed (the owner's request, 2027-01-01).** `spc.c` is gone from the program. What it did (the
+boot ROM, a driver's start-up, hand-overs, `SPCDRV=0`) is now done by two things that were there already:
+- `spc_int.c`, the C half of the driver's interpreter, which got the opcodes it lacked and `spc_runOpcode`: one
+  instruction, from any state, at any address;
+- the sound CPU's side of the upload loop, now a file of its own (`apu_spc.inc`) with more opcodes, which
+  `apu_runCycles_native` uses too, in place of a loop that ran one instruction a turn.
+
+The old emulator stays as the tests' second SPC700 (`tools/n64/spc_hle/test/spc700_ref.c`).
+
+What it took to be no slower. The first version, every instruction through `spc_runOpcode`, lost 1 to 7 ms a frame in
+start-up and loading. Then: the shared loop; 89 opcodes in its `switch`, since under about 85 `-Os` makes a tree of compares
+in place of one table; and a new place for the 29 functions concerned, by `icopt` from traces of ten windows (two functions
+that evicted each other were 100,000 misses in SMW's first 60 frames), and for 11 tables. Run stage, ms a
+frame, before -> after:
+
+| Window | Pitfall | Joe & Mac 2 | SMW |
+|---|---:|---:|---:|
+| 1-60 | 36.45 -> 37.59 | 31.24 -> 32.36 | 25.82 -> 24.75 |
+| 181-240 | 51.63 -> 53.09 | 19.85 -> 18.69 | 16.38 -> 16.54 |
+| 421-480 | 19.62 -> 19.72 | 8.56 -> 8.58 | 22.51 -> 22.30 |
+| 781-840 | 24.96 -> 24.83 | 8.09 -> 8.08 | 12.17 -> 12.11 |
+| 1261-1320 | 12.57 -> 12.57 | 8.02 -> 8.05 | 10.59 -> 10.53 |
+
+Play is within 0.1. Slower by more than noise: power-on in two games, and Pitfall's first upload.
 
 ## 5. Tier 1 made smaller: what was measured
 

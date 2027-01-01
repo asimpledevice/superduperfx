@@ -26,7 +26,7 @@ def test_rejected_snapshot_preserves_machine_and_host(tmp_path):
     # ppu_saveload marks every PPU register as written (ppu_regs_replaced).
     parts.append('uint32_t g_ppu_reg_writes, g_ppu_reg_stamp[0x40];\n')
     parts.append(function((RUNTIME / 'snes/ppu.c').read_text(encoding='utf-8'), 'static void ppu_regs_replaced('))
-    for file, name in [('cpu','cpu'),('apu','apu'),('dsp','dsp'),('spc','spc'),('dma','dma'),('ppu','ppu')]:
+    for file, name in [('cpu','cpu'),('apu','apu'),('dsp','dsp'),('spc_int','spc'),('dma','dma'),('ppu','ppu')]:
         parts.append(function((RUNTIME / f'snes/{file}.c').read_text(encoding='utf-8'), f'{name}_saveload('))
     dsp = (RUNTIME / 'snes/dsp.c').read_text(encoding='utf-8')
     for name in ('dsp_output_ring_save(', 'dsp_output_ring_restore('):

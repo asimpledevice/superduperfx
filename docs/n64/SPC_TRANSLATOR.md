@@ -4,7 +4,7 @@ Runs the SPC700 sound driver as MIPS code generated at run time, exactly:
 the state hashes (WRAM, ARAM, S-DSP output) match the interpreter's.
 
 Status (2026-12-31): **removed** (owner decision). What the sound driver's
-interpreter hands over runs on the SPC700's interpreter (`spc.c`). The last commit
+interpreter hands over runs on the SPC700's interpreter (then `spc.c`; since 2027-01-01 `apu_spc.inc` and `spc_int.c`). The last commit
 with the translator is `385aa17`. What it did for the default build, and what its
 going cost and saved: [TODO.md](TODO.md), "The audit after the interpreter". The rest of
 this file is history.

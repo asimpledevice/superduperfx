@@ -42,7 +42,7 @@ M=('s/^\tMOVR 0x7d, rA, rX/\tMOVR 0x7d, rA, rY/'                 # a wrong regis
    's/^\tsrl   a3, a3, 5$/\tsrl a3, a3, 6/'                         # whose store a variable is learned from
    's/^\tslti  at, left, -32000 .*$/\tli at, 0/'                     # never far past it
    's/STDR 0xd9, rY, rX, 5/STDR 0xd9, rX, rX, 5/'                  # MOV d+Y,X by X
-   's/case 0x9e: hle_div/case 0x9e: hle_mul/'                     # (the C)
+   '/case 0x9e:/s/hle_div/hle_mul/'                              # (the C)
    's/if (HLE_IO(adr)) { if (dummy) IORD(adr);/if (HLE_IO(adr)) {/')
 n=${#M[@]}; missed=0
 for ((i = 0; i < n; i++)); do

@@ -902,7 +902,7 @@ static __attribute__((noinline)) bool spc_hle_seek_ahead(Apu *apu, uint64_t targ
   g_apu_ahead_stop = false;
   while (apu->portClock < target && !g_apu_ahead_stop) {
     const uint64_t was = apu->cycles;
-    spc_hle_step(apu);
+    spc_hle_step(apu, (uint32_t)(target - apu->portClock));
     if (apu->cycles == was || spc_hle_at_wait(apu)) break;
   }
   *changed = g_apu_ahead_stop;

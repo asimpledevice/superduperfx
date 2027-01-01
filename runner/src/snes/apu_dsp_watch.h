@@ -1,5 +1,5 @@
 /* Inline SPC-side checks for the deferred S-DSP (see apu.h). Included by
- * spc.c and apu.c once both Apu and Spc are complete types. */
+ * spc_int.c and apu.c once both Apu and Spc are complete types. */
 #ifndef APU_DSP_WATCH_H
 #define APU_DSP_WATCH_H
 
@@ -11,7 +11,7 @@
  * kept a copy out of line in each of three files, of which the layout
  * (n64/icache_pos_*.txt) can place only one: the interpreter's, used for each
  * byte of an upload, then shared its cache lines with the wait loop. So it
- * is one function there, spc.c's. */
+ * is one function there, spc_int.c's. */
 #if SNESRECOMP_SPC_PLAIN
 void apu_spcWriteRam(Apu* apu, uint16_t adr, uint8_t val);
 #define APU_SPC_WRITE_RAM static inline __attribute__((always_inline)) void apu_spcWriteRamHere

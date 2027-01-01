@@ -12,8 +12,8 @@ W="${1:-$(mktemp -d)}"; mkdir -p "$W"
 PYTHONDONTWRITEBYTECODE=1 python3 "$HERE/make_swap_test.py" "$W"
 CC="gcc -std=gnu11 -O2 -w -I $ROOT/runner/src -I $S"
 printf '#include <stdint.h>\nvoid apu_echo_cache_drop(const void *p, uint32_t n) {}\nuint8_t apu_echo_read_uncached(const uint8_t *p) { return *p; }\n' > "$W/cache.c"
-SRC="$T/harness.c $S/spc.c $S/dsp.c $S/dsp_shadow.c $S/audio_shadow.c $ROOT/runner/src/audio_trace.c"
-$CC $SRC -o "$W/swap_ref" &
+SRC="$T/harness.c $S/dsp.c $S/dsp_shadow.c $S/audio_shadow.c $ROOT/runner/src/audio_trace.c"
+$CC $SRC "$HERE/spc700_ref.c" -o "$W/swap_ref" &
 $CC -DSNESRECOMP_APU_NATIVE=1 -DSNESRECOMP_APU_DEFER_DSP=1 -DSNESRECOMP_DSP_FRONTEND=1 -DSNESRECOMP_ECHO_IN_PLACE=1 \
     -DSNESRECOMP_DSP_RECORDS=1 -DSNESRECOMP_DSP_STREAM=1 -DSNESRECOMP_SPC_HLE=1 \
     -DSNESRECOMP_FE_DEFER=1 -DSNESRECOMP_SPC_PLAIN=1 -DSNESRECOMP_FE_VAR_PAGES=1 \

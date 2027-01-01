@@ -9,8 +9,7 @@
  *
  * It knows no game's loop. The instructions are read from the live bytes of
  * both sides, one by one, and each is charged what it costs:
- * - the SPC700's: the common ones here, any other by spc_runOpcode, so any
- *   receiver will do;
+ * - the SPC700's, by its own loop (apu_spc.inc), so any receiver will do;
  * - the 65816's: loads, stores, compares, counting and short branches, in
  *   plain memory and at the sound ports. At anything else, and when an event
  *   is near, the loop is left before that instruction, with both CPUs whole.
@@ -32,169 +31,6 @@
  * instruction cache together, docs/n64/CODE_SIZE.md, "Sound uploads") */
 #pragma GCC push_options
 #pragma GCC optimize ("Os")
-#define APU_PAIR_FN(name) __attribute__((section(".text." #name), noinline))
-
-typedef struct {
-  uint32_t next;    /* the cycle (Apu.cycles) the next instruction starts at */
-  uint32_t edge;    /* the next sample edge to make */
-  uint32_t done;    /* the SPC700's time */
-  bool stop;        /* it has changed a polled port */
-} ApuPairSpc;
-
-static APU_PAIR_FN(apu_pairEdges) uint32_t apu_pairEdges(Apu *apu, uint32_t edge, uint32_t to) {
-  do {
-    apu->cycles = edge;
-    apu_dspEdge(apu);
-    edge += 32;
-  } while ((int32_t)(to - edge) > 0);
-  return edge;
-}
-
-/* The SPC700 up to cycle `to`, or to its first change of a port in mask: then
- * up to the cycle after that instruction's first. */
-static APU_PAIR_FN(apu_pairSpc) void apu_pairSpc(Apu *apu, ApuPairSpc *s, uint32_t to, uint32_t mask) {
-  Spc *const spc = apu->spc;
-  uint8_t *const ram = apu->ram;
-  uint32_t at = s->next, edge = s->edge;
-  if ((int32_t)(to - at) > 0) {
-    uint32_t a = spc->a, x = spc->x, y = spc->y, pc = spc->pc, c = spc->c, dp = (uint32_t)spc->p << 8;
-    uint32_t nz = (uint32_t)spc->n << 8 | !spc->z;   /* Z: the low byte is 0; N: bit 7 or 8 */
-    uint32_t page = ~0u;
-    const uint8_t *code = NULL;
-    do {
-      if ((int32_t)(at - edge) > 0) { edge = apu_pairEdges(apu, edge, at); page = ~0u; }   /* (an edge can start a batch: new page marks) */
-      if (pc >> 6 != page) {
-        /* the code's page: RAM the S-DSP has nothing to write in, or the boot ROM */
-        page = pc >> 6;
-        code = ram + (pc & 0xff00u);
-        if (pc >= 0xff00u && apu->romReadable) code = page == 0x3ffu && !spc->stopped ? bootRom - 0xc0 : NULL;
-        else if (page == 3u || spc->stopped) code = NULL;   /* ($00C0's end is the I/O registers) */
-        else if (spc->dspWatchSync[pc >> 11] >> (pc >> 8 & 7u) & 1u) code = NULL;
-      }
-      const uint32_t from = at;
-      const uint8_t *const q = code + (pc & 0xffu);
-      uint32_t adr, v, r;
-      apu->cycles = at;
-      if (!code || (pc & 0xffu) > 0xfcu) goto other;
-#define PLAIN(ad) ((((ad) & 0xfff0u) != 0xf0u) && (ad) < 0xffc0u)
-#define PORT(ad) (((ad) & 0xfffcu) == 0xf4u)
-#define RD(ad) do { const uint32_t ad_ = (ad); if (PLAIN(ad_)) v = apu_spcReadRam(apu, (uint16_t)ad_); else if (PORT(ad_)) v = apu->inPorts[ad_ & 3u]; else goto other; } while (0)
-#define ABS() (q[1] | (uint32_t)q[2] << 8)
-      switch (q[0]) {
-        case 0xe4: RD(q[1] | dp); pc += 2; at += 3; goto lda;
-        case 0xe5: RD(ABS()); pc += 3; at += 4; goto lda;
-        case 0xe8: v = q[1]; pc += 2; at += 2; goto lda;
-        case 0xf4: RD(((q[1] + x) & 0xffu) | dp); pc += 2; at += 4; goto lda;
-        case 0xeb: RD(q[1] | dp); pc += 2; at += 3; goto ldy;
-        case 0xec: RD(ABS()); pc += 3; at += 4; goto ldy;
-        case 0x8d: v = q[1]; pc += 2; at += 2; goto ldy;
-        case 0xf8: RD(q[1] | dp); pc += 2; at += 3; goto ldx;
-        case 0xe9: RD(ABS()); pc += 3; at += 4; goto ldx;
-        case 0xcd: v = q[1]; pc += 2; at += 2; goto ldx;
-        case 0x64: RD(q[1] | dp); pc += 2; at += 3; r = a; goto cmp;
-        case 0x65: RD(ABS()); pc += 3; at += 4; r = a; goto cmp;
-        case 0x68: v = q[1]; pc += 2; at += 2; r = a; goto cmp;
-        case 0x3e: RD(q[1] | dp); pc += 2; at += 3; r = x; goto cmp;
-        case 0x1e: RD(ABS()); pc += 3; at += 4; r = x; goto cmp;
-        case 0xc8: v = q[1]; pc += 2; at += 2; r = x; goto cmp;
-        case 0x7e: RD(q[1] | dp); pc += 2; at += 3; r = y; goto cmp;
-        case 0x5e: RD(ABS()); pc += 3; at += 4; r = y; goto cmp;
-        case 0xad: v = q[1]; pc += 2; at += 2; r = y; goto cmp;
-        case 0x78: RD(q[2] | dp); r = v; v = q[1]; pc += 3; at += 5; goto cmp;
-        case 0x69: RD(q[2] | dp); r = v; RD(q[1] | dp); pc += 3; at += 6; goto cmp;
-        case 0xc4: adr = q[1] | dp; v = a; pc += 2; at += 4; goto store_read;
-        case 0xcb: adr = q[1] | dp; v = y; pc += 2; at += 4; goto store_read;
-        case 0xd8: adr = q[1] | dp; v = x; pc += 2; at += 4; goto store_read;
-        case 0xc5: adr = ABS(); v = a; pc += 3; at += 5; goto store_read;
-        case 0xcc: adr = ABS(); v = y; pc += 3; at += 5; goto store_read;
-        case 0xc9: adr = ABS(); v = x; pc += 3; at += 5; goto store_read;
-        case 0xd5: adr = (ABS() + x) & 0xffffu; v = a; pc += 3; at += 6; goto store_read;
-        case 0xd6: adr = (ABS() + y) & 0xffffu; v = a; pc += 3; at += 6; goto store_read;
-        case 0xd7: {
-          const uint32_t lo = q[1] | dp, hi = ((q[1] + 1u) & 0xffu) | dp;
-          if (!PLAIN(lo) || !PLAIN(hi)) goto other;
-          adr = apu_spcReadRam(apu, (uint16_t)lo);
-          adr = ((adr | (uint32_t)apu_spcReadRam(apu, (uint16_t)hi) << 8) + y) & 0xffffu;
-          v = a; pc += 2; at += 7; goto store_read; }
-        case 0x8f: adr = q[2] | dp; v = q[1]; pc += 3; at += 5; goto store_read;
-        case 0xfa: adr = q[2] | dp; if (!PLAIN(adr) && !PORT(adr)) goto other; RD(q[1] | dp); pc += 3; at += 5; goto store;
-        case 0xaf: adr = x | dp; if (!PLAIN(adr) && !PORT(adr)) goto other; x = (x + 1u) & 0xffu; v = a; pc += 1; at += 4; goto store;
-        case 0xab: case 0x8b:   /* INC dp, DEC dp */
-          adr = q[1] | dp;
-          if (!PLAIN(adr)) goto other;
-          v = (apu_spcReadRam(apu, (uint16_t)adr) + (q[0] == 0xabu ? 1u : 0xffu)) & 0xffu;
-          nz = v; pc += 2; at += 4; goto store;
-        case 0x3a: case 0x1a: {   /* INCW dp, DECW dp */
-          const uint32_t lo = q[1] | dp, hi = ((q[1] + 1u) & 0xffu) | dp;
-          if (!PLAIN(lo) || !PLAIN(hi)) goto other;
-          v = apu_spcReadRam(apu, (uint16_t)lo);
-          v = ((v | (uint32_t)apu_spcReadRam(apu, (uint16_t)hi) << 8) + (q[0] == 0x3au ? 1u : 0xffffu)) & 0xffffu;
-          nz = (v != 0) | (v >> 15) << 8;
-          apu_spcWriteRam(apu, (uint16_t)lo, (uint8_t)v);
-          apu_spcWriteRam(apu, (uint16_t)hi, (uint8_t)(v >> 8));
-          page = ~0u; pc += 2; at += 6; continue; }
-        case 0xfc: y = (y + 1u) & 0xffu; nz = y; pc += 1; at += 2; continue;
-        case 0xdc: y = (y - 1u) & 0xffu; nz = y; pc += 1; at += 2; continue;
-        case 0x3d: x = (x + 1u) & 0xffu; nz = x; pc += 1; at += 2; continue;
-        case 0x1d: x = (x - 1u) & 0xffu; nz = x; pc += 1; at += 2; continue;
-        case 0xbc: a = (a + 1u) & 0xffu; nz = a; pc += 1; at += 2; continue;
-        case 0x9c: a = (a - 1u) & 0xffu; nz = a; pc += 1; at += 2; continue;
-        case 0x5d: x = a; nz = a; pc += 1; at += 2; continue;
-        case 0xfd: y = a; nz = a; pc += 1; at += 2; continue;
-        case 0x7d: a = x; nz = a; pc += 1; at += 2; continue;
-        case 0xdd: a = y; nz = a; pc += 1; at += 2; continue;
-        case 0x2e: RD(q[1] | dp); at += 5; pc += 3; if (v != a) { pc += (uint32_t)(int8_t)q[2]; at += 2; } pc &= 0xffffu; continue;   /* CBNE dp */
-        case 0xd0: v = (nz & 0xffu) != 0; goto branch;
-        case 0xf0: v = (nz & 0xffu) == 0; goto branch;
-        case 0x10: v = (nz & 0x180u) == 0; goto branch;
-        case 0x30: v = (nz & 0x180u) != 0; goto branch;
-        case 0x90: v = !c; goto branch;
-        case 0xb0: v = c; goto branch;
-        case 0x2f: pc = (pc + 2u + (uint32_t)(int8_t)q[1]) & 0xffffu; at += 4; continue;
-        case 0x5f: pc = ABS(); at += 3; continue;
-        default: goto other;
-      }
-    lda: a = nz = v; continue;
-    ldx: x = nz = v; continue;
-    ldy: y = nz = v; continue;
-    cmp: c = r >= v; nz = (r - v) & 0xffu; continue;
-    branch: pc += 2; at += 2; if (v) { pc += (uint32_t)(int8_t)q[1]; at += 2; } pc &= 0xffffu; continue;
-    store_read:   /* (these read the address first: a read that counts only for what other() is for) */
-      if (PLAIN(adr)) (void)apu_spcReadRam(apu, (uint16_t)adr);
-      else if (!PORT(adr)) { at = from; goto other_again; }
-    store:
-      if (PORT(adr)) {
-        r = adr & 3u;
-        if (mask >> r & 1u && apu->outPorts[r] != v) { s->stop = true; to = from + 1u; }
-        apu->outPorts[r] = (uint8_t)v;   /* (and into the RAM under it, as apu_cpuWrite) */
-      }
-      apu_spcWriteRam(apu, (uint16_t)adr, (uint8_t)v);
-      page = ~0u;   /* (a store can bring the front end up to date, and that mark pages) */
-      continue;
-    other_again:
-      pc = (uint32_t)(q - code) | (page << 6 & 0xff00u);
-    other:
-      spc->a = (uint8_t)a; spc->x = (uint8_t)x; spc->y = (uint8_t)y; spc->pc = (uint16_t)pc;
-      spc->c = c; spc->z = !(nz & 0xffu); spc->n = (nz & 0x180u) != 0;
-      g_apu_ahead_mask = (uint8_t)mask;
-      at += (uint32_t)spc_runOpcode(spc);
-      g_apu_ahead_mask = 0;
-      if (g_apu_ahead_stop) { g_apu_ahead_stop = false; s->stop = true; to = from + 1u; }
-      a = spc->a; x = spc->x; y = spc->y; pc = spc->pc; c = spc->c; dp = (uint32_t)spc->p << 8;
-      nz = (uint32_t)spc->n << 8 | !spc->z;
-      page = ~0u;
-    } while ((int32_t)(to - at) > 0);
-    spc->a = (uint8_t)a; spc->x = (uint8_t)x; spc->y = (uint8_t)y; spc->pc = (uint16_t)pc;
-    spc->c = c; spc->z = !(nz & 0xffu); spc->n = (nz & 0x180u) != 0;
-#undef RD
-#undef ABS
-#undef PORT
-#undef PLAIN
-  }
-  if ((int32_t)(to - edge) > 0) edge = apu_pairEdges(apu, edge, to);
-  if ((int32_t)(to - s->done) > 0) s->done = to;
-  s->next = at; s->edge = edge;
-}
 
 bool apu_pairReady(const Apu *apu) {
 #if SNESRECOMP_SPC_HLE
@@ -218,7 +54,7 @@ APU_PAIR_FN(apu_pairRun) void apu_pairRun(Apu *apu, ApuPair *p) {
   ApuPairSpc s;
   const uint32_t cyc0 = apu->cycles;
   s.done = cyc0; s.next = cyc0 + apu->cpuCyclesLeft; s.edge = (cyc0 + 31u) & ~31u;
-  s.stop = false;
+  s.stop = false; s.waits = NULL;
   /* the SPC's cycle for guest time 0 */
   const uint32_t zero = cyc0 + (uint32_t)(p->target0 - apu->portClock);
 #define CYCLE(t_) (zero + (uint32_t)(((uint64_t)(t_) * 0x187b5f54full) >> 37))

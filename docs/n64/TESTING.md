@@ -136,7 +136,7 @@ option and its default is listed with a comment in `n64/Makefile`, and by kind i
 | Option | Meaning |
 |---|---|
 | `COMPACT=0` | the reference: every 65816 instruction by `interp816.c` |
-| `SPCDRV=0` | the SPC700 (`spc.c`) in place of the sound driver's interpreter, the reference (`CODE_SIZE.md`, section 4). Compare Pitfall with `FESKIP=0`. The interpreter's tests: `SPC_DRIVER_HLE.md` |
+| `SPCDRV=0` | the SPC700 an instruction at a time in place of the sound driver's interpreter, the reference (`CODE_SIZE.md`, section 4). Compare Pitfall with `FESKIP=0`. The interpreter's tests: `SPC_DRIVER_HLE.md`; every opcode against a second SPC700 kept for the tests (`spc700_ref.c`): `tools/n64/spc_hle/test/run_one_test.sh` |
 | `SPCPLAIN=2` | check mode: each plain store of the sound driver is checked, wrong ones counted (`[spcplain]`; `DSP_FRONT_END.md`) |
 | `EXTRA_CFLAGS=...` | defines for measurement and checks (below) |
 

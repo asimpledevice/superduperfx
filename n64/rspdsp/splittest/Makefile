@@ -38,7 +38,7 @@ $(BUILD_DIR)/snesdsp_rsp.o: ../snesdsp_rsp.c FORCE
 $(BUILD_DIR)/red.o: ../../src/red.c
 	@mkdir -p $(dir $@)
 	$(N64_CC) -c $(CFLAGS) $(N64_CFLAGS) -o $@ $<
-SRCS = spc.c dsp.c dsp_frontend.c dsp_shadow.c audio_shadow.c
+SRCS = spc_int.c dsp.c dsp_frontend.c dsp_shadow.c audio_shadow.c
 OBJS = $(addprefix $(BUILD_DIR)/runner/,$(SRCS:.c=.o)) $(BUILD_DIR)/runner/audio_trace.o
 $(BUILD_DIR)/runner/%.o: $(RUNNER)/snes/%.c FORCE
 	@mkdir -p $(dir $@)
