@@ -1642,6 +1642,48 @@ Nothing here brings SMW to 16.7: its send stage (4 ms) is the picture's. After t
 CPU is the interpreter's cost an instruction, the sound driver and the uploads, each a design question and
 not a leak. The console's own numbers (TODO, section 1) may change the order.
 
+### Where play goes: the owner's sessions, profiled (2027-01-01)
+
+Build `72b2d17`, ares, the console sessions of 2027-01-01 replayed: SMW frames 4500-5399, Pitfall 2040-2939, both in a level. PC samples
+every 499 us; cache misses from the ares profilers on the replay ROMs of `312230d` (the same run stage code), at 48 cycles an
+instruction miss and 40 a data miss. Sampling adds some 8%: without it the run stage is 16.2 and 17.5 ms here. ms a frame:
+
+| | SMW | I-miss | D-miss | Pitfall | I-miss | D-miss |
+|---|---:|---:|---:|---:|---:|---:|
+| 65816: handlers (assembly) | 4.02 | 0.90 | 1.22 | 4.09 | 0.55 | 0.86 |
+| 65816: the C side | 2.91 | 1.05 | 0.39 | 2.45 | 0.67 | 0.24 |
+| 65816: single steps and the bus | 2.19 | 0.86 | 0.19 | 1.79 | 0.74 | 0.12 |
+| Sound CPU: instructions | 1.34 | 0.33 | 0.15 | 2.38 | 0.60 | 0.22 |
+| Sound CPU: running it, ports, clock | 1.16 | 0.52 | 0.16 | 2.29 | 0.79 | 0.21 |
+| S-DSP front end | 2.27 | 0.38 | 0.35 | 2.21 | 0.71 | 0.26 |
+| DMA, HDMA | 0.97 | 0.17 | 0.12 | 1.32 | 0.27 | 0.16 |
+| PPU and other registers | 0.69 | 0.24 | 0.11 | 0.70 | 0.22 | 0.10 |
+| Clock, beam, events | 0.91 | 0.20 | 0.05 | 0.84 | 0.21 | 0.04 |
+| memcpy, memset, cache, queue; other | 1.09 | | | 0.83 | | |
+| all | 17.55 | 4.96 | 2.8 | 18.90 | 5.18 | 2.2 |
+
+(The data misses are counted over all stages and given to the function; the last row but one is shared with drawing, so its are left out.)
+No function is over 1.3 ms. Instruction misses are spread too: the largest is `c8_loop`, 0.2. Of the data misses, the decoded
+instructions (`s_c8_ops`) are the most: 2,165 of SMW's 8,378 a frame, 1,293 of Pitfall's 7,157.
+
+What has a cause of its own. **The gains are estimates, nothing is built:**
+
+1. **DMA's word loops** (`ppu_dmaRun`), 0.60 and 0.62 ms. SMW sends 1,400 bytes a frame, some 80 cycles a word: each
+   word reads and stores the PPU's pointer, step and counters anew. In registers over the run, and palette bytes by the word: 0.3 to 0.4 in both.
+2. **The sound front end's upkeep.** `dsp_fe_run` is 1.25 ms in SMW, 0.28 of it copying each block's nine bytes one at a time
+   (0.2 to win). In Pitfall, planning the watch on what voices may read (`apu_feLagPlan`, `apu_feWatchRange` and the `memset` of the
+   whole map) is some 0.6: clear only what was set, 0.2.
+3. **The beam's walk** (`snes_advance_beam`, `snes_sync_master_clock`), 0.79 and 0.71 ms: a line at a time, each with every check.
+   Straight to the next line on which something happens: 0.3 to 0.5.
+4. **Single steps.** SMW takes 55 a frame: `PLP` 20, `STA a,X` 17, `BIT a` 12, `JML [a]` 5. Pitfall 12, of them `CMP a` 11.
+   Handlers for these: 0.4 to 0.6 in SMW, 0.1 in Pitfall.
+5. **Register accesses**: 122 a frame in SMW, 100 in Pitfall, each through 4 or 5 functions. They are most of the "single steps and the bus"
+   and "registers" rows, a third of it instruction misses. A short way for registers that only latch a value (scroll, DMA's own):
+   0.5 to 1, the largest and the least certain.
+
+Together some 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall. **That is half of what each needs** (about 4 and 5.5), so 16.7 also takes
+something that cuts cache misses at large, or less picture work.
+
 ### Sound uploads: what could be done (ways 1 and 5 built, way 2 tried and dropped, 2027-01-01)
 
 **Who receives.** Counted by SPC700 address (`-DSNESRECOMP_SPC_PC_PROFILE`). The sender is the same loop
