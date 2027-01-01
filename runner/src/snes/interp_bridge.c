@@ -13,6 +13,7 @@
 #include "interp816.h"
 #include "snes.h"   /* Snes, apuCatchupCycles, snes_catchupApu */
 #include "apu.h"
+#include "apu_pair.h"
 #include "superfx.h"
 #include "cx4.h"
 #include "sa1.h"

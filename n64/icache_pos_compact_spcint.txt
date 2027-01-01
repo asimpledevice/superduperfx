@@ -310,3 +310,10 @@ libc_a-vfprintf.o:.text 444
 .text.apu_runToTarget 486
 .text.c8_port_rd 248
 .text.c8h_portw 381
+.text.apu_pairRun 28
+.text.apu_pairSpc 293
+.text.apu_pairEdges 225
+.text.apu_spcReadRam 281
+.text.c8h_pair 401
+.text.rtl_apu_pair 350
+.text.apu_pairReady 180

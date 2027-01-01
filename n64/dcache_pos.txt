@@ -65,6 +65,8 @@
 .rodata.apu_cpuRead 131
 .rodata.apu_cpuWrite 67
 .rodata.apu_native_waitSkip 450
+.rodata.apu_pairRun 419
+.rodata.apu_pairSpc 471
 .rodata.bAdrOffsets 235
 .rodata.bootRom 460
 .rodata.cart_getRomPtr.part.0 161

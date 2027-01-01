@@ -929,6 +929,9 @@ bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed) {
   tcat_leave(tcat_prev);
   return true;
 }
+#if SNESRECOMP_APU_DEFER_DSP   /* (as the N64 build; the C tests build without) */
+#include "apu_pair.inc"
+#endif
 #endif
 
 const char *apu_time_implementation(void) {

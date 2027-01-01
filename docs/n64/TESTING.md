@@ -224,6 +224,10 @@ on a game's own code (found by a walk from the ROM's vectors; a quarter of the t
 start at any ROM byte), in a MIPS emulator (needs qemu-user-static); `plants.sh ROM` must report every planted error on at least one of the three games (none shows them all; 8,000 runs each are enough, in about four minutes for the three side by side)
 as caught.
 
+**Both CPUs in one loop** (sound uploads, CODE_SIZE.md section 4): `tools/n64/pair/run.sh [N] [SEED]` compares
+`apu_pair.inc` with the plain way on made-up uploads and code (no ROM needed); `plants.sh [N]` must report every planted
+error as caught (give it 9,000: fewer miss some).
+
 **The torture ROM** (in ares): `n64/tools/cpu_torture.sh [SEED] [SECONDS]` makes a
 ROM of random 65816 programs (`cpu_torture.py`; no game data) and compares work RAM
 between `COMPACT=0` and the default build. `TORTURE_IO=1` adds registers, DMA and

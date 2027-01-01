@@ -348,8 +348,9 @@ this file on the branch `tier1-jit-ref`):
 - Pitfall's own run is not reproducible between builds after about frame
   800 ([SPC_TRANSLATOR.md](SPC_TRANSLATOR.md)): find out whether that is
   a determinism fault.
-- Sound uploads: a direct way to the port is built (2027-01-01, Pitfall's upload frames 58.8 -> 41.0 ms run stage); skipping
-  idle turns of any loop was tried and saves nothing. Left: 3 and 5 of the list in
+- Sound uploads: a direct way to the port, then one small loop for both CPUs are built (2027-01-01, Pitfall's upload
+  frames 58.8 -> 41.0 -> 17.1 ms run stage, SMW's boot 103.6 -> 70.3 -> 25.8); skipping idle turns of any loop was tried
+  and saves nothing. Left: 3 (a receiver's loop worked out in one step), only if uploads still matter:
   [CODE_SIZE.md](CODE_SIZE.md), section 4, "Sound uploads: what could be done". What was known before:
 - Loading (Pitfall's, frames 600-720 and 1800-1980): what is left after
   the SPC runs ahead in a poll ([WORKLOG](WORKLOG_2026-11.md), "The sound

@@ -42,6 +42,7 @@
 #define C8_PORT_HEAD(pc, to) c8_port_head(pc, to)
 #define C8_PORT_RD(k, fetch, latch) c8_port_rd(k, fetch, latch)
 #define C8_PORT_WR(k, v, fetch, latch) c8_port_wr(k, v, fetch, latch)
+#define C8_PAIR(f, br) c8h_pair(f, br)
 #define C8_POLLED() (s_step_port_mask = 0)   /* (the run goes on: nothing for the port-poll learner) */
 #define C8_FN __attribute__((section(".text.compact")))
 #define C8_STEP_FN __attribute__((section(".text.compact.step")))   /* (beside the handlers) */
@@ -1051,6 +1052,45 @@ static C8_FN void c8h_poll(uint32_t at, uint32_t ports, uint32_t c) {
     else cpu_set_A((uint16_t)(w ? v : (reg & 0xff00u) | v));
     C8_SET_NZ(w ? v : v << 8);
 }
+#ifndef C8_HOST
+/* In such a wait, its read made and its branch (at br) about to go back: both
+ * CPUs in one small loop (apu_pair.inc), for as long as the 65816 does only
+ * what that knows, which is a sound upload. 0: not so, nothing done. 1: it is
+ * at br again, in the same wait. 2: elsewhere, and the run goes on there. */
+static C8_PORT_FN(c8h_pair) int c8h_pair(C8Frame *f, uint32_t br) {
+    extern bool rtl_apu_pair(ApuPair *p, uint64_t event);
+    const uint32_t mx = cpu_mx();
+    ApuPair p;
+    if (!s_lean_event || !s_beam_next_event || g_snes->inIrq || g_refresh_charged_upto != g_master_cycles || cpu_flag_D()) return 0;
+    p.pc = br; p.a = cpu_A(); p.x = cpu_X(); p.y = cpu_Y(); p.nz = cpu_nz(); p.c = cpu_flag_C(); p.v = cpu_flag_V();
+    p.d = cpu_D(); p.db = cpu_DB(); p.mx = mx; p.phase = (uint32_t)g_refresh_phase; p.fast = g_memsel ? 6u : 8u;
+    p.page = (const uint8_t *const *)g_cpu_fast_read_page; p.wram = C8_RAM; p.cycles = cyclesPerOpcode; p.bus_adr = ~0u;
+    if (!rtl_apu_pair(&p, s_lean_event < s_beam_next_event ? s_lean_event : s_beam_next_event)) return 0;
+    cpu_set_A((uint16_t)p.a); cpu_set_X((uint16_t)p.x); cpu_set_Y((uint16_t)p.y); cpu_set_flag_C((uint8_t)p.c); C8_SET_NZ(p.nz);
+    if (p.mx != mx) cpu_set_P_mxid((uint8_t)((cpu_P_mxid() & ~0x30u) | p.mx << 4));
+    /* the clock, and what the accesses leave (c8_port_rd, c8_port_wr) */
+    g_coprocessor_master_cycles = g_refresh_charged_upto = g_master_cycles; g_refresh_phase = p.phase;
+    bridge_c8_event_update();
+    s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
+    s_apu_pending_master = (p.reads ? 0 : s_apu_pending_master) + p.unread;
+    s_interp_volatile_read_epoch += p.reads; s_interp_continuous_read_epoch += p.reads; s_interp_idle_live_epoch += p.reads;
+    s_port_reads += p.reads; s_port_vol += p.reads; s_port_cont += p.reads;
+    g_interp_bridge_write_epoch += p.writes;
+    for (uint32_t i = 0; i < 4; i++) if (p.seen >> i & 1u) {
+        const uint8_t v = g_snes->apu->outPorts[i];
+        s_step_port_mask |= (uint8_t)(1u << i); s_step_port_val[i] = v; c8_port_seen(0x2140u + i, v);
+    }
+    if (p.bus_adr != ~0u) { g_open_bus = (uint8_t)p.bus; g_snes->cart->cpuBusAddress = p.bus_adr; }
+    f->n8 += 8u * p.n;
+    if (p.pc == br && p.mx == mx) return 1;
+    f->left = s_c8_left;
+    f->cx = c8_ctx_of(cpu_mx(), cpu_D(), cpu_DB());
+    const C8Op *const t = f->cx == ~0u ? NULL : c8_look(f->cx | p.pc);
+    c8h_take(f, t, NULL);
+    if (!t) c8h_done(f, p.pc, p.last);
+    return 2;
+}
+#endif
 /* A wait for the sound CPU: a read of a port and a branch back to it. The
  * read is made. If the branch would go back, the laps that would find the
  * same are taken at once (c8_port_work) and the read after them is made. k:
@@ -1067,6 +1107,7 @@ C8_FN __attribute__((used, noinline)) int c8h_port(C8Frame *f) {
         const uint32_t sel = b >> 6, z = !(cpu_nz() & 0xffffu), n = cpu_nz() >= 0x8000u;
         const uint32_t lap = c + op[1].clk + 6u;   /* (6: the branch taken) */
         if ((sel == 0 ? n : sel == 1 ? cpu_flag_V() : sel == 2 ? cpu_flag_C() : z) == (b >> 5 & 1u) && s_c8_left > (int64_t)(lap - c)) {
+            if (C8_PAIR(f, br) == 2) { s_c8_poll = false; if (!f->ip) return C8_DONE; goto on; }
             C8_PORT_HEAD(br, a);
             const uint32_t w = c8_port_work(op->k & 0xffu);
             /* (left cut short: laps not taken now are taken at the next poll) */
@@ -1090,6 +1131,7 @@ C8_FN __attribute__((used, noinline)) int c8h_port(C8Frame *f) {
     s_c8_poll = false;
     g_c8_stats[5]++;
     f->left = s_c8_left;
+on:
     if (f->left <= 0 || f->n8 >> 3 > 4u * kC8Run) return c8h_leave(f);
     C8_POLLED();
     return C8_ENTER;

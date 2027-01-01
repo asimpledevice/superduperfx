@@ -14,6 +14,8 @@
 #include "recomp_hw.h"
 #include "snes/snes.h"
 #include "snes/apu.h"
+#include "snes/apu_pair.h"
+#include "time_cats.h"
 #include "snes/joypad.h"
 #include "snapshot_guard.h"
 #include "snes/dsp.h"
@@ -1934,6 +1936,32 @@ bool rtl_apu_port_put(uint32_t port, uint32_t v, bool word) {
   apu_schedulePortWrite(apu, (uint8_t)port, (uint8_t)v, g);
   RtlApuUnlock();
   return true;
+}
+/* Both CPUs in one small loop (apu_pair.inc), from the clock as it stands to
+ * the event at most. False: not now, or not one instruction; nothing done. */
+__attribute__((section(".text.rtl_apu_pair"))) bool rtl_apu_pair(ApuPair *p, uint64_t event) {
+#if SNESRECOMP_APU_DEFER_DSP
+  Apu *const apu = g_snes->apu;
+  if (!apu_pairReady(apu) || s_apu_port_observer_count || !g_apu_frame_time_valid) return false;
+  const RtlApuOrigin o = rtl_apu_origin();
+  const uint64_t now = g_master_cycles, end = event - o.start;
+  if (now < o.start || end > 1u << 30 || event < now + 1500u) return false;   /* (near the event: not worth it) */
+  const uint64_t g = rtl_apu_guest_at(o, now);
+  if (g < apu->portLastGuest || apu->portTargetAnchor + (g - apu->portGuestAnchor) < apu->portLastTarget) return false;
+  p->t = (uint32_t)(now - o.start); p->event = (uint32_t)end;
+  p->target0 = o.base + apu->portTargetAnchor - apu->portGuestAnchor;
+  RtlApuLock();
+  const uint32_t tcat_prev = tcat_enter(TCAT_APU);
+  apu_pairRun(apu, p);
+  tcat_leave(tcat_prev);
+  RtlApuUnlock();
+  if (!p->n) return false;
+  if (p->reads) g_apu_last_sync_master = o.start + p->read_t;
+  g_master_cycles = o.start + p->t;
+  return true;
+#else
+  return false;   /* (apu_pair.inc is not in this build) */
+#endif
 }
 /* For the bridge's port-poll replay: the 65816 polls the ports of `mask`, at
  * nothing else, from now to master clock `bound`, and expects val. Run the

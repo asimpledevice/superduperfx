@@ -134,6 +134,7 @@ static bool s_c8_poll;
 #define C8_PORT_RD(k, fetch, latch) c8_reg(k, 0, fetch, latch)
 #define C8_PORT_WR(k, v, fetch, latch) c8_reg(k, v, fetch, latch)
 #define C8_POLLED() ((void)0)
+#define C8_PAIR(f, br) 0   /* (tools/n64/pair tests it) */
 #define C8_NOT_AHEAD() ((void)0)
 static uint32_t g_ret_limit;
 #define C8_RET_LIMIT g_ret_limit

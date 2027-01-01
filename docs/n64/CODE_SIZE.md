@@ -1641,7 +1641,7 @@ Nothing here brings SMW to 16.7: its send stage (4 ms) is the picture's. After t
 CPU is the interpreter's cost an instruction, the sound driver and the uploads, each a design question and
 not a leak. The console's own numbers (TODO, section 1) may change the order.
 
-### Sound uploads: what could be done (way 1 built, way 2 tried and dropped, 2027-01-01)
+### Sound uploads: what could be done (ways 1 and 5 built, way 2 tried and dropped, 2027-01-01)
 
 **Who receives.** Counted by SPC700 address (`-DSNESRECOMP_SPC_PC_PROFILE`). The sender is the same loop
 in SMW and Pitfall. The receivers are three:
@@ -1652,7 +1652,8 @@ in SMW and Pitfall. The receivers are three:
 | a copy of it in the driver, with `!abs` for `dp` (`$130A`-`$1318`) | SMW's later uploads | SMW |
 | a loader in page 0 that reads each port twice until both agree (`$003C`-`$0059`) | Pitfall's later uploads | Pitfall |
 
-So neither "the boot ROM's loop" nor one shape of loop covers all.
+So neither "the boot ROM's loop" nor one shape of loop covers all. (Later the same day a fourth: Joe & Mac 2's own loader, which takes several
+bytes a handshake, with a sender loop of its own.)
 
 **Where a byte's time goes** (SMW, frames 554-573, PC samples): some 39% is the SPC700's own
 side, some 44% the change of places (a port's access through the bus, both clocks
@@ -1714,6 +1715,48 @@ traces of all three games: the replies, the S-DSP's writes, the RAM and the regi
 SPC700 cycles apart, it makes one turn, all of it work (SMW's: 28). What idling there is,
 `apu_native_waitSkip` already takes. So the SPC700's side can only get cheaper by running its instructions
 faster, or by 3 or 5.
+
+**Way 5, built 2027-01-01, without recognising loops: both CPUs in one small loop** (`runner/src/snes/apu_pair.inc`,
+entered from `c8h_port` by `c8h_pair`). It is the loop way 1 sketched, and not the block copy way 5 describes:
+no byte is moved ahead of its handshake. Both CPUs' instructions are still run one by one from the live bytes, each charged what it
+costs, by two small functions on one clock, for as long as the 65816 does nothing but the handshake. So there are no templates,
+and a receiver or sender nobody has seen works too:
+- The SPC700's side has the common instructions; any other goes through `spc_runOpcode`.
+- The 65816's side has loads, stores, compares, logic, counting, transfers, REP/SEP and short branches, in plain memory and
+  at the sound ports. At anything else (ADC, a call, a register, code in RAM) or near the event it
+  leaves before that instruction with both CPUs whole, and the interpreter goes on.
+- A wait lets the SPC700 run ahead to its first change of the port; the laps until the read that sees it
+  are charged, not run.
+
+It went in with the boot ROM's receiver and the loaders of all three games (counted by the SPC700's page, frames
+up to about 240-450). Average run stage of 60 frames, ms, the same pad input, ares:
+
+| | before | after |
+|---|---:|---:|
+| Pitfall, uploads (481-540, 721-780, 1141-1200, 1501-1560) | 40.96, 41.23, 42.31, 41.98 | 17.13, 17.32, 18.23, 17.87 |
+| Pitfall, first upload (181-240, 241-300) | 62.63, 49.49 | 51.63, 33.26 |
+| Joe & Mac 2, loading (121-180, 181-240, 241-300) | 42.97, 35.88, 28.40 | 26.58, 19.85, 10.84 |
+| Joe & Mac 2, level (1381-1440, 1441-1500) | 65.14, 40.02 | 58.35, 23.20 |
+| SMW, boot upload (1-60) | 70.33 | 25.82 |
+| SMW, loading (421-480, 1621-1680, 2341-2400) | 35.77, 38.77, 42.93 | 22.51, 22.62, 26.95 |
+| Play, all three | | -0.1 to +0.1, but one window +0.2 (SMW, 1681-1740) |
+
+State: 0 differ on all three games, with and without pad input (every 10th frame: with the pad up to
+frame 1920, 2150 and 1970 in Pitfall, Joe & Mac 2 and SMW, without up to 2040, 3330 and 3020). `tools/n64/pair/run.sh` compares it with the plain way on the
+host, with made-up uploads and made-up code (80,000 tests, 0 failures); `plants.sh` has 31 planted errors, all
+caught. Not exercised there: a write that would move the anchor of guest time (the loop leaves before it).
+
+Learned:
+- An instruction missing from the 65816's side costs more than having no loop: Pitfall's sender has an `XBA`, and with
+  one way out and back a byte its upload was 73 ms, not 21.5.
+- A lap can only be skipped if its read does the same each time. `EOR port` changes A each lap; the host
+  test found it.
+- Size again: `-Os` for the file took Pitfall's upload from 21.5 to 19.8; the two jump tables, which shared data-cache
+  lines with the stack (70% of the data misses), placed in `dcache_pos.txt`: 17.2; the seven functions placed by
+  `icopt`: 17.1, and SMW's boot upload 33.7 -> 25.8.
+
+What is left of an upload is mostly the SPC700's own instructions and the 65816's, run here. Way 3, or a real block
+copy, could still take those, at the price of recognising loops.
 
 ## 5. Tier 1 made smaller: what was measured
 
