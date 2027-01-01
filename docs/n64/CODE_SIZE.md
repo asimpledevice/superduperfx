@@ -1758,6 +1758,19 @@ Learned:
 What is left of an upload is mostly the SPC700's own instructions and the 65816's, run here. Way 3, or a real block
 copy, could still take those, at the price of recognising loops.
 
+**An upload manager (the owner's idea, 2027-01-01).** One thing that owns a load: it takes over when the 65816 waits on a
+port, runs both CPUs, goes fast where it can, and hands back when the handshakes stop. Its first half is what way 5
+built. Not built:
+- *The fast half: watch a byte, then repeat.* One byte is run as now and what both CPUs did is noted; while the next
+  would go the same way, it is worked out in one step. No loop has to be known beforehand. The time cannot be
+  copied from the byte before, since a wait can end a lap sooner or later: it has to be worked out for each byte.
+- *The SPC700 emulator replaced.* The driver's interpreter (188 of 256 opcodes in assembly) would take over what
+  the emulator still does: the boot ROM, a start from any address, a driver's start-up, the opcodes it hands over. That
+  is less code to keep; for uploads the small loop has most of the gain already.
+
+One set of handlers for both CPUs is still no ("One interpreter for both processors?", above): the answer
+there is about play, with 3 changes of place a frame, and for uploads the small loop does the joining.
+
 ## 5. Tier 1 made smaller: what was measured
 
 Both options are off by default. Against `e622d82`, after frame 480, run /
