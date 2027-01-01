@@ -68,6 +68,7 @@ static uint8_t port_val(uint32_t p, int64_t t) { return g_pv[p][mix((uint32_t)((
 static bool is_port(uint32_t a) { return !(a & 0x400000) && (a & 0xffff) >= 0x2140 && (a & 0xffff) < 0x2180; }
 static bool is_hv(uint32_t a) { return !(a & 0x400000) && (a & 0xffff) == 0x4212; }
 static void logacc(Side *s, uint32_t a, uint32_t v) { if (s->n < MAXLOG) s->log[s->n] = (Acc){ a, v, s->t }; s->n++; }
+static uint32_t a_now(const Side *s);
 static uint8_t rd(void *ctx, uint32_t a) {
   Side *s = ctx; a &= 0xffffff; s->cyc++; s->master += speed(a, *s->fast);
   const int32_t w = wram_off(a), r = rom_off(a);
@@ -75,7 +76,8 @@ static uint8_t rd(void *ctx, uint32_t a) {
   if (r >= 0) return g_rom[r];
   if (is_hv(a)) return (uint8_t)(hv_bit(7, s->t) << 7 | hv_bit(6, s->t) << 6 | hv_bit(0, s->t));
   if (is_port(a)) return port_val(a & 3, s->t);
-  const uint8_t v = (uint8_t)mix(a * 31 + s->n); logacc(s, a, v | 0x100u); return v;
+  const uint32_t m = mix(a * 31 + s->n); const uint8_t v = m >> 8 & 3 ? (uint8_t)m : (uint8_t)(a_now(s) >> (a & 1) * 8);   /* (at times what A has, for the compares) */
+  logacc(s, a, v | 0x100u); return v;
 }
 static void wr(void *ctx, uint32_t a, uint8_t v) {
   Side *s = ctx; a &= 0xffffff; s->cyc++; s->master += speed(a, *s->fast);
@@ -166,6 +168,7 @@ static uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch) {
   const uint32_t adr = k & 0xffffff, w = k >> 30 & 1; const uint32_t pc = latch >> 8; (void)pc;
   SC.t = g_budget - s_c8_left; SC.cyc = 0; SC.master = fetch;
   if (c8_byte(latch >> 8) != (latch & 0xff)) g_quiet_bad++;   /* (the instruction's last byte) */
+  if ((adr & 0x400000) || (adr & 0xffff) < 0x2100 || (adr & 0xffff) + w >= 0x6000) g_quiet_bad++;   /* (registers only: the N64's c8_reg knows nothing else) */
   if (k >> 31) { wr(&SC, adr, (uint8_t)v); if (w) wr(&SC, adr + 1, (uint8_t)(v >> 8)); }
   else { v = rd(&SC, adr); if (w) v |= (uint32_t)rd(&SC, adr + 1) << 8; }
   s_c8_left -= SC.master; g_nreg++; return v;
@@ -182,6 +185,7 @@ static int c8_ind_ok(uint32_t pc24, uint32_t op) {
   return c8_rom((op == 0xdc ? b[2] << 16 : bank) | b[0] | b[1] << 8);
 }
 static Interp816 *CI, *CR;
+static uint32_t a_now(const Side *s) { return s == &SR ? CR->a : cpu_A(); }   /* (a step's A is still in its home as it reads) */
 static void to_interp(Interp816 *c, const Regs *r) {
   c->a = r->a; c->x = r->x; c->y = r->y; c->sp = r->s; c->dp = r->d; c->db = r->db; c->k = r->pb; c->pc = r->pc;
   c->mf = r->mxid >> 5 & 1; c->xf = r->mxid >> 4 & 1; c->d = r->mxid >> 3 & 1; c->i = r->mxid >> 2 & 1; c->e = false;

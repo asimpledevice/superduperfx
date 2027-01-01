@@ -63,7 +63,7 @@ s/f->left -= C8_SPEED(a0) + C8_SPEED(a1);/f->left -= 2u * C8_SPEED(a0) - 2u;/
 s/ret = from + 2u, key/ret = from + 3u, key/
 s/^    C8_EPOCH(2);$/    C8_EPOCH(1);/
 s/if (s - 2u >= 0x1ffeu ||/if (/
-s/ || opc == 0xabu || opc == 0xfcu;/ || opc == 0xabu;/
+s/ || opc == 0xabu || opc == 0xfcu ||/ || opc == 0xabu ||/
 s/k = by_left < by_port ? by_left : by_port/k = by_port/
 s/f->n8 += 16u \* k;/f->n8 += 8u * k;/
 s/(b >> 5 \& 1u) \&\& s_c8_left > (int64_t)(lap - c)/(b >> 5 \& 1u ^ 1u) \&\& s_c8_left > (int64_t)(lap - c)/
@@ -79,6 +79,17 @@ s/\*const e = C8_RAM + r->at + r->len;/*const e = C8_RAM + r->at + r->len - 1;/
 s/(m != CM_S || c8_ram_near(key, v, w))/(m == CM_S \&\& c8_ram_near(key, v, w))/
 s/C8_PORT_WR(adr, v, n \* /C8_PORT_WR(adr, v, 2u * /
 s/const uint32_t v = r == C8_R_A ? cpu_A() : r == C8_R_X ? cpu_X()/const uint32_t v = r == C8_R_A ? cpu_A() : r == C8_R_X ? cpu_Y()/
+s/fetch + 8u + 12u, 0)/fetch + 8u + 6u, 0)/
+s/(~v >> 1 & 1u))/(v >> 1 \& 1u))/
+s/if (v & 0x10u) { cpu_set_X/if (0) { cpu_set_X/
+s/s_c8_left -= 6;   /s_c8_left -= 0;   /
+s/opc == 0x7c ? 6u : 0u), c8_byte/0u), c8_byte/
+s/cpu_set_flag_V(hi >> 14/cpu_set_flag_V(hi >> 13/
+s/cpu_set_flag_C(x >= v)/cpu_set_flag_C(x > v)/
+s/2u : 1u) > 0x6000u) return c8h_gen/2u : 1u) > 0xff00u) return c8h_gen/
+s/ || opc == 0x28u || opc == 0x6cu/ || opc == 0x6cu/
+s/if (opc != 0xdcu) to |= bank;//
+s/k & C8_REG_Y ? cpu_Y() : cpu_X()/cpu_X()/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad

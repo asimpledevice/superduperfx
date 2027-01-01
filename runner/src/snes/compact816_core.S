@@ -1374,6 +1374,14 @@ c8a_anyw1:
 	TOC c8a_jsrx, c8h_jsrx
 	ROW CH_PORTW, -1, 0, c8a_portw
 	TOC c8a_portw, c8h_portw
+	ROW CH_PLP, -1, 0, c8a_plp
+	TOC c8a_plp, c8h_plp
+	ROW CH_JMPI, -1, 0, c8a_jmpi
+	TOC c8a_jmpi, c8h_jmpi
+	ROW CH_REGX, -1, 0, c8a_regx
+	TOC c8a_regx, c8h_regx
+	ROW CH_REGR, -1, 0, c8a_regr
+	TOC c8a_regr, c8h_regr
 	.balign 4
 	.pushsection .rodata.c8tab, "a", @progbits   /* (the table's end) */
 	.2byte -1, 0, 0, 0

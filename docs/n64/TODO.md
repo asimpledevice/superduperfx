@@ -332,9 +332,9 @@ through with the date and the answer once decided.
   done?"): ~~sound uploads~~ (section 4; a third off, 2027-01-01), ~~DMA from the cartridge, `JSR (a,X)`~~ (done the same
   day: Pitfall's level 25.5 -> 21.3 ms a frame), then small things.
 - Hints and what a session learns: section 2.
-- The owner's sessions profiled (2027-01-01): five causes worth some 1.5 to 2.5 ms a frame together, by estimate, none built: DMA's word
-  loops, the sound front end's upkeep, the beam's walk, SMW's single steps, register accesses ([CODE_SIZE.md](CODE_SIZE.md), section 4,
-  "Where play goes").
+- The owner's sessions profiled (2027-01-01), five causes ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Where play goes"): DMA's word loops,
+  the beam's walk and SMW's single steps are built (SMW's level 1.49 ms less, Pitfall's 0.42); the sound front end's upkeep was tried and
+  gained nothing. Left: register accesses (0.5 to 1 ms by estimate) and the instruction cache's misses, both to be talked through first.
 
 Left from the JIT's list (the rest went with it: [CPU_REDESIGN.md](CPU_REDESIGN.md), and
 this file on the branch `tier1-jit-ref`):

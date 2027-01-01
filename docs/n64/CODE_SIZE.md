@@ -1686,12 +1686,27 @@ What has a cause of its own. **The gains are estimates, except where "built" giv
    function had grown over `spci_step`'s lines of the instruction cache. It is 152 bytes now, 220 before.
 4. **Single steps.** SMW takes 55 a frame: `PLP` 20, `STA a,X` 17, `BIT a` 12, `JML [a]` 5. Pitfall 12, of them `CMP a` 11.
    Handlers for these: 0.4 to 0.6 in SMW, 0.1 in Pitfall.
+   **Built 2027-01-01:** `PLP`; `JMP (a)`, `JMP (a,X)` and `JML [a]` to ROM; `STA a,X`, `STA a,Y` and `STZ a,X` from a register's address on;
+   `BIT`, `CMP`, `CPX`, `CPY`, `AND`, `ORA` and `EOR` of a register. Run stage with the pad: SMW 12.11 to 11.78 ms (0.5 to 0.67 less in its
+   heavier parts), Joe & Mac 2 10.15 to 10.10, Pitfall 14.51 as before. **A sound port that is tested stays a step**: all of Pitfall's
+   `CMP a` are such, and a run that did not end after them kept the port-poll replay from finding the wait (0.06 ms more).
 5. **Register accesses**: 122 a frame in SMW, 100 in Pitfall, each through 4 or 5 functions. They are most of the "single steps and the bus"
    and "registers" rows, a third of it instruction misses. A short way for registers that only latch a value (scroll, DMA's own):
    0.5 to 1, the largest and the least certain.
 
-Together some 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall. **That is half of what each needs** (about 4 and 5.5), so 16.7 also takes
-something that cuts cache misses at large, or less picture work.
+The estimate for all five was 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall, half of what each needs (about 4 and 5.5).
+
+**1, 3 and 4 together, on the sessions themselves** (`ff24f7f` against 2027-01-01's build, run stage, ms, ares):
+
+| | before | after | |
+|---|---:|---:|---:|
+| SMW, the level (4501-5400) | 16.33 | 14.84 | -1.49 |
+| SMW, the session from 421 to 5880 | 14.16 | 13.06 | -1.10 |
+| Pitfall, the level (2041-2940) | 17.34 | 16.92 | -0.42 |
+| Pitfall, the session from 421 to 2940 | 16.17 | 15.94 | -0.23 |
+
+The pad scripts show a third of that in SMW: their play is lighter than a person's. **Measure such work on the sessions too.**
+Left of the five is 5, a design question, as the cache misses are.
 
 ### Sound uploads: what could be done (ways 1 and 5 built, way 2 tried and dropped, 2027-01-01)
 
