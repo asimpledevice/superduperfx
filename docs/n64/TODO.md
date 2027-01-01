@@ -23,13 +23,29 @@ layout search. The owner read some 21.6 ms for SMW there, by eye. Their `AVG` (f
 4.1, wait 0.0), Joe & Mac 2 17.2 (8.9, 3.2, 2.5), Pitfall 25.2 (18.6, 3.7, 0.3; two
 loading windows are in it).
 
-- **Next: the three games with the log on the SD card** (`HWLOG=1`, 2026-12-31;
-  [MEASURING.md](MEASURING.md), "Where"), with the resampler on the RSP. Wanted: the RDP's times,
-  the RSP's idle share, how the frame differs from ares, and a session of real play to
-  repeat there. What it writes to the card has only run on a disk in RAM. Never
-  listened to: the resampler.
-  New ROMs made 2027-01-01 from `312230d`, with the faster uploads and port waits
-  (`CODE_SIZE.md`, section 4); the first set (`fcf8be4`) has neither. The log's first line names the build.
+- **Three sessions of real play, logged on the SD card** (owner's EverDrive, 2027-01-01, build `312230d`, `HWLOG=1`;
+  7,920, 14,100 and 12,480 frames). The write to a real card works: 14 to 29 ms each. ms a frame, windows of
+  play only (no loads, no transitions):
+
+  | | frame | run stage | PPU | present | waiting for the last picture |
+  |---|---|---|---|---|---|
+  | Super Mario World | 20.9 | 15.4 | 2.1 | 2.8 | 0.2 |
+  | Pitfall | 22.1 | 16.5 | 3.2 | 1.7 | 0.4 |
+  | Joe & Mac 2 | 17.9 | 11.3 | 2.3 | 2.3 | 1.7 |
+
+  *ares is right about the CPU.* The same sessions replayed there (`hwlog.py --replay`) read the same ROM pages in every
+  window compared; the run stage in play is within 2%. Frames 3600-7199, console / ares: SMW 20.9 / 20.4, Pitfall 23.3 / 22.4,
+  Joe & Mac 2 18.4 / 17.6. What ares lacks is mostly the wait for the RSP and RDP to finish the last picture
+  (`n64_ppu_present_sync`): Joe & Mac 2 1.3 to 2.6 ms on the console, 0.0 to 0.2 in ares. The RDP is busy
+  some 7 to 10 ms a frame. What holds that picture up is not known yet.
+
+  Slow spots, in the order they hurt:
+  1. Joe & Mac 2's water, from frame 12240 to the log's end: 117 ms a frame, 95 of it PPU (section 5).
+  2. Lines whose sprites leave the scene: Pitfall, PPU 9 to 10 ms in stretches of 2 s (section 5).
+  3. Single frames that hold a whole upload: Pitfall 540, 309, 305, 302, 239, 230 and 203 ms, SMW five of 107 to 112.
+  4. SMW's circle (183 ms) and mosaic fades (PPU 36 to 41): known, section 5.
+
+  Not done: listening to the resampler.
 - The USB log of ordinary builds: libdragon waits up to 100 ms for a line nobody reads.
   The console numbers of 2026-12-29 leave at most some 0.6 ms a frame for it. Compare, and
   perhaps leave it out by default.
@@ -382,6 +398,16 @@ See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
   its mosaic fade, 42 to 108 ms of drawing, is 10 to 35 since 2026-12-31 ([PPU_DESIGN.md](PPU_DESIGN.md), "Sprites on the
   subscreen, and what else SMW's menus cost", with an idea for each). No run without a pad
   gets there.
+- **Joe & Mac 2's see-through water: 2 -> 95 ms of PPU stage** (found on the console 2027-01-01; the same in ares).
+  Mode 1, main screen `03` (BG1, BG2), subscreen `11` (BG1, sprites), CGWSEL `02`, CGADSUB `42`: BG2 at 50% over the
+  rest. `line_blend` refuses it, as the sprites are on the subscreen and not on the main screen, so the lines are composed,
+  and with 16x16 tiles every row of every layer is made a pixel at a time by `bg_big_row`: 82% of the PPU stage's samples.
+  Idea: take it as one blended background too: the subscreen first, then BG2 at 50%. To be solved: a sprite over
+  low BG1 under high BG2, which drawing low BG1 again would hide. Second best, for what stays composed: 16x16 rows by
+  the tile, and BG1's row made once for both screens.
+- Sprite planes on the CPU: where a front sprite of lower priority overlaps another, `obj_mask_scene` sends the line to
+  `expand_obj`. Pitfall's frames 3060 to 3179: PPU 9 ms, half of it `expand_obj` and the `memset` of the planes. Joe & Mac 2 has
+  stretches like it (4620, 6660, 7800-7979), not profiled.
 - Two-screen colour math other than that is still composed, some 40 ms for a full
   screen: plan B2 there.
 - Never wait on the RDP: double-buffered tile caches and TLUTs (`rdpq_fence`
