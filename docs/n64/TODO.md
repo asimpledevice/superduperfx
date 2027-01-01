@@ -45,7 +45,8 @@ loading windows are in it).
   3. Single frames that hold a whole upload: Pitfall 540, 309, 305, 302, 239, 230 and 203 ms, SMW five of 107 to 112.
   4. SMW's circle (183 ms) and mosaic fades (PPU 36 to 41): known, section 5.
 
-  Not done: listening to the resampler.
+  The owner on these sessions: all three looked and sounded great, and parts felt like normal speed. That is the first
+  listening to the RSP's resampler on the console, by ear in play, not against a reference.
 - The USB log of ordinary builds: libdragon waits up to 100 ms for a line nobody reads.
   The console numbers of 2026-12-29 leave at most some 0.6 ms a frame for it. Compare, and
   perhaps leave it out by default.
