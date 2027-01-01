@@ -103,6 +103,7 @@ enum {
 enum { N64PPU_TLUT_BLACK = 0 };
 
 enum { N64PPU_SPAN_BLEND = 4 };   /* N64PpuSpan.math, beside its bits 0 and 1 */
+enum { N64PPU_BLEND_COVERED = 0x20, N64PPU_BLEND_HI = 0x40, N64PPU_BLEND_ROW = 0x80 };   /* N64PpuLine.blend, beside 1 + the layer */
 
 typedef struct N64PpuSpan {
   uint16_t x0, x1;           /* [x0, x1) in 0..256 */
@@ -145,7 +146,10 @@ typedef struct N64PpuLine {
   uint16_t c_backdrop, c_fixed;
   uint8_t c_math, c_flags, c_bright;
   uint8_t blend;                              /* 1 + the BG layer blended at 50% over what is below it, in spans with
-                                               * N64PPU_SPAN_BLEND; 0: none (line_blend, n64_ppu_build.c) */
+                                               * N64PPU_SPAN_BLEND; 0: none (line_blend, n64_ppu_build.c).
+                                               * N64PPU_BLEND_COVERED: over the subscreen (sub_layers), all of the row
+                                               * and of one priority (N64PPU_BLEND_HI: 1).
+                                               * N64PPU_BLEND_ROW: decided by this row's tiles and sprites too */
 } __attribute__((aligned(4))) N64PpuLine;   /* (n64_mem_eq compares words only when both are aligned) */
 
 /* A sprite's 8x8 tile over a run of rows (the scene builder's sprites,

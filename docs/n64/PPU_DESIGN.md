@@ -1238,6 +1238,47 @@ The spans are what gained outside the waterfall. The blend and the split alone
 had drawing 0.3 to 0.5 ms longer there than before, on lines that do not blend:
 code that moved, by all signs, not looked into.
 
+## See-through water: the blend where the screens differ more (2027-01-01)
+
+Joe & Mac 2's water (found in the owner's session, from frame 12240) took 117 ms a frame, 101 of it the PPU stage. Mode 1, BG2 at 50%
+(CGWSEL `02`, CGADSUB `42`), and `line_blend` refused both halves of it:
+
+- rows with BG3, the score layer, on the main screen only, besides BG2;
+- rows with the sprites on the subscreen only (main `03`, sub `11`): what is under water.
+
+They were composed, with every row of 16x16 tiles made a pixel at a time on the CPU (`bg_big_row`). Two rules more, both decided by the
+row's own tiles and sprites and not by the registers alone:
+
+- **A layer without a pixel on the line counts as off.** `bg_row_scan` reads the row's 33 map entries and tile rows; the sprites'
+  line masks say it for sprites. BG3 with only pixels of its top priority (mode 1's bit) counts as off too: it has no math and is drawn last.
+- **Covered.** With a layer on the subscreen only, T's row must have no hole and one priority. Then the picture is the subscreen as
+  it is, T over it at 50%, and the main screen's layers above T (`draw_covered_sub`, n64_ppu_draw.c). Painting the sprites into the main
+  screen's order instead would leave them where T has a hole, and low BG1 would hide one under high BG2.
+
+What does not fit is composed as before. The row is looked at by whole tiles, so a hole just off the screen's edge composes a line that
+need not be; never the other way round. The registers do not decide such a line alone (`N64PPU_BLEND_ROW`), so the next one
+looks again, and repeats the line above if it comes out the same (`blend_row_same`); building each in full was 5 ms a frame more.
+
+Checked with `RENDER=2`, no pixel differing: the test ROM's 34 scenes (`math-blend-covered` is new: solid rows, rows with holes, both
+priorities, a score layer with and without pixels, windows, another layer with math), its blend scenes with a second seed, and the water in
+the replayed session (every 4th frame from 12100 to 13684). The scene found one error on the way: lines repeated by their registers
+alone, before `N64PPU_BLEND_ROW`.
+
+ares, run / PPU / present / whole frame, ms:
+
+| | windows | before (`312230d`) | after |
+|---|---:|---:|---:|
+| Joe & Mac 2, the water (12480 to 13260) | 14 | 11.0 / 101.0 / 4.8 / 116.8 | 11.1 / 7.0 / 7.4 / 25.5 |
+| SMW, play with the pad | 21 | 12.3 / 3.1 / 4.3 / 19.7 | 12.3 / 3.1 / 4.3 / 19.7 |
+| Pitfall, play with the pad | 25 | 15.2 / 0.9 / 2.7 / 18.8 | 15.2 / 0.9 / 2.7 / 18.8 |
+| Joe & Mac 2, play with the pad | 13 | 8.5 / 1.5 / 6.7 / 16.7 | 8.4 / 1.6 / 6.7 / 16.7 |
+
+**Not on the console yet**: ares does not time the RDP, which draws BG2 twice there. About half of present in the water (profiled before
+`blend_row_same`) is the CPU waiting for room in the RSP's queue.
+
+Left: the fade out of the water (100 ms of PPU stage a frame; 27 on average over the 60 frames to 13320). Below full brightness the SNES dims the halved colour, which the blender
+does not give exactly, so those lines are composed. What would help them, and any composed line, is 16x16 rows made by the tile.
+
 ## Sprites on the subscreen, and what else SMW's menus cost (2026-12-31)
 
 The console log's first run with Start pressed (`HWLOG=1`) found SMW at 55 to 160 ms a

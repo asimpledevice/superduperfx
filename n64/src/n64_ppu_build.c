@@ -1122,29 +1122,100 @@ static uint32_t line_unsupported(const Ppu *ppu, const Spans *s, int r, bool *ba
  * (rdptest page 5, on hardware). At full brightness only: the SNES dims the
  * halved colour, not the two it halves.
  *
- * Returns 0 when the line is not of this kind; else 1 + T, or 0x10 when no
- * math shows on it at all; *spans has bit k set where T blends in span k. */
-static __attribute__((noinline)) unsigned line_blend(const Ppu *ppu, const Spans *s, unsigned *spans) {
+ * A layer without a pixel on the line counts as off (bg_row_scan, and the
+ * sprites' line masks): a score layer below the score. So does BG3 with all
+ * its pixels on top of everything (mode 1's bit for it): it has no math here,
+ * and is drawn last.
+ *
+ * Covered: layers on the subscreen that the main screen has not (sprites in
+ * water) show only through T, and painting them would leave them where T is
+ * not. So T's row must be without a hole and of one priority: then every pixel
+ * below T is the subscreen's, and the subscreen, T over it at 50% and the
+ * main screen's layers above T are the picture. No other layer may have math.
+ *
+ * Returns 0 when the line is not of this kind; else 1 + T, with
+ * N64PPU_BLEND_COVERED and T's priority (N64PPU_BLEND_HI) for the second
+ * kind, or 0x10 when no math shows on it at all; *spans has bit k set where T
+ * blends in span k. With N64PPU_BLEND_ROW, the registers alone did not decide
+ * it: the next line repeats it only if it comes out the same (blend_row_same). */
+enum { kRowLo = 1, kRowHi = 2, kRowHole = 4 };   /* pixels of priority 0, of 1, transparent ones */
+static __attribute__((noinline)) unsigned bg_row_scan(const Ppu *ppu, int layer, int line) {
+  /* (by whole tiles at the edges too: a pixel or a hole more than shows) */
+  const uint16_t *vram = PpuRenderVram(ppu);
+  const bool big = PPU_bigTiles(ppu, layer) != 0, four = PPU_mode(ppu) == 1 && layer < 2;
+  const unsigned shift = big ? 4 : 3, xsc = ppu->bgXsc[layer], tileadr = PPU_bgTileAdr(ppu, layer);
+  const unsigned sy = (unsigned)line + ppu->vScroll[layer], hs = ppu->hScroll[layer];
+  unsigned sc_row = ((xsc & 0xfc) << 8) + (((sy >> shift) & 31) << 5);
+  if (((sy >> (shift + 5)) & 1) && (xsc & 2)) sc_row += (xsc & 1) ? 0x800 : 0x400;
+  unsigned got = 0;
+  for (unsigned c = hs >> 3, e = (hs + 255) >> 3; c <= e; ++c) {
+    const unsigned col = big ? c >> 1 : c;
+    const unsigned tile = vram[(sc_row + (((col >> 5) & 1) && (xsc & 1) ? 0x400 : 0) + (col & 31)) & 0x7fff];
+    const unsigned py = (tile & 0x8000) ? ~sy : sy;
+    unsigned character = tile & 0x3ff;
+    if (big) character = (character + ((c ^ (tile >> 14)) & 1) + ((py & 8) << 1)) & 0x3ff;
+    const unsigned at = tileadr + character * (four ? 16 : 8) + (py & 7);
+    unsigned w = vram[at & 0x7fff];
+    if (four) w |= vram[(at + 8) & 0x7fff];
+    w = (w | w >> 8) & 0xff;
+    if (w) got |= (tile & 0x2000) ? kRowHi : kRowLo;
+    if (w != 0xff) got |= kRowHole;
+  }
+  return got;
+}
+
+static __attribute__((noinline)) unsigned line_blend(const Ppu *ppu, const Spans *s, int r, unsigned *spans) {
   *spans = 0;
   if (PPU_mode(ppu) > 1 || !PPU_halfColor(ppu) || PPU_subtractColor(ppu) || !PPU_addSubscreen(ppu) ||
       (ppu->fixedColor & 0x7fff) || PPU_brightness(ppu) != 15)
     return 0;
-  const unsigned lmask = PPU_mode(ppu) == 0 ? 0x1f : 0x17;
+  const unsigned lmask = PPU_mode(ppu) == 0 ? 0x1f : 0x17, math = PPU_mathEnabled(ppu);
   const unsigned main = ppu->screenEnabled[0] & lmask, sub = ppu->screenEnabled[1] & lmask;
   if (PPU_mosaicSize(ppu) > 1 && (ppu->mosaic & (main | sub) & 0xf)) return 0;   /* (drawn from planes) */
-  unsigned t = 0;
+  unsigned t = 0, looked = 0, off = 0;   /* off: layers that count as off, of those looked at */
+  bool covered = false;
   for (int k = 0; k < s->n; ++k) {
     if (!s->math[k]) continue;
     if (s->clip[k]) return 0;
     const unsigned m = main & ~s->mask_main[k], b = sub & ~s->mask_sub[k];
-    if (b & ~m) return 0;
-    const unsigned only = m & ~b;
-    if (!(only & PPU_mathEnabled(ppu))) continue;      /* no math shows here */
+    unsigned only = m & ~b, extra = b & ~m;
+    if (extra || ((only & math) && (only & (only - 1)))) {
+      /* (the layer that blends need not be looked at: blending nothing is nothing) */
+      unsigned ask = (only & ~math) | extra;
+      if (only & math & ((only & math) - 1)) ask |= only;
+      for (ask &= ~looked; ask; ask &= ask - 1) {
+        const int l = __builtin_ctz(ask);
+        looked |= 1u << l;
+        if (l == 4) {
+          obj_lines_ensure(ppu);
+          const uint32_t *o = s_obj_lines.mask[r];
+          if (!(o[0] | o[1] | o[2] | o[3])) off |= 0x10;
+        } else {
+          const unsigned got = bg_row_scan(ppu, l, r + 1);
+          if (!(got & (kRowLo | kRowHi)) ||
+              (l == 2 && !(got & kRowLo) && PPU_mode(ppu) == 1 && PPU_bg3priority(ppu) && !((math | sub) & 4)))
+            off |= 1u << l;
+        }
+      }
+      only &= ~off;
+      extra &= ~off;
+    }
+    if (!(only & math)) {      /* no math shows here */
+      if (extra && (math & (m | 0x20))) return 0;
+      continue;
+    }
     if ((only & (only - 1)) || only == 0x10 || (t && t != only)) return 0;
     t = only;
+    covered |= extra != 0;
     *spans |= 1u << k;
   }
-  return t ? 1u + (unsigned)__builtin_ctz(t) : 0x10;
+  const unsigned row = looked ? N64PPU_BLEND_ROW : 0;
+  if (!t) return 0x10 | row;
+  const unsigned layer = (unsigned)__builtin_ctz(t);
+  if (!covered) return (1u + layer) | row;
+  const unsigned got = bg_row_scan(ppu, (int)layer, r + 1);
+  if ((got != kRowLo && got != kRowHi) || (math & main & ~t) || ((sub & 0x10) && !sub_obj_scene(ppu, r))) return 0;
+  return (1u + layer) | row | N64PPU_BLEND_COVERED | (got == kRowHi ? N64PPU_BLEND_HI : 0u);
 }
 #endif
 
@@ -1997,7 +2068,7 @@ int n64_ppu_build_same_to(const Ppu *ppu, int line, int last) {
   const N64PpuLine *P = &f->line[f->ref[r]];
   uint32_t sprites = 0;   /* whether they count */
   if (P->kind == N64PPU_LINE_RDP) {
-    if (PPU_mode(ppu) > 1) return line;   /* (a mosaic's rows: n64_ppu_build_repeat) */
+    if (PPU_mode(ppu) > 1 || (P->blend & N64PPU_BLEND_ROW)) return line;   /* (a mosaic's rows: n64_ppu_build_repeat) */
     if ((ppu->screenEnabled[0] & 0x10) && !P->obj_scene) return line;
     if (objmath_regs(ppu) && objmath_line(ppu, r)) return line;
     obj_lines_ensure(ppu);
@@ -2042,6 +2113,20 @@ void n64_ppu_build_repeat(int line, int n) {
 #endif
 }
 
+#if N64PPU_SCENE
+/* Row r, with the registers of the line above, whose blend its own tiles and
+ * sprites had a say in: whether this row's give the same. */
+static __attribute__((noinline)) bool blend_row_same(const N64PpuFrame *f, const Ppu *ppu, int r) {
+  const unsigned ref = f->ref[r - 1];
+  const N64PpuLine *P = &f->line[ref];
+  const Spans *s = &s_state.spans[ref];
+  unsigned spans, was = 0;
+  const unsigned blend = line_blend(ppu, s, r, &spans);
+  for (int k = 0; k < s->n; ++k) was |= (P->spans[k].math & N64PPU_SPAN_BLEND) ? 1u << k : 0;
+  return blend && (blend & ~0x10u) == P->blend && spans == was;
+}
+#endif
+
 bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
   N64PpuFrame *f = s_state.frame;
   s_state.ppu = ppu;
@@ -2054,7 +2139,8 @@ bool n64_ppu_build_line(const Ppu *ppu, int line, bool same_regs) {
    * the scene draws every BG layer of an RDP line, so there are no plane
    * rows to queue). Only the sprites are per line. */
   if (same_regs && r > 0 && f->line[f->ref[r - 1]].kind == N64PPU_LINE_RDP && !(objmath_regs(ppu) && objmath_line(ppu, r)) &&
-      line_can_repeat(ppu) && (!(f->line[f->ref[r - 1]].sub_layers & 0x10) || sub_obj_scene(ppu, r))) {
+      line_can_repeat(ppu) && (!(f->line[f->ref[r - 1]].blend & N64PPU_BLEND_ROW) || blend_row_same(f, ppu, r)) &&
+      (!(f->line[f->ref[r - 1]].sub_layers & 0x10) || sub_obj_scene(ppu, r))) {
     const N64PpuLine *P = &f->line[f->ref[r - 1]];
     N64PpuLine t;   /* line_sprites writes these three fields only (and reads kind and sub_layers) */
     t.kind = N64PPU_LINE_RDP;
@@ -2108,11 +2194,11 @@ __attribute__((noinline)) bool n64_ppu_build_line_full(const Ppu *ppu, int line)
   unsigned blend = 0, blend_spans = 0;
 #if N64PPU_SCENE
   if (why && !(why & ~(uint32_t)(N64PPU_WHY_COLOR_MATH | N64PPU_WHY_SUB_OBJ)) &&
-      (blend = line_blend(ppu, s, &blend_spans)) != 0) {
+      (blend = line_blend(ppu, s, r, &blend_spans)) != 0) {
     why = 0;
     backdrop_math = false;
     lmath = 0;
-    blend &= 0xf;
+    blend &= ~0x10u;
   }
 #endif
 #if N64PPU_COMPOSE
@@ -2120,6 +2206,7 @@ __attribute__((noinline)) bool n64_ppu_build_line_full(const Ppu *ppu, int line)
 #endif
   if (!why) why |= line_palettes(f, ppu, L, backdrop_math, lmath, compose);
   if (!compose && backdrop_math && PPU_addSubscreen(ppu)) L->sub_layers |= ppu->screenEnabled[1] & 0x10;   /* (sub_obj_scene) */
+  if (blend & N64PPU_BLEND_COVERED) L->sub_layers = ppu->screenEnabled[1] & (PPU_mode(ppu) == 0 ? 0x1f : 0x17);
   BP_ADD(1, bt); bt = BP_T();
   if (why) {
 #ifdef N64PPU_WHY_LOG

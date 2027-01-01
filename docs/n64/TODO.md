@@ -40,7 +40,8 @@ loading windows are in it).
   some 7 to 10 ms a frame. What holds that picture up is not known yet.
 
   Slow spots, in the order they hurt:
-  1. Joe & Mac 2's water, from frame 12240 to the log's end: 117 ms a frame, 95 of it PPU (section 5).
+  1. Joe & Mac 2's water, from frame 12240 to the log's end: 117 ms a frame, 95 of it PPU. Fixed since, but for the fade out
+     (section 5).
   2. Lines whose sprites leave the scene: Pitfall, PPU 9 to 10 ms in stretches of 2 s (section 5).
   3. Single frames that hold a whole upload: Pitfall 540, 309, 305, 302, 239, 230 and 203 ms, SMW five of 107 to 112.
   4. SMW's circle (183 ms) and mosaic fades (PPU 36 to 41): known, section 5.
@@ -399,13 +400,10 @@ See [PPU_DESIGN.md](PPU_DESIGN.md) (its status line says what is built).
   its mosaic fade, 42 to 108 ms of drawing, is 10 to 35 since 2026-12-31 ([PPU_DESIGN.md](PPU_DESIGN.md), "Sprites on the
   subscreen, and what else SMW's menus cost", with an idea for each). No run without a pad
   gets there.
-- **Joe & Mac 2's see-through water: 2 -> 95 ms of PPU stage** (found on the console 2027-01-01; the same in ares).
-  Mode 1, main screen `03` (BG1, BG2), subscreen `11` (BG1, sprites), CGWSEL `02`, CGADSUB `42`: BG2 at 50% over the
-  rest. `line_blend` refuses it, as the sprites are on the subscreen and not on the main screen, so the lines are composed,
-  and with 16x16 tiles every row of every layer is made a pixel at a time by `bg_big_row`: 82% of the PPU stage's samples.
-  Idea: take it as one blended background too: the subscreen first, then BG2 at 50%. To be solved: a sprite over
-  low BG1 under high BG2, which drawing low BG1 again would hide. Second best, for what stays composed: 16x16 rows by
-  the tile, and BG1's row made once for both screens.
+- Joe & Mac 2's see-through water: 117 -> 25.5 ms a frame in ares since 2027-01-01, blended by the RDP
+  ([PPU_DESIGN.md](PPU_DESIGN.md), "See-through water"). On the console: that it looks right, and the RDP's time. Its short fade out is still
+  composed, 100 ms of PPU stage a frame; 82% of the PPU stage there was `bg_big_row`, 16x16 tiles a pixel at a time. Idea for
+  all composed lines: those rows by the tile, and a layer's row made once for both screens.
 - Sprite planes on the CPU: where a front sprite of lower priority overlaps another, `obj_mask_scene` sends the line to
   `expand_obj`. Pitfall's frames 3060 to 3179: PPU 9 ms, half of it `expand_obj` and the `memset` of the planes. Joe & Mac 2 has
   stretches like it (4620, 6660, 7800-7979), not profiled.

@@ -26,6 +26,10 @@ import random
 BANK = 0x8000
 
 
+# Registers that are their last write (not the write-twice ones, nor $2132's three).
+ONE_WRITE = {0x00, 0x01, *range(0x05, 0x0D), *range(0x23, 0x32), 0x33}
+
+
 class Asm:
     def __init__(self):
         self.b = bytearray(); self.labels = {}; self.fix = []
@@ -397,6 +401,29 @@ def scenes(n):
         if k % 12 == 10: f.b(0x2106, 0x31)
         return f
 
+    # The same, where the layers missing from a screen are off on the line or
+    # covered: see-through water, sprites on the subscreen only, a score layer
+    # without a pixel there. Its background is from the maps of solid tiles
+    # (solid_maps): a line whose row has holes or both priorities is composed,
+    # so is frame 7 (another layer has math).
+    @add('math-blend-covered')
+    def _(k):
+        mode, tm, ts, math, t, tmap = [
+            (0x01, 0x03, 0x11, 0x42, 1, 0x68), (0x09, 0x07, 0x11, 0x42, 1, 0x6C), (0x31, 0x03, 0x11, 0x42, 1, 0x70),
+            (0x39, 0x17, 0x11, 0x42, 1, 0x78), (0x09, 0x17, 0x11, 0x42, 1, 0x78), (0x00, 0x03, 0x11, 0x42, 1, 0x70),
+            (0x01, 0x03, 0x11, 0x42, 1, 0x78), (0x01, 0x03, 0x11, 0x43, 1, 0x68), (0x09, 0x07, 0x11, 0x62, 1, 0x78),
+            (0x01, 0x03, 0x12, 0x41, 0, 0x70), (0x01, 0x02, 0x10, 0x42, 1, 0x68), (0x09, 0x06, 0x12, 0x44, 2, 0x70)][k % 12]
+        f = Frame(); base(f, mode, tm, ts)
+        for i, r in enumerate((0x210D, 0x210F, 0x2111, 0x2113)):
+            f.w2(r, (2 + i) * k + 7 * i); f.w2(r + 1, (3 - i) * k + 50 * i)
+        f.b(0x2109, 0x74); f.b(0x2107 + t, tmap)
+        f.b(0x210B, 0x26 if t == 0 else 0x62 if t == 1 else 0x22); f.b(0x210C, 0x26)
+        f.b(0x2130, 0x02); f.b(0x2131, math)
+        if k % 12 == 6:                                                    # windows: the subscreen's sprites, and the colour window's
+            f.b(0x2125, 0x82); f.b(0x212F, 0x10); f.b(0x2130, 0x12)
+            f.b(0x2126, 41); f.b(0x2127, 150); f.b(0x2128, 99); f.b(0x2129, 222)
+        return f
+
     @add('mode3-direct')
     def _(k):
         f = Frame(); base(f, 3, 0x13)
@@ -405,6 +432,32 @@ def scenes(n):
         return f
 
     return out
+
+
+def solid_maps(rom, seed):
+    """Tiles without a transparent pixel (word $6000, characters 0-$3F, as 2
+    and as 4 bits a pixel), empty ones, noise, and maps of them: $6800 solid,
+    priority 1; $6C00 solid, 0; $7000 solid, a priority a row; $7800 by row:
+    solid 1, solid 0, solid with both, with holes. $7400, for 2 bits a pixel:
+    priority 1 in the upper rows, one of priority 0 further down, else empty."""
+    rng = random.Random(seed + 1000)
+
+    def put(at, v):
+        rom[2 * BANK + 2 * at] = v & 0xFF; rom[2 * BANK + 2 * at + 1] = v >> 8
+    for i in range(0x6000, 0x6400):
+        lo = rng.randrange(256)
+        put(i, lo | (rng.randrange(256) | (~lo & 0xFF)) << 8)
+    for i in range(0x6400, 0x6500): put(i, 0)
+    for row in range(32):
+        for x in range(32):
+            e = (rng.randrange(0x10000) & 0xDC00) | rng.choice((0x00, 0x20)) | 2 * rng.randrange(8)
+            i = 32 * row + x
+            put(0x6800 + i, e | 0x2000)
+            put(0x6C00 + i, e)
+            put(0x7000 + i, e | (0x2000 if row & 1 else 0))
+            put(0x7800 + i, [e | 0x2000, e, e | rng.choice((0, 0x2000)),
+                             (e | 0x2000) + (0x40 if x % 5 == 0 else 0)][row & 3])
+            put(0x7400 + i, e | 0x2000 if row < 8 and x & 2 else e if row == 16 and x < 9 else 0x80)
 
 
 def build(seed, which, nframes):
@@ -432,6 +485,7 @@ def build(seed, which, nframes):
     for i in range(0x7C00, 0x8000):
         v = rng.randrange(0x10000) & 0xE3FF
         rom[2 * BANK + 2 * i] = v & 0xFF; rom[2 * BANK + 2 * i + 1] = v >> 8
+    solid_maps(rom, seed)
     # CGRAM: 256 colours, entry 0 a dark blue.
     for i in range(256):
         v = rng.randrange(0x8000) if i else 0x2800
@@ -451,13 +505,21 @@ def build(seed, which, nframes):
     rom[4 * BANK + 0x200:4 * BANK + 0x200 + 0x220] = oam
     # The script.
     script = bytearray()
+    held = {}
     starts = []
     frame = 0
     for name, fn in scenes(nframes):
         if which and name not in which: continue
         starts.append((frame, name))
         for k in range(nframes):
-            for reg, v in fn(k).w:
+            w = fn(k).w
+            regs = [reg for reg, v in w]
+            for reg, v in w:
+                # (registers of one write that hold the value already: left out, the script has 32 KB)
+                if reg in ONE_WRITE and regs.count(reg) == 1:
+                    if held.get(reg) == v: continue
+                    held[reg] = v
+                else: held.pop(reg, None)
                 script += bytes([reg + 1, v])
             script.append(0)
             frame += 1

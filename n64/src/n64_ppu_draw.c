@@ -490,6 +490,20 @@ static bool scene_draw_obj(const N64PpuFrame *f, int prio, unsigned first, int a
 }
 #endif
 
+#if N64PPU_SCENE
+/* The subscreen as it is, for a background that covers it to be blended over
+ * (N64PPU_BLEND_COVERED). */
+static __attribute__((noinline)) void draw_covered_sub(const N64PpuFrame *f, const N64PpuLine *L, const N64PpuSpan *sp,
+                                                       int a, int b) {
+  for (const int8_t *o = kN64PpuOrder[L->order]; *o >= 0; ++o) {
+    const int p = *o & 0xf, layer = n64ppu_plane_layer(p);
+    if (!(L->sub_layers & (1 << layer)) || (sp->hide_sub & (1 << layer))) continue;
+    if (layer == 4) scene_draw_obj(f, p - N64PPU_OBJ0, L->obj_first, a, b, sp->x0, sp->x1, N64PPU_SCENE_TL_PLAIN);
+    else scene_draw_bg(p, (*o & N64PPU_HI) != 0, a, b, sp->x0, sp->x1, N64PPU_SCENE_TL_PLAIN, false);
+  }
+}
+#endif
+
 static void draw_rdp_band(const N64PpuFrame *f, int a, int b) {
   const N64PpuLine *L = &f->line[f->ref[a]];
   for (int k = 0; k < L->nspans; ++k) {
@@ -555,15 +569,26 @@ static void draw_rdp_band(const N64PpuFrame *f, int a, int b) {
 #if N64PPU_SCENE
     /* The background this span blends at 50%: opaque first, so that where
      * nothing else is below it the blend is with itself (line_blend). */
-    const int blend = (sp->math & N64PPU_SPAN_BLEND) ? L->blend - 1 : -1;
+    const int blend = (sp->math & N64PPU_SPAN_BLEND) ? (L->blend & 0xf) - 1 : -1;
+    const bool covered = blend >= 0 && (L->blend & N64PPU_BLEND_COVERED);
     if (blend >= 0)
       for (int hi = 0; hi < 2; ++hi)
-        scene_draw_bg(blend, hi != 0, a, b, sp->x0, sp->x1, N64PPU_SCENE_TL_PLAIN, false);
+        if (!covered || hi == !!(L->blend & N64PPU_BLEND_HI))
+          scene_draw_bg(blend, hi != 0, a, b, sp->x0, sp->x1, N64PPU_SCENE_TL_PLAIN, false);
+    if (covered) draw_covered_sub(f, L, sp, a, b);
+    bool below = covered;
 #endif
     /* Main screen. */
     for (const int8_t *o = kN64PpuOrder[L->order]; *o >= 0; ++o) {
       const int p = *o & 0xf;
       const int layer = n64ppu_plane_layer(p);
+#if N64PPU_SCENE
+      /* (covered: nothing of the main screen below the blended background shows) */
+      if (below) {
+        if (p != blend || !(*o & N64PPU_HI) != !(L->blend & N64PPU_BLEND_HI)) continue;
+        below = false;
+      }
+#endif
       if (!(L->main_layers & (1 << layer)) || (sp->hide & (1 << layer))) continue;
       /* Fixed-colour math on this layer, in this span: its palettes carry it. */
       const bool fx = (sp->math & 2) && (L->lmath & (1 << layer));
