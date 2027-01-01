@@ -344,13 +344,13 @@ echo "    (and a variable learned in a voice's way; planted error 58: taken as p
 GEN=make_learn_test.py bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_testn" | tail -1
 if GEN=make_learn_test.py PLANT=58 bash "$ROOT/tools/n64/spc_hle/test/run_edge_test.sh" "$OUT/spc_edge_test58" > "$OUT/spc_edge_out58" 2>&1 || ! grep -q "starts differ" "$OUT/spc_edge_out58"; then echo "planted error 58 was NOT caught"; exit 1; fi
 echo "=== The interpreter with drivers loaded one over the other (planted: 55 the wait not looked at again,"
-echo "    56 a wrong loop kept, 57 a loop with no end not left, 19 a port written in the wait, 31 one read before the write) ==="
+echo "    56 a wrong loop kept, 57 a loop with no end not left, 59 a run ahead that does not end at its port's change, 19 a port written in the wait, 31 one read before the write) ==="
 bash "$ROOT/tools/n64/spc_hle/test/run_swap_test.sh" "$OUT/spc_swap_test" | tail -1
-for plant in 55 56 57 19 31; do
+for plant in 55 56 57 59 19 31; do
   ( if PLANT=$plant SWAP_LIMIT=10 bash "$ROOT/tools/n64/spc_hle/test/run_swap_test.sh" "$OUT/spc_swap_test$plant" > "$OUT/spc_swap_out$plant" 2>&1 || ! grep -q "differ$\|its end$" "$OUT/spc_swap_out$plant"; then echo caught-not > "$OUT/spc_swap_missed$plant"; else rm -f "$OUT/spc_swap_missed$plant"; fi ) &
 done
 wait
-for plant in 55 56 57 19 31; do
+for plant in 55 56 57 59 19 31; do
   if [ -e "$OUT/spc_swap_missed$plant" ]; then echo "planted error $plant was NOT caught"; exit 1; fi
 done
 for plant in 52 53 54 20 22 32; do

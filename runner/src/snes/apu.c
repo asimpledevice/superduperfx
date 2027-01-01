@@ -913,9 +913,27 @@ static __attribute__((noinline)) bool spc_hle_seek_ahead(Apu *apu, uint64_t targ
   return true;
 }
 #endif
+#if SNESRECOMP_SPC_HLE
+/* apu_runAhead where the driver's interpreter has the SPC: a catch-up like any
+ * other, which a store that changes a port of the mask ends early
+ * (spc_hle_io_write). */
+static __attribute__((noinline)) bool spc_hle_run_ahead(Apu *apu, uint64_t target, uint8_t mask, bool *changed) {
+  if (apu->portClock >= target) return true;
+  const uint32_t tcat_prev = tcat_enter(TCAT_APU);
+  g_apu_ahead_mask = mask;
+  g_apu_ahead_stop = false;
+  spc_hle_run(apu, (uint32_t)(target - apu->portClock));
+  *changed = g_apu_ahead_stop;
+  g_apu_ahead_mask = 0;
+  g_apu_ahead_stop = false;
+  tcat_leave(tcat_prev);
+  return true;
+}
+#endif
 bool apu_runAhead(Apu* apu, uint64_t target, uint8_t mask, bool *changed) {
   *changed = false;
 #if SNESRECOMP_SPC_HLE
+  if (s_hle.active) return spc_hle_run_ahead(apu, target, mask, changed);
   if (!spc_hle_lle_now(apu)) return spc_hle_seek_ahead(apu, target, mask, changed);
 #endif
   if (apu->portClock >= target) return true;

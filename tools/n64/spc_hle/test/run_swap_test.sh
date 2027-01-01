@@ -5,7 +5,8 @@
 # interpreter must have had each driver.
 #   run_swap_test.sh [WORKDIR]   (planted errors must fail: PLANT=55 the wait
 #   is not looked at again, 56 a loop that is not the main loop's is kept,
-#   57 a loop with no end is not stopped at the catch-up's end)
+#   57 a loop with no end is not stopped at the catch-up's end, 59 a run ahead
+#   does not end where its port changes)
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$HERE/../../../.."; S="$ROOT/runner/src/snes"; T="$HERE/.."
 W="${1:-$(mktemp -d)}"; mkdir -p "$W"

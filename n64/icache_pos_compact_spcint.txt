@@ -96,7 +96,7 @@ libc_a-memset.o:.text 480
 .text.kirq_wait 489
 .text.snes_writeReg 417
 .text.emit_reg 464
-.text.spc_hle_io_write 202
+.text.spc_hle_io_write 201
 .text.env_gain 93
 .text.bridge_apu_write_queued 194
 .text.dma_cycle 50

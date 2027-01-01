@@ -1795,6 +1795,29 @@ frame, before -> after:
 
 Play is within 0.1. Slower by more than noise: power-on in two games, and Pitfall's first upload.
 
+**Waits on a port that were stepped (2027-01-01).** The slowest loads were not uploads: the 65816 only waited for the sound
+driver. Joe & Mac 2's level load (frames 1381-1440) made 204,000 polls in 60 frames, one at a time, each with the SPC
+brought up to it; Pitfall did the same in its first 240 frames. `bridge_wait_replay` skips such laps when
+it is told up to when the ports stay as they are. Two things kept it from that:
+- *One no was for good.* Where the driver was awake at the first question, the rest of the wait, up to a frame, was stepped.
+  Now it asks again eight laps later.
+- *An awake driver had no answer.* Only the SPC700 an instruction at a time could be run ahead to its next port change; the
+  driver's interpreter could only say that it sleeps. Joe & Mac 2's driver sits inside one long pass
+  meanwhile and never sleeps. Now `apu_runAhead` runs the interpreter too: a store that changes a polled port ends the
+  catch-up a cycle after that instruction's first, which is a catch-up's end like any other.
+
+Run stage, ms a frame, before -> after: Joe & Mac 2 1321-1380 23.8 -> 8.8, 1381-1440 57.0 -> 16.5; Pitfall 1-60 37.6 -> 27.7,
+61-180 26.0 and 22.5 -> 3.3, 181-240 53.1 -> 39.1, 661-720 21.6 -> 15.9, 1081-1140 25.1 -> 17.8, 1441-1500 21.2 -> 15.6; SMW 181-240
+16.5 -> 12.5, 421-480 22.3 -> 18.6, 1441-1500 18.7 -> 15.1. Play within 0.05. Slower: Pitfall 1201-1260, 18.8 -> 20.4: the
+interpreter takes the driver back a little later there (it looks at every eighth catch-up, and there are fewer).
+
+The replay harness (`tools/n64/spc_hle/harness.c`) makes about half its catch-ups by way of `apu_runAhead`, with ports at random, and
+checks where each ends. It found one error while this was written: a store that had waited from one catch-up to
+the next was asked about with the first one's ports.
+
+What is left of Pitfall's first upload (39 ms) is work, not waiting: both CPUs' loop (22%), then the 65816's, no one thing
+above 5%.
+
 ## 5. Tier 1 made smaller: what was measured
 
 Both options are off by default. Against `e622d82`, after frame 480, run /

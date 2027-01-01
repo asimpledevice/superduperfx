@@ -97,7 +97,9 @@ static void harness_port_read(uint8_t port, uint8_t val) {
   if (s_log) fprintf(s_log, "%c %llx %04x %d %02x\n", skipped() ? 'r' : 'R', (unsigned long long)H_NOW(),
                      s_apu->spc->pc, port, val);
 }
+static uint8_t s_poll; static uint64_t s_poll_at;   /* ports polled, and when one first changed (catch_up) */
 static void harness_port_write(uint8_t port, uint8_t val) {
+  if (s_poll >> (port & 3) & 1 && !s_poll_at && s_apu->outPorts[port & 3] != val) s_poll_at = H_NOW();
   if (s_log) fprintf(s_log, "%c %llx %04x %d %02x\n", skipped() ? 'o' : 'O', (unsigned long long)H_NOW(),
                      s_apu->spc->pc, port, val);
   s_nout++;
@@ -113,12 +115,40 @@ static void step(void) {
 #ifndef HARNESS_CATCHUP
 #define HARNESS_CATCHUP 4096u   /* the longest catch-up, in SPC cycles (a frame is some 17,000) */
 #endif
+/* A catch-up; about one in two by way of apu_runAhead (the 65816 polls some
+ * of the ports), which must stop a cycle after the first change of one of
+ * them, and at no other place before its end. */
+static unsigned long s_ahead[2];
+static void catch_up(uint32_t n, bool hle) {
+  static uint32_t rnd = 7;
+  rnd = rnd * 1664525u + 1013904223u;
+  const uint8_t mask = (uint8_t)(rnd >> 20 & 15u);
+  if (rnd >> 28 & 1 && mask) {
+    uint8_t was[4]; bool changed;
+    memcpy(was, s_apu->outPorts, 4);
+    const uint64_t from = s_apu->cycles;
+    s_poll = mask; s_poll_at = 0;
+    const bool ran = apu_runAhead(s_apu, s_apu->portClock + n, mask, &changed);
+    s_poll = 0;
+    if (ran) {
+      const bool is = s_poll_at != 0;
+      if (changed != is || (is && s_apu->cycles != s_poll_at + 1u) || s_apu->cycles > from + n) {
+        fprintf(stderr, "a run ahead from %llx, %u cycles, ports %x: %s at %llx, a port changed at %llx\n", (unsigned long long)from, n, mask,
+                changed ? "a change" : "none", (unsigned long long)s_apu->cycles, (unsigned long long)s_poll_at);
+        exit(1);
+      }
+      s_ahead[is]++;
+      return;
+    }
+  }
+  if (hle) spc_hle_run(s_apu, n); else apu_runCycles(s_apu, n);
+}
 /* (The driver interpreted: in catch-ups like the runtime's, not a cycle at a time.) */
 static void run_to(uint64_t cycle) {
   while (s_apu->cycles < cycle) {
     uint64_t n = cycle - s_apu->cycles;
-    if (!spc_hle_active()) { apu_runCycles(s_apu, n > 61 ? 61 : (uint32_t)n); continue; }
-    spc_hle_run(s_apu, n > HARNESS_CATCHUP ? HARNESS_CATCHUP : (uint32_t)n);
+    if (!spc_hle_active()) { catch_up(n > 61 ? 61 : (uint32_t)n, false); continue; }
+    catch_up(n > HARNESS_CATCHUP ? HARNESS_CATCHUP : (uint32_t)n, true);
   }
 }
 /* On towards the last queued port write, in catch-ups of many lengths: one
@@ -129,12 +159,12 @@ static void run_queue(void) {
   const uint64_t last = s_apu->portQueue[(s_apu->portQTail - 1u) & (APU_PORT_QUEUE_LEN - 1)].target_cycle;
   const uint64_t to = last > s_apu->portClock ? last - s_apu->portClock : 0;
   if (!spc_hle_active() || to < 2) {   /* (the interpreter: watched for the main loop, which takes more than a cycle here and there) */
-    if (to >= 2) apu_runCycles(s_apu, to > 61 ? 61 : (uint32_t)to); else step();
+    if (to >= 2) catch_up(to > 61 ? 61 : (uint32_t)to, false); else step();
     return;
   }
   rnd = rnd * 1664525u + 1013904223u;
   const uint32_t n = 1u + (rnd >> 16) % ((rnd >> 8 & 3) ? HARNESS_CATCHUP : 64u);
-  spc_hle_run(s_apu, n < to ? n : (uint32_t)to);
+  catch_up(n < to ? n : (uint32_t)to, true);
 }
 #else
 static void run_queue(void) { step(); }
@@ -285,6 +315,7 @@ int main(int argc, char **argv) {
 #if SNESRECOMP_SPC_HLE
   fprintf(stderr, "the interpreter: %u passes, %u counts above 1 (a polling loop: quiet turns not run), %u hand-overs to the SPC700, %u taken back\n",
           g_spc_hle_stats[0], g_spc_hle_stats[1], g_spc_hle_stats[2], g_spc_hle_stats[3]);
+  fprintf(stderr, "runs ahead: %lu to a changed port, %lu to their end\n", s_ahead[1], s_ahead[0]);
 #endif
   return 0;
 }

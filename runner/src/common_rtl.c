@@ -1979,7 +1979,12 @@ bool rtl_apu_run_ahead(uint64_t bound, uint8_t mask, const uint8_t val[4], uint6
   if (!apu_guestTarget(apu, rtl_apu_guest_at(o, bound), &target)) return false;
   bool changed;
 #if SNESRECOMP_SPC_HLE
-  if (apu_driver_active()) return rtl_apu_asleep_until(mask, val, target, bound, o.start, o.base, quiet);
+  if (apu_driver_active()) {
+    if (rtl_apu_asleep_until(mask, val, target, bound, o.start, o.base, quiet)) return true;
+    /* Awake: it is run ahead like the SPC700 (brought to now just now). */
+    for (int p = 0; p < 4; p++)
+      if ((mask >> p & 1) && apu->outPorts[p] != val[p]) return false;
+  }
 #endif
   if (target > apu->portClock + 4096u) target = apu->portClock + 4096u;
   RtlApuLock();

@@ -380,6 +380,15 @@ uint8_t spc_hle_io_read(unsigned adr) {
   }
   return v;
 }
+/* A run ahead (apu_runAhead) and a port it is for has changed: it ends a cycle
+ * after this instruction's first, as any catch-up that ended there. (Asked
+ * after the sync: the store may have waited there for this catch-up, and be
+ * an earlier one's. Out of line: spc_hle_io_write has its place.) */
+static __attribute__((noinline, cold)) void spc_hle_ahead_end(void) {
+  const uint64_t end = s_hle.base + spc_hle_cyc() + 1u;
+  if (end < s_hle.run_end) s_hle.run_end = end;
+  spc_hle_set_stop();
+}
 void spc_hle_io_write(unsigned adr, uint8_t val) {
   /* $F2 says which register is next, which nothing but the driver sees; the
    * byte of sound RAM under it is stored too, and is as plain as a variable
@@ -393,9 +402,10 @@ void spc_hle_io_write(unsigned adr, uint8_t val) {
     apu->dspAdr = apu->ram[0xf2] = val;
     return;
   }
-  if (!spc_hle_write_free(adr)) HLE_SYNC_WRITE(adr);
+  if (g_apu_ahead_mask || !spc_hle_write_free(adr)) HLE_SYNC_WRITE(adr);
   g_spc_hle_changed = 1;
   apu_cpuWrite(g_spc_hle_apu, (uint16_t)adr, val);
+  if (__builtin_expect(g_apu_ahead_stop, 0) && !HLE_IO_PLANT(59)) spc_hle_ahead_end();
 }
 enum { kHleLong = 200000, kHleTurn = 1000 };   /* (a fifth of a second; a millisecond) */
 /* Come to the main loop's wait: what is it now? The read of a timer's count
@@ -669,6 +679,7 @@ static void spc_hle_lle(Apu *apu) {
     const uint64_t was = apu->cycles;
     spc_hle_step(apu, (uint32_t)(s_hle.run_end - apu->cycles));
     if (apu->cycles == was) return;
+    if (g_apu_ahead_stop) s_hle.run_end = apu->cycles;   /* (a run ahead has found its port) */
     if (apu->spc->pc == d->wait && !apu->cpuCyclesLeft) {
       spc_hle_rejoin(apu);
       if (s_hle.active) return;

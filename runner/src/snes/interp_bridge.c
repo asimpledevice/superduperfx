@@ -2129,6 +2129,7 @@ static int bridge_wait_same(const BridgeQState *p, const BridgeQState *q) {
  * then that step's clocks, the refresh tax, open bus, the beam and the
  * APU's pending time. Leaves with the state and resume site of the step it
  * stopped before. */
+enum { kAskAgain = 8 };   /* laps */
 static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const BridgeQState *lap,
                                           int n, const BridgeIdleCost *idle_cost, long first,
                                           long steps, long step_cap, uint64_t apu_flush_thresh,
@@ -2155,7 +2156,7 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
     }
     uint64_t lap_master = 0;
     for (int e = 0; e < n; e++) lap_master += idle_cost[(first + e) & 63].master;
-    long j = 0;
+    long j = 0, ask = 0;   /* ask: the step from which the SPC may be asked to run ahead */
     for (;; j++) {
         const int e = (int)(j % n);
         const BridgeIdleCost *cost = &idle_cost[(first + e) & 63];
@@ -2199,7 +2200,7 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
         /* (a port lap: while its polls are known to see nothing new. The SPC
          * runs ahead only with room for that many steps before the cap: 4,096
          * of its cycles are 85,700 clocks, and a step is 12 or more.) */
-        if (e == 0 && lap_master && (!port_lap || (ahead && step_cap - steps - j > 20000))) {
+        if (e == 0 && lap_master && (!port_lap || (ahead && j >= ask && step_cap - steps - j > 20000))) {
             bridge_beam_catchup(cpu);
             /* (The steps before a lap boundary have walked the beam past
              * every event up to now, so this walk cannot latch; if it ever
@@ -2212,7 +2213,11 @@ static BRIDGE_COLD int bridge_wait_replay(CpuState *cpu, Interp816 *in, const Br
                     bound = g_snes->beamMasterLast + to - 1;
             }
             if (port_lap) {
-                if (g_master_cycles >= quiet && !rtl_apu_run_ahead(bound, ahead_mask, ahead_val, &quiet)) ahead = false;
+                /* (No is an answer for now: the sound driver is awake, and will
+                 * sleep again well before the wait ends. Asked once only, a
+                 * frame's wait was stepped poll by poll: 6,600 a frame in
+                 * Joe & Mac 2's level load.) */
+                if (g_master_cycles >= quiet && !rtl_apu_run_ahead(bound, ahead_mask, ahead_val, &quiet)) ask = j + kAskAgain * n;
                 if (quiet < bound) bound = quiet;
             }
             const uint64_t upto = g_refresh_charged_upto;
