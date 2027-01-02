@@ -26,8 +26,7 @@
 .bss.s_bridge_scratch 385
 .bss.s_c8_ctx 140
 .bss.s_c8_hx 491
-.bss.s_c8_key 401
-.bss.s_c8_ops 455
+.bss.s_c8_l 455
 .bss.s_c8_ram 191
 .bss.s_c8_ret 416
 .bss.s_c8_slowof 153

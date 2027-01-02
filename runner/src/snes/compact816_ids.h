@@ -7,14 +7,15 @@ C8_ID(CO_LDA) C8_ID(CO_AND) C8_ID(CO_ORA) C8_ID(CO_EOR) C8_ID(CO_ADC) C8_ID(CO_S
 C8_ID(CO_LDX) C8_ID(CO_LDY) C8_ID(CO_CPX) C8_ID(CO_CPY) C8_ID(CO_STA) C8_ID(CO_STX) C8_ID(CO_STY) C8_ID(CO_STZ)
 C8_ID(CO_INC) C8_ID(CO_DEC) C8_ID(CO_ASL) C8_ID(CO_LSR) C8_ID(CO_ROL) C8_ID(CO_ROR) C8_ID(CO_TSB) C8_ID(CO_TRB)
 C8_ID(CO_N)
-/* Forms of an operand. IMM; S: a host address; D: direct page, D not 0;
+/* Forms of an operand. IMM; S: a fixed address in WRAM's first 64 KB; SL:
+ * another, a host address (in a second word, as LX's and LY's); D: direct page, D not 0;
  * X<region><index>: WRAM's first 8 KB, $7E-$7F, ROM, by X or Y, C: with the
  * page-crossing cycle; the pointers in the direct page (D = 0); AX, AY: an
- * indexed address anywhere */
+ * indexed address anywhere, the bank being DB; LX, LY: one of any bank */
 C8_LIST(1)
 C8_ID(CM_GEN) C8_ID(CM_IMM) C8_ID(CM_S) C8_ID(CM_D) C8_ID(CM_XLX) C8_ID(CM_XLY) C8_ID(CM_XHX) C8_ID(CM_XHY)
 C8_ID(CM_XRX) C8_ID(CM_XRY) C8_ID(CM_XLXC) C8_ID(CM_XLYC) C8_ID(CM_XHXC) C8_ID(CM_XHYC) C8_ID(CM_XRXC) C8_ID(CM_XRYC)
-C8_ID(CM_IDY) C8_ID(CM_IDYC) C8_ID(CM_ILY) C8_ID(CM_IDL) C8_ID(CM_IDP) C8_ID(CM_AX) C8_ID(CM_AY) C8_ID(CM_N)
+C8_ID(CM_IDY) C8_ID(CM_IDYC) C8_ID(CM_ILY) C8_ID(CM_IDL) C8_ID(CM_IDP) C8_ID(CM_AX) C8_ID(CM_AY) C8_ID(CM_SL) C8_ID(CM_LX) C8_ID(CM_LY) C8_ID(CM_N)
 /* The other handlers. BRF, BRB, BRL: a branch forward, back, back a short
  * way, by the opcode's top three bits; JMPF, JMPB, JMPL the same for jumps */
 C8_LIST(2)
