@@ -1708,7 +1708,7 @@ The estimate for all five was 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall, ha
 The pad scripts show a third of that in SMW: their play is lighter than a person's. **Measure such work on the sessions too.**
 Left of the five is 5, a design question, as the cache misses are.
 
-### What an instruction costs, and a plan to lower it (2027-01-02; steps 1 and 2 built)
+### What an instruction costs, and a plan to lower it (2027-01-02; steps 1 to 3 built)
 
 Counted, not sampled: 60 frames of level, every N64 instruction of the run stage by address, in an ares changed locally to
 run its interpreter for that window. Build `67d2987`. SMW (frames 4561-4620) and Pitfall (2461-2520) are the owner's sessions,
@@ -1763,6 +1763,14 @@ going on to the next; 2.5 are trips to C and back, 2 branches and calls, 2 enter
    cost 750 cycles there, most of it misses. And one more entry in the handlers' block moved `c8h_port` by 32 bytes: 2 ms a frame more in SMW's
    loading. `compact_order.ld` now gives the code after the handlers a fixed offset.
 3. **`JSR (a,X)` in assembly; `PLB` and `PLP` remember their last answer** in the entry. 0.2 / 0.25 / 0.
+   *Built.* The C functions stay for the rest: a target not in the return table, a table or stack outside plain memory, another value than
+   last time. The place remembered is compared by its context alone; that is enough, because code in RAM is in no hash and no return
+   table: the place is always in a list of ROM's, which only a flush takes away, and the entry with it.
+   Run stage, same frames, on top of step 2: level of the sessions, SMW 14.08 to 13.67 ms, Pitfall 15.79 to 15.51; pad scripts, whole run, SMW -0.09,
+   Pitfall -0.07, Joe & Mac 2 -0.07; no window slower by more than 0.01.
+   **Steps 1 to 3 together**, against `67d2987`: level SMW 14.84 to 13.67, Pitfall 16.92 to 15.51; pad scripts, whole run, SMW -0.63,
+   Pitfall -0.62, Joe & Mac 2 -0.40; the worst window +0.11 (SMW 3060, loading). (Each pair of numbers is over the frames both runs reached,
+   so the same build's level differs a little between comparisons.)
 4. **Entries of 4 bytes** where the operand fits 16 bits. A run's clocks go to the transfer that enters it, whose entry is in the
    cache already. 0.2 to 0.35 / 0.15 to 0.25 / small. The largest change (maker, slow copies, every handler's operand), the least certain.
 5. **The sound CPU**: in its handlers little, some 2 to 3 of 24 (one table of pages for the checks an absolute read makes), 0.1 or less.

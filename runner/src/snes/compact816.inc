@@ -88,7 +88,7 @@ C8Ret s_c8_ret[kC8Ret] C8_BSS;
 /* A context, in the key's top byte: M, X, D's kind (0: D is 0; 1: its low
  * byte is 0; 2: it is not) and the data bank. */
 typedef struct { uint8_t mx, dk, db; } C8Ctx;
-static C8Ctx s_c8_ctx[256];
+C8Ctx s_c8_ctx[256];   /* (compact816_core.S reads it) */
 static uint32_t s_c8_nctx, s_c8_n;
 uint8_t s_c8_memsel;
 static bool s_c8_full;
@@ -1110,6 +1110,7 @@ C8H_FN int c8h_plb(C8Frame *f) {   /* (the context after it: looked up) */
         const C8Ret *const r = &s_c8_ret[(key ^ key >> 8) & (kC8Ret - 1)];
         t = r->key == key ? C8_OP(r->op) : c8_look(key);
     }
+    if (t) s_c8_ops[op - s_c8_ops].k = C8_OK(t);   /* (for the next time: compact816_core.S's MEMO) */
     c8h_take(f, t, op);
     return t ? C8_ENTER : c8h_done(f, to, from);
 }
@@ -1165,6 +1166,7 @@ __attribute__((section(".text.compact.last"), used)) int c8h_plp(C8Frame *f) {
         const C8Ret *const r = &s_c8_ret[(key ^ key >> 8) & (kC8Ret - 1)];
         t = r->key == key ? C8_OP(r->op) : c8_look(key);
     }
+    if (t) s_c8_ops[op - s_c8_ops].k = C8_OK(t);   /* (for the next time: compact816_core.S's MEMO) */
     c8h_take(f, t, op);
     return t ? C8_ENTER : c8h_done(f, to, from);
 }

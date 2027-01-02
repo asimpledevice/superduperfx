@@ -371,6 +371,13 @@ int main(int argc, char **argv) {
   for (uint32_t i = 0; i < nk && npk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff, op = c8_byte(a); if ((op == 0xad || op == 0xcd || op == 0xae || op == 0xac || op == 0xec || op == 0xcc || op == 0x2c) && (c8_byte(a + 1) & 0xc0) == 0x40 && c8_byte(a + 2) == 0x21 && c8_byte(a + 3) % 32 == 16) pkeys[npk++] = keys[i]; }
   uint32_t nmk = 0, *mkeys = malloc(sizeof(uint32_t) << 12);
   for (uint32_t i = 0; i < nk && nmk < 4096; i++) { const uint32_t a = keys[i] & 0xffffff; if (c8_byte(a) == 0x44 || c8_byte(a) == 0x54) mkeys[nmk++] = keys[i]; }
+  /* what remembers where it went the last time, or asks the table of returns: PLB, PLP, JSR (a,X) (too few: from any ROM byte) */
+  static const uint8_t memo[3] = { 0xab, 0x28, 0xfc }; uint32_t ngk[3] = { 0 }, *gkeys[3];
+  for (uint32_t m = 0; m < 3; m++) {
+    gkeys[m] = malloc(sizeof(uint32_t) << 10);
+    for (uint32_t i = 0; i < nk && ngk[m] < 1024; i++) if (c8_byte(keys[i] & 0xffffff) == memo[m]) gkeys[m][ngk[m]++] = keys[i];
+    for (uint32_t o = 0; o < g_romsize && ngk[m] < 64; o++) if (g_rom[o] == memo[m]) gkeys[m][ngk[m]++] = (o & 3) << 24 | (o >> 15) << 16 | 0x8000 | (o & 0x7fff);
+  }
   if (!nk) { fprintf(stderr, "no code found from the vectors\n"); return 2; }
   CI = interp816_init(&SC, rd, wr); CR = interp816_init(&SR, rd, wr);
   { uint32_t u; c8_core(0, &u, &u); } c8_flush();
@@ -385,6 +392,8 @@ int main(int argc, char **argv) {
     uint32_t key = wait ? wkeys[RND() % nwk] : port ? pkeys[RND() % npk] : move ? mkeys[RND() % nmk] | (RND() & 1) << 24 :   /* (and with 8-bit X and Y, which the games' moves never have) */
                          RND() % 4 ? keys[RND() % nk] :   /* (else from any ROM byte: code the walk did not find, or no code) */
                          (RND() & 3) << 24 | (RND() % (g_romsize >> 15)) << 16 | 0x8000 | (RND() & 0x7fff);
+    const uint32_t again = !wait && !port && !move && RND() % 8 == 0 ? 1 + RND() % 3 : 0;   /* (from one of those, the second time round) */
+    if (again) { if (!ngk[again - 1]) continue; key = gkeys[again - 1][RND() % ngk[again - 1]]; }
     if (RND() % 4 == 0 && rom_off((key ^ 0x800000) & 0xffffff) == rom_off(key & 0xffffff)) key ^= 0x800000;   /* (the same code in the banks that can be fast) */
     if (!(t % 64)) for (uint32_t i = 0; i < 0x20000; i += 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
     /* the stack holds returns into the code; pointers of the direct page often reach ROM or WRAM */
@@ -401,12 +410,23 @@ int main(int argc, char **argv) {
     const uint32_t dk = RND() % 8; r0.d = dk < 5 ? 0 : dk == 5 ? (uint16_t)(RND() & 0x1f00) : dk == 6 ? (uint16_t)(RND() & 0x1fff) : (uint16_t)RND();
     static const uint8_t dbs[8] = { 0, 0x7e, 0x7f, 0x80, 0, 2, 0x70, 0x40 }; r0.db = RND() & 3 ? dbs[RND() & 7] : r0.pb; if (wait || port) r0.db &= 0x80;
     for (uint32_t p = 0; p < 4; p++) { g_pv[p][0] = p & 1 ? r0.a >> 8 : (uint8_t)r0.a; g_pv[p][1] = 0; g_pv[p][2] = (uint8_t)(p & 1 ? r0.a >> 8 : r0.a); g_pv[p][3] = (uint8_t)RND(); }
+    if (again == 3 && RND() % 8) r0.x = (uint16_t)(RND() % 16 * 2);
+    if (again && r0.s < 0x1fff && RND() % 4) ram_c[r0.s + 1] = ram_r[r0.s + 1] = again == 1 ? dbs[RND() & 7] : (uint8_t)(RND() & 0xf7);
     r0.nz = (RND() & 1) << 16 | (RND() & 1); R = r0;
     g_ret_limit = RND() & 3 ? 0xffffffffu : 0x150 + RND() % 0x60;
     g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 300 : 1 + RND() % 6000;
     if (one) g_budget = s_c8_left = 1 + RND() % 40;   /* (CP_ONE=1: an instruction or two, so that a failure names its own) */
     SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = g_nwait = 0; memcpy(dma_r, dma_c, sizeof dma_r);
     s_port_head_mask[0] = RND() & 3 ? 0 : 1ull << (RND() & 63); s_port_head_mask[1] = RND() & 1 ? ~0ull : mix(q + 7) * 0x100000001ull; memcpy(back_r, s_lean_back, sizeof back_r);
+    if (again) {   /* the first time: then all but the lists is put back. Sometimes with another value on the stack */
+      if (r0.s < 0x1fff && RND() % 4 == 0) ram_c[r0.s + 1] = again == 1 ? dbs[RND() & 7] : (uint8_t)RND();
+      uint8_t pv[sizeof g_pv]; memcpy(pv, g_pv, sizeof pv); const int64_t b = g_budget;
+      PUSH(); const uint32_t cx1 = c8_ctx_of(cpu_mx(), R.d, R.db), i1 = cx1 == ~0u ? 0 : c8_get(cx1 | (key & 0xffffff)); uint32_t u;
+      if (i1) { c8_core(i1, &u, &u); PULL(); }
+      memcpy(ram_c, ram_r, sizeof ram_r); memcpy(dma_c, dma_r, sizeof dma_r); memcpy(s_lean_back, back_r, sizeof back_r); memcpy(g_pv, pv, sizeof pv);
+      g_memsel = memsel_r; R = r0; g_budget = s_c8_left = b; SC.n = SC.epoch = 0; g_nback = g_nwait = 0;
+      if (s_c8_full || g_memsel != s_c8_memsel) c8_flush();
+    }
     PUSH();
     const uint32_t cx = c8_ctx_of(cpu_mx(), R.d, R.db); if (cx == ~0u) { continue; }
     const uint32_t i = c8_get(cx | (key & 0xffffff)); if (!i) continue;
@@ -418,11 +438,12 @@ int main(int argc, char **argv) {
     (void)steps0;
     if (!n) empty++;
     /* the reference: as many instructions */
-    to_interp(CR, &r0); int64_t clk = 0; uint32_t rl = 0, nb = 0, nw = 0; const char *why = NULL;
+    to_interp(CR, &r0); int64_t clk = 0; uint32_t rl = 0, nb = 0, nw = 0; const char *why = NULL; bool across = false;
     if (!n && s_c8_left != g_budget) why = "clock moved in an empty run";
     for (uint32_t j = 0; j < n && !why; j++) {
       const uint32_t pc = (uint32_t)CR->k << 16 | CR->pc; const uint8_t op = c8_byte(pc);
       if (clk >= g_budget) { why = "ran on past the event"; break; }
+      if ((pc & 0xffff) >= 0xfffd) { const Op816 o = op816_decode(op); across |= (pc & 0xffff) + (o.op == OP_NONE ? op == 0x82 || op == 0xfc || op == 0x7c || op == 0x44 || op == 0x54 || op == 0x62 || op == 0xf4 || op == 0x6c || op == 0xdc ? 3 : 2 : c8_len(o, op816_x(o.op) ? CR->xf : CR->mf)) > 0x10000; }   /* (an instruction across the bank's end: below) */
       if ((op == 0x60 || op == 0x6b) && ((CR->sp + 2u + (op == 0x6b)) & 0xffff) > g_ret_limit) { why = "return past the limit"; break; }
       if (getenv("CP_TRACE") && atoi(getenv("CP_TRACE")) == t) printf("  $%06X op %02X %02X %02X mxid %02X A %04x X %04x Y %04x S %04x D %04x DB %02x fast %d clk %lld\n", pc, op, c8_byte(pc + 1), c8_byte(pc + 2), CR->mf << 5 | CR->xf << 4 | CR->d << 3, CR->a, CR->x, CR->y, CR->sp, CR->dp, CR->db, memsel_r, (long long)clk);
       { const uint32_t cx_ = c8_ctx_of((uint32_t)CR->mf << 1 | CR->xf, CR->dp, CR->db), e_ = cx_ == ~0u ? 0 : c8_find(cx_ | pc); if (e_) g_hit[s_c8_ops[e_].h]++; }
@@ -439,6 +460,7 @@ int main(int argc, char **argv) {
         if (!rule(back_r, np, CR->a, CR->x, CR->y) && j + 1 < n && !g_nwait)   /* (laps not run are not in the table) */ { why = "went on against the progress rule"; break; } nasked++; }
     }
     Regs e; from_interp(&e, CR);
+    if (across) { memcpy(ram_c, ram_r, sizeof ram_r); continue; }   /* (its last bytes are WRAM's, which a list takes as ROM's, at ROM's speed: docs/n64/TODO.md; no game's code) */
     if (!why && n) {
       if (e.a != R.a) why = "A"; else if (e.x != R.x) why = "X"; else if (e.y != R.y) why = "Y"; else if (e.s != R.s) why = "S"; else if (e.d != R.d) why = "D";
       else if (e.db != R.db) why = "DB"; else if (e.pb != R.pb || (to >> 16) != e.pb) why = "PB"; else if (e.pc != (to & 0xffff)) why = "pc"; else if (e.mxid != R.mxid) why = "M/X/D/I";

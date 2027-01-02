@@ -103,6 +103,17 @@ s/clk += s_c8_ops\[i + 1u\].clk;/clk += 0;/
 s/s_c8_ops\[j\].clk \&\& !c8_ends(c8_byte(s_c8_key\[j\] & 0xffffffu))/false/
 s/s_c8_ops\[j\].clk \&\& !c8_ends(c8_byte(s_c8_key\[j\] & 0xffffffu))/s_c8_ops[j].clk/
 s/OPSH STX, rX/OPSH STX, rY/
+s/addiu a1, a1, 2                  /addiu a1, a1, 3                  /
+s/daddiu left, left, -16 /daddiu left, left, -12 /
+s/daddiu left, left, 4 /daddiu left, left, 0 /
+s/bne   t1, a1, c8a_plb_c/bne   zero, zero, c8a_plb_c/
+s/bne   t0, t1, c8a_plp_c/bne   zero, zero, c8a_plp_c/
+s/bnez  t1, c8a_plp_c/nop/
+s/^	sll   nz, nz, 9$/	sll   nz, nz, 8/
+s/^	xori  t1, t1, 1$/	nop/
+s/^	andi  rY, rY, 0xff$/	nop/
+s/^	mtc1  a1, hDB$/	nop/
+s/^	sll   cx, a0, 24$/	nop/
 s/NX    sh a1, 0(a0)/NX    sb a1, 0(a0)/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?

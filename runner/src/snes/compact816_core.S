@@ -49,6 +49,7 @@
 #define hY $f19
 #define hS $f20
 #define hD $f21
+#define hDB $f22
 #define hPB $f23
 #define hMXID $f24
 #define hNZ $f28
@@ -1158,7 +1159,10 @@ c8a_ret:
 	ROW CH_LINK, -1, 0, c8a_link
 	TOC c8a_link, c8h_link
 	ROW CH_PLB, -1, 0, c8a_plb
-	TOC c8a_plb, c8h_plb
+c8a_plb:
+	b     h_plb
+	 sltiu t1, rS, 0x1fff
+	nop                              /* (the late handlers' entries here are as long as a TOC) */
 	TOC c8a_leave, c8h_leave
 c8a_slow:
 	lui   t0, %hi(c8h_slow)
@@ -1376,11 +1380,17 @@ c8a_anyw1:
 	OPB  \n, b
 	.endr
 	ROW CH_JSRX, -1, 0, c8a_jsrx   /* (here, so that the handlers above keep their places) */
-	TOC c8a_jsrx, c8h_jsrx
+c8a_jsrx:
+	addiu t1, rS, -2
+	b     h_jsrx
+	 sltiu t1, t1, 0x1ffe
 	ROW CH_PORTW, -1, 0, c8a_portw
 	TOC c8a_portw, c8h_portw
 	ROW CH_PLP, -1, 0, c8a_plp
-	TOC c8a_plp, c8h_plp
+c8a_plp:
+	b     h_plp
+	 sltiu t1, rS, 0x1fff
+	nop
 	ROW CH_JMPI, -1, 0, c8a_jmpi
 	TOC c8a_jmpi, c8h_jmpi
 	ROW CH_REGX, -1, 0, c8a_regx
@@ -1406,6 +1416,155 @@ c8a_sh:
 	LDNH
 	addiu wrote, wrote, 2
 	NX    sh a1, 0(a0)
+/* ---- late handlers: their bodies lie in the late section, so that the block
+ * above keeps its size; the two or three instructions in it go there ---- */
+	.pushsection .text.compact.last, "ax", @progbits
+.macro TOCL l_, f
+\l_:
+	lui   t0, %hi(\f)
+	b     c8a_call
+	 addiu t0, t0, %lo(\f)
+.endm
+	TOCL c8a_jsrx_c, c8h_jsrx
+	TOCL c8a_plb_c, c8h_plb
+	TOCL c8a_plp_c, c8h_plp
+/* JSR (a,X): the table on one page of plain memory, the stack in the first
+ * 8 KB and the target in the return table; else c8h_jsrx, which has changed
+ * nothing yet. */
+h_jsrx:                                /* t1: S is from 2 to $1FFF */
+	beqz  t1, c8a_jsrx_c
+	 lui  t2, %hi(s_c8_ops)
+	addiu t2, t2, %lo(s_c8_ops)
+	subu  t2, ip, t2
+	srl   t2, t2, 1
+	lui   a1, %hi(s_c8_key - 4)
+	addu  a1, a1, t2
+	lw    a1, %lo(s_c8_key - 4)(a1)  /* its address, and the context */
+	lw    a0, -4(ip)
+	addu  a0, a0, rX
+	andi  a0, a0, 0xffff
+	sll   a2, a1, 8
+	srl   a2, a2, 24
+	sll   a2, a2, 16                 /* the bank */
+	or    a0, a0, a2                 /* the table's entry */
+	srl   t2, a0, 13
+	sll   t2, t2, 2
+	addu  t2, t2, pages
+	lw    t2, 0(t2)
+	andi  t1, a0, 0x1fff
+	beqz  t2, c8a_jsrx_c
+	 xori t3, t1, 0x1fff
+	beqz  t3, c8a_jsrx_c             /* (its second byte on another page) */
+	 addu t2, t2, t1
+	lbu   t1, 1(t2)
+	lbu   t3, 0(t2)
+	sll   t1, t1, 8
+	or    t3, t3, t1
+	or    t3, t3, a2
+	or    t3, t3, cx                 /* the target's key (in the table: it is ROM's, and has a list) */
+	srl   t1, t3, 8
+	xor   t1, t1, t3
+	andi  t1, t1, 0x3ff              /* (kC8Ret) */
+	sll   t1, t1, 3
+	lui   t2, %hi(s_c8_ret)
+	addu  t2, t2, t1
+	lw    t1, %lo(s_c8_ret)(t2)
+	bne   t1, t3, c8a_jsrx_c
+	 subu t0, ip, seg
+	addu  t0, n8, t0
+	srl   t1, t0, 17                 /* (4 kC8Run instructions: c8h_jsrx's to leave) */
+	bnez  t1, c8a_jsrx_c
+	 lw   t3, %lo(s_c8_ret + 4)(t2)
+	move  n8, t0
+	srl   t1, a0, 23
+	beqz  t1, 1f
+	 daddiu left, left, -16          /* the table's two bytes, 8 clocks each */
+	srl   t1, a0, 22
+	srl   t2, a0, 15
+	or    t1, t1, t2
+	andi  t1, t1, 1
+	beqz  t1, 1f
+	 lui  t1, %hi(s_c8_memsel)
+	lbu   t1, %lo(s_c8_memsel)(t1)
+	bnezl t1, 1f
+	 daddiu left, left, 4            /* (6 in fast ROM) */
+1:	addiu a1, a1, 2                  /* the return address less 1 */
+	srl   t1, a1, 8
+	addu  t2, rS, ram
+	sb    t1, 0(t2)
+	sb    a1, -1(t2)
+	addiu rS, rS, -2
+	addiu wrote, wrote, 2
+	move  lxp, zero
+	b     c8a_enter
+	 move ip, t3
+/* PLB and PLP change the context, and nothing else of it than DB, or than m
+ * and x: with the same value as last time the run goes on in the same place,
+ * which their entry keeps (k: 0 until c8h_plb, c8h_plp have looked it up).
+ * a0: that place's context, t2: its s_c8_ctx. */
+.macro MEMO fail
+	beqz  t1, \fail                  /* (t1: S is below $1FFF) */
+	 lw   t3, -4(ip)
+	beqz  t3, \fail
+	 lui  t2, %hi(s_c8_ops)
+	addiu t2, t2, %lo(s_c8_ops)
+	subu  t2, t3, t2
+	srl   t2, t2, 1
+	lui   a0, %hi(s_c8_key)
+	addu  a0, a0, t2
+	lbu   a0, %lo(s_c8_key)(a0)
+	addu  t1, rS, ram
+	lbu   a1, 1(t1)
+	sll   t2, a0, 1
+	addu  t2, t2, a0
+	lui   t1, %hi(s_c8_ctx)
+	addiu t1, t1, %lo(s_c8_ctx)
+	addu  t2, t2, t1
+.endm
+.macro MEMO_GO
+	subu  t1, ip, seg
+	addu  n8, n8, t1
+	addiu rS, rS, 1
+	sll   cx, a0, 24
+	addiu lxp, ip, -8
+	b     c8a_enter
+	 move ip, t3
+.endm
+h_plb:
+	MEMO  c8a_plb_c
+	lbu   t1, 2(t2)                  /* (db) */
+	bne   t1, a1, c8a_plb_c
+	 nop
+	mtc1  a1, hDB
+	sll   nz, a1, 8
+	MEMO_GO
+h_plp:
+	MEMO  c8a_plp_c
+	lbu   t1, 0(t2)                  /* (mx) */
+	srl   t0, a1, 4
+	andi  t0, t0, 3
+	bne   t0, t1, c8a_plp_c
+	 andi t1, a1, 8                  /* (D set: a step's) */
+	bnez  t1, c8a_plp_c
+	 andi t1, a1, 0x34
+	mtc1  t1, hMXID
+	andi  cy, a1, 1
+	srl   t1, a1, 6
+	andi  t1, t1, 1
+	mtc1  t1, fV
+	andi  nz, a1, 0x80
+	sll   nz, nz, 9
+	srl   t1, a1, 1
+	xori  t1, t1, 1
+	andi  t1, t1, 1
+	or    nz, nz, t1
+	andi  t1, a1, 0x10
+	beqz  t1, 1f
+	 nop
+	andi  rX, rX, 0xff
+	andi  rY, rY, 0xff
+1:	MEMO_GO
+	.popsection
 	.balign 4
 	.pushsection .rodata.c8tab, "a", @progbits   /* (the table's end) */
 	.2byte -1, 0, 0, 0
