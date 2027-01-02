@@ -92,6 +92,18 @@ s/2u : 1u) > 0x6000u) return c8h_gen/2u : 1u) > 0xff00u) return c8h_gen/
 s/ || opc == 0x28u || opc == 0x6cu/ || opc == 0x6cu/
 s/if (opc != 0xdcu) to |= bank;//
 s/k & C8_REG_Y ? cpu_Y() : cpu_X()/cpu_X()/
+s/ \&\& a != 0x2133u \&\& z != 0x2133u//
+s/z < 0x4207u/z < 0x4210u/
+s/C8_FETCH(key, k & C8_REG_LONG ? 4u : 3u), key/C8_FETCH(key, 3u), key/
+s/define C8_FETCH(key, n) ((n) \* (((key) & 0x808000u) == 0x808000u/define C8_FETCH(key, n) ((n) * (((key) \& 0x808000u) == 0/
+s/return (uint8_t \*)&ch->aAdr + 1;/return (uint8_t *)\&ch->aAdr;/
+s/case 0x6: case 0x15: return &ch->size;/case 0x15: case 0x6: return \&ch->aAdr;/
+s/(w ? 12u : 6u);$/6u;/
+s/clk += s_c8_ops\[i + 1u\].clk;/clk += 0;/
+s/s_c8_ops\[j\].clk \&\& !c8_ends(c8_byte(s_c8_key\[j\] & 0xffffffu))/false/
+s/s_c8_ops\[j\].clk \&\& !c8_ends(c8_byte(s_c8_key\[j\] & 0xffffffu))/s_c8_ops[j].clk/
+s/OPSH STX, rX/OPSH STX, rY/
+s/NX    sh a1, 0(a0)/NX    sb a1, 0(a0)/
 P
 wait; cat "$T"/*.txt; ! grep -q MISSED "$T"/*.txt; bad=$?
 rm -rf -- "${T:?}"; exit $bad

@@ -11,7 +11,10 @@
   *(.text.compact.hot)
   *(.text.compact.step)
   *(.text.compact.forms)
-  . += 0x60;   /* (the waits for the sound CPU, c8h_poll and c8h_port, where the layout search had them) */
+  /* The waits for the sound CPU, c8h_poll and c8h_port, where the layout search had them: a place of its own, so that a
+   * handler added above does not move them (32 bytes off, SMW's loading took 2 ms a frame more). The link stops when it is too
+   * late for that. */
+  . = __c8_text + 0xe840;
   *(.text.compact)
   *(.text.compact.last)   /* (what came later: the rest keeps its place) */
   . = __c8_text + ALIGN(. - __c8_text, 0x4000);

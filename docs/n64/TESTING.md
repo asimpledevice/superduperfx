@@ -177,8 +177,11 @@ run both, then:
 n64/profile/state_cmp.py REF_OUTDIR NEW_OUTDIR
 ```
 
-This compares WRAM, sound RAM, audio output and the sample count for every
-frame both runs reached. Hashing every frame slows the run down, so these
+This compares, for every frame both runs reached: WRAM, sound RAM, audio
+output and the sample count (`state`); video memory, sprites, colours and the
+data ports (`ppumem`); and every write to the PPU with the line it was made on
+(`journal`, since 2027-01-02: what the picture is drawn from, and the only one
+that shows a write on a wrong line; `-DSNESRECOMP_PLANT=61` is such an error). Hashing every frame slows the run down, so these
 runs say nothing about speed.
 
 **Speed.** Build without hashes and run both for the same time (60 s was

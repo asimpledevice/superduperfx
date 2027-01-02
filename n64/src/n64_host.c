@@ -1193,6 +1193,8 @@ static int host_main(void) {
                          g_snes->ram[0x1fff8] | g_snes->ram[0x1fff9] << 8, g_snes->ram[0x1fff6] | g_snes->ram[0x1fff7] << 8,
                          g_snes->ram[0x1fffc] | g_snes->ram[0x1fffd] << 8, g_snes->ram[0x1fffa] | g_snes->ram[0x1fffb] << 8);
 #endif
+        { extern uint32_t g_raster_hash;   /* (the PPU's registers as written, each with its line: what the picture is drawn from) */
+          n64_platform_log("[journal] frame %lu %08lx\n", (unsigned long)frame, (unsigned long)g_raster_hash); }
         { /* Video memory and the data ports' state: what a DMA leaves behind. */
           uint32_t hv = 2166136261u, ho = 2166136261u, hc = 2166136261u;
           const Ppu *const pp = g_ppu;

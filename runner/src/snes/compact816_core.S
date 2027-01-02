@@ -1387,6 +1387,25 @@ c8a_anyw1:
 	TOC c8a_regx, c8h_regx
 	ROW CH_REGR, -1, 0, c8a_regr
 	TOC c8a_regr, c8h_regr
+	ROW CH_REGW, -1, 0, c8a_regw
+	TOC c8a_regw, c8h_regw
+/* 16-bit stores to a host address as the host has them (c8_regs: a DMA
+ * channel's registers), in the table's place for a store's "immediate" */
+.macro OPSH op, r
+	ROW CO_\op, 0, CM_IMM, \op\()16_IMM
+\op\()16_IMM:
+	b     c8a_sh
+	 move a1, \r
+.endm
+	OPSH STA, rA
+	OPSH STX, rX
+	OPSH STY, rY
+	OPSH STZ, zero
+c8a_sh:
+	lw    a0, -4(ip)
+	LDNH
+	addiu wrote, wrote, 2
+	NX    sh a1, 0(a0)
 	.balign 4
 	.pushsection .rodata.c8tab, "a", @progbits   /* (the table's end) */
 	.2byte -1, 0, 0, 0

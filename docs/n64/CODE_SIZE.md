@@ -1708,7 +1708,7 @@ The estimate for all five was 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall, ha
 The pad scripts show a third of that in SMW: their play is lighter than a person's. **Measure such work on the sessions too.**
 Left of the five is 5, a design question, as the cache misses are.
 
-### What an instruction costs, and a plan to lower it (2027-01-02; step 1 built)
+### What an instruction costs, and a plan to lower it (2027-01-02; steps 1 and 2 built)
 
 Counted, not sampled: 60 frames of level, every N64 instruction of the run stage by address, in an ares changed locally to
 run its interpreter for that window. Build `67d2987`. SMW (frames 4561-4620) and Pitfall (2461-2520) are the owner's sessions,
@@ -1751,6 +1751,17 @@ going on to the next; 2.5 are trips to C and back, 2 branches and calls, 2 enter
    value (DMA channels, multiplier, WRAM port), and the PPU's. The clock and the pauses once, the beam by its near path, then the
    device; the rest as now. 0.6 to 1.0 / 0.4 to 0.6 / little. To settle first: which of them must see the beam walked before the write
    (HDMA reads the channels' registers).
+   *Built*, in two kinds. **A DMA channel's registers that only keep a value (`$43x1`-`$43xA`) are stores like any other**
+   (`c8_regs`): the entry holds the host address of the field, its clocks are in the run's price, and no C runs. This is exact
+   because nothing reads a channel before the run's event: HDMA run by the beam is an event of each line, and with the beam's HDMA off it reads none.
+   Word stores have four small handlers (`c8a_sh`). `$43x0`, and words over two fields, take the second kind. **The PPU's, the WRAM port's and the
+   multiplier's** go by `c8h_regw` and `c8_reg_put`: clock and pauses, the beam to now (the journal notes the line), the device, the events kept.
+   Not in it: `$2133`, `$4200`, `$4207`-`$420D` (they can move an event), and reads.
+   Run stage, same frames: level of the sessions, SMW 14.70 to 14.07 ms, Pitfall 16.19 to 15.67; pad scripts, whole run, SMW -0.52,
+   Pitfall -0.06, Joe & Mac 2 -0.15. SMW's loading windows are 0.2 to 0.4 ms a frame slower (code without a place moved); for the layout search at the end.
+   A first version with both kinds in C gave 0.17 and nothing: 40% fewer instructions, but the two functions were cold at each access and
+   cost 750 cycles there, most of it misses. And one more entry in the handlers' block moved `c8h_port` by 32 bytes: 2 ms a frame more in SMW's
+   loading. `compact_order.ld` now gives the code after the handlers a fixed offset.
 3. **`JSR (a,X)` in assembly; `PLB` and `PLP` remember their last answer** in the entry. 0.2 / 0.25 / 0.
 4. **Entries of 4 bytes** where the operand fits 16 bits. A run's clocks go to the transfer that enters it, whose entry is in the
    cache already. 0.2 to 0.35 / 0.15 to 0.25 / small. The largest change (maker, slow copies, every handler's operand), the least certain.

@@ -42,9 +42,11 @@
 #define C8_PORT_HEAD(pc, to) c8_port_head(pc, to)
 #define C8_PORT_RD(k, fetch, latch) c8_port_rd(k, fetch, latch)
 #define C8_PORT_WR(k, v, fetch, latch) c8_port_wr(k, v, fetch, latch)
+#define C8_REG_PUT(k, v, fetch, key) c8_reg_put(k, v, fetch, key)
 #define C8_PAIR(f, br) c8h_pair(f, br)
 #define C8_POLLED() (s_step_port_mask = 0)   /* (the run goes on: nothing for the port-poll learner) */
 #define C8_FN __attribute__((section(".text.compact")))
+#define C8_REG_FN __attribute__((section(".text.compact.last"), noinline))
 #define C8_STEP_FN __attribute__((section(".text.compact.step")))   /* (beside the handlers) */
 #define C8_BSS
 static int64_t s_c8_left;
@@ -275,6 +277,42 @@ static C8_PORT_FN(c8_port_wr) void c8_port_wr(uint32_t k, uint32_t v, uint32_t f
     g_snes->cart->cpuBusAddress = k & 0xffffffu;
     c8_port_done(fetch + (w ? 12u : 6u));
 }
+/* A write to a register that cannot move an event (c8_reg_still), the same
+ * way; fetch: the instruction's own bytes' clocks, key: its address. The beam
+ * is walked to now: the PPU's journal notes the line. (What is seldom run is
+ * out of line: each line of code here costs more than what it does.) */
+static C8_REG_FN void c8_reg_charge(void) { c8_port_charge(); }
+static C8_REG_FN void c8_reg_far(uint32_t k, uint32_t v, uint32_t fetch, uint32_t key) {
+    const uint32_t last = (key & 0xff0000u) | ((key + (k & C8_REG_LONG ? 3u : 2u)) & 0xffffu);
+    c8_reg(k, v, fetch, last << 8 | C8_PAGE(last)[last & 0x1fffu]);
+}
+static C8_REG_FN void c8_reg_settle(void) { BRIDGE_LEAN_EVENT_RESET(); bridge_lean_settle_here(s_c8_cpu); bridge_c8_event_update(); }
+static C8_REG_FN void c8_reg_put(uint32_t k, uint32_t v, uint32_t fetch, uint32_t key) {
+    const uint32_t a = k & 0xffffu, w = k & C8_REG_WORD;
+    { const uint64_t now = C8_EVENT - (uint64_t)s_c8_left, d = now - g_master_cycles;
+      g_master_cycles = now; g_coprocessor_master_cycles = now; s_apu_pending_master += d; }
+    c8_reg_charge();
+    if (!s_lean_event || !s_beam_next_event || g_snes->inIrq || g_master_cycles >= s_beam_next_event) {
+        s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
+        c8_reg_far(k, v, fetch, key); return;
+    }
+    g_interp_bridge_write_epoch++;
+    g_snes->cart->cpuBusAddress = k & 0xffffffu;
+#if !(defined(SNESRECOMP_PLANT) && SNESRECOMP_PLANT == 61)   /* (a deliberate error, never in a real build: the journal notes an old line) */
+    if (g_master_cycles != g_snes->beamMasterLast) snes_sync_master_clock(g_snes, g_master_cycles);
+#endif
+    if (a < 0x2140u && !(a == 0x2118u && w)) {
+        ppu_write(g_ppu, (uint8_t)a, (uint8_t)v);
+        if (w) ppu_write(g_ppu, (uint8_t)(a + 1u), (uint8_t)(v >> 8));
+    } else if (w) WriteRegWord((uint16_t)a, (uint16_t)v);
+    else WriteReg((uint16_t)a, (uint8_t)v);
+    g_open_bus = (uint8_t)(w ? v >> 8 : v);
+    { const uint32_t m = fetch + (w ? 12u : 6u); g_master_cycles += m; s_apu_pending_master += m; }
+    c8_reg_charge();
+    if (g_master_cycles >= s_beam_next_event) c8_reg_settle();   /* (an event has come due: as after any other access) */
+    s_c8_left = (int64_t)(C8_EVENT - g_master_cycles);
+}
+#define C8_DMA_CH(i) (&g_dma->channel[i])
 /* How long $4212's bits in mask surely stay as they were just read: the least
  * work (s_c8_left's clocks) after which the beam, walked to that point, can
  * show another value. The beam stands where that read found it. */
@@ -445,6 +483,60 @@ static __attribute__((section(".text.compact.last"), noinline)) void c8_reg_form
     o->k = k | (byte ? 0 : C8_REG_WORD) | (uint32_t)c.db << 16 | abs;
     o->h = s_c8_hx[h];
 }
+/* an instruction that ends a run (c8_make's ENDS_RUN) */
+static inline bool c8_ends(uint32_t opc) {
+    return (opc & 0x1fu) == 0x10u || opc == 0x80u || opc == 0x82u || opc == 0x4cu || opc == 0x5cu || opc == 0x20u || opc == 0x22u || opc == 0x60u || opc == 0x6bu || opc == 0xabu || opc == 0xfcu || opc == 0x28u || opc == 0x6cu || opc == 0x7cu || opc == 0xdcu;
+}
+/* the clocks of an instruction's n bytes, at key */
+#define C8_FETCH(key, n) ((n) * (((key) & 0x808000u) == 0x808000u && s_c8_memsel ? 6u : 8u))
+/* Is ad (and the next, for a word) a register a write to which cannot move an
+ * event? (c8_io_quiet's list, without the sound ports.) */
+static __attribute__((section(".text.compact.last"), noinline)) bool c8_reg_still(uint32_t ad, uint32_t word) {
+    const uint32_t a = ad & 0xffffu, z = a + (word ? 1u : 0);
+    if (ad & 0x400000u) return false;
+    return (a >= 0x2100u && z < 0x2140u && a != 0x2133u && z != 0x2133u) || (a >= 0x2180u && z < 0x2184u) ||
+           (a >= 0x4202u && z < 0x4207u) || (a >= 0x4300u && z < 0x4380u);
+}
+/* Where a DMA channel's register $43xx (or two of them, for a word) keeps its
+ * value, or NULL: it takes more than a store. */
+static __attribute__((section(".text.compact.last"), noinline)) void *c8_dma_field(uint32_t a, uint32_t word) {
+    DmaChannel *const ch = C8_DMA_CH(a >> 4 & 7u);
+    switch ((a & 15u) | (word ? 16u : 0)) {
+    case 0x1: return &ch->bAdr;
+    case 0x2: return (uint8_t *)&ch->aAdr + 1;   /* (the host is big-endian) */
+    case 0x3: case 0x12: return &ch->aAdr;
+    case 0x4: return &ch->aBank;
+    case 0x5: return (uint8_t *)&ch->size + 1;
+    case 0x6: case 0x15: return &ch->size;
+    case 0x7: return &ch->indBank;
+    case 0x8: return (uint8_t *)&ch->tableAdr + 1;
+    case 0x9: case 0x18: return &ch->tableAdr;
+    case 0xa: return &ch->repCount;
+    default: return NULL;
+    }
+}
+/* A new list's stores to registers that move no event. One that only keeps
+ * its value, a DMA channel's, is a store as any other: nothing looks at it
+ * before the run's event (HDMA run by the beam is one), so it needs neither
+ * the clock nor the beam, and becomes part of the run it stands in. The rest
+ * are entries for c8h_regw. */
+static __attribute__((section(".text.compact.last"), noinline)) uint32_t c8_regs(uint32_t first) {
+    for (uint32_t i = first; i < s_c8_n; i++) {
+        C8Op *const o = &s_c8_ops[i];
+        const uint32_t k = o->k, r = k >> C8_REG_OP & 7u, w = k & C8_REG_WORD, key = s_c8_key[i];
+        if (o->h != s_c8_hx[CH_GEN] || k == ~0u || !(k & C8_REG_WR) || !r || !c8_reg_still(k, w)) continue;
+        void *const p = (k & 0xffffu) >= 0x4300u && c8_rom(key & 0xffffffu) ? c8_dma_field(k, w) : NULL;
+        if (!p) { o->h = s_c8_hx[CH_REGW]; continue; }
+        o->h = s_c8_hop[r == C8_R_A ? CO_STA : r == C8_R_X ? CO_STX : r == C8_R_Y ? CO_STY : CO_STZ][!w][w ? CM_IMM : CM_S];
+        o->k = C8_K(p);
+        /* its clocks, and those of the run after it, into the entries of the run before it (c8_make_in's sum) */
+        uint32_t clk = C8_FETCH(key, k & C8_REG_LONG ? 4u : 3u) + (w ? 12u : 6u);
+        if (i + 1u < s_c8_n) clk += s_c8_ops[i + 1u].clk;
+        o->clk = (uint16_t)clk;
+        for (uint32_t j = i; j-- > first && s_c8_ops[j].clk && !c8_ends(c8_byte(s_c8_key[j] & 0xffffffu));) s_c8_ops[j].clk += (uint16_t)clk;
+    }
+    return first;
+}
 /* A new list's stores to sound ports: entries for c8h_portw. (Not in
  * c8_make_in: larger, it would move what lies after it.) */
 static C8_PORT_FN(c8_ports) uint32_t c8_ports(uint32_t first) {
@@ -455,7 +547,7 @@ static C8_PORT_FN(c8_ports) uint32_t c8_ports(uint32_t first) {
             (!(k & C8_REG_WORD) || (k & 0x3fu) != 0x3fu)) o->h = s_c8_hx[CH_PORTW];
         else if (o->h == s_c8_hx[CH_GEN]) c8_reg_form(o, s_c8_key[i]);
     }
-    return first;
+    return c8_regs(first);
 }
 #define C8_MAY(x) (stop |= ram && (x))
 #define C8_STOP (ram && stop)
@@ -688,10 +780,6 @@ static C8_FN __attribute__((noinline)) C8Op *c8_look(uint32_t key) {
     return &s_c8_ops[i];
 }
 
-/* an instruction that ends a run (c8_make's ENDS_RUN) */
-static inline bool c8_ends(uint32_t opc) {
-    return (opc & 0x1fu) == 0x10u || opc == 0x80u || opc == 0x82u || opc == 0x4cu || opc == 0x5cu || opc == 0x20u || opc == 0x22u || opc == 0x60u || opc == 0x6bu || opc == 0xabu || opc == 0xfcu || opc == 0x28u || opc == 0x6cu || opc == 0x7cu || opc == 0xdcu;
-}
 /* The run from op on, copied to be run up to the event: before each
  * instruction an entry that leaves if no time is left and charges that
  * instruction alone (the first is charged here). from: the transfer it came
@@ -1112,6 +1200,15 @@ static inline int c8h_reg_end(C8Frame *f) {
     if (f->ip->h == s_c8_hx[CH_PRE]) { f->ip++; f->n8 -= 8u; }
     return c8h_leave(f);
 }
+/* STA, STX, STY, STZ to a register named in advance that moves no event */
+__attribute__((section(".text.compact.last"), used)) int c8h_regw(C8Frame *f) {
+    c8h_begin(f);
+    const C8Op *const op = CUR;
+    const uint32_t key = KEY(op), k = op->k, r = k >> C8_REG_OP & 7u;
+    s_c8_left = f->left;
+    C8_REG_PUT(k, r == C8_R_A ? cpu_A() : r == C8_R_X ? cpu_X() : r == C8_R_Y ? cpu_Y() : 0, C8_FETCH(key, k & C8_REG_LONG ? 4u : 3u), key);
+    return c8h_reg_end(f);
+}
 /* STA a,X; STA a,Y; STZ a,X from a register's address on */
 __attribute__((section(".text.compact.last"), used)) int c8h_regx(C8Frame *f) {
     c8h_begin(f);
@@ -1119,7 +1216,9 @@ __attribute__((section(".text.compact.last"), used)) int c8h_regx(C8Frame *f) {
     const uint32_t key = KEY(op), k = op->k, bank = key & 0xff0000u, ad = (k & 0xffffffu) + (k & C8_REG_Y ? cpu_Y() : cpu_X());
     if (((ad ^ k) & 0xff0000u) || (ad & 0xffffu) + (k & C8_REG_WORD ? 2u : 1u) > 0x6000u) return c8h_gen(f);
     s_c8_left = f->left;
-    c8_reg((k & 0xff000000u) | ad, (k >> C8_REG_OP & 7u) == C8_R_A ? cpu_A() : 0, 3u * C8_SPEED(key & 0xffffffu), (bank | ((key + 2u) & 0xffffu)) << 8 | (k >> 8 & 0xffu));
+    const uint32_t to = (k & 0xff000000u) | ad, v = (k >> C8_REG_OP & 7u) == C8_R_A ? cpu_A() : 0;
+    if (c8_reg_still(ad, k & C8_REG_WORD)) C8_REG_PUT(to, v, C8_FETCH(key, 3u), key);
+    else c8_reg(to, v, 3u * C8_SPEED(key & 0xffffffu), (bank | ((key + 2u) & 0xffffu)) << 8 | (k >> 8 & 0xffu));
     s_c8_left -= 6;   /* (the cycle the index takes) */
     return c8h_reg_end(f);
 }

@@ -336,7 +336,7 @@ through with the date and the answer once decided.
   the beam's walk and SMW's single steps are built (SMW's level 1.49 ms less, Pitfall's 0.42); the sound front end's upkeep was tried and
   gained nothing. Left: register accesses (0.5 to 1 ms by estimate) and the instruction cache's misses, both to be talked through first.
 - What one guest instruction costs, counted, and a plan in five steps (loop rule, registers, `JSR (a,X)`/`PLB`/`PLP`, smaller entries, the
-  sound CPU's host side): [CODE_SIZE.md](CODE_SIZE.md), section 4, "What an instruction costs". Steps 1 to 3 chosen by the owner (2027-01-02); step 1 is built.
+  sound CPU's host side): [CODE_SIZE.md](CODE_SIZE.md), section 4, "What an instruction costs". Steps 1 to 3 chosen by the owner (2027-01-02); steps 1 and 2 are built.
 
 Left from the JIT's list (the rest went with it: [CPU_REDESIGN.md](CPU_REDESIGN.md), and
 this file on the branch `tier1-jit-ref`):

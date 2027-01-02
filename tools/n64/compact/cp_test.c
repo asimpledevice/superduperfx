@@ -66,9 +66,24 @@ static uint32_t port_per(uint32_t p) { return 60 + mix(p + 200) % 4000; }
 static uint32_t port_off(uint32_t p) { return mix(p + 300) % 5000; }
 static uint8_t port_val(uint32_t p, int64_t t) { return g_pv[p][mix((uint32_t)((t + port_off(p)) / port_per(p)) * 7 + p + 400) & 3]; }
 static bool is_port(uint32_t a) { return !(a & 0x400000) && (a & 0xffff) >= 0x2140 && (a & 0xffff) < 0x2180; }
+/* registers a write to which moves no event, said again in the test's own words */
+static bool c8_io_still(uint32_t a) { const uint32_t o = a & 0xffff; return !(a & 0x400000) && ((o >> 8 == 0x21 && o != 0x2133 && (o & 0xc0) != 0x40 && o < 0x2184) || (o >= 0x4202 && o <= 0x4206) || (o >> 7 == 0x86)); }
 static bool is_hv(uint32_t a) { return !(a & 0x400000) && (a & 0xffff) == 0x4212; }
 static void logacc(Side *s, uint32_t a, uint32_t v) { if (s->n < MAXLOG) s->log[s->n] = (Acc){ a, v, s->t }; s->n++; }
 static uint32_t a_now(const Side *s);
+/* A DMA channel's registers that only keep a value, for each side: written by
+ * the test's own list here, by the code through a pointer (c8_dma_field); not
+ * logged, compared at the end. */
+typedef struct { uint8_t bAdr; uint16_t aAdr; uint8_t aBank; uint16_t size; uint8_t indBank; uint16_t tableAdr; uint8_t repCount; } DmaChannel;
+static DmaChannel dma_c[8], dma_r[8];
+static bool is_dma(uint32_t a) { return !(a & 0x400000) && (a & 0xff80) == 0x4300 && (a & 15) >= 1 && (a & 15) <= 10; }
+static void dma_put(DmaChannel *d, uint32_t a, uint8_t v) {
+  d += a >> 4 & 7;
+#define LO(f) d->f = (uint16_t)((d->f & 0xff00) | v)
+#define HI(f) d->f = (uint16_t)((d->f & 0xff) | v << 8)
+  switch (a & 15) { case 1: d->bAdr = v; break; case 2: LO(aAdr); break; case 3: HI(aAdr); break; case 4: d->aBank = v; break; case 5: LO(size); break; case 6: HI(size); break;
+                    case 7: d->indBank = v; break; case 8: LO(tableAdr); break; case 9: HI(tableAdr); break; case 10: d->repCount = v; break; }
+}
 static uint8_t rd(void *ctx, uint32_t a) {
   Side *s = ctx; a &= 0xffffff; s->cyc++; s->master += speed(a, *s->fast);
   const int32_t w = wram_off(a), r = rom_off(a);
@@ -83,6 +98,7 @@ static void wr(void *ctx, uint32_t a, uint8_t v) {
   Side *s = ctx; a &= 0xffffff; s->cyc++; s->master += speed(a, *s->fast);
   const int32_t w = wram_off(a);
   if (w >= 0) { s->ram[w] = v; s->epoch++; return; }
+  if (is_dma(a)) { dma_put(s->ram == ram_c ? dma_c : dma_r, a, v); s->epoch++; return; }
   logacc(s, a, v);
   /* The ROM's speed: any write to $4200-$43FF sets it here, not only $420D,
    * which random addresses hardly ever name. */
@@ -126,6 +142,7 @@ static uint32_t c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y);
 #define C8_BACK(t, a, x, y) (g_backn[g_nback & 0xffff] = n, c8_back(t, a, x, y))   /* (n: the instructions run so far) */
 static uint32_t g_quiet_bad, g_resume_bad; uint32_t g_nback, g_backlog[1 << 16], g_backn[1 << 16]; static uint32_t g_nreg;
 static uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch);
+static void c8_regput(uint32_t k, uint32_t v, uint32_t fetch, uint32_t key);
 /* the laps taken at once: from which instruction, how many (laps, instructions) */
 static uint32_t g_nwait, g_waitat[4096], g_waitn[4096]; static uint64_t g_laps;
 #define C8_WAITED(f, k, n) do { g_waitat[g_nwait & 4095] = ((f)->n8 + (uint32_t)((const char *)(f)->ip - (const char *)(f)->seg)) >> 3; g_waitn[g_nwait++ & 4095] = (k) * (n); g_laps += (k); } while (0)
@@ -135,6 +152,8 @@ static bool s_c8_poll;
 #define C8_PORT_HEAD(pc, to) ((void)0)
 #define C8_PORT_RD(k, fetch, latch) c8_reg(k, 0, fetch, latch)
 #define C8_PORT_WR(k, v, fetch, latch) c8_reg(k, v, fetch, latch)
+#define C8_REG_PUT(k, v, fetch, key) c8_regput(k, v, fetch, key)
+#define C8_DMA_CH(i) (&dma_c[i])
 #define C8_POLLED() ((void)0)
 #define C8_PAIR(f, br) 0   /* (tools/n64/pair tests it) */
 #define C8_NOT_AHEAD() ((void)0)
@@ -172,6 +191,11 @@ static uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch) {
   if (k >> 31) { wr(&SC, adr, (uint8_t)v); if (w) wr(&SC, adr + 1, (uint8_t)(v >> 8)); }
   else { v = rd(&SC, adr); if (w) v |= (uint32_t)rd(&SC, adr + 1) << 8; }
   s_c8_left -= SC.master; g_nreg++; return v;
+}
+static void c8_regput(uint32_t k, uint32_t v, uint32_t fetch, uint32_t key) {   /* (writes only, and none that can move an event) */
+  const uint32_t w = k >> 30 & 1;
+  if (!(k >> 31) || is_port(k) || !c8_io_still(k) || !c8_io_still(k + w)) g_quiet_bad++;
+  { const uint32_t at = (key & 0xff0000) | ((key + 2) & 0xffff); c8_reg(k, v, fetch, at << 8 | c8_byte(at)); }
 }
 static int c8_ind_ok(uint32_t pc24, uint32_t op) {
   PULL();
@@ -216,7 +240,7 @@ static void c8_step(uint32_t pc24, uint32_t adr, int w) {
   s_c8_left -= step(CI, &SC);
   from_interp(&R, CI); PUSH();
   /* (a register named in advance: the one access, and its direction) */
-  if (adr != ~0u && !is_hv(adr) && !(is_port(adr) && !w) && (SC.n != n0 + 1 || SC.log[n0].a != adr || !(SC.log[n0].v >> 8) != !!w)) g_quiet_bad++;
+  if (adr != ~0u && !is_hv(adr) && !(w && is_dma(adr)) && !(is_port(adr) && !w) && (SC.n != n0 + 1 || SC.log[n0].a != adr || !(SC.log[n0].v >> 8) != !!w)) g_quiet_bad++;
 }
 
 #define RND() mix(0x51ED270Bu * ++q)
@@ -235,7 +259,7 @@ static uint32_t ram_test(int N, uint32_t seed0) {
     0xd0,0xf0,0x90,0xb0,0x10,0x80,0x4c,0x20,0x60 };
   uint32_t bad = 0; uint64_t by_list = 0, by_step = 0, pokes = 0; s_port_head_mask[0] = s_port_head_mask[1] = 0;
   for (int t = 0; t < N; t++) {
-    g_seed = seed0 * 7919u + (uint32_t)t + 0x5a000000u; uint32_t q = 0;
+    memcpy(dma_r, dma_c, sizeof dma_r); g_seed = seed0 * 7919u + (uint32_t)t + 0x5a000000u; uint32_t q = 0;
     const uint32_t place = RND() % 4, off = place == 0 ? RND() % 0x1d00 : place == 1 ? 0x2000 + RND() % 0xd000 : place == 2 ? 0x10000 + RND() % 0xf000 : 0x100 + RND() % 0x200;
     const uint32_t bank = place == 0 || place == 3 ? (RND() & 1 ? 0 : 0x7e0000) : off >= 0x10000 ? 0x7f0000 : 0x7e0000, at = bank | (off & 0xffff);
     for (uint32_t i = 0; i < 0x20000; i += t % 32 ? 0x20000 : 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
@@ -249,6 +273,8 @@ static uint32_t ram_test(int N, uint32_t seed0) {
       uint8_t *const c = ram_c + off + k; const Op816 o = op816_decode(op);
       c[0] = op; c[1] = (uint8_t)w; c[2] = (uint8_t)(w >> 8); c[3] = (uint8_t)(w >> 16);
       if (o.mode == OM_IMM) c[1] = (uint8_t)(RND() & 1 ? ops[RND() % sizeof ops] : RND()), c[2] = ops[RND() % sizeof ops];   /* (what is stored is code) */
+      if (op == 0x8f || ((op == 0x8d || op == 0x8e || op == 0x8c || op == 0x9c) && !(bank & 0x400000)))
+        if (RND() % 8 == 0) { const uint32_t g = RND() & 1 ? 0x2100 + RND() % 0x40 : 0x4300 + RND() % 0x80; c[1] = (uint8_t)g; c[2] = (uint8_t)(g >> 8); c[3] = 0; }   /* (a register) */
       if (op == 0xc2 || op == 0xe2) c[1] = (uint8_t)(RND() & 0x31);
       if ((op & 0x1f) == 0x10 || op == 0x80) c[1] = (uint8_t)(RND() % 12);
       if (op == 0x54 || op == 0x44) c[1] = c[2] = (uint8_t)(bank >> 16);
@@ -276,7 +302,7 @@ static uint32_t ram_test(int N, uint32_t seed0) {
       Regs e; from_interp(&e, CR); PULL();
       if (((uint32_t)e.pb << 16 | e.pc) != to) why = "pc"; else if (e.a != R.a) why = "A"; else if (e.x != R.x) why = "X"; else if (e.y != R.y) why = "Y"; else if (e.s != R.s) why = "S"; else if (e.d != R.d) why = "D";
       else if (e.db != R.db) why = "DB"; else if (e.mxid != R.mxid) why = "M/X/D/I"; else if (e.v != R.v || e.c != R.c) why = "V or C"; else if ((e.nz >= 0x8000) != (R.nz >= 0x8000) || !(e.nz & 0xffff) != !(R.nz & 0xffff)) why = "N or Z";
-      else if (clk != clkr) why = "clock"; else if (SC.epoch != SR.epoch) why = "write count"; else if (memcmp(ram_c, ram_r, sizeof ram_r)) why = "WRAM"; else if (SC.n != SR.n || g_memsel != memsel_r) why = "hardware accesses";
+      else if (clk != clkr) why = "clock"; else if (SC.epoch != SR.epoch) why = "write count"; else if (memcmp(ram_c, ram_r, sizeof ram_r)) why = "WRAM"; else if (SC.n != SR.n || g_memsel != memsel_r) why = "hardware accesses"; else if (memcmp(dma_c, dma_r, sizeof dma_r)) why = "a DMA channel's register";
       if (g_memsel) break;
       pc = to;
     }
@@ -356,9 +382,10 @@ int main(int argc, char **argv) {
     const bool wait = nwk && RND() % 16 == 0;   /* (from a wait on $4212, if the game has one) */
     const bool port = !wait && npk && RND() % 16 == 0;   /* (from a wait for the sound CPU) */
     const bool move = !wait && !port && nmk && RND() % 32 == 0;   /* (from a block move, the same) */
-    const uint32_t key = wait ? wkeys[RND() % nwk] : port ? pkeys[RND() % npk] : move ? mkeys[RND() % nmk] | (RND() & 1) << 24 :   /* (and with 8-bit X and Y, which the games' moves never have) */
+    uint32_t key = wait ? wkeys[RND() % nwk] : port ? pkeys[RND() % npk] : move ? mkeys[RND() % nmk] | (RND() & 1) << 24 :   /* (and with 8-bit X and Y, which the games' moves never have) */
                          RND() % 4 ? keys[RND() % nk] :   /* (else from any ROM byte: code the walk did not find, or no code) */
                          (RND() & 3) << 24 | (RND() % (g_romsize >> 15)) << 16 | 0x8000 | (RND() & 0x7fff);
+    if (RND() % 4 == 0 && rom_off((key ^ 0x800000) & 0xffffff) == rom_off(key & 0xffffff)) key ^= 0x800000;   /* (the same code in the banks that can be fast) */
     if (!(t % 64)) for (uint32_t i = 0; i < 0x20000; i += 4) { const uint32_t v = mix(i + 0x40000000u); memcpy(ram_c + i, &v, 4); }
     /* the stack holds returns into the code; pointers of the direct page often reach ROM or WRAM */
     for (uint32_t i = 0x100; i < 0x1f0; i += 2) { const uint32_t v = keys[RND() % nk]; ram_c[i] = (uint8_t)v; ram_c[i + 1] = (uint8_t)(v >> 8); }
@@ -378,7 +405,7 @@ int main(int argc, char **argv) {
     g_ret_limit = RND() & 3 ? 0xffffffffu : 0x150 + RND() % 0x60;
     g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 300 : 1 + RND() % 6000;
     if (one) g_budget = s_c8_left = 1 + RND() % 40;   /* (CP_ONE=1: an instruction or two, so that a failure names its own) */
-    SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = g_nwait = 0;
+    SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = g_nwait = 0; memcpy(dma_r, dma_c, sizeof dma_r);
     s_port_head_mask[0] = RND() & 3 ? 0 : 1ull << (RND() & 63); s_port_head_mask[1] = RND() & 1 ? ~0ull : mix(q + 7) * 0x100000001ull; memcpy(back_r, s_lean_back, sizeof back_r);
     PUSH();
     const uint32_t cx = c8_ctx_of(cpu_mx(), R.d, R.db); if (cx == ~0u) { continue; }
@@ -418,7 +445,7 @@ int main(int argc, char **argv) {
       else if (e.v != R.v) why = "V"; else if (e.c != R.c) why = "C"; else if ((e.nz >= 0x8000) != (R.nz >= 0x8000)) why = "N"; else if (!(e.nz & 0xffff) != !(R.nz & 0xffff)) why = "Z";
       else if (clk != g_budget - s_c8_left) why = "clock"; else if (rl != last) why = "last pc"; else if (nb != g_nback) why = "progress rule asked more"; else if (!g_nwait && memcmp(back_r, s_lean_back, sizeof back_r)) why = "progress rule's table";
       else if (SC.epoch != SR.epoch) why = "write count";
-      else if (g_memsel != memsel_r) why = "ROM speed"; else if (memcmp(ram_c, ram_r, sizeof ram_r)) why = "WRAM";
+      else if (g_memsel != memsel_r) why = "ROM speed"; else if (memcmp(dma_c, dma_r, sizeof dma_r)) why = "a DMA channel's register"; else if (memcmp(ram_c, ram_r, sizeof ram_r)) why = "WRAM";
       else if (SC.n != SR.n) why = "hardware accesses' number";
       else for (uint32_t k = 0; k < SC.n && k < MAXLOG; k++) if (memcmp(&SC.log[k], &SR.log[k], sizeof(Acc))) { why = "a hardware access"; break; }
       if (!why && g_resume_bad) why = "the remembered entry";

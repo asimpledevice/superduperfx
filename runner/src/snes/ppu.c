@@ -2219,7 +2219,13 @@ void ppu_rasterReset(void) {
   s_raster_hdmaen_pending = 0;
 }
 
+#ifdef N64_STATE_HASH
+uint32_t g_raster_hash = 2166136261u;   /* every write the journal is offered, with its line (n64_host.c's [journal]) */
+#endif
 void ppu_rasterRecord(uint16_t reg, uint16_t line, uint8_t val) {
+#ifdef N64_STATE_HASH
+  g_raster_hash = (((g_raster_hash ^ reg) * 16777619u ^ line) * 16777619u ^ val) * 16777619u;
+#endif
   if(s_guest_scope)return;
   PpuRasterField *f;
   if (!s_raster_armed || s_raster_rendering || !raster_reg_journaled(reg))
