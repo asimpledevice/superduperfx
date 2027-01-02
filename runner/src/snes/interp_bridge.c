@@ -92,7 +92,7 @@ static unsigned s_port_head_next;
 #if !SNESRECOMP_COMPACT   /* (compact816_core.S reads it) */
 static
 #endif
-uint32_t s_port_head_mask;   /* a bit a head, by its low five bits (never cleared: heads only replace heads) */
+__attribute__((aligned(16))) uint64_t s_port_head_mask[2];   /* a bit a head: by its low six bits, and by the next six. Made again with the heads. Both set: perhaps a head (a loop that only looks like one leaves the handlers for nothing) */
 /* Learning one: the lean loop notes where the run stands after a step that
  * read a port (a run leaves at once after such a step); the
  * third time in a row at the same pc it hands the run to the big loop to
@@ -110,8 +110,11 @@ static uint16_t s_port_bad_wait[4], s_port_bad_left[4];
 static int8_t s_port_score[8];   /* (by s_port_heads) */
 static uint32_t s_port_try_pc, s_port_cand_pc, s_port_bad[4];
 static uint8_t s_port_cand_n, s_port_bad_next;
-static inline void bridge_port_poll_new(unsigned hi) {
-    s_port_score[hi] = 0;
+static __attribute__((noinline)) void bridge_port_head_set(unsigned hi, uint32_t pc) {   /* (0: none) */
+    s_port_heads[hi] = pc; s_port_score[hi] = 0;
+    uint64_t m = 0, n = 0;
+    for (unsigned i = 0; i < 8; i++) if (s_port_heads[i]) { m |= 1ull << (s_port_heads[i] & 63u); n |= 1ull << (s_port_heads[i] >> 6 & 63u); }
+    s_port_head_mask[0] = m; s_port_head_mask[1] = n;
 }
 static int bridge_port_poll_at(uint32_t pc) {
     for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return 1;
@@ -142,7 +145,7 @@ static void bridge_port_poll_score(unsigned hi, long laps) {
     if (score > 64) score = 64;
     if (score > -32) { s_port_score[hi] = (int8_t)score; return; }
     const uint32_t pc = s_port_heads[hi];
-    s_port_heads[hi] = 0; s_port_score[hi] = 0;
+    bridge_port_head_set(hi, 0);
     bridge_port_poll_failed(pc);
 }
 uint32_t g_port_replay_stat[5];   /* laps recorded, of them replayed, steps replayed, left for a changed port, left otherwise */
@@ -2613,7 +2616,7 @@ static BridgeRunScratch s_bridge_scratch[kBridgeScratchSlots];
 enum { kLeanBackLaps = 4 };
 /* (bridge_lean_back_ok's table; compact816_core.S reads and writes it) */
 typedef struct { uint32_t fp, n; } BridgeLeanBack;
-BridgeLeanBack s_lean_back[16];
+__attribute__((aligned(16))) BridgeLeanBack s_lean_back[16];
 #if !SNESRECOMP_INTERP_REGS
 #error "SNESRECOMP_COMPACT needs SNESRECOMP_INTERP_REGS=1 (the registers the interpreter uses)"
 #endif
@@ -2964,7 +2967,7 @@ static C8_LAP_FN(replay) int c8_lap_replay(CpuState *cpu, Interp816 *in, C8Lap *
         for (; hi < 8; hi++) if (s_port_heads[hi] == pc) break;
         if (hi == 8) {
             hi = s_port_head_next++ & 7u;
-            bridge_port_poll_new(hi); s_port_heads[hi] = pc; s_port_head_mask |= 1u << (pc & 31u);
+            bridge_port_head_set(hi, pc);
         }
     }
     s_interp_bus_timing_active = 0;
@@ -3464,7 +3467,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                     unsigned hi;
                     g_port_replay_stat[1]++;
                     for (hi = 0; hi < 8; hi++) if (s_port_heads[hi] == pc_before) break;
-                    if (hi == 8) { bridge_port_poll_new(s_port_head_next & 7u); s_port_heads[s_port_head_next++ & 7u] = pc_before; s_port_head_mask |= 1u << (pc_before & 31u); }
+                    if (hi == 8) bridge_port_head_set(s_port_head_next++ & 7u, pc_before);
                 }
                 const uint32_t tcat_wr = tcat_enter(TCAT_REPLAY);
                 const int _wr = bridge_wait_replay(

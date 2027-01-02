@@ -1708,7 +1708,7 @@ The estimate for all five was 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall, ha
 The pad scripts show a third of that in SMW: their play is lighter than a person's. **Measure such work on the sessions too.**
 Left of the five is 5, a design question, as the cache misses are.
 
-### What an instruction costs, and a plan to lower it (2027-01-02; a plan, nothing built)
+### What an instruction costs, and a plan to lower it (2027-01-02; step 1 built)
 
 Counted, not sampled: 60 frames of level, every N64 instruction of the run stage by address, in an ares changed locally to
 run its interpreter for that window. Build `67d2987`. SMW (frames 4561-4620) and Pitfall (2461-2520) are the owner's sessions,
@@ -1733,13 +1733,20 @@ going on to the next; 2.5 are trips to C and back, 2 branches and calls, 2 enter
   a DMA channel's registers, which only keep a value, and 58 the PPU's.
 - **The loop rule goes to C for nothing.** `c8a_backj` asks `s_port_head_mask` by the low five bits of the address. Bits are
   never cleared, so it fills as a session goes on: 223 of 345 loops back a frame leave for C there in Pitfall, 243 of 781 in
-  Joe & Mac 2, 53 of 222 in SMW, some 200 to 280 cycles each, and `c8_back` then finds no such head.
+  Joe & Mac 2, 53 of 222 in SMW, some 200 to 280 cycles each, and `c8_back` then finds no such head. (Only half right: step 1 below.)
 - `JSR (a,X)` in C: 95 a frame in Pitfall, 310 cycles each. `PLB` and `PLP` in SMW: 42 a frame, 450 to 510 each, and the
   context and the return table looked up besides.
 - The lists' data misses (1,823 and 1,231 a frame): 14 and 7 cycles an instruction.
 
 **The plan**, each its own commit, exact. Gains are estimates from the counts, run stage ms, SMW / Pitfall / Joe & Mac 2:
 1. **The loop rule's mask**: made again from the eight heads when one is replaced, and by more address bits. 0.14 / 0.5 / 0.4.
+   *Built.* Old bits were half of it in Pitfall and none of it in Joe & Mac 2, whose busiest loop shares its low six bits with a
+   head that is there: eight heads in 64 bits still stop one loop in eight. So there are two masks, by the low six bits and by the next six, and
+   both must be set (one loop in some sixty). Same size in the hot block: the way out to `c8h_back` moved to the late section.
+   Run stage, same frames: level of the sessions, SMW 14.84 to 14.70 ms, Pitfall 16.77 to 16.19; pad scripts, whole run, SMW -0.05,
+   Pitfall -0.58, Joe & Mac 2 -0.16. No window slower by more than 0.06 ms. A trip saved is worth some 170 cycles, not the 280 of its functions.
+   (With the first mask alone the trips saved gave nothing in Pitfall: `c8h_jsrx`, which has no place of its own, slid 64 bytes onto
+   `INC16_S`, and the new misses took it all back.)
 2. **A short way for registers**: the list's maker knows the register, so it picks a handler for its kind: one that only keeps a
    value (DMA channels, multiplier, WRAM port), and the PPU's. The clock and the pauses once, the beam by its near path, then the
    device; the rest as now. 0.6 to 1.0 / 0.4 to 0.6 / little. To settle first: which of them must see the beam walked before the write

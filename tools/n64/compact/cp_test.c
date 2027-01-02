@@ -154,9 +154,9 @@ extern const uint8_t cyclesPerOpcode[256];
 
 /* the progress rule, with a table for each side */
 typedef struct { uint32_t fp, n; } BackLap;
-uint32_t s_port_head_mask; BackLap s_lean_back[16]; static BackLap back_r[16];
+__attribute__((aligned(16))) uint64_t s_port_head_mask[2]; __attribute__((aligned(16))) BackLap s_lean_back[16]; static BackLap back_r[16];
 static uint32_t rule(BackLap *tab, uint32_t t, uint32_t a, uint32_t x, uint32_t y) {
-  if (s_port_head_mask >> (t & 31) & 1) return 0;
+  if (s_port_head_mask[0] >> (t & 63) & s_port_head_mask[1] >> (t >> 6 & 63) & 1) return 0;
   const uint32_t fp = t * 0x9E3779B1u ^ (a & 0xffff) ^ (x & 0xffff) << 8 ^ (y & 0xffff) << 16;
   BackLap *const l = &tab[(t ^ t >> 4) & 15];
   if (l->fp != fp) { l->fp = fp; l->n = 0; return 1; }
@@ -233,7 +233,7 @@ static uint32_t ram_test(int N, uint32_t seed0) {
     0xa9,0xa9,0xa2,0xa0,0x69,0xe9,0x29,0x09,0x49,0xc9,0xad,0xaf,0xbd,0xb9,0xa5,0xb1,0xb7,0x6d,0xcd,0xae,0xac,
     0xea,0xea,0xe8,0xc8,0xca,0x88,0x1a,0x3a,0x0a,0x4a,0xaa,0xa8,0x8a,0x98,0x18,0x38,0xeb,0xc2,0xe2,0xba,
     0xd0,0xf0,0x90,0xb0,0x10,0x80,0x4c,0x20,0x60 };
-  uint32_t bad = 0; uint64_t by_list = 0, by_step = 0, pokes = 0; s_port_head_mask = 0;
+  uint32_t bad = 0; uint64_t by_list = 0, by_step = 0, pokes = 0; s_port_head_mask[0] = s_port_head_mask[1] = 0;
   for (int t = 0; t < N; t++) {
     g_seed = seed0 * 7919u + (uint32_t)t + 0x5a000000u; uint32_t q = 0;
     const uint32_t place = RND() % 4, off = place == 0 ? RND() % 0x1d00 : place == 1 ? 0x2000 + RND() % 0xd000 : place == 2 ? 0x10000 + RND() % 0xf000 : 0x100 + RND() % 0x200;
@@ -379,7 +379,7 @@ int main(int argc, char **argv) {
     g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 300 : 1 + RND() % 6000;
     if (one) g_budget = s_c8_left = 1 + RND() % 40;   /* (CP_ONE=1: an instruction or two, so that a failure names its own) */
     SC.n = SR.n = SC.epoch = SR.epoch = 0; g_nback = g_nwait = 0;
-    s_port_head_mask = RND() & 3 ? 0 : 1u << (RND() & 31); memcpy(back_r, s_lean_back, sizeof back_r);
+    s_port_head_mask[0] = RND() & 3 ? 0 : 1ull << (RND() & 63); s_port_head_mask[1] = RND() & 1 ? ~0ull : mix(q + 7) * 0x100000001ull; memcpy(back_r, s_lean_back, sizeof back_r);
     PUSH();
     const uint32_t cx = c8_ctx_of(cpu_mx(), R.d, R.db); if (cx == ~0u) { continue; }
     const uint32_t i = c8_get(cx | (key & 0xffffff)); if (!i) continue;

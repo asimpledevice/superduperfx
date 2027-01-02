@@ -114,9 +114,10 @@ static C8_FN __attribute__((noinline)) bool c8_ind_ok(uint32_t pc24, uint8_t op)
 }
 #define C8_IND_OK(pc24, op) c8_ind_ok(pc24, (uint8_t)(op))
 /* the lean loop's progress rule at a transfer that is not forward */
+static __attribute__((section(".text.compact.last"), noinline)) bool c8_is_head(uint32_t t) { for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == t) return true; return false; }
 static C8_STEP_FN __attribute__((noinline)) int c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y) {
-    /* (the mask is of an address's low five bits: other loops share them) */
-    if ((s_port_head_mask >> (t & 31u)) & 1u) for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == t) return 0;
+    /* (the masks are of an address's low twelve bits: another loop can share them) */
+    if (((s_port_head_mask[0] >> (t & 63u)) & 1u) && c8_is_head(t)) return 0;
     const uint32_t fp = (t * 0x9E3779B1u) ^ (uint32_t)(uint16_t)a ^ ((uint32_t)(uint16_t)x << 8) ^ ((uint32_t)(uint16_t)y << 16);
     BridgeLeanBack *const sl = &s_lean_back[(t ^ (t >> 4)) & 15u];
     if (sl->fp != fp) { sl->fp = fp; sl->n = 0; return 1; }
@@ -298,8 +299,7 @@ static C8_FN __attribute__((noinline)) uint32_t c8_hv_work(uint32_t mask) {
 static C8_FN __attribute__((noinline)) void c8_port_head(uint32_t pc, uint32_t to) {
     s_lean_back[(to ^ (to >> 4)) & 15u].n = 0;
     for (unsigned i = 0; i < 8; i++) if (s_port_heads[i] == pc) return;
-    bridge_port_poll_new(s_port_head_next & 7u);
-    s_port_heads[s_port_head_next++ & 7u] = pc; s_port_head_mask |= 1u << (pc & 31u);
+    bridge_port_head_set(s_port_head_next++ & 7u, pc);
 }
 /* A poll of the sound ports in mask was just made. The sound CPU runs ahead
  * while the 65816 does nothing but poll, to its first change of one of them

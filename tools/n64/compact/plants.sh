@@ -33,8 +33,10 @@ s/if (f->ip->h == s_c8_hx\[CH_PRE\])/if (0)/
 s/s_c8_ops\[i\].k = abs | /s_c8_ops[i].k = (abs ^ 1) | /
 s/if (n0 < 8 /if (n0 < 9999 /
 s/sll   t2, rX, 8/sll   t2, rX, 9/
-s/sw    zero, 4(a2)/sw    t0, 4(a2)/
-s/srlv  t2, t2, t0/move  t2, zero/
+s/sw    zero, %lo(s_lean_back + 4)/sw    t0, %lo(s_lean_back + 4)/
+s/dsrlv t2, t2, t0/move  t2, zero/
+s/dsrlv t2, t2, t0/srlv  t2, t2, t0/
+s/srl   t1, t0, 6$/srl   t1, t0, 5/
 s/fetch = n \* /fetch = 2u * /
 s/(v0 & 0xff00u) | (v & 0xffu)/(v \& 0xffu)/
 s/(i % kC8Slow + 1u) \/ 2u/(i % kC8Slow + 2u) \/ 2u/

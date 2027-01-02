@@ -1000,10 +1000,14 @@ c8a_backj:
 	addu  t0, t0, t2
 	lw    t0, %lo(s_c8_key)(t0)
 	lui   t2, %hi(s_port_head_mask)
-	lw    t2, %lo(s_port_head_mask)(t2)
+	ld    a2, %lo(s_port_head_mask + 8)(t2)
+	ld    t2, %lo(s_port_head_mask)(t2)
 	sll   t0, t0, 8
 	srl   t0, t0, 8                  /* its address */
-	srlv  t2, t2, t0
+	srl   t1, t0, 6
+	dsrlv t2, t2, t0                 /* (by its low six bits) */
+	dsrlv a2, a2, t1                 /* (by the next six) */
+	and   t2, t2, a2
 	andi  t2, t2, 1
 	bnez  t2, c8a_backc
 	 lui  t1, 0x9E37
@@ -1014,7 +1018,6 @@ c8a_backj:
 	andi  t2, t2, 15
 	sll   t2, t2, 3
 	lui   a2, %hi(s_lean_back)
-	addiu a2, a2, %lo(s_lean_back)
 	addu  a2, a2, t2
 	mflo  t1
 	xor   t1, t1, rA
@@ -1022,11 +1025,11 @@ c8a_backj:
 	xor   t1, t1, t2
 	sll   t2, rY, 16
 	xor   t1, t1, t2
-	lw    t2, 0(a2)
+	lw    t2, %lo(s_lean_back)(a2)
 	beq   t1, t2, c8a_backc
 	 srl  t2, t0, 16
-	sw    t1, 0(a2)
-	sw    zero, 4(a2)
+	sw    t1, %lo(s_lean_back)(a2)
+	sw    zero, %lo(s_lean_back + 4)(a2)
 #ifdef C8A_LOG                                 /* (the test's: what was asked, and when) */
 	lui   t1, %hi(g_nback)
 	lw    a2, %lo(g_nback)(t1)
@@ -1047,10 +1050,12 @@ c8a_backj:
 	addiu lxp, ip, -8
 	b     c8a_enter
 	 move ip, t3
+	.pushsection .text.compact.last, "ax", @progbits   /* (seldom: the handlers after this one keep their places) */
 c8a_backc:
 	lui   t0, %hi(c8h_back)
 	b     c8a_call
 	 addiu t0, t0, %lo(c8h_back)
+	.popsection
 	HX CH_JMPF, h_jmpf
 	lw    t1, -4(ip)
 	lui   t2, %hi(s_c8_ops)          /* the target's bank, from its key */
