@@ -27,7 +27,7 @@
 #define rS    $12
 #define rD    $13
 #define pages $14
-#define n4    $15   /* words of the lists before seg, times 4 */
+#define n8    $15   /* instructions before seg, times 8 */
 #define lxp   $24
 #define seg   $25
 #define nh    $2    /* v0: the next handler */
@@ -87,54 +87,34 @@ c8a_base:
 \l_:
 .endm
 
-/* An entry is 4 bytes: the handler, and 16 bits of operand at K(ip). Some
- * have 4 more, at 0(ip) (compact816.inc, C8Op). W: the size of the entry
- * being handled. */
-#define K -2
-	.set W, 4
-.macro SIZE m                          /* of form m */
-	.set W, 4
-.irp f, SL, LX, LY
-.ifc \m, \f
-	.set W, 8
-.endif
-.endr
-.endm
 /* on to the next entry, whose handler LDNH has read into nh */
 .macro LDNH
-	lhu   nh, W - 4(ip)
+	lhu   nh, 0(ip)
 .endm
 .macro NX last:vararg
 	addu  nh, nh, hb
-	addiu ip, ip, W
+	addiu ip, ip, 8
 	jr    nh
 	 \last
 .endm
-/* the entry o goes to (o + 4 is in ip) */
-.macro TARGET r
-	lh    \r, K(ip)
-	sll   \r, \r, 2
-	addu  \r, \r, ip
+/* into the run at ip: its clocks are charged; none left: the slow way */
+.macro ENTER
+	lhu   t0, 2(ip)
+	lhu   nh, 0(ip)
+	dsubu left, left, t0
+	blez  left, c8a_slow
+	 addu nh, nh, hb
+	jr    nh
+	 addiu ip, ip, 8
 .endm
-/* from an entry's place in the lists: its key's, and its clocks' */
-#define C8_OPS 32768                     /* (SNESRECOMP_COMPACT_OPS) */
-#define KEYS_HI (4 * C8_OPS >> 16)
-#define KEYS_LO 4096
-#define CLKS_HI (8 * C8_OPS >> 16)
-#define CLKS_LO 6144
 
 /* ---- operands: a0 = the host address; W = 1 or 2 bytes ---- */
 .macro EA_S W
-	lhu   a0, K(ip)
-	LDNH
-	addu  a0, a0, ram
-.endm
-.macro EA_SL W
-	lw    a0, 0(ip)
+	lw    a0, -4(ip)
 	LDNH
 .endm
 .macro EA_D W
-	lhu   a0, K(ip)
+	lw    a0, -4(ip)
 	LDNH
 	addu  a0, a0, rD
 	andi  a0, a0, 0xffff
@@ -143,7 +123,7 @@ c8a_base:
 	 addu a0, a0, ram
 .endm
 .macro EA_XL W, r
-	lhu   a2, K(ip)
+	lw    a2, -4(ip)
 	LDNH
 	addu  a0, a2, \r
 	sltiu t1, a0, 0x2001 - \W
@@ -151,7 +131,7 @@ c8a_base:
 	 addu a0, a0, ram
 .endm
 .macro EA_XH W, r
-	lhu   a2, K(ip)
+	lw    a2, -4(ip)
 	LDNH
 	addu  a0, a2, \r
 	addiu t1, a0, \W - 1
@@ -159,16 +139,14 @@ c8a_base:
 	bnez  t1, c8a_gen1
 	 addu a0, a0, ram
 .endm
-.macro EA_XR W, r                      /* (in DB's bank) */
-	lhu   a2, K(ip)
+.macro EA_XR W, r
+	lw    a2, -4(ip)
 	LDNH
 	addu  a0, a2, \r
-	srl   t1, a0, 16
+	xor   t1, a0, a2
+	srl   t1, t1, 16
 	bnez  t1, c8a_gen1
-	 mfc1 t2, hDB
-	srl   t1, a0, 13
-	sll   t2, t2, 3
-	or    t2, t2, t1
+	 srl  t2, a0, 13
 	sll   t2, t2, 2
 	addu  t2, t2, pages
 	lw    t2, 0(t2)
@@ -238,40 +216,32 @@ c8a_base:
 	 sll  a2, a2, 8
 	LDNH
 .endm
-.macro DBK r                       /* a2 = DB, k + r */
-	mfc1  a2, hDB
-	lhu   t0, K(ip)
-	sll   a2, a2, 16
-	addu  a2, a2, t0
-	addu  a2, a2, \r
-.endm
 .macro EA_AX W                     /* k + X, wherever that is (c8h_gen puts it in) */
-	DBK   rX
-	ANY   \W
-.endm
-.macro EA_AY W
-	DBK   rY
-	ANY   \W
-.endm
-.macro EA_LX W
-	lw    a2, 0(ip)
+	lw    a2, -4(ip)
 	addu  a2, a2, rX
 	ANY   \W
 .endm
-/* a2 = DB and the pointer at the entry's byte in the direct page (D = 0); t1 = the pointer's low byte */
+.macro EA_AY W
+	lw    a2, -4(ip)
+	addu  a2, a2, rY
+	ANY   \W
+.endm
+/* a2 = the entry's bank and the pointer at its low byte in the direct page (D = 0); t1 = the pointer's low byte */
 .macro PTR16
-	lhu   t0, K(ip)
-	mfc1  a2, hDB
+	lw    a2, -4(ip)
+	andi  t0, a2, 0xff
 	addu  t0, t0, ram
 	lbu   t2, 1(t0)
 	lbu   t1, 0(t0)
 	sll   t2, t2, 8
+	srl   a2, a2, 16
 	sll   a2, a2, 16
 	addu  a2, a2, t2
 	addu  a2, a2, t1
 .endm
 .macro PTR24
-	lhu   t0, K(ip)
+	lw    a2, -4(ip)
+	andi  t0, a2, 0xff
 	addu  t0, t0, ram
 	lbu   a2, 2(t0)
 	lbu   t2, 1(t0)
@@ -295,8 +265,9 @@ c8a_base:
 	addu  a2, a2, rY
 	bal   c8a_any\W
 	 sll  a2, a2, 8
-	lhu   t2, K(ip)                /* (t1 is gone: the pointer's low byte again) */
+	lw    t2, -4(ip)               /* (t1 is gone: the pointer's low byte again) */
 	LDNH
+	andi  t2, t2, 0xff
 	addu  t2, t2, ram
 	lbu   t2, 0(t2)
 	addu  t2, t2, rY
@@ -318,9 +289,6 @@ c8a_base:
 .macro SA_S W
 	EA_S \W
 .endm
-.macro SA_SL W
-	EA_SL \W
-.endm
 .macro SA_D W
 	EA_D \W
 .endm
@@ -340,16 +308,6 @@ c8a_base:
 	bal   c8a_anyw\W
 	 sll  a2, a2, 8
 	LDNH
-.endm
-.macro SA_LX W
-	lw    a2, 0(ip)
-	addu  a2, a2, rX
-	ANYW  \W
-.endm
-.macro SA_LY W
-	lw    a2, 0(ip)
-	addu  a2, a2, rY
-	ANYW  \W
 .endm
 .macro SA_IDP W
 	PTR16
@@ -536,7 +494,6 @@ c8a_base:
 .ifndef \op\()\w\()_\m
 	ROW CO_\op, ((\w & 8) >> 3), CM_\m, \op\()\w\()_\m
 \op\()\w\()_\m:
-	SIZE  \m
 .if \w == 8
 	EA_\m 1
 .else
@@ -544,7 +501,6 @@ c8a_base:
 .endif
 	LD\w
 	DO_\op\w
-	.set W, 4
 .endif
 .endm
 .macro OPI op, w                         /* an immediate */
@@ -552,12 +508,12 @@ c8a_base:
 	ROW CO_\op, ((\w & 8) >> 3), CM_IMM, \op\()\w\()_IMM
 \op\()\w\()_IMM:
 .ifc \op, BIT
-	lhu   a1, K(ip)
+	lw    a1, -4(ip)
 	LDNH
 	ZKEEP
 	NX    move nz, t1
 .else
-	lhu   a1, K(ip)
+	lw    a1, -4(ip)
 	LDNH
 	DO_\op\w
 .endif
@@ -578,7 +534,6 @@ c8a_base:
 .ifndef \op\()\w\()_\m
 	ROW CO_\op, ((\w & 8) >> 3), CM_\m, \op\()\w\()_\m
 \op\()\w\()_\m:
-	SIZE  \m
 .if \w == 8
 	SA_\m 1
 .else
@@ -596,7 +551,6 @@ c8a_base:
 .ifc \op, STZ
 	ST\w  zero
 .endif
-	.set W, 4
 .endif
 .endm
 
@@ -630,7 +584,6 @@ c8a_base:
 .ifndef \op\()\w\()_\m
 	ROW CO_\op, ((\w & 8) >> 3), CM_\m, \op\()\w\()_\m
 \op\()\w\()_\m:
-	SIZE  \m
 .if \w == 8
 	SA_\m 1
 .else
@@ -646,14 +599,12 @@ c8a_base:
 	andi  nz, t1, 0xffff
 	ST16  nz
 .endif
-	.set W, 4
 .endif
 .endm
 .macro OPT op, w, m                     /* TSB, TRB */
 .ifndef \op\()\w\()_\m
 	ROW CO_\op, ((\w & 8) >> 3), CM_\m, \op\()\w\()_\m
 \op\()\w\()_\m:
-	SIZE  \m
 .if \w == 8
 	SA_\m 1
 .else
@@ -669,7 +620,6 @@ c8a_base:
 	and   t1, a1, t1
 .endif
 	ST\w  t1
-	.set W, 4
 .endif
 .endm
 
@@ -785,7 +735,7 @@ h_\id\w:
 	NX    mtc1 t0, hMXID
 .endm
 .macro OP_SEP
-	lhu   t1, K(ip)
+	lw    t1, -4(ip)
 	mfc1  t0, hMXID
 	andi  t2, t1, 0x3c
 	or    t0, t0, t2
@@ -800,11 +750,11 @@ h_\id\w:
 	li    t0, 1
 	mtc1  t0, fV
 2:	or    cy, cy, t2
-	srl   cx, t1, 8
+	srl   cx, t1, 24
 	NX    sll cx, cx, 24
 .endm
 .macro OP_REP
-	lhu   t1, K(ip)
+	lw    t1, -4(ip)
 	mfc1  t0, hMXID
 	andi  t2, t1, 0x3c
 	nor   t2, t2, zero
@@ -816,7 +766,7 @@ h_\id\w:
 1:	andi  t2, t1, 1
 	xori  t2, t2, 1
 	and   cy, cy, t2
-	srl   cx, t1, 8
+	srl   cx, t1, 24
 	NX    sll cx, cx, 24
 .endm
 
@@ -880,7 +830,7 @@ h_\id\w:
 .endif
 .endm
 .macro OP_PHK
-	lhu   a1, K(ip)
+	lw    a1, -4(ip)
 	PUSH1 a1
 .endm
 .macro OP_PHD
@@ -950,10 +900,10 @@ h_brf\n_:
 h_brb\n_:
 	CONDJ \n_, c8a_backw
 .endif
-	 lhu  t0, 2(ip)                 /* (not taken: the next run's clocks) */
-	lhu   nh, 4(ip)
+	 lhu  t0, 2(ip)
+	lhu   nh, 0(ip)
 	dsubu left, left, t0
-	blez  left, c8a_slow4
+	blez  left, c8a_slow
 	 addu nh, nh, hb
 	jr    nh
 	 addiu ip, ip, 8
@@ -994,18 +944,19 @@ h_\id:
 	lui   t2, %hi(s_c8_ret)
 	addu  t2, t2, t1
 	lw    t1, %lo(s_c8_ret)(t2)
-	lw    t3, %lo(s_c8_ret + 4)(t2)  /* the entry's number, its run's clocks */
+	lw    t3, %lo(s_c8_ret + 4)(t2)
 	bne   t1, a1, c8a_ret
 	 subu t1, ip, seg
-	addu  n4, n4, t1
-	srl   t1, n4, 16               /* (4 kC8Run words: c8h_ret's to leave) */
+	addu  n8, n8, t1
+	srl   t1, n8, 17               /* (4 kC8Run instructions: c8h_ret's to leave) */
 	bnez  t1, c8a_retfull
 	 move rS, t0
 .if \long
 	mtc1  a2, hPB
 .endif
-	b     c8a_num
-	 andi t0, t3, 0xffff
+	move  lxp, zero
+	b     c8a_enter
+	 move ip, t3
 .endif
 .endm
 
@@ -1015,32 +966,15 @@ h_\id:
 	.balign 32
 c8a_fwd:                               /* a branch taken forward */
 	daddiu left, left, -6
-c8a_take:                              /* to where CUR goes */
+c8a_take:                              /* to the entry CUR->k */
 	subu  t1, ip, seg
-	addu  n4, n4, t1
-	addiu lxp, ip, -4
-c8a_to:
-	lhu   t0, 0(ip)
-	lh    t1, K(ip)
-	sll   t1, t1, 2
-	addu  ip, ip, t1
-c8a_enter:                             /* into the run at ip, whose clocks are t0, seg set */
+	addu  n8, n8, t1
+	addiu lxp, ip, -8
+	lw    ip, -4(ip)
+c8a_enter:                             /* into the run at ip, seg set */
 	move  seg, ip
-c8a_enter1:                            /* (none left: the slow way) */
-	lhu   nh, 0(ip)
-	dsubu left, left, t0
-	blez  left, c8a_slow
-	 addu nh, nh, hb
-	jr    nh
-	 addiu ip, ip, 4
-c8a_num:                               /* into the run at the entry numbered t3 >> 16, after a call or return */
-	srl   t3, t3, 16
-	sll   t3, t3, 2
-	lui   ip, %hi(s_c8_l)
-	addu  ip, ip, t3
-	addiu ip, ip, %lo(s_c8_l)
-	b     c8a_enter
-	 move lxp, zero
+c8a_enter1:
+	ENTER
 
 c8a_backw:
 	b     c8a_backj
@@ -1051,19 +985,21 @@ c8a_backw:
  * of a port poll, and A, X and Y differ from the last time control came back
  * to it (c8_back's table). c8h_back does the rest, whole. */
 c8a_backj:
-	sltiu t0, n4, 44                 /* (the run's first instructions: c8h_back) */
+	sltiu t0, n8, 64                 /* (the run's first instructions: c8h_back) */
 	bnez  t0, c8a_backc
-	 lh   t3, K(ip)                  /* the target */
-	sll   t3, t3, 2
+	 lw   t3, -4(ip)                 /* the target */
 	blez  left, c8a_backc
 	 subu t1, ip, seg
-	addu  a1, n4, t1
-	srl   t0, a1, 14                 /* (kC8Run words) */
+	addu  a1, n8, t1
+	srl   t0, a1, 15                 /* (kC8Run instructions) */
 	bnez  t0, c8a_backc
-	 addu t3, t3, ip
-	lui   t0, KEYS_HI
-	addu  t0, t0, t3
-	lw    t0, KEYS_LO(t0)
+	 lui  t2, %hi(s_c8_ops)
+	addiu t2, t2, %lo(s_c8_ops)
+	subu  t2, t3, t2
+	srl   t2, t2, 1
+	lui   t0, %hi(s_c8_key)
+	addu  t0, t0, t2
+	lw    t0, %lo(s_c8_key)(t0)
 	lui   t2, %hi(s_port_head_mask)
 	ld    a2, %lo(s_port_head_mask + 8)(t2)
 	ld    t2, %lo(s_port_head_mask)(t2)
@@ -1107,25 +1043,29 @@ c8a_backj:
 	sw    t0, %lo(g_backlog)(t1)
 	lui   t1, %hi(g_backn)
 	addu  t1, t1, a2
-	sw    left, %lo(g_backn)(t1)
+	srl   $2, a1, 3
+	sw    $2, %lo(g_backn)(t1)
 #endif
 	mtc1  t2, hPB
-	move  n4, a1
-	addiu lxp, ip, -4
-	lhu   t0, 0(ip)
+	move  n8, a1
+	addiu lxp, ip, -8
 	b     c8a_enter
 	 move ip, t3
-	.pushsection .text.compact.late, "ax", @progbits   /* (seldom: the handlers after this one keep their places) */
+	.pushsection .text.compact.last, "ax", @progbits   /* (seldom: the handlers after this one keep their places) */
 c8a_backc:
 	lui   t0, %hi(c8h_back)
 	b     c8a_call
 	 addiu t0, t0, %lo(c8h_back)
 	.popsection
 	HX CH_JMPF, h_jmpf
-	TARGET t1
-	lui   t2, KEYS_HI                /* the target's bank, from its key */
+	lw    t1, -4(ip)
+	lui   t2, %hi(s_c8_ops)          /* the target's bank, from its key */
+	addiu t2, t2, %lo(s_c8_ops)
+	subu  t1, t1, t2
+	srl   t1, t1, 1
+	lui   t2, %hi(s_c8_key)
 	addu  t2, t2, t1
-	lbu   t1, KEYS_LO + 1(t2)
+	lbu   t1, %lo(s_c8_key + 1)(t2)
 	b     c8a_take
 	 mtc1 t1, hPB
 	HX CH_JSR, h_jsr
@@ -1133,7 +1073,7 @@ c8a_backc:
 	sltiu t1, t0, 0x1ffe             /* (S from 2 to $1FFF) */
 	beqz  t1, c8a_genx
 	 addu t2, rS, ram
-	lhu   a1, 2(ip)                  /* the return address */
+	lw    a1, 4(ip)
 	srl   t3, a1, 8
 	sb    t3, 0(t2)
 	sb    a1, -1(t2)
@@ -1141,37 +1081,43 @@ c8a_backc:
 	move  rS, t0
 c8a_call_to:                           /* (lxp: none, after a call or return) */
 	subu  t1, ip, seg
-	addu  n4, n4, t1
-	b     c8a_to
+	addu  n8, n8, t1
+	lw    ip, -4(ip)
+	b     c8a_enter
 	 move lxp, zero
 	HX CH_JSL, h_jsl
 	addiu t0, rS, -3
 	sltiu t1, t0, 0x1ffd
 	beqz  t1, c8a_genx
 	 addu t2, rS, ram
-	mfc1  t3, hPB
-	lhu   a1, 2(ip)
+	lw    a1, 4(ip)
+	srl   t3, a1, 16
 	sb    t3, 0(t2)
 	srl   t3, a1, 8
 	sb    t3, -1(t2)
 	sb    a1, -2(t2)
 	addiu wrote, wrote, 3
 	move  rS, t0
-	TARGET t1
-	lui   t2, KEYS_HI
+	lw    t1, -4(ip)
+	lui   t2, %hi(s_c8_ops)
+	addiu t2, t2, %lo(s_c8_ops)
+	subu  t1, t1, t2
+	srl   t1, t1, 1
+	lui   t2, %hi(s_c8_key)
 	addu  t2, t2, t1
-	lbu   t1, KEYS_LO + 1(t2)
+	lbu   t1, %lo(s_c8_key + 1)(t2)
 	b     c8a_call_to
 	 mtc1 t1, hPB
 	RET RET, 0
 	RET RTL, 1
 c8a_retfull:                           /* (the count is c8h_ret's to make) */
 	subu  t1, ip, seg
-	subu  n4, n4, t1
+	subu  n8, n8, t1
 	addiu rS, rS, -2
-	lhu   t1, -4(ip)                 /* RTL took one more */
+	lw    t1, -8(ip)                 /* RTL took one more */
 	lui   t2, %hi(s_c8_hx + 2 * CH_RTL)
 	lhu   t2, %lo(s_c8_hx + 2 * CH_RTL)(t2)
+	srl   t1, t1, 16
 	beql  t1, t2, c8a_ret
 	 addiu rS, rS, -1
 c8a_ret:
@@ -1179,17 +1125,17 @@ c8a_ret:
 	b     c8a_call
 	 addiu t0, t0, %lo(c8h_ret)
 	HX CH_CONT, h_cont                  /* (no instruction: the list goes on elsewhere) */
-	addiu t0, ip, -4
+	addiu t0, ip, -8
 	subu  t1, t0, seg
-	addu  n4, n4, t1
+	addu  n8, n8, t1
 	bnel  t0, seg, 1f
-	 addiu lxp, ip, -8
-1:	b     c8a_to
-	 nop
+	 addiu lxp, ip, -16
+1:	b     c8a_enter
+	 lw   ip, -4(ip)
 	HX CH_PRE, h_pre                    /* (in a slow copy; no instruction) */
-	addiu n4, n4, -4
+	addiu n8, n8, -8
 	blez  left, c8a_leave
-	 lhu  t0, K(ip)
+	 lw   t0, -4(ip)
 	LDNH
 	NX    dsubu left, left, t0
 
@@ -1218,8 +1164,6 @@ c8a_plb:
 	 sltiu t1, rS, 0x1fff
 	nop                              /* (the late handlers' entries here are as long as a TOC) */
 	TOC c8a_leave, c8h_leave
-c8a_slow4:
-	addiu ip, ip, 4
 c8a_slow:
 	lui   t0, %hi(c8h_slow)
 	addiu t0, t0, %lo(c8h_slow)
@@ -1235,7 +1179,7 @@ c8a_call:
 	sw    ip, 8(a0)
 	sw    seg, 12(a0)
 	sw    lxp, 16(a0)
-	sw    n4, 20(a0)
+	sw    n8, 20(a0)
 	sw    cx, 24(a0)
 	jalr  t0
 	 sw   wrote, 28(a0)
@@ -1255,23 +1199,12 @@ c8a_in:                                /* v0: 0 into the run at ip; 1 on at ip; 
 	lw    ip, 8(a0)
 	lw    seg, 12(a0)
 	lw    lxp, 16(a0)
-	lw    n4, 20(a0)
+	lw    n8, 20(a0)
 	lw    cx, 24(a0)
 	move  wrote, zero
-	bnez  nh, 1f
+	beqz  nh, c8a_enter1
 	 addiu pages, pages, %lo(g_cpu_fast_read_page)
-	lui   t0, KEYS_HI                /* the run's clocks: behind a second word, with its key (C8_KEY2) */
-	addu  t0, t0, ip
-	lw    t1, KEYS_LO - 4(t0)
-	lui   t2, 0xffff
-	sltu  t2, t2, t1
-	bnezl t2, c8a_enter1
-	 andi t0, t1, 0xffff
-	lui   t2, CLKS_HI - KEYS_HI
-	addu  t0, t0, t2
-	b     c8a_enter1
-	 lw   t0, CLKS_LO(t0)
-1:	LDNH
+	LDNH
 	NX    nop
 c8a_out:
 	ld    $16, 48(sp)
@@ -1397,6 +1330,7 @@ c8a_anyw1:
 	.endr
 	R2 LDX, XLY, XHY, XRY, XLYC, XHYC, XRYC, AY
 	R2 LDY, XLX, XHX, XRX, XLXC, XHXC, XRXC, AX
+	R2 BIT, XLX, XHX, XRX, XLXC, XHXC, XRXC, AX
 	W2 STA, S, D, XLX, XLY, XHX, XHY, IDY, ILY, IDL, IDP
 	W2 STX, S, D, XLY
 	W2 STY, S, D, XLX
@@ -1407,7 +1341,12 @@ c8a_anyw1:
 	OPM  \op, 16, \m
 	.endr
 	.endr
-	.section .text.compact.tail, "ax", @progbits   /* (compact_order.ld has its place) */
+	.irp m, S, D
+	OPT TSB, 8, \m
+	OPT TSB, 16, \m
+	OPT TRB, 8, \m
+	OPT TRB, 16, \m
+	.endr
 	.irp w, 8, 16
 	STEPR INX, \w, rX, 1
 	STEPR INY, \w, rY, 1
@@ -1473,41 +1412,13 @@ c8a_plp:
 	OPSH STY, rY
 	OPSH STZ, zero
 c8a_sh:
-	.set W, 8
-	lw    a0, 0(ip)
+	lw    a0, -4(ip)
 	LDNH
 	addiu wrote, wrote, 2
 	NX    sh a1, 0(a0)
-	.set W, 4
-/* The forms with a second word, and BIT, TSB and TRB, after the rest, which keep their places. */
-	.section .text.compact.forms2, "ax", @progbits
-	.irp op, LDA, CMP, ADC, SBC, AND, ORA, EOR
-	R2 \op, SL, LX
-	.endr
-	.irp op, BIT, LDX, LDY, CPX, CPY
-	R2 \op, SL
-	.endr
-	R2 BIT, XLX, XHX, XRX, XLXC, XHXC, XRXC, AX
-	W2 STA, SL, LX, LY
-	W2 STX, SL
-	W2 STY, SL
-	W2 STZ, SL, LX
-	.irp op, INC, DEC, ASL, LSR, ROL, ROR
-	.irp m, SL, LX
-	OPM  \op, 8, \m
-	OPM  \op, 16, \m
-	.endr
-	.endr
-	.irp m, S, D, SL
-	OPT TSB, 8, \m
-	OPT TSB, 16, \m
-	OPT TRB, 8, \m
-	OPT TRB, 16, \m
-	.endr
-	.section .text.compact.tail, "ax", @progbits
 /* ---- late handlers: their bodies lie in the late section, so that the block
  * above keeps its size; the two or three instructions in it go there ---- */
-	.pushsection .text.compact.late, "ax", @progbits
+	.pushsection .text.compact.last, "ax", @progbits
 .macro TOCL l_, f
 \l_:
 	lui   t0, %hi(\f)
@@ -1522,10 +1433,14 @@ c8a_sh:
  * nothing yet. */
 h_jsrx:                                /* t1: S is from 2 to $1FFF */
 	beqz  t1, c8a_jsrx_c
-	 lui  a1, KEYS_HI
-	addu  a1, a1, ip
-	lw    a1, KEYS_LO - 4(a1)                 /* its address, and the context */
-	lhu   a0, K(ip)
+	 lui  t2, %hi(s_c8_ops)
+	addiu t2, t2, %lo(s_c8_ops)
+	subu  t2, ip, t2
+	srl   t2, t2, 1
+	lui   a1, %hi(s_c8_key - 4)
+	addu  a1, a1, t2
+	lw    a1, %lo(s_c8_key - 4)(a1)  /* its address, and the context */
+	lw    a0, -4(ip)
 	addu  a0, a0, rX
 	andi  a0, a0, 0xffff
 	sll   a2, a1, 8
@@ -1556,11 +1471,11 @@ h_jsrx:                                /* t1: S is from 2 to $1FFF */
 	lw    t1, %lo(s_c8_ret)(t2)
 	bne   t1, t3, c8a_jsrx_c
 	 subu t0, ip, seg
-	addu  t0, n4, t0
-	srl   t1, t0, 16                 /* (4 kC8Run words: c8h_jsrx's to leave) */
+	addu  t0, n8, t0
+	srl   t1, t0, 17                 /* (4 kC8Run instructions: c8h_jsrx's to leave) */
 	bnez  t1, c8a_jsrx_c
 	 lw   t3, %lo(s_c8_ret + 4)(t2)
-	move  n4, t0
+	move  n8, t0
 	srl   t1, a0, 23
 	beqz  t1, 1f
 	 daddiu left, left, -16          /* the table's two bytes, 8 clocks each */
@@ -1580,21 +1495,24 @@ h_jsrx:                                /* t1: S is from 2 to $1FFF */
 	sb    a1, -1(t2)
 	addiu rS, rS, -2
 	addiu wrote, wrote, 2
-	b     c8a_num
-	 andi t0, t3, 0xffff
+	move  lxp, zero
+	b     c8a_enter
+	 move ip, t3
 /* PLB and PLP change the context, and nothing else of it than DB, or than m
  * and x: with the same value as last time the run goes on in the same place,
  * which their entry keeps (k: 0 until c8h_plb, c8h_plp have looked it up).
  * a0: that place's context, t2: its s_c8_ctx. */
 .macro MEMO fail
 	beqz  t1, \fail                  /* (t1: S is below $1FFF) */
-	 lh   t3, K(ip)
+	 lw   t3, -4(ip)
 	beqz  t3, \fail
-	 sll  t3, t3, 2
-	addu  t3, t3, ip
-	lui   a0, KEYS_HI
-	addu  a0, a0, t3
-	lbu   a0, KEYS_LO(a0)
+	 lui  t2, %hi(s_c8_ops)
+	addiu t2, t2, %lo(s_c8_ops)
+	subu  t2, t3, t2
+	srl   t2, t2, 1
+	lui   a0, %hi(s_c8_key)
+	addu  a0, a0, t2
+	lbu   a0, %lo(s_c8_key)(a0)
 	addu  t1, rS, ram
 	lbu   a1, 1(t1)
 	sll   t2, a0, 1
@@ -1605,11 +1523,10 @@ h_jsrx:                                /* t1: S is from 2 to $1FFF */
 .endm
 .macro MEMO_GO
 	subu  t1, ip, seg
-	addu  n4, n4, t1
+	addu  n8, n8, t1
 	addiu rS, rS, 1
 	sll   cx, a0, 24
-	addiu lxp, ip, -4
-	lhu   t0, 0(ip)
+	addiu lxp, ip, -8
 	b     c8a_enter
 	 move ip, t3
 .endm

@@ -135,15 +135,17 @@ static void PUSH(void) { cpu_set_A(R.a); cpu_set_X(R.x); cpu_set_Y(R.y); cpu_set
 #define C8_FAST() g_memsel
 #define C8_K(p) ((uint32_t)(uintptr_t)(p))
 #define C8_P(k) ((uint8_t *)(uintptr_t)(k))
+#define C8_OK(p) ((uint32_t)(uintptr_t)(p))
+#define C8_OP(k) ((C8Op *)(uintptr_t)(k))
 #define C8_EPOCH(n) (SC.epoch += (n))
 static uint32_t c8_back(uint32_t t, uint32_t a, uint32_t x, uint32_t y);
-#define C8_BACK(t, a, x, y) (g_backn[g_nback & 0xffff] = (uint32_t)f->left, c8_back(t, a, x, y))   /* (when: by the time left. Every instruction takes some, so that tells them apart) */
+#define C8_BACK(t, a, x, y) (g_backn[g_nback & 0xffff] = n, c8_back(t, a, x, y))   /* (n: the instructions run so far) */
 static uint32_t g_quiet_bad, g_resume_bad; uint32_t g_nback, g_backlog[1 << 16], g_backn[1 << 16]; static uint32_t g_nreg;
 static uint32_t c8_reg(uint32_t k, uint32_t v, uint32_t fetch, uint32_t latch);
 static void c8_regput(uint32_t k, uint32_t v, uint32_t fetch, uint32_t key);
-/* the laps taken at once: the time left before and after them */
-static uint32_t g_nwait; static int64_t g_waitat[4096], g_waitto[4096]; static uint64_t g_laps;
-#define C8_WAITED(f, k, n) do { g_waitat[g_nwait & 4095] = s_c8_left; g_waitto[g_nwait++ & 4095] = s_c8_left - (int64_t)(k) * lap; g_laps += (k); } while (0)
+/* the laps taken at once: from which instruction, how many (laps, instructions) */
+static uint32_t g_nwait, g_waitat[4096], g_waitn[4096]; static uint64_t g_laps;
+#define C8_WAITED(f, k, n) do { g_waitat[g_nwait & 4095] = ((f)->n8 + (uint32_t)((const char *)(f)->ip - (const char *)(f)->seg)) >> 3; g_waitn[g_nwait++ & 4095] = (k) * (n); g_laps += (k); } while (0)
 static uint32_t c8_hv_work(uint32_t mask);
 static uint32_t c8_port_work(uint32_t mask);
 static bool s_c8_poll;
@@ -293,10 +295,10 @@ static uint32_t ram_test(int N, uint32_t seed0) {
       if (s_c8_full) c8_flush();
       if (t & 7) s_c8_ram.debt = 0;   /* (else few lists would be made here) */
       const uint32_t i = c8_ram_start(pc); uint32_t to = pc, last; n = 0;
-      if (i) { g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 200 : 4000; g_nback = g_nwait = 0; n = c8_core(i, &to, &last); s_c8_resume = 0; PULL(); clk += g_budget - s_c8_left; }
+      if (i) { g_budget = s_c8_left = RND() & 1 ? 1 + RND() % 200 : 4000; g_nback = g_nwait = 0; n = c8_core(i, &to, &last); s_c8_resume = 0; PULL(); clk += g_budget - s_c8_left; by_list += n; }
       if (!n) { PULL(); R.pc = (uint16_t)pc; to_interp(CI, &R); SC.t = 0; clk += step(CI, &SC); from_interp(&R, CI); PUSH(); to = (uint32_t)R.pb << 16 | R.pc; by_step++; }
       const int64_t c0 = clkr;   /* (a run's clock starts at 0) */
-      do { SR.t = clkr - c0; clkr += step(CR, &SR); by_list += n != 0; } while (clkr < clk);   /* (as many instructions as took that time) */
+      for (uint32_t j = 0; j < (n ? n : 1); j++) { SR.t = clkr - c0; clkr += step(CR, &SR); }
       Regs e; from_interp(&e, CR); PULL();
       if (((uint32_t)e.pb << 16 | e.pc) != to) why = "pc"; else if (e.a != R.a) why = "A"; else if (e.x != R.x) why = "X"; else if (e.y != R.y) why = "Y"; else if (e.s != R.s) why = "S"; else if (e.d != R.d) why = "D";
       else if (e.db != R.db) why = "DB"; else if (e.mxid != R.mxid) why = "M/X/D/I"; else if (e.v != R.v || e.c != R.c) why = "V or C"; else if ((e.nz >= 0x8000) != (R.nz >= 0x8000) || !(e.nz & 0xffff) != !(R.nz & 0xffff)) why = "N or Z";
@@ -438,9 +440,7 @@ int main(int argc, char **argv) {
     /* the reference: as many instructions */
     to_interp(CR, &r0); int64_t clk = 0; uint32_t rl = 0, nb = 0, nw = 0; const char *why = NULL; bool across = false;
     if (!n && s_c8_left != g_budget) why = "clock moved in an empty run";
-    const int64_t used = g_budget - s_c8_left; uint32_t j = 0;
-    for (; n && clk < used && !why; j++) {   /* (n counts the lists' words; each instruction takes time) */
-      const int64_t before = g_budget - clk;
+    for (uint32_t j = 0; j < n && !why; j++) {
       const uint32_t pc = (uint32_t)CR->k << 16 | CR->pc; const uint8_t op = c8_byte(pc);
       if (clk >= g_budget) { why = "ran on past the event"; break; }
       if ((pc & 0xffff) >= 0xfffd) { const Op816 o = op816_decode(op); across |= (pc & 0xffff) + (o.op == OP_NONE ? op == 0x82 || op == 0xfc || op == 0x7c || op == 0x44 || op == 0x54 || op == 0x62 || op == 0xf4 || op == 0x6c || op == 0xdc ? 3 : 2 : c8_len(o, op816_x(o.op) ? CR->xf : CR->mf)) > 0x10000; }   /* (an instruction across the bank's end: below) */
@@ -453,11 +453,11 @@ int main(int argc, char **argv) {
       rl = call ? (np & 0xff0000) | ((np - 1) & 0xffff) : pc;
       /* (a short loop at a run's start need not ask) */
       const bool loop = (op == 0x80 || (op & 0x1f) == 0x10) && !((pc ^ np) & 0xff0000) && pc - np <= kC8Loop && j < 64;
-      while (nw < g_nwait && before <= g_waitto[nw & 4095]) nw++;
-      const bool skipped = nw < g_nwait && before <= g_waitat[nw & 4095];
-      if (!skipped && !call && !((op == 0x44 || op == 0x54) && np == pc) && is_back(pc, np) && clk < g_budget && !(loop && (nb >= g_nback || g_backn[nb & 0xffff] != (uint32_t)(g_budget - clk)))) { if (nb >= g_nback && clk >= used && (s_c8_full || !c8_rom(np))) continue;   /* (no room for the target's list, or it is not ROM: left there, for the lean loop to ask) */
-        if (nb >= g_nback || g_backlog[nb & 0xffff] != np || g_backn[nb & 0xffff] != (uint32_t)(g_budget - clk)) { why = "progress rule not asked"; break; } nb++;
-        if (!rule(back_r, np, CR->a, CR->x, CR->y) && clk < used && !g_nwait)   /* (laps not run are not in the table) */ { why = "went on against the progress rule"; break; } nasked++; }
+      while (nw < g_nwait && j >= g_waitat[nw & 4095] + g_waitn[nw & 4095]) nw++;
+      const bool skipped = nw < g_nwait && j >= g_waitat[nw & 4095];
+      if (!skipped && !call && !((op == 0x44 || op == 0x54) && np == pc) && is_back(pc, np) && clk < g_budget && !(loop && (nb >= g_nback || g_backn[nb & 0xffff] != (uint32_t)j + 1))) { if (nb >= g_nback && j + 1 == n && (s_c8_full || !c8_rom(np))) continue;   /* (no room for the target's list, or it is not ROM: left there, for the lean loop to ask) */
+        if (nb >= g_nback || g_backlog[nb & 0xffff] != np || g_backn[nb & 0xffff] != (uint32_t)j + 1) { why = "progress rule not asked"; break; } nb++;
+        if (!rule(back_r, np, CR->a, CR->x, CR->y) && j + 1 < n && !g_nwait)   /* (laps not run are not in the table) */ { why = "went on against the progress rule"; break; } nasked++; }
     }
     Regs e; from_interp(&e, CR);
     if (across) { memcpy(ram_c, ram_r, sizeof ram_r); continue; }   /* (its last bytes are WRAM's, which a list takes as ROM's, at ROM's speed: docs/n64/TODO.md; no game's code) */
@@ -474,9 +474,9 @@ int main(int argc, char **argv) {
       if (!why && g_quiet_bad) why = "a register named wrongly";
     }
     if (clk >= g_budget) byleft++;
-    insns += j;
+    insns += n;
     for (uint32_t j = i; j < i + 1; j++) opcore[c8_byte(key)] |= n != 0;
-    if (why) { if (bad++ < 12 || one) printf("test %d: $%06X op %02X mx %u: %s after %u (A %04x/%04x left %lld clk %lld)\n", t, key & 0xffffff, c8_byte(key & 0xffffff), key >> 24, why, j, R.a, e.a, (long long)s_c8_left, (long long)clk); g_quiet_bad = g_resume_bad = 0; memcpy(ram_r, ram_c, sizeof ram_r); }
+    if (why) { if (bad++ < 12 || one) printf("test %d: $%06X op %02X mx %u: %s after %u (A %04x/%04x left %lld clk %lld)\n", t, key & 0xffffff, c8_byte(key & 0xffffff), key >> 24, why, n, R.a, e.a, (long long)s_c8_left, (long long)clk); g_quiet_bad = g_resume_bad = 0; memcpy(ram_r, ram_c, sizeof ram_r); }
   }
   uint32_t ops = 0; for (int i = 0; i < 256; i++) ops += opseen[i];
   printf("%d tests, %u failures; %llu instructions, %u by single step, %u register accesses direct, %llu loops asked, %llu laps of waits skipped, %u opcodes; %llu runs empty, %llu left at the event; %u lists, %u flushes\n",
