@@ -335,6 +335,8 @@ through with the date and the answer once decided.
 - The owner's sessions profiled (2027-01-01), five causes ([CODE_SIZE.md](CODE_SIZE.md), section 4, "Where play goes"): DMA's word loops,
   the beam's walk and SMW's single steps are built (SMW's level 1.49 ms less, Pitfall's 0.42); the sound front end's upkeep was tried and
   gained nothing. Left: register accesses (0.5 to 1 ms by estimate) and the instruction cache's misses, both to be talked through first.
+- What one guest instruction costs, counted, and a plan in five steps (loop rule, registers, `JSR (a,X)`/`PLB`/`PLP`, smaller entries, the
+  sound CPU's host side): [CODE_SIZE.md](CODE_SIZE.md), section 4, "What an instruction costs". Nothing built; the owner chooses.
 
 Left from the JIT's list (the rest went with it: [CPU_REDESIGN.md](CPU_REDESIGN.md), and
 this file on the branch `tier1-jit-ref`):

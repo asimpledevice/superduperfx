@@ -1708,6 +1708,51 @@ The estimate for all five was 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall, ha
 The pad scripts show a third of that in SMW: their play is lighter than a person's. **Measure such work on the sessions too.**
 Left of the five is 5, a design question, as the cache misses are.
 
+### What an instruction costs, and a plan to lower it (2027-01-02; a plan, nothing built)
+
+Counted, not sampled: 60 frames of level, every N64 instruction of the run stage by address, in an ares changed locally to
+run its interpreter for that window. Build `67d2987`. SMW (frames 4561-4620) and Pitfall (2461-2520) are the owner's sessions,
+Joe & Mac 2 (1201-1260) the pad script. The totals agree with the frame timer (Pitfall 14.56 ms against 14.48).
+
+| Per guest instruction | SMW | Pitfall | Joe & Mac 2 |
+|---|---:|---:|---:|
+| 65816 instructions a frame, in handlers | 5,256 | 7,309 | 7,452 |
+| N64 instructions: handlers / with the C around them | 17.5 / 41.8 | 16.5 / 33.2 | 17.7 / 25.5 |
+| Cycles: handlers / with the C around them | 52 / 117 | 36 / 76 | 24 / 43 |
+| SPC700 instructions a frame, in handlers | 2,660 | 4,349 | 4,141 |
+| N64 instructions: handlers / with running it | 21.6 / 31.9 | 26.1 / 43.7 | 23.9 / 36.2 |
+| Cycles: handlers / with running it | 40 / 78 | 46 / 86 | 35 / 62 |
+
+(The front end of the S-DSP is not in it: its work goes by voices and samples, not by instructions. DMA, beam and the
+registers' own functions are not in it either.) Of the 65816 handlers' 17 instructions some 9 are the instruction itself with
+going on to the next; 2.5 are trips to C and back, 2 branches and calls, 2 entering a run, 1.5 to 2 the loop rule.
+
+**Causes**, by what they cost:
+- **A register access is some 1,000 cycles** in SMW (152 a frame, about 1.7 ms with the beam's walk; Pitfall 94, about 1.3 ms):
+  `c8h_gen`, `c8_reg`, `bridge_reg_write`, `cpu_write8_hwreg`, `WriteReg`, then the device. Of SMW's 174 byte writes some 77 are
+  a DMA channel's registers, which only keep a value, and 58 the PPU's.
+- **The loop rule goes to C for nothing.** `c8a_backj` asks `s_port_head_mask` by the low five bits of the address. Bits are
+  never cleared, so it fills as a session goes on: 223 of 345 loops back a frame leave for C there in Pitfall, 243 of 781 in
+  Joe & Mac 2, 53 of 222 in SMW, some 200 to 280 cycles each, and `c8_back` then finds no such head.
+- `JSR (a,X)` in C: 95 a frame in Pitfall, 310 cycles each. `PLB` and `PLP` in SMW: 42 a frame, 450 to 510 each, and the
+  context and the return table looked up besides.
+- The lists' data misses (1,823 and 1,231 a frame): 14 and 7 cycles an instruction.
+
+**The plan**, each its own commit, exact. Gains are estimates from the counts, run stage ms, SMW / Pitfall / Joe & Mac 2:
+1. **The loop rule's mask**: made again from the eight heads when one is replaced, and by more address bits. 0.14 / 0.5 / 0.4.
+2. **A short way for registers**: the list's maker knows the register, so it picks a handler for its kind: one that only keeps a
+   value (DMA channels, multiplier, WRAM port), and the PPU's. The clock and the pauses once, the beam by its near path, then the
+   device; the rest as now. 0.6 to 1.0 / 0.4 to 0.6 / little. To settle first: which of them must see the beam walked before the write
+   (HDMA reads the channels' registers).
+3. **`JSR (a,X)` in assembly; `PLB` and `PLP` remember their last answer** in the entry. 0.2 / 0.25 / 0.
+4. **Entries of 4 bytes** where the operand fits 16 bits. A run's clocks go to the transfer that enters it, whose entry is in the
+   cache already. 0.2 to 0.35 / 0.15 to 0.25 / small. The largest change (maker, slow copies, every handler's operand), the least certain.
+5. **The sound CPU**: in its handlers little, some 2 to 3 of 24 (one table of pages for the checks an absolute read makes), 0.1 or less.
+   What runs it is the larger part (Pitfall: 76,600 N64 instructions a frame for 4,349): fewer stops and plans, not yet designed.
+
+New code takes cache lines too: what is added in assembly must not push the hot handlers out of their lines, and the layout is
+searched again once, at the end.
+
 ### Sound uploads: what could be done (ways 1 and 5 built, way 2 tried and dropped, 2027-01-01)
 
 **Who receives.** Counted by SPC700 address (`-DSNESRECOMP_SPC_PC_PROFILE`). The sender is the same loop
