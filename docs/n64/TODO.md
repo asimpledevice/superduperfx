@@ -336,7 +336,7 @@ through with the date and the answer once decided.
   the beam's walk and SMW's single steps are built (SMW's level 1.49 ms less, Pitfall's 0.42); the sound front end's upkeep was tried and
   gained nothing. Left: register accesses (0.5 to 1 ms by estimate) and the instruction cache's misses, both to be talked through first.
 - What one guest instruction costs, counted, and a plan in five steps (loop rule, registers, `JSR (a,X)`/`PLB`/`PLP`, smaller entries, the
-  sound CPU's host side): [CODE_SIZE.md](CODE_SIZE.md), section 4, "What an instruction costs". Steps 1 to 3 chosen by the owner (2027-01-02); all three are built; step 4 is next to decide.
+  sound CPU's host side): [CODE_SIZE.md](CODE_SIZE.md), section 4, "What an instruction costs". Steps 1 to 3 chosen by the owner (2027-01-02); all three are built. Step 4 (2027-01-02) was built too, was not faster and is taken out. Step 5 is not designed yet.
 - *An instruction across a bank's end* (its last bytes at `$xx:0000`, which in most banks is WRAM): a list takes those bytes as ROM's, and in
   fast ROM charges 6 clocks for each and not 8. Found by the compact test 2027-01-02, which leaves such places out. No game
   is known to have one; the cure is to leave it to a step.

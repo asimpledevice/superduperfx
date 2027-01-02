@@ -1708,7 +1708,7 @@ The estimate for all five was 1.7 to 2.5 ms in SMW and 1.4 to 2.2 in Pitfall, ha
 The pad scripts show a third of that in SMW: their play is lighter than a person's. **Measure such work on the sessions too.**
 Left of the five is 5, a design question, as the cache misses are.
 
-### What an instruction costs, and a plan to lower it (2027-01-02; steps 1 to 3 built)
+### What an instruction costs, and a plan to lower it (2027-01-02; steps 1 to 3 built, step 4 tried and taken out)
 
 Counted, not sampled: 60 frames of level, every N64 instruction of the run stage by address, in an ares changed locally to
 run its interpreter for that window. Build `67d2987`. SMW (frames 4561-4620) and Pitfall (2461-2520) are the owner's sessions,
@@ -1773,6 +1773,21 @@ going on to the next; 2.5 are trips to C and back, 2 branches and calls, 2 enter
    so the same build's level differs a little between comparisons.)
 4. **Entries of 4 bytes** where the operand fits 16 bits. A run's clocks go to the transfer that enters it, whose entry is in the
    cache already. 0.2 to 0.35 / 0.15 to 0.25 / small. The largest change (maker, slow copies, every handler's operand), the least certain.
+   *Built, exact, not faster, taken out* (commit `1257c20` has it, reverted by the next). Same frames, against step 3, ms:
+
+   | | Run stage | Picture stage |
+   |---|---:|---:|
+   | SMW, level of the session | 13.67 to 13.57 | 1.87 to 1.91 |
+   | Pitfall, level of the session | 15.62 to 15.65 | 2.91 to 3.03 |
+   | Joe & Mac 2, pad script | 9.76 to 9.82 | 1.68 to 1.70 |
+
+   The saving was there, but small. Counted over 60 frames, a frame: data misses SMW 462 fewer, Pitfall 278 fewer, Joe & Mac 2 23 more (0.19 / 0.11 / 0 ms);
+   N64 instructions 5,800 / 4,600 / 950 more (0.06 / 0.05 / 0.01 ms): a store or read of WRAM adds the base, a taken branch adds its distance, a return
+   makes the entry's address from its number. That leaves 0.13 / 0.06 / 0 at best, and the code's moved lines took the rest. The picture stage's
+   code is the same; why it is slower was not looked into. Worth another look only if the lists' misses grow.
+   What it showed about the layout: **`h_jsrx`, the assembly of `JSR (a,X)`, has no place of its own**. It lies after the last C function of the block, and when
+   those grew it landed on `LDA16_IDL` and `INC16_S`: 0.45 ms a frame in Pitfall. The stubs after the forms (`c8a_jsrx`, `c8a_regw`) did the same on
+   `c8a_any2`. Before code in the block grows again, give each part an offset in `compact_order.ld` (that commit has one that works).
 5. **The sound CPU**: in its handlers little, some 2 to 3 of 24 (one table of pages for the checks an absolute read makes), 0.1 or less.
    What runs it is the larger part (Pitfall: 76,600 N64 instructions a frame for 4,349): fewer stops and plans, not yet designed.
 
